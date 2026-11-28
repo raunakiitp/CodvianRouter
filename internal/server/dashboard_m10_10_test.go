@@ -538,12 +538,31 @@ func TestDashboardM10_10SemanticEmbeddingsSplit(t *testing.T) {
 
 	// The dashboard control reads the same feed for the vector-source split.
 	rec = doReq(t, srv, http.MethodGet, "/dashboard", "", "")
-	script := cachePageInlineScript(t, rec.Body.String())
+	body := rec.Body.String()
+	script := cachePageInlineScript(t, body)
+
+	// The four split element IDs must exist in the served DOM markup —
+	// not just referenced in the script. If they are missing from the
+	// markup, the JS guards (if(ne) etc.) silently do nothing and the
+	// split is fetched but never shown.
+	for _, id := range []string{
+		`id="cachePageNeuralEmbeds"`,
+		`id="cachePageBagOfWordsEmbeds"`,
+		`id="cachePageNeuralFallbacks"`,
+		`id="cachePageEmbeddingNote"`,
+	} {
+		if !strings.Contains(body, id) {
+			t.Errorf("dashboard Cache markup missing %q — vector-source split is invisible", id)
+		}
+	}
+
+	// The JS wires the split to those elements from the live feed.
 	for _, want := range []string{
 		"d.semantic_embeddings",
 		`cachePageNeuralEmbeds`,
 		`cachePageBagOfWordsEmbeds`,
 		`cachePageNeuralFallbacks`,
+		`cachePageEmbeddingNote`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("dashboard Cache JS missing vector-source split wiring %q", want)
