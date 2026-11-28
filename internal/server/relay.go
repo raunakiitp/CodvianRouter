@@ -887,6 +887,7 @@ func (s *Server) serveMessagesCache(ctx context.Context, w http.ResponseWriter, 
 		w.Header().Set(headerCodvianCacheEmbedding, vectorSource)
 	}
 	w.Header().Set("X-Codvian-Relay", "cache-hit;layer="+layer)
+	w.Header().Set("Cache-Control", "no-cache")
 	// Telemetry headers (M2.1, choke point): this request cost the
 	// known $0 (no provider was called) and saved the cached
 	// response's own tokens, priced from the ledger map.

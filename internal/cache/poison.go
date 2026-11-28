@@ -15,9 +15,9 @@
 // empty-content responses (a provider hiccup must not become a
 // permanent blank answer).
 //
-// The guard runs at the store sites (degrade.StaleEngine.store and
-// server.storeMessagesCache), which are the only writers of the exact
-// and semantic layers, so no path can smuggle a poisoned entry in.
+// The guard runs at every store site (degrade.StaleEngine.store,
+// server.storeMessagesCache, router.Engine.engineCacheStore), so no
+// path can smuggle a poisoned entry into the exact or semantic layer.
 package cache
 
 import "strings"
