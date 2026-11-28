@@ -10668,6 +10668,22 @@ function go(view){
           coal.textContent = "No coalescing counters reported.";
         }
       }
+      var se = d.semantic_embeddings;
+      var ne = $("#cachePageNeuralEmbeds"); var bw = $("#cachePageBagOfWordsEmbeds"); var fb = $("#cachePageNeuralFallbacks"); var note = $("#cachePageEmbeddingNote");
+      if(se){
+        if(ne) ne.textContent = fmtNum(se.neural_embeds || 0);
+        if(bw) bw.textContent = fmtNum(se.bag_of_words_embeds || 0);
+        if(fb) fb.textContent = fmtNum(se.neural_fallbacks || 0);
+        if(note){
+          var configured = se.neural_configured ? "neural embeddings configured (" + (se.neural_model || "—") + ")" : "no neural embedding provider configured";
+          note.textContent = configured + " · " + fmtNum(se.neural_embeds || 0) + " neural · " + fmtNum(se.bag_of_words_embeds || 0) + " bag-of-words · " + fmtNum(se.neural_fallbacks || 0) + " fallbacks";
+        }
+      } else {
+        if(ne) ne.textContent = "—";
+        if(bw) bw.textContent = "—";
+        if(fb) fb.textContent = "—";
+        if(note) note.textContent = "No vector-source split reported — semantic cache layer not reporting embeddings.";
+      }
       var st = $("#cachePageStatus"); if(st) st.style.display = "none";
     }).catch(function(){
       var st = $("#cachePageStatus");

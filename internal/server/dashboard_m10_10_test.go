@@ -503,3 +503,50 @@ console.log(JSON.stringify(out));
 		t.Errorf("cachePageLayerRows({}) = %d rows, want 0 (absent layers are absent, never zero-filled)", len(got.RowsEmpty))
 	}
 }
+
+// G2 — the dashboard cache page renders the neural-vs-BoW vector-source
+// split from the live GET /api/cache/stats feed, never a fabricated or
+// zero-filled number. The split is present exactly when the semantic
+// store reports embedding counters (never otherwise).
+func TestDashboardM10_10SemanticEmbeddingsSplit(t *testing.T) {
+	exact := cache.NewExactCache(500)
+	semantic := cache.NewLocalSemanticCache()
+	mrec := metrics.NewRecorder()
+	setup := newKeyBudgetSetup(t)
+	for i := range setup.cfg.GatewayKeys {
+		if setup.cfg.GatewayKeys[i].ID == setup.id {
+			setup.cfg.GatewayKeys[i].Scopes = []string{"chat", "admin"}
+		}
+	}
+	srv := setup.server(t, WithCaches(exact, semantic), WithMetrics(mrec))
+
+	// The live endpoint serves the vector-source split.
+	rec := doReq(t, srv, http.MethodGet, "/api/cache/stats", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/cache/stats status = %d, want 200", rec.Code)
+	}
+	var out cacheStatsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode cache stats: %v", err)
+	}
+	if out.SemanticEmbeddings == nil {
+		t.Fatalf("GET /api/cache/stats omitted semantic_embeddings; the vector-source split feed is not live")
+	}
+	if out.SemanticEmbeddings.NeuralConfigured {
+		t.Errorf("memory-only semantic cache reports neural_configured=true without an embedder")
+	}
+
+	// The dashboard control reads the same feed for the vector-source split.
+	rec = doReq(t, srv, http.MethodGet, "/dashboard", "", "")
+	script := cachePageInlineScript(t, rec.Body.String())
+	for _, want := range []string{
+		"d.semantic_embeddings",
+		`cachePageNeuralEmbeds`,
+		`cachePageBagOfWordsEmbeds`,
+		`cachePageNeuralFallbacks`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("dashboard Cache JS missing vector-source split wiring %q", want)
+		}
+	}
+}
