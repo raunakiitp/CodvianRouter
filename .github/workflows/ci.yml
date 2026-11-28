@@ -41,6 +41,7 @@ on:
 
 permissions:
   contents: read
+  pull_requests: read
 
 jobs:
   ci:
@@ -162,3 +163,20 @@ jobs:
 
       - name: Fuzz the streaming redactor chunk-split path
         run: go test -run=^$ -fuzz=FuzzStreamRedactorChunkSplits -fuzztime=30s ./internal/guardrails/
+
+  # G6: every commit on a PR must be authored by an accepted identity
+  # (GitHub login raunakiitp, or name/email "Raunak yadav <yadavraunak2004@gmail.com>");
+  # merge commits are checked too. The already-merged --global <--global>
+  # commit 2767683 (PR #156) is a frozen exception on main and is not in any
+  # PR range. Runs on pull_request events so every push to a PR re-validates.
+  commit-authors:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    needs: []
+    permissions:
+      pull_requests: read
+    steps:
+      - name: Check commit authorship on this PR
+        run: scripts/check-commit-authors.sh --pr ${{ github.event.pull_request.number }}
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -14,15 +14,19 @@
 # docs/naming-gate.md for the canonical enforcement and the sanctioned
 # lowercase retired-path exception.
 #
-# Covered:
-#   - reference router / reference-router / reference_router (prose + path)
-#   - System One / SystemOne (capitalized-only: the brand is a proper noun,
-#     so lowercase prose like "non-system one" or a removed /v1/systemone
-#     path must not false-positive)
-#   - the reference codebase's path prefix (open-sse)
-#   - OmniGlyph, omni-skills, OMNI_ env vars
-#   - the earlier router product name (omni-route variants)
-#   - the retired cheaper-inference service name
+# Covered classes -- each described by pattern shape only, never by the
+# literal banned string. The banned names exist solely as per-character
+# fragments in the P_* constants below (and in the Go mirror's pattern
+# table); this comment must never contain them contiguously.
+#   - baseline product (prose): `reference` + separator + `router`
+#     (separator: space / `-` / `_`; any casing)
+#   - baseline judge component: `System` + `One`, contiguous or
+#     space-separated, capitalized form only (see docs/naming-gate.md §3)
+#   - baseline source-tree prefix: `open` + `-`/`_` + `sse`
+#   - Omni* classes (any casing): `omni` + optional space + `glyph`;
+#     `omni` + `-`/`_`/space + `skills`; `OMNI` + `_` env-var prefix;
+#     `omni` + `-`/`_`/space + `route`
+#   - retired service: `cheaper` + `-`/`_`/space + `inference`
 
 import re
 import sys
@@ -47,7 +51,7 @@ CI_REGEX = re.compile(
     re.IGNORECASE,
 )
 
-# --- capitalized-only class: System One / SystemOne ---
+# --- capitalized-only class: `System` + `One`, contiguous or spaced ---
 P_SYS_SPACED = _frag(r"S", r"ystem ", r"O", r"ne")
 P_SYS_CONTIG = _frag(r"S", r"ystem", r"O", r"ne")
 SYS_REGEX = re.compile("(" + P_SYS_SPACED + "|" + P_SYS_CONTIG + ")")
