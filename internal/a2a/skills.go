@@ -1,12 +1,13 @@
 // M9.9 — A2A skills (internal/a2a/skills.go).
 //
-// Six handlers over live router state, reached through InvokeSkill
+// Twelve handlers over live router state, reached through InvokeSkill
 // by the A2A dispatch (a separate integration slice wires them in
 // after the HTTP layer lands — this file adds no routes and no
 // dispatch of its own). They are the parity surface in
-// internal parity tracker row 829 (their six handlers: smart-routing,
-// quota-management, provider-discovery, cost-analysis,
-// health-report, list-capabilities). Shapes were studied from the
+// internal parity tracker row 829 (their twelve handlers: smart-routing,
+// quota-management, provider-discovery, cost-analysis, health-report,
+// list-capabilities, budget-forecasting, cost-estimation, route-preview,
+// compression-analytics, eval-management, org-reporting). Shapes were studied from the
 // the sector baseline reference clone for reference only; no the sector baseline code
 // is copied, and two of its behaviours are deliberately NOT
 // reproduced:
@@ -55,9 +56,11 @@
 // internal/server/a2a.go already closes over that key id in
 // a2aProcessor, so it is available where the dispatch is built.
 // Without a caller on the context, the caller-scoped skills
-// (all six: smart-routing, quota-management,
+// (all twelve: smart-routing, quota-management,
 // provider-discovery, cost-analysis, health-report,
-// list-capabilities) fail closed rather than guessing whose
+// list-capabilities, budget-forecasting, cost-estimation,
+// route-preview, compression-analytics, eval-management,
+// org-reporting) fail closed rather than guessing whose
 // key they read (M9.1 B1: Anonymous deny-all).
 // If a future source wants list-capabilities to report
 // transports, it may additionally implement TransportSource;
@@ -163,9 +166,11 @@ var skillDescriptors = []SkillDescriptor{
 	},
 }
 
-// SkillDescriptors returns the 6 skills, in fixed order:
+// SkillDescriptors returns the 12 skills, in fixed order:
 // smart-routing, quota-management, provider-discovery,
-// cost-analysis, health-report, list-capabilities. The returned
+// cost-analysis, health-report, list-capabilities,
+// budget-forecasting, cost-estimation, route-preview,
+// compression-analytics, eval-management, org-reporting.
 // slice is a copy; callers cannot mutate the registry.
 func SkillDescriptors() []SkillDescriptor {
 	out := make([]SkillDescriptor, len(skillDescriptors))
@@ -1317,6 +1322,7 @@ func skillEvalManagement(ctx context.Context, src SkillSource, args json.RawMess
 			"enabled":         sch.Enabled,
 			"timezone":        sch.TimeZone,
 			"last_run":        sch.LastRun,
+			"next_run":        sch.NextRun,
 			"use_real_engine": sch.UseRealEngine,
 		})
 	}
