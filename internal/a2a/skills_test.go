@@ -211,14 +211,14 @@ func (f *fakeSkillSource) BudgetForecast(keyID string) (mcp.BudgetForecastEntry,
 	// the ledger. key_id is echoed so the skill test can assert
 	// caller-scoping (the handler must report the key it was asked for).
 	return mcp.BudgetForecastEntry{
-		KeyID:               keyID,
-		BurnRateUSDPerHour:  0.42,
-		SpendUSD24h:         10.08,
-		LimitUSD:            50,
-		LimitKnown:          true,
-		ProjectedExhaustAt:  "2026-02-01T00:00:00Z",
-		InsufficientData:    false,
-		UpdatedAt:           "2026-01-15T12:00:00Z",
+		KeyID:              keyID,
+		BurnRateUSDPerHour: 0.42,
+		SpendUSD24h:        10.08,
+		LimitUSD:           50,
+		LimitKnown:         true,
+		ProjectedExhaustAt: "2026-02-01T00:00:00Z",
+		InsufficientData:   false,
+		UpdatedAt:          "2026-01-15T12:00:00Z",
 	}, nil
 }
 
