@@ -125,7 +125,7 @@ func TestRegistrationsM9M10AuthMatrix(t *testing.T) {
 
 // TestRegistrationsM9M10StatusEnabled proves the registered status
 // route serves the live shape over the server (enabled): the exact
-// six skills, the protocol version, all five state keys, and a
+// twelve skills, the protocol version, all five state keys, and a
 // REAL count — one task seeded through the live service reads
 // back as one submitted task.
 func TestRegistrationsM9M10StatusEnabled(t *testing.T) {

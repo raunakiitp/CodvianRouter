@@ -150,7 +150,7 @@ func TestDashboardM10_13A2ASectionRenders(t *testing.T) {
 // TestDashboardM10_13A2AFeedDisabled proves the values the
 // section renders while A2A is disabled are exactly the live
 // endpoint's values: enabled:false, all-zero five-state counts,
-// the fixed six skills, protocol 2025-03-26 — and that a keyless
+// the fixed twelve skills, protocol 2025-03-26 — and that a keyless
 // call is refused 401, which is why the section needs the key.
 func TestDashboardM10_13A2AFeedDisabled(t *testing.T) {
 	dataDir := t.TempDir()
@@ -189,7 +189,7 @@ func TestDashboardM10_13A2AFeedDisabled(t *testing.T) {
 // the section renders while A2A is enabled are the live endpoint's
 // live counts: tasks seeded through the real service (two owners,
 // so the counts are the operator aggregates across all owners)
-// read back through the registered route, with the same six skills
+// read back through the registered route, with the same twelve skills
 // and protocol version — and no owner id leaks in the response.
 func TestDashboardM10_13A2AFeedEnabledLiveCounts(t *testing.T) {
 	srv := newA2ATestServer(t, &fakeEngine{}, t.TempDir(), true)
