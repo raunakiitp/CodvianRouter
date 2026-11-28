@@ -442,14 +442,17 @@ type ChatRequest struct {
 // cache.Prepare: the Anthropic provider client
 // (internal/provider/anthropic_client.go applyPromptCacheMarker, M6.9c)
 // routes providerID anthropic / claude through this function, so
-// cache.Prepare is the single live marker path for this set.
-//
-// openrouter is deliberately NOT in this set: its OpenAI-wire
-// markers are applied separately by
+// Two live marker paths exist side by side. Anthropic/Claude go
+// through cache.Prepare: the Anthropic provider client
+// (internal/provider/anthropic_client.go applyPromptCacheMarker,
+// M6.9c) routes providerID anthropic / claude through this function.
+// OpenRouter goes through a separate OpenAI-wire marker applied by
 // internal/provider/client.go (applyOpenRouterPromptCacheMarker,
-// g13) and are governed by that client's own model-family gate, not
-// by cache.Prepare. Listing openrouter here while cache.Prepare
-// never carries it would be half state.
+// governed by openRouterPromptCacheEligible's model-family gate).
+//
+// openrouter is deliberately NOT in promptCacheProviders: cache.Prepare
+// never carries it. Listing openrouter here while cache.Prepare never
+// carries it would be half state.
 //
 // Anything not listed is a no-op.
 //
@@ -503,12 +506,14 @@ func SupportsPromptCacheMarker(provider string) bool {
 // NOTE: Prepare() has a production caller — the Anthropic provider
 // client (internal/provider/anthropic_client.go
 // applyPromptCacheMarker, M6.9c) routes native Anthropic hosts
-// (providerID anthropic / claude) through it, so cache.Prepare is
-// the single live marker path for the canonical set above.
-// openrouter is deliberately not carried by cache.Prepare; its
-// OpenAI-wire markers are applied by internal/provider/client.go
-// (applyOpenRouterPromptCacheMarker) instead. Do not add a provider
-// to this map without a proven carry path through cache.Prepare.
+// (providerID anthropic / claude) through cache.Prepare. cache.Prepare
+// is one of two live marker paths for this router's prompt-cache
+// markers: Anthropic/Claude via cache.Prepare, and OpenRouter via the
+// OpenAI-wire marker in internal/provider/client.go
+// (applyOpenRouterPromptCacheMarker). openrouter is deliberately not
+// carried by cache.Prepare; its OpenAI-wire markers are applied by
+// internal/provider/client.go instead. Do not add a provider to this
+// map without a proven carry path through cache.Prepare.
 func Prepare(req *ChatRequest, provider string) {
 	if req == nil || !promptCacheProviders[normalizeProvider(provider)] {
 		return
