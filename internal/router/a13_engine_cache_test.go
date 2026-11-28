@@ -332,3 +332,77 @@ func TestBareEngineNoCacheWhenServeOff(t *testing.T) {
 
 // keep the errors import honest
 var _ = errors.New
+
+// poisonedStoreEngine builds a bare engine with both cache layers wired;
+// every Chat the fake client answers with resp.
+func poisonedStoreEngine(t *testing.T, resp *provider.ChatResponse) (*Engine, *fakeClient, *cache.ExactCache) {
+	t.Helper()
+	exact := cache.NewExactCache(16)
+	semantic := cache.NewLocalSemanticCache()
+	fc := &fakeClient{chatFn: func(context.Context, provider.ChatRequest) (*provider.ChatResponse, error) {
+		return resp, nil
+	}}
+	cfg := testConfig()
+	cfg.ServeCache = true
+	cfg.ChainFor = func(model string) []Attempt { return []Attempt{{ProviderID: "a", Model: model}} }
+	eng := NewEngine(map[string]provider.Client{"a": fc}, nil, cfg)
+	eng.SetCaches(exact, semantic)
+	return eng, fc, exact
+}
+
+// keep the errors import honest
+var _ = errors.New
+
+// poisonedStoreEngineFull builds a bare engine with both cache layers wired;
+// every Chat the fake client answers with resp.
+func poisonedStoreEngineFull(t *testing.T, resp *provider.ChatResponse) (*Engine, *fakeClient, *cache.ExactCache, *cache.LocalSemanticCache) {
+	t.Helper()
+	exact := cache.NewExactCache(16)
+	semantic := cache.NewLocalSemanticCache()
+	fc := &fakeClient{chatFn: func(context.Context, provider.ChatRequest) (*provider.ChatResponse, error) {
+		return resp, nil
+	}}
+	cfg := testConfig()
+	cfg.ServeCache = true
+	cfg.ChainFor = func(model string) []Attempt { return []Attempt{{ProviderID: "a", Model: model}} }
+	eng := NewEngine(map[string]provider.Client{"a": fc}, nil, cfg)
+	eng.SetCaches(exact, semantic)
+	return eng, fc, exact, semantic
+}
+
+// TestEngineCacheStoreRefusesPoisonedResponses: refused / truncated /
+// empty-content answers must never enter either layer (G1 poison guard),
+// and a normal cacheable response is still stored (no regression).
+// Drives engineCacheStore directly: these tests FAIL when the
+// StoreGuard.Poison() check is removed from engineCacheStore.
+func TestEngineCacheStoreRefusesPoisonedResponses(t *testing.T) {
+	cases := []struct {
+		name      string
+		resp      *provider.ChatResponse
+		wantStore bool
+	}{
+		{"refused content_filter", &provider.ChatResponse{FinishReason: "content_filter", Content: "I cannot help with that."}, false},
+		{"truncated max_tokens", &provider.ChatResponse{FinishReason: "max_tokens", Content: "a partial answer"}, false},
+		{"empty content stop", &provider.ChatResponse{FinishReason: "stop"}, false},
+		{"normal stop response", &provider.ChatResponse{FinishReason: "stop", Content: "the answer"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, _, exact, _ := poisonedStoreEngineFull(t, tc.resp)
+			req := provider.ChatRequest{Model: "m", CallerID: "t", Temperature: 0,
+				Messages: []provider.Message{{Role: "user", Content: "cache me if you can"}, {Role: "assistant", Content: "ok"}}}
+			eng.engineCacheStore(context.Background(), req, tc.resp)
+			stored := exact.Size() > 0
+			if stored != tc.wantStore {
+				t.Fatalf("exact entries = %d, want stored=%v", exact.Size(), tc.wantStore)
+			}
+			if _, _, found := eng.engineCacheLookup(context.Background(), req); found != tc.wantStore {
+				t.Fatalf("exact lookup found = %v, want %v", found, tc.wantStore)
+			}
+			text := provider.SemanticWindowText(req.Messages)
+			if _, found := eng.engineSemanticLookup(context.Background(), req, text); found != tc.wantStore {
+				t.Fatalf("semantic lookup found = %v, want %v", found, tc.wantStore)
+			}
+		})
+	}
+}

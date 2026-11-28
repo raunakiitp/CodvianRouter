@@ -189,6 +189,21 @@ func (e *Engine) engineCacheStore(ctx context.Context, req provider.ChatRequest,
 	if !cache.ShouldStore(resp.FinishReason, req.Temperature, e.cfg.AllowNonZeroCacheTemp, len(resp.ToolCalls) > 0) {
 		return
 	}
+	// G1 poison guard: ShouldStore refuses length/tool-call answers; the
+	// guard also refuses content-policy refusals, every truncation
+	// spelling a passthrough wire may pass through, and empty-content
+	// responses - none of them may enter either layer from this store
+	// path.
+	guard := cache.StoreGuard{
+		FinishReason:     resp.FinishReason,
+		Content:          resp.Content,
+		Temperature:      req.Temperature,
+		AllowNonZeroTemp: e.cfg.AllowNonZeroCacheTemp,
+		HasToolCalls:     len(resp.ToolCalls) > 0,
+	}
+	if poison := guard.Poison(); poison != cache.StorePoisonNone {
+		return
+	}
 	entry := cache.CachedResponse{
 		Content: resp.Content,
 		Model:   resp.Model,
