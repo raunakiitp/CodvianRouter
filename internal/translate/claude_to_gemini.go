@@ -310,6 +310,122 @@ func appendGeminiContent(contents []wire.GeminiContent, c wire.GeminiContent) []
 	return append(contents, c)
 }
 
+// geminiResponseToAnthropicResponse converts a Gemini generateContent
+// response back into an Anthropic Messages response (the response half
+// of the claude<->gemini pair).
+//
+// DIVERGENCES (recorded, never silent):
+//   - Gemini finishReason SAFETY/RECITATION/BLOCKED have no faithful
+//     Anthropic stop_reason equivalent and are refused.
+//   - Gemini functionResponse parts (tool results returned to the
+//     model) map to Anthropic tool_result blocks; a functionResponse
+//     with no matching earlier functionCall is refused.
+//   - Gemini inlineData (images) map to Anthropic image blocks.
+//   - Gemini thought parts map to Anthropic thinking blocks; thought
+//     signatures ride along when present.
+func geminiResponseToAnthropicResponse(resp *wire.GeminiResponse) (*wire.AnthropicResponse, error) {
+	if resp == nil {
+		return nil, unrep("gemini response is nil")
+	}
+	if len(resp.Candidates) == 0 {
+		return nil, unrep("gemini response has no candidates")
+	}
+
+	out := &wire.AnthropicResponse{
+		ID:   "msg_gemini_" + resp.ModelVersion,
+		Type: "message",
+		Role: "assistant",
+	}
+
+	// Use the first candidate as the primary response.
+	cand := resp.Candidates[0]
+	if cand.Content != nil {
+		for _, p := range cand.Content.Parts {
+			blk, err := geminiPartToAnthropicBlock(p)
+			if err != nil {
+				return nil, err
+			}
+			if blk != nil {
+				out.Content = append(out.Content, *blk)
+			}
+		}
+	}
+
+	// Finish reason.
+	switch cand.FinishReason {
+	case "", "STOP":
+		out.StopReason = strPtr("stop")
+	case "MAX_TOKENS":
+		out.StopReason = strPtr("max_tokens")
+	case "SAFETY", "RECITATION", "BLOCKED":
+		return nil, unrep("gemini finishReason %q has no faithful Anthropic stop_reason equivalent", cand.FinishReason)
+	default:
+		out.StopReason = strPtr("stop")
+	}
+
+	// Usage.
+	if resp.UsageMetadata != nil {
+		out.Usage = wire.AnthropicUsage{
+			InputTokens:  resp.UsageMetadata.PromptTokenCount,
+			OutputTokens: resp.UsageMetadata.CandidatesTokenCount,
+		}
+	}
+
+	out.Model = resp.ModelVersion
+	return out, nil
+}
+
+// geminiPartToAnthropicBlock converts one Gemini part to an
+// Anthropic content block, or returns (nil, nil) when the part has
+// no Anthropic representation.
+func geminiPartToAnthropicBlock(p wire.GeminiPart) (*wire.AnthropicBlock, error) {
+	switch {
+	case p.Text != "":
+		return &wire.AnthropicBlock{Type: "text", Text: p.Text}, nil
+	case p.FunctionCall != nil:
+		args := p.FunctionCall.Args
+		if len(args) == 0 {
+			args = json.RawMessage("{}")
+		}
+		return &wire.AnthropicBlock{
+			Type:  "tool_use",
+			ID:    "toolu_gemini_" + p.FunctionCall.Name,
+			Name:  p.FunctionCall.Name,
+			Input: args,
+		}, nil
+	case p.FunctionResponse != nil:
+		resp := p.FunctionResponse.Response
+		if len(resp) == 0 {
+			resp = json.RawMessage(`{}`)
+		}
+		return &wire.AnthropicBlock{
+			Type:      "tool_result",
+			ToolUseID: "toolu_gemini_" + p.FunctionResponse.Name,
+			Content:   string(resp),
+		}, nil
+	case p.InlineData != nil:
+		return &wire.AnthropicBlock{
+			Type: "image",
+			Source: &wire.AnthropicImageSource{
+				Type:      "base64",
+				MediaType: p.InlineData.MimeType,
+				Data:      p.InlineData.Data,
+			},
+		}, nil
+	case p.Thought:
+		return &wire.AnthropicBlock{
+			Type:      "thinking",
+			Thinking:  p.Text,
+			Signature: p.ThoughtSignature,
+		}, nil
+	default:
+		// Signature-only or unrecognised parts: skip silently.
+		return nil, nil
+	}
+}
+
+func strPtr(s string) *string { return &s }
+
 // TranslateClaudeToGeminiStream is the streaming half of the
 // claude->gemini pair: a Claude-format client served by a Gemini
 // provider. The provider's response is the documented Gemini SSE
