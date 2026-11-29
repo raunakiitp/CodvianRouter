@@ -547,10 +547,10 @@ func TestToolsList(t *testing.T) {
 	out := call(t, newTestServer(), `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	result, _ := out["result"].(map[string]any)
 	tools, _ := result["tools"].([]any)
-	// 32 tools: 24 baseline (3 built-in + 9 routing + 3 cost + 7 ops + 2 search)
-	// plus 8 P1.2 ecosystem-expansion tools.
-	if len(tools) != 32 {
-		t.Fatalf("tools/list returned %d tools, want 32: %v", len(tools), tools)
+	// 35 tools: 24 baseline (3 built-in + 9 routing + 3 cost + 7 ops + 2 search),
+	// 8 P1.2 ecosystem-expansion tools, and 3 A5-C8 RTK family tools.
+	if len(tools) != 35 {
+		t.Fatalf("tools/list returned %d tools, want 35: %v", len(tools), tools)
 	}
 	want := map[string]bool{"router_status": true, "provider_list": true, "model_list": true,
 		"list_combos": true, "create_combo": true, "switch_combos": true, "get_combo_metrics": true,
@@ -563,7 +563,9 @@ func TestToolsList(t *testing.T) {
 		// P1.2 ecosystem expansion tools.
 		"provider_discovery": true, "capability_discovery": true, "quota_intelligence": true,
 		"budget_forecasting": true, "route_preview": true, "compression_analytics": true,
-		"eval_management": true, "org_reporting": true}
+		"eval_management": true, "org_reporting": true,
+		// A5-C8 RTK family tools.
+		"rtk_packs": true, "rtk_detect": true, "rtk_filter": true}
 	for _, tool := range tools {
 		m, _ := tool.(map[string]any)
 		name, _ := m["name"].(string)
@@ -692,8 +694,8 @@ func TestServeStdioRoundTrip(t *testing.T) {
 		t.Fatalf("third response is not JSON: %v", err)
 	}
 	result, _ := third["result"].(map[string]any)
-	if tools, _ := result["tools"].([]any); len(tools) != 32 {
-		t.Errorf("tools/list via Serve returned %d tools, want 32", len(tools))
+	if tools, _ := result["tools"].([]any); len(tools) != 35 {
+		t.Errorf("tools/list via Serve returned %d tools, want 35", len(tools))
 	}
 	if !strings.Contains(lines[1], "Coder") {
 		t.Errorf("provider_list via Serve does not carry live data: %s", lines[1])

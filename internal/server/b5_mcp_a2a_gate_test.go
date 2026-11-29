@@ -100,8 +100,8 @@ func TestBlockB5MCPAndA2AGate(t *testing.T) {
 		env := decodeEnvelope(t, rec)
 		result, _ := env["result"].(map[string]any)
 		tools, _ := result["tools"].([]any)
-		if len(tools) != 32 {
-			t.Fatalf("tools/list count = %d, want 32", len(tools))
+		if len(tools) != 35 {
+			t.Fatalf("tools/list count = %d, want 35", len(tools))
 		}
 
 		// Allowed call under mcp:read:status: router_status should succeed.
