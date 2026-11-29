@@ -169,6 +169,12 @@ type options struct {
 	// setup flags.
 	dryRun bool
 	revert bool
+	// MCP cardinality (A5.3 #1): --mcp-tool-allow / --mcp-tool-deny
+	// (comma-separated tool names) and --mcp-max-tools (int).
+	// Empty string / zero means "use config file value".
+	mcpToolAllow string
+	mcpToolDeny  string
+	mcpMaxTools  int
 }
 
 // parseArgs extracts every registered --flag (in "--flag value"
@@ -582,6 +588,38 @@ func parseArgs(args []string) (options, []string, error) {
 				return opts, nil, fmt.Errorf("--dry-run must be true or false: %w", err)
 			}
 			opts.dryRun = v
+		case strings.HasPrefix(a, "--mcp-tool-allow="):
+			opts.mcpToolAllow = strings.TrimPrefix(a, "--mcp-tool-allow=")
+		case a == "--mcp-tool-allow":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--mcp-tool-allow requires a value")
+			}
+			i++
+			opts.mcpToolAllow = args[i]
+		case strings.HasPrefix(a, "--mcp-tool-deny="):
+			opts.mcpToolDeny = strings.TrimPrefix(a, "--mcp-tool-deny=")
+		case a == "--mcp-tool-deny":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--mcp-tool-deny requires a value")
+			}
+			i++
+			opts.mcpToolDeny = args[i]
+		case strings.HasPrefix(a, "--mcp-max-tools="):
+			n, err := strconv.Atoi(strings.TrimPrefix(a, "--mcp-max-tools="))
+			if err != nil {
+				return opts, nil, fmt.Errorf("--mcp-max-tools must be an integer: %w", err)
+			}
+			opts.mcpMaxTools = n
+		case a == "--mcp-max-tools":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--mcp-max-tools requires a value")
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil {
+				return opts, nil, fmt.Errorf("--mcp-max-tools must be an integer: %w", err)
+			}
+			opts.mcpMaxTools = n
 		case a == "--revert" || a == "--rollback":
 			opts.revert = true
 		case strings.HasPrefix(a, "--revert="):
