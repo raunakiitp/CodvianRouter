@@ -170,6 +170,7 @@ func newMCPHTTPPlainServer(t *testing.T) (*httptest.Server, mcpHTTPPlainKeys) {
 	cfg := config.DefaultConfig(t.TempDir())
 	keys := mcpHTTPPlainKeys{}
 	issue := func(dst *string, name string, scopes []string) {
+		scopes = append(scopes, "mcp:connect")
 		_, raw := IssueMCPHTTPKey(t, cfg, name, scopes)
 		*dst = raw
 	}
@@ -214,6 +215,7 @@ func newMCPHTTPLedgerServer(t *testing.T) (*httptest.Server, mcpHTTPLedgerKeys) 
 	keys := mcpHTTPLedgerKeys{}
 	issued := map[string]config.GatewayKey{}
 	issue := func(dst *string, name string, scopes []string) {
+		scopes = append(scopes, "mcp:connect")
 		k, raw := IssueMCPHTTPKey(t, cfg, name, scopes)
 		issued[name] = k
 		*dst = raw

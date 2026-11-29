@@ -19,6 +19,7 @@ tool at dispatch, so the connect grant never widens tool access.
 
 Divergence recorded: the requirement is NOT implied by holding any other
 mcp: scope. Provisioning is explicit.
+A verifier that cannot name scopes at all (the static-key test/fallback verifier) is not asked: its keys already fail closed on every tool, and inventing a connect grant for them would widen access.
 
 Enforcement: internal/server/mcp_http.go, mcpTransportGate, after identity
 validation and before the rate-limit bucket. Constant: ScopeConnect in
