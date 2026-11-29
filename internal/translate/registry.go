@@ -287,6 +287,7 @@ func init() {
 		From: FormatOpenAI, To: FormatAntigravity,
 		Request:  func(req any) (any, error) { return ConvertAntigravityRequest(mustChatRequest(req), "") },
 		Response: func(resp any) (any, error) { return ConvertAntigravityResponse(mustAntigravityResponsePtr(resp)) },
+		MapError: MapAntigravityToOpenAI,
 		Stream:   TranslateAntigravityStream,
 	})
 	RegisterPair(&Pair{
