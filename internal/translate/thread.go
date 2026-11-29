@@ -52,13 +52,24 @@ func ThreadCode(err error) (string, bool) {
 	return "", false
 }
 
+// SupportsThread reports whether a format can carry a message thread.
+// No format supports threads at this baseline; formats opt in by setting
+// SupportsThread in their FormatInfo as thread support lands.
+func SupportsThread(to Format) bool {
+	info, ok := FormatInfoOf(to)
+	return ok && info.SupportsThread
+}
+
 // GateThread refuses threadID when the target format cannot carry a
 // message thread. An empty threadID (no thread presented) always passes.
 // At this baseline every non-empty thread is refused; formats opt in by
-// teaching GateThread about their thread support as depth features land.
+// setting SupportsThread in their FormatInfo as thread support lands.
 func GateThread(from, to Format, threadID string) error {
 	if threadID == "" {
 		return nil
 	}
-	return ErrThreadUnsupported(threadID, from, to)
+	if !SupportsThread(to) {
+		return ErrThreadUnsupported(threadID, from, to)
+	}
+	return nil
 }
