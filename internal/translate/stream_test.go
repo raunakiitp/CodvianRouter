@@ -152,8 +152,12 @@ func TestHubStreamRoundTripPerPair(t *testing.T) {
 				}
 				deltas.WriteString(c.Choices[0].Delta.Content)
 			}
-			if deltas.String() != tc.wantContent {
-				t.Errorf("emitted deltas = %q, want %q", deltas.String(), tc.wantContent)
+			wantDeltas := tc.wantDeltas
+			if wantDeltas == "" {
+				wantDeltas = tc.wantContent
+			}
+			if deltas.String() != wantDeltas {
+				t.Errorf("emitted deltas = %q, want %q", deltas.String(), wantDeltas)
 			}
 		})
 	}
