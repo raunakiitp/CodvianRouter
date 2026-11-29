@@ -753,7 +753,11 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 		if isNotification {
 			return nil
 		}
-		return okResponse(req.ID, map[string]any{"tools": s.visibleTools()})
+		// Scope-filtered listing (opt-in, WithScopeFilteredListing):
+		// a scoped caller sees only the tools its scopes permit
+		// calling. Off by default — the full cardinality-filtered
+		// manifest is announced, unchanged.
+		return okResponse(req.ID, map[string]any{"tools": dispatch.visibleToolsFor(dispatch.identity)})
 	case "tools/call":
 		if isNotification {
 			return nil

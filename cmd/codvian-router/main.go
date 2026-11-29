@@ -175,6 +175,11 @@ type options struct {
 	mcpToolAllow string
 	mcpToolDeny  string
 	mcpMaxTools  int
+	// MCP listing scope filter (A5-C3): --mcp-scope-filter-list opts
+	// the stdio MCP server into announcing, per caller, only the
+	// tools that caller's scopes permit calling. Off by default;
+	// manage/admin scopes never expand into MCP tool scopes either way.
+	mcpScopeFilterList bool
 }
 
 // parseArgs extracts every registered --flag (in "--flag value"
@@ -620,6 +625,22 @@ func parseArgs(args []string) (options, []string, error) {
 				return opts, nil, fmt.Errorf("--mcp-max-tools must be an integer: %w", err)
 			}
 			opts.mcpMaxTools = n
+		case strings.HasPrefix(a, "--mcp-scope-filter-list="):
+			v, err := strconv.ParseBool(strings.TrimPrefix(a, "--mcp-scope-filter-list="))
+			if err != nil {
+				return opts, nil, fmt.Errorf("--mcp-scope-filter-list must be true or false: %w", err)
+			}
+			opts.mcpScopeFilterList = v
+		case a == "--mcp-scope-filter-list":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--mcp-scope-filter-list requires a value")
+			}
+			i++
+			v, err := strconv.ParseBool(args[i])
+			if err != nil {
+				return opts, nil, fmt.Errorf("--mcp-scope-filter-list must be true or false: %w", err)
+			}
+			opts.mcpScopeFilterList = v
 		case a == "--revert" || a == "--rollback":
 			opts.revert = true
 		case strings.HasPrefix(a, "--revert="):
