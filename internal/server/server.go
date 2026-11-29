@@ -5404,19 +5404,6 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	// Message-thread gate (A6-D6): an explicit conversation thread ID
-	// (X-Codvian-Thread) may only be continued on a target wire format
-	// that supports threads. No format supports threads at this
-	// baseline, so any presented thread is refused with 400
-	// thread_unsupported_request until a format opts in.
-	if threadID := r.Header.Get("X-Codvian-Thread"); threadID != "" {
-		if !translate.SupportsThread(translate.FormatOpenAI) {
-			writeError(w, http.StatusBadRequest,
-				"thread_unsupported_request: message thread "+threadID+
-					" is not supported by the target wire format")
-			return
-		}
-	}
 
 	handlerStart := time.Now()
 	var req provider.ChatRequest
@@ -5554,6 +5541,21 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// request.
 	if err := s.applyPrefixedModelRouting(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Message-thread gate (A6-D6, A6-R4): an explicit conversation thread
+	// ID (X-Codvian-Thread) may only be continued on a target wire format
+	// that supports threads. The gate runs HERE - after decode and after the
+	// model is final (deployment params + prefixed pin), before any budget,
+	// guardrail, cache or provider work - because it needs the REAL target:
+	// the wire this request will be translated to, resolved from the provider
+	// registry for req.Model. It is never a hardcoded format. No format
+	// supports threads at this baseline, so a presented thread is refused
+	// with 400 thread_unsupported_request until one opts in; a thread whose
+	// target cannot be resolved is refused on the same code rather than
+	// silently dropped on translation.
+	if msg, refused := s.gateRequestThread(ctx, req.Model, translate.FormatOpenAI, r.Header.Get("X-Codvian-Thread")); refused {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	// Caller identity for prompt-cache affinity (CHECKLIST 131):
