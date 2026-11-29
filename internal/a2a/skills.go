@@ -79,6 +79,7 @@ import (
 
 	"github.com/raunakiitp/codvian-router/internal/mcp"
 	"github.com/raunakiitp/codvian-router/internal/strategy"
+	"github.com/raunakiitp/codvian-router/internal/tokencount"
 )
 
 // SkillDescriptor is one skill as the agent card and the
@@ -194,6 +195,7 @@ type SkillSource interface {
 	CacheStats() mcp.CacheStats
 	DBHealth() mcp.DBHealth
 	RoutingStrategy(chain string) mcp.StrategyInfo
+	PriceKnown(provider, model string) bool
 	// P1.2 ecosystem expansion — new data sources.
 	CapabilityEntries() []mcp.CapabilityEntry
 	QuotaIntelligence(filter string) ([]mcp.QuotaIntelEntry, error)
@@ -1226,9 +1228,19 @@ func skillCostEstimation(ctx context.Context, src SkillSource, args json.RawMess
 		}
 	}
 
-	tokCount := len(prompt) / 4
-	if tokCount == 0 && len(prompt) > 0 {
-		tokCount = 1
+	tc, err := tokencount.Count(model, prompt)
+	if err != nil {
+		return nil, fmt.Errorf("token count: %w", err)
+	}
+	tokCount := tc.Tokens
+
+	priceKnown := false
+	priceSource := "unknown"
+	if providerID != "" {
+		priceKnown = src.PriceKnown(providerID, model)
+		if priceKnown {
+			priceSource = "price_book"
+		}
 	}
 
 	payload := map[string]any{
@@ -1236,8 +1248,10 @@ func skillCostEstimation(ctx context.Context, src SkillSource, args json.RawMess
 		"provider_id":           providerID,
 		"prompt_tokens":         tokCount,
 		"est_completion_tokens": int(maxTokens),
-		"cost_known":            false,
-		"price_source":          "unknown",
+		"token_encoding":        tc.Encoding,
+		"token_estimated":       tc.Estimated,
+		"cost_known":            priceKnown,
+		"price_source":          priceSource,
 		"warning":               "Pricing not available through the MCP source; price book integration is a P1.7 follow-up",
 		"scope":                 "gateway-key",
 	}

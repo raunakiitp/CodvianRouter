@@ -33,6 +33,7 @@ import (
 
 	"github.com/raunakiitp/codvian-router/internal/mcp"
 	"github.com/raunakiitp/codvian-router/internal/strategy"
+	"github.com/raunakiitp/codvian-router/internal/tokencount"
 )
 
 func f64(v float64) *float64 { return &v }
@@ -220,6 +221,11 @@ func (f *fakeSkillSource) BudgetForecast(keyID string) (mcp.BudgetForecastEntry,
 		InsufficientData:   false,
 		UpdatedAt:          "2026-01-15T12:00:00Z",
 	}, nil
+}
+
+func (f *fakeSkillSource) PriceKnown(provider, model string) bool {
+	// Test fake: no price book wired, so nothing is priced.
+	return false
 }
 
 func (f *fakeSkillSource) CompressionStats() mcp.CompressionStatsEntry {
@@ -1558,14 +1564,22 @@ func TestCostEstimationExecutes(t *testing.T) {
 	if out["model"] != "coder-model" {
 		t.Errorf("model = %v, want coder-model", out["model"])
 	}
-	// prompt_tokens is a real count (non-degenerate), not the
-	// len(prompt)/4 heuristic placeholder — that upgrade is tracked
-	// separately; here we pin that the skill executes and echoes input.
-	if pt, ok := out["prompt_tokens"].(float64); !ok || pt < 1 {
-		t.Errorf("prompt_tokens = %v, want a token count >= 1", out["prompt_tokens"])
+	// prompt_tokens is a real tiktoken count (not the len(prompt)/4
+	// heuristic). Recompute it the same way the skill does and assert
+	// equality — removing the real count breaks this test.
+	expectedPrompt := "user: How do I build a router?\n"
+	expectedCount, err := tokencount.Count("coder-model", expectedPrompt)
+	if err != nil {
+		t.Fatalf("tokencount.Count: %v", err)
+	}
+	if pt, ok := out["prompt_tokens"].(float64); !ok || int(pt) != expectedCount.Tokens {
+		t.Errorf("prompt_tokens = %v, want real count %d (%s)", out["prompt_tokens"], expectedCount.Tokens, expectedCount.Encoding)
+	}
+	if out["token_encoding"] != expectedCount.Encoding {
+		t.Errorf("token_encoding = %v, want %v", out["token_encoding"], expectedCount.Encoding)
 	}
 	if out["cost_known"] != false {
-		t.Errorf("cost_known = %v, want false (no price book wired through SkillSource yet)", out["cost_known"])
+		t.Errorf("cost_known = %v, want false (no provider given, so no price is known)", out["cost_known"])
 	}
 }
 
