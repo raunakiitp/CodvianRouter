@@ -203,6 +203,9 @@ func geminiPartToClaudeBlocks(p wire.GeminiPart, contentIndex, partIndex int, to
 		if p.InlineData.Data == "" {
 			return nil, unrep("%s is an inlineData part with no data", where)
 		}
+		if err := ValidateImageMedia(ImageRef{MimeType: p.InlineData.MimeType, Data: p.InlineData.Data}); err != nil {
+			return nil, err
+		}
 		return []wire.AnthropicBlock{{
 			Type: "image",
 			Source: &wire.AnthropicImageSource{
@@ -361,6 +364,9 @@ func anthropicBlockToGeminiPart(b wire.AnthropicBlock) (*wire.GeminiPart, error)
 	case "image":
 		if b.Source == nil {
 			return nil, unrep("anthropic image block has no source")
+		}
+		if err := ValidateImageMedia(ImageRef{MimeType: b.Source.MediaType, Data: b.Source.Data}); err != nil {
+			return nil, err
 		}
 		return &wire.GeminiPart{
 			InlineData: &wire.GeminiInlineData{
