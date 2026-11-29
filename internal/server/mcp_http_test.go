@@ -2314,3 +2314,210 @@ func TestMCPHTTPCreateComboCancelledContextAborts(t *testing.T) {
 		}
 	}
 }
+
+// A5-R2: _meta honoring over the remote transports. These tests drive the
+// real mux (ServeHTTP) with real gateway keys: a request carrying a top-level
+// _meta object must get it echoed on its response envelope, success or error,
+// over Streamable HTTP and over SSE alike. Deleting the echo in internal/mcp
+// okResponse/errResponse fails them; nothing here greps the source.
+
+// rpcBodyWithMeta builds one JSON-RPC request body carrying a top-level
+// _meta object, as an MCP client does when it attaches a progress token.
+func rpcBodyWithMeta(id int, method, params, meta string) string {
+	if params == "" {
+		params = "{}"
+	}
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":%s,"_meta":%s}`, id, method, params, meta)
+}
+
+// assertMCPMetaEcho fails unless env carries a _meta value equal to want.
+func assertMCPMetaEcho(t *testing.T, env map[string]any, label, want string) {
+	t.Helper()
+	got, ok := env["_meta"]
+	if !ok {
+		t.Fatalf("%s: response has no _meta key (envelope %v), want request _meta %s echoed", label, env, want)
+	}
+	gotJSON, _ := json.Marshal(got)
+	var wantVal any
+	if err := json.Unmarshal([]byte(want), &wantVal); err != nil {
+		t.Fatalf("%s: test bug: want _meta %q is not JSON: %v", label, want, err)
+	}
+	wantJSON, _ := json.Marshal(wantVal)
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("%s: _meta echo = %s, want %s", label, gotJSON, wantJSON)
+	}
+}
+
+// TestMCPHTTPStreamableEchoesRequestMeta proves POST /api/mcp/stream echoes
+// the request _meta on the wire for a success and for an error envelope,
+// and adds no _meta when the request carried none.
+func TestMCPHTTPStreamableEchoesRequestMeta(t *testing.T) {
+	srv, keys := newMCPHTTPTestServer(t)
+	enableMCPTransport(t, srv, keys.admin, "streamable")
+
+	initMeta := `{"progressToken":"init-1","client":{"name":"probe","lane":2}}`
+	rec := doMCPStreamPost(t, srv, keys.read, "", rpcBodyWithMeta(1, "initialize",
+		`{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0"}}`, initMeta))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initialize: status %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	sessionID := rec.Header().Get("Mcp-Session-Id")
+	if sessionID == "" {
+		t.Fatal("initialize: no Mcp-Session-Id response header")
+	}
+	env := decodeEnvelope(t, rec)
+	if code := rpcErrorCode(env); code != -1 {
+		t.Fatalf("initialize: error code %v: %v", code, env)
+	}
+	assertMCPMetaEcho(t, env, "streamable initialize", initMeta)
+	rec = doMCPStreamPost(t, srv, keys.read, sessionID, rpcNotification("notifications/initialized", ""))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("notifications/initialized: status %d, want 202: %s", rec.Code, rec.Body.String())
+	}
+
+	okMeta := `{"progressToken":"call-2","nested":{"ok":true,"items":[1,"two"]}}`
+	rec = doMCPStreamPost(t, srv, keys.read, sessionID, rpcBodyWithMeta(2, "tools/call",
+		`{"name":"router_status","arguments":{}}`, okMeta))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tools/call router_status: status %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	env = decodeEnvelope(t, rec)
+	if code := rpcErrorCode(env); code != -1 {
+		t.Fatalf("tools/call router_status: error code %v: %v", code, env)
+	}
+	assertMCPMetaEcho(t, env, "streamable tools/call success", okMeta)
+
+	denyMeta := `{"progressToken":"deny-3","retry":1}`
+	rec = doMCPStreamPost(t, srv, keys.read, sessionID, rpcBodyWithMeta(3, "tools/call",
+		`{"name":"model_list","arguments":{}}`, denyMeta))
+	env = decodeEnvelope(t, rec)
+	if code := rpcErrorCode(env); code != mcp.ScopeDeniedCode {
+		t.Fatalf("scope-denied tools/call: error code %v, want %d: %v", code, mcp.ScopeDeniedCode, env)
+	}
+	assertMCPMetaEcho(t, env, "streamable scope-denied error", denyMeta)
+
+	unknownMeta := `{"retry":2}`
+	rec = doMCPStreamPost(t, srv, keys.read, sessionID, rpcBodyWithMeta(4, "tools/call",
+		`{"name":"no_such_tool","arguments":{}}`, unknownMeta))
+	env = decodeEnvelope(t, rec)
+	if code := rpcErrorCode(env); code != -32602 {
+		t.Fatalf("unknown tool: error code %v, want -32602: %v", code, env)
+	}
+	assertMCPMetaEcho(t, env, "streamable unknown-tool error", unknownMeta)
+
+	plain := `{"jsonrpc":"2.0","id":5,"method":"tools/list"}`
+	rec = doMCPStreamPost(t, srv, keys.read, sessionID, plain)
+	env = decodeEnvelope(t, rec)
+	if _, ok := env["result"]; !ok {
+		t.Fatalf("tools/list without _meta: want a result envelope: %v", env)
+	}
+	if v, ok := env["_meta"]; ok {
+		t.Errorf("tools/list without _meta: response invented _meta %v", v)
+	}
+}
+
+// TestMCPHTTPSSEEchoesRequestMeta proves GET /api/mcp/sse + POST ...?session_id=
+// echoes the request _meta into the response event: a success (router_status
+// through the read key) and a scope-denied error alike.
+func TestMCPHTTPSSEEchoesRequestMeta(t *testing.T) {
+	srv, keys := newMCPHTTPTestServer(t)
+	enableMCPTransport(t, srv, keys.admin, "sse")
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	client := ts.Client()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/mcp/sse", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+keys.read)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/mcp/sse: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("GET /api/mcp/sse: status %d, want 200: %s", resp.StatusCode, body)
+	}
+	events := make(chan sseEvent, 8)
+	errs := make(chan error, 1)
+	go streamEvents(t, bufio.NewReader(resp.Body), events, errs)
+	ev := readSSEEventTimeout(t, events, errs, 5*time.Second)
+	if ev.event != "endpoint" {
+		t.Fatalf("first SSE event = %q, want endpoint", ev.event)
+	}
+	sessionID := strings.TrimPrefix(ev.data, "/api/mcp/sse?session_id=")
+	if sessionID == ev.data || sessionID == "" {
+		t.Fatalf("endpoint data = %q, want /api/mcp/sse?session_id=<id>", ev.data)
+	}
+
+	post := func(body string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			ts.URL+"/api/mcp/sse?session_id="+sessionID, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+keys.read)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("POST /api/mcp/sse: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			raw, _ := io.ReadAll(resp.Body)
+			t.Fatalf("POST /api/mcp/sse: status %d, want 202: %s", resp.StatusCode, raw)
+		}
+	}
+
+	initMeta := `{"progressToken":"sse-init","client":{"name":"probe","lane":3}}`
+	post(rpcBodyWithMeta(1, "initialize",
+		`{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0"}}`, initMeta))
+	ev = readSSEEventTimeout(t, events, errs, 5*time.Second)
+	env := map[string]any{}
+	if err := json.Unmarshal([]byte(ev.data), &env); err != nil {
+		t.Fatalf("initialize response event is not JSON: %v (%q)", err, ev.data)
+	}
+	assertMCPMetaEcho(t, env, "sse initialize", initMeta)
+
+	denyMeta := `{"progressToken":"sse-deny","retry":4}`
+	post(rpcBodyWithMeta(2, "tools/call", `{"name":"model_list","arguments":{}}`, denyMeta))
+	ev = readSSEEventTimeout(t, events, errs, 5*time.Second)
+	env = map[string]any{}
+	if err := json.Unmarshal([]byte(ev.data), &env); err != nil {
+		t.Fatalf("denied tool-call event is not JSON: %v (%q)", err, ev.data)
+	}
+	if code := rpcErrorCode(env); code != mcp.ScopeDeniedCode {
+		t.Fatalf("model_list over SSE with read key: error code %v, want %d", code, mcp.ScopeDeniedCode)
+	}
+	assertMCPMetaEcho(t, env, "sse scope-denied error", denyMeta)
+
+	okMeta := `{"progressToken":"sse-call","nested":{"ok":true,"items":[1,"two"]}}`
+	post(rpcBodyWithMeta(3, "tools/call", `{"name":"router_status","arguments":{}}`, okMeta))
+	ev = readSSEEventTimeout(t, events, errs, 5*time.Second)
+	env = map[string]any{}
+	if err := json.Unmarshal([]byte(ev.data), &env); err != nil {
+		t.Fatalf("router_status event is not JSON: %v (%q)", err, ev.data)
+	}
+	if code := rpcErrorCode(env); code != -1 {
+		t.Fatalf("router_status over SSE: error code %v: %v", code, env)
+	}
+	assertMCPMetaEcho(t, env, "sse tools/call success", okMeta)
+
+	plain := `{"jsonrpc":"2.0","id":4,"method":"tools/list"}`
+	post(plain)
+	ev = readSSEEventTimeout(t, events, errs, 5*time.Second)
+	env = map[string]any{}
+	if err := json.Unmarshal([]byte(ev.data), &env); err != nil {
+		t.Fatalf("tools/list event is not JSON: %v (%q)", err, ev.data)
+	}
+	if _, ok := env["result"]; !ok {
+		t.Fatalf("tools/list without _meta over SSE: want a result envelope: %v", env)
+	}
+	if v, ok := env["_meta"]; ok {
+		t.Errorf("tools/list without _meta over SSE: response invented _meta %v", v)
+	}
+}
