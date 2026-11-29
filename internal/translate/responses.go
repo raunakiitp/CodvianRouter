@@ -30,8 +30,8 @@ import (
 // response.failed, error.
 //
 // RECORDED DIVERGENCES from an ideal full mapping:
-//   - The Responses surface has no stop-sequences parameter; a request
-//     with stop set is refused, never silently dropped.
+//   - The Responses surface has no stop-sequences parameter; stop is
+//     dropped per the target strip config, never refused.
 //   - Reasoning output items are display summaries, not replayable
 //     reasoning state; they are skipped (recorded), never surfaced as
 //     content.
@@ -150,9 +150,6 @@ func ConvertResponsesRequest(req wire.ChatCompletionRequest) (*ResponsesRequest,
 	}
 	if len(req.Messages) == 0 {
 		return nil, unrep("messages is empty")
-	}
-	if len(req.Stop) > 0 {
-		return nil, unrep("stop sequences have no Responses parameter (the surface does not support stop)")
 	}
 
 	out := &ResponsesRequest{

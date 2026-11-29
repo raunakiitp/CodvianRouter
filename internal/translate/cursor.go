@@ -29,8 +29,8 @@ import (
 //     with the new user prompt (prior messages must be empty — the
 //     agent already has them).
 //   - Sampling parameters (temperature, top_p, max_tokens, stop) have
-//     no field in the documented agent shapes; they are dropped, never
-//     invented.
+//     no field in the documented agent shapes; they are dropped, never invented: declared in the FormatCursor strip config (internal/translate/strip.go), not decided here.
+
 //   - Client tool definitions have no equivalent (the cloud agent has
 //     its own tools); they are dropped.
 //   - Stream event shapes are the documented ones: assistant{text},

@@ -164,14 +164,19 @@ func TestConvertResponsesToolsRoundTrip(t *testing.T) {
 }
 
 func TestConvertResponsesRefusals(t *testing.T) {
-	// Stop sequences have no Responses parameter: refused, never dropped.
+	// Stop sequences have no Responses parameter: dropped per the strip
+	// config, never refused. Conversion succeeds and stop is dropped.
 	req := wire.ChatCompletionRequest{
 		Model:    "gpt-6.2",
 		Messages: []wire.ChatMessage{{Role: "user", Content: mustJSON("hi")}},
 		Stop:     []string{"END"},
 	}
-	if _, err := ConvertResponsesRequest(req); !IsUnrepresentable(err) {
-		t.Errorf("err = %v, want unrepresentable", err)
+	out, err := ConvertResponsesRequest(req)
+	if err != nil {
+		t.Fatalf("ConvertResponsesRequest with stop should succeed: %v", err)
+	}
+	if out == nil {
+		t.Fatal("ConvertResponsesRequest returned nil request")
 	}
 	// Incomplete because of max_output_tokens maps to finish "length".
 	resp := &ResponsesResponse{

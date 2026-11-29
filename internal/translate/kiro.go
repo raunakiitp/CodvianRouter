@@ -43,7 +43,7 @@ import (
 // RECORDED DIVERGENCES from an ideal full mapping:
 //   - Sampling parameters (temperature, top_p, max_tokens, stop) have
 //     no field in the captured conversationState shape. They are
-//     dropped, never invented.
+//     dropped, never invented: declared in the FormatKiro strip config (internal/translate/strip.go), not decided here.
 //   - There is no system-prompt field; the system/developer message is
 //     folded into the first user message's content (the approach every
 //     captured community client uses).
