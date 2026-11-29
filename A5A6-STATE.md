@@ -1,7 +1,7 @@
 # A5 (MCP/A2A) + A6 (Translators) — STATE
 
 Last updated: 2026-11-30
-Current main: `422692d166d7aaa86e157b05a892f57516494309`
+Current main: `82c922301e7791ec2826e6920a3ee29d65a1aca9`
 
 ## A6 — Translators: features landed
 
@@ -13,6 +13,7 @@ Current main: `422692d166d7aaa86e157b05a892f57516494309`
 | A6-D4 | Image translation depth: size<->aspect-ratio mapping, media integrity checks, nested tool-result images | `internal/translate/image.go` | `image_test.go` |
 | A6-D5 | Per-pair streaming translators — every registered pair sets `Pair.Stream`; streams never fall back to a generic wire translator | `internal/translate/hub.go`, `registry.go` | `stream_test.go` |
 | A6-D6 | Message-thread gate: `400 thread_unsupported_request` | `internal/translate/thread.go` | `internal/server/thread_gate_test.go` |
+| A6-R4 | Thread gate tests the REAL target wire format: `FormatForWire` resolves the request's target wire name (empty wire = OpenAI-compatible by definition, `anthropic` -> claude, `vertex` -> gemini, an opted-in format by its own wire name, an unmodeled wire refused) and `GateThreadWire` is the single production entry point; the chat handler calls it after decode + prefixed-model routing on the wire `relayResolver.ResolveRelayTarget(model)` returns (the same resolution the /v1/messages relay makes its verbatim-vs-translate decision with). The inlined `SupportsThread(FormatOpenAI)` check is deleted; an unresolvable target refuses on the same code, naming no invented pairing | `internal/translate/thread.go`, `internal/server/thread_gate.go`, `internal/server/server.go` | `internal/server/thread_gate_test.go` (5), `internal/translate/thread_wire_test.go` (5) — forcing the resolution back to `FormatOpenAI` fails `TestThreadGateRejectsThreadOnRealTargetFormat` and `TestThreadGateReadsTargetFormatNotHardcodedOpenAI` |
 | A6-D7 | Error mapping preserving provider error shape: `OpenAIError` wraps the provider error via `Unwrap()` so `errors.As` recovers it after translation; per-pair `MapError` on the registry, no central error map | `internal/translate/errors.go`, `registry.go`, `clova.go`, `cursor.go`, `kiro.go`, `responses.go` | `map_error_test.go` — 17 named per-pair cases (shape, status/code/type/message, retryability, pass-through, nil) |
 | A6-R3 | Request-path error mapping: `translateRequest` routes the pair `Request` and final `StripTarget` errors through that pair MapError, so a provider error reaches an OpenAI-shaped client as `*OpenAIError` carrying the provider status/code/type/message and recoverable via `errors.As`; translation refusals (`*UnrepresentableError`) keep their failover classification and are never remapped | `internal/translate/hub.go` | `request_error_test.go` — per-pair request-path table (9 pairs) + refusal pass-through (9 pairs); fails when the hub mapping or a pair `MapError` is removed |
 | A6-R3b | Antigravity pair error mapping: Cloud Code Assist Gemini-shaped errors map to `*OpenAIError` (429 -> `rate_limit_error` / `RESOURCE_EXHAUSTED`) with the `*wire.GeminiError` wrapped for `errors.As`/`Unwrap` and retryability kept the provider own; the pair was the only one of nine with no `MapError` | `internal/translate/antigravity.go`, `registry.go` | `request_error_test.go` — `TestMapAntigravityToOpenAIPreservesProviderShape`, `TestEveryRegisteredPairHasMapError`; `stream_test.go` antigravity case |
@@ -22,7 +23,7 @@ Registry facts verified from source at `2b066b6`:
 - 10 registered formats (`AllFormats`)
 - 9 registered directional pairs (`RegisterPair(&Pair{...})` in `registry.go`)
 - Codex is registered as a format only (patterns-only, no translator)
-- 15 test files under `internal/translate/`
+- 16 test files under `internal/translate/` (15 at `2b066b6`; `thread_wire_test.go` added by A6-R4 at `82c9223`)
 - every one of the 9 pairs sets both `Pair.Stream` and `Pair.MapError`
 
 ## A5 — MCP/A2A: features landed
@@ -59,8 +60,9 @@ MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **35** tools in `tools/li
 - Merge-commit only, never squash; never pushed to main directly; branch names `area/a5-*`, `area/a6-*`.
 - Every PR verified against live GitHub: the five required checks (ci, client-smoke, bench-smoke, sbom-and-vuln, playwright) green before merge; main SHA confirmed moved after each merge.
 - Zero competitor-router strings; `scripts/check-naming.py` green on every PR.
-|- A5-R1 / PR #188 merged with merge commit 040c3e3; five required checks green on PR head 3ea34ff before merge. The windows job showed an unrelated flaky TestRegistryMCPSourceCompressionStatsLive that is not a required merge gate.
+- A5-R1 / PR #188 merged with merge commit 040c3e3; five required checks green on PR head 3ea34ff before merge. The windows job showed an unrelated flaky TestRegistryMCPSourceCompressionStatsLive that is not a required merge gate.
 - A6-R3 feature PR #189 merged with merge commit `2b066b6`; five required checks green on PR head `518e597` before merge.
+- A6-R4 feature PR #194 merged with merge commit `82c9223`; five required checks green on PR head `8f01e55` before merge. The head was re-synced twice while main kept moving (PR #191, #196, #197 landed mid-campaign); the gate and its tests were re-run on the merged tree each time.
 
 ## Local environment note
 
