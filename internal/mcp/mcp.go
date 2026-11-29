@@ -786,7 +786,11 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 		// a scoped caller sees only the tools its scopes permit
 		// calling. Off by default — the full cardinality-filtered
 		// manifest is announced, unchanged.
-		return okResponse(req.ID, req.Meta, map[string]any{"tools": dispatch.visibleToolsFor(dispatch.identity)})
+		// A5-C4: with WithCompressedDescriptions on, the announced
+		// definitions are the losslessly compressed copies
+		// (tools_desc.go); off (the default), this is exactly the
+		// cardinality/scope-filtered manifest as before.
+		return okResponse(req.ID, req.Meta, map[string]any{"tools": dispatch.announcedTools(dispatch.identity)})
 	case "tools/call":
 		if isNotification {
 			return nil

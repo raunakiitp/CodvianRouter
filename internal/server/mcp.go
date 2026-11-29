@@ -128,6 +128,17 @@ type mcpResponse struct {
 	DirectTools   []mcptools.DiscoveredTool `json:"direct_tools"`
 	DirectCount   int                       `json:"direct_tool_count"`
 	ToolCalls     mcpToolCallsFeed          `json:"tool_calls"`
+
+	// A5-C4 description compression: the switch that produced the
+	// tool list above, and the measured byte counts of that catalog.
+	// With the option off these are false/equal-to-raw/ratio 1.0, so
+	// the dashboard shows an honest "compression off" rather than a
+	// saving it did not make.
+	Compressed      bool    `json:"compressed"`
+	RawBytes        int     `json:"raw_bytes"`
+	CompressedBytes int     `json:"compressed_bytes"`
+	SavedBytes      int     `json:"saved_bytes"`
+	Ratio           float64 `json:"ratio"`
 }
 
 // handleMCP serves GET /dashboard/mcp: the MCP tool list + live
@@ -162,10 +173,11 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	if listen == "" {
 		listen = "unknown"
 	}
+	tools, compression := s.mcpToolsPayload()
 	resp := mcpResponse{
 		Transport: "stdio",
 		Command:   "codvian-router mcp",
-		Tools:     mcpToolsFeed(),
+		Tools:     tools,
 		Providers: providers,
 		Models:    models,
 		Listen:    listen,
@@ -177,6 +189,12 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			mcptools.MetaExecuteTool,
 		},
 		DirectTools: []mcptools.DiscoveredTool{},
+
+		Compressed:      compression.Enabled,
+		RawBytes:        compression.RawBytes,
+		CompressedBytes: compression.CompressedBytes,
+		SavedBytes:      compression.SavedBytes,
+		Ratio:           compression.Ratio,
 	}
 	if s.mcpTools != nil {
 		snap := s.mcpTools.Snapshot()
@@ -201,6 +219,25 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// mcpToolsPayload builds the tool feed this server announces, plus the
+// A5-C4 compression measurement over exactly those definitions. It is
+// the single source for both HTTP feeds (GET /dashboard/mcp and
+// GET /api/mcp/tools) and for the stdio tools/list catalog, so the
+// three can never report different descriptions or different counters.
+// With WithCompressedDescriptions off the catalog is the raw one (the
+// same bytes registered) and the measurement honestly reports a ratio
+// of 1.0 with Enabled false.
+func (s *Server) mcpToolsPayload() ([]mcpToolFeed, mcp.CatalogCompression) {
+	tools := mcp.Tools()
+	if s.mcpCompressDesc {
+		compressed, compression := mcp.CompressToolCatalog(tools)
+		return mcpToolsFeedOf(compressed), compression
+	}
+	off := mcp.MeasureCatalogCompression(tools, tools)
+	off.Enabled = false
+	return mcpToolsFeedOf(tools), off
+}
+
 // mcpToolsFeed builds the dashboard tool list from the same
 // mcp.Tools() the stdio server offers, each entry carrying its
 // required scopes from the M9.1 scope table — so the dashboard,
@@ -208,7 +245,14 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 // registered later by M9.3/M9.4/M9.5 appear here automatically
 // (Tools() + RequiredScopes are the single source of truth).
 func mcpToolsFeed() []mcpToolFeed {
-	tools := mcp.Tools()
+	return mcpToolsFeedOf(mcp.Tools())
+}
+
+// mcpToolsFeedOf renders one already-selected tool slice as feed
+// entries. mcpToolsFeed() is mcpToolsFeedOf(mcp.Tools()); the
+// compressed feed passes the definitions mcp.CompressToolCatalog
+// produced, so the feed shows the compressed text it measured.
+func mcpToolsFeedOf(tools []mcp.Tool) []mcpToolFeed {
 	out := make([]mcpToolFeed, 0, len(tools))
 	for _, t := range tools {
 		scopes, _ := mcp.RequiredScopes(t.Name)
@@ -371,9 +415,21 @@ type mcpRestartResponse struct {
 	TerminatedTotal int `json:"terminated_total"`
 }
 
-// mcpToolsCatalog is the GET /api/mcp/tools response shape.
+// mcpToolsCatalog is the GET /api/mcp/tools response shape: the tool
+// list exactly as the server announces it, plus the A5-C4 compression
+// metadata describing that list.
 type mcpToolsCatalog struct {
-	Tools []mcpToolFeed `json:"tools"`
+	Tools       []mcpToolFeed          `json:"tools"`
+	Compression mcp.CatalogCompression `json:"compression"`
+	// Promoted flat fields so a client can read the switch and the
+	// saving without descending into compression. They mirror the
+	// nested block; there is one source (mcpToolsPayload), so the
+	// two can never disagree.
+	Compressed      bool    `json:"compressed"`
+	RawBytes        int     `json:"raw_bytes"`
+	CompressedBytes int     `json:"compressed_bytes"`
+	SavedBytes      int     `json:"saved_bytes"`
+	Ratio           float64 `json:"ratio"`
 }
 
 // handleMCPTools serves GET /api/mcp/tools: the MCP tool catalog — the
@@ -386,7 +442,16 @@ func (s *Server) handleMCPTools(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	writeJSON(w, http.StatusOK, mcpToolsCatalog{Tools: mcpToolsFeed()})
+	tools, compression := s.mcpToolsPayload()
+	writeJSON(w, http.StatusOK, mcpToolsCatalog{
+		Tools:           tools,
+		Compression:     compression,
+		Compressed:      compression.Enabled,
+		RawBytes:        compression.RawBytes,
+		CompressedBytes: compression.CompressedBytes,
+		SavedBytes:      compression.SavedBytes,
+		Ratio:           compression.Ratio,
+	})
 }
 
 // handleMCPAuditStats serves GET /api/mcp/audit/stats: summary statistics

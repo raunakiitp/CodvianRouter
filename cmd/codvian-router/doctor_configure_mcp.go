@@ -2423,7 +2423,11 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 		WithClientIdentity(mcp.LocalOperator()).
 		WithToolFilter(toolAllow, toolDeny).
 		WithMaxTools(maxTools).
-		WithScopeFilteredListing(opts.mcpScopeFilterList)
+		WithScopeFilteredListing(opts.mcpScopeFilterList).
+		// A5-C4: announce the losslessly compressed catalog when the
+		// operator switched it on (CLI / env / config, resolved by the
+		// same helper serve mode uses). Off by default.
+		WithCompressedDescriptions(mcpCompressDescriptions(opts, cfg))
 	// M9.1: audit every stdio tool call to <data-dir>/mcp/audit.jsonl
 	// (inputs SHA-256-hashed, outputs truncated — see internal/mcp).
 	// A log that cannot be opened warns on stderr and the server

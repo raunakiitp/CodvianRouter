@@ -273,6 +273,12 @@ type ToolFilter struct {
 	Deny          []string
 	MaxTools      int
 	ScopeFiltered bool
+	// CompressDescriptions is the A5-C4 switch: announce the catalog
+	// with lossless description compression applied (tools_desc.go).
+	// Off by default. It is not a cardinality control, but it lives
+	// in the same per-server state because it is announced by the
+	// same path (visibleToolsFor -> announcedTools).
+	CompressDescriptions bool
 }
 
 var (
@@ -474,7 +480,7 @@ func (s *Server) toolFilter() *ToolFilter {
 	if f == nil {
 		return nil
 	}
-	cp := &ToolFilter{MaxTools: f.MaxTools}
+	cp := &ToolFilter{MaxTools: f.MaxTools, ScopeFiltered: f.ScopeFiltered, CompressDescriptions: f.CompressDescriptions}
 	cp.Allow = append([]string(nil), f.Allow...)
 	cp.Deny = append([]string(nil), f.Deny...)
 	return cp
