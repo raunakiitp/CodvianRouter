@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -29,8 +30,8 @@ import (
 //     with the new user prompt (prior messages must be empty — the
 //     agent already has them).
 //   - Sampling parameters (temperature, top_p, max_tokens, stop) have
-//     no field in the documented agent shapes; they are dropped, never
-//     invented.
+//     no field in the documented agent shapes; they are dropped, never invented: declared in the FormatCursor strip config (internal/translate/strip.go), not decided here.
+
 //   - Client tool definitions have no equivalent (the cloud agent has
 //     its own tools); they are dropped.
 //   - Stream event shapes are the documented ones: assistant{text},
@@ -231,6 +232,26 @@ type CursorError struct {
 // Error implements error.
 func (e *CursorError) Error() string {
 	return fmt.Sprintf("cursor error: %s: %s", e.Code, e.Message)
+}
+
+// MapCursorToOpenAI maps a Cursor provider error into the OpenAI
+// client shape, preserving the provider error code and message
+// (recoverable via errors.As on *CursorError). Cursor has no HTTP
+// status on this surface, so StatusCode is 0.
+func MapCursorToOpenAI(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ce *CursorError
+	if errors.As(err, &ce) {
+		return &OpenAIError{
+			Type:     "invalid_request_error",
+			Code:     ce.Code,
+			Message:  ce.Message,
+			Provider: ce,
+		}
+	}
+	return err
 }
 
 // ---------------------------------------------------------------------------

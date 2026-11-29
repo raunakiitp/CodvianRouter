@@ -105,6 +105,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/autorouter"
+	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
 	"github.com/raunakiitp/codvian-router/internal/mcp"
@@ -2338,10 +2339,18 @@ func (x *serverMCPSource) MemoryClear(caller string) (int, error) {
 
 // P1.2 ecosystem expansion — data source methods on serverMCPSource.
 
+func catalogConfidence(v catalog.VerificationStatus) float64 {
+	switch v {
+	case catalog.VerificationDocs:
+		return 0.95
+	case catalog.VerificationReference:
+		return 0.80
+	default:
+		return 0.50
+	}
+}
+
 func (x *serverMCPSource) CapabilityEntries() []mcp.CapabilityEntry {
-	// Capability metadata comes from the catalog + modelsync, exposed
-	// via the registry. Read per-provider/model capability facts with
-	// provenance. Empty when no registry is wired (never fabricate).
 	if x.srv.registry == nil {
 		return []mcp.CapabilityEntry{}
 	}
@@ -2357,37 +2366,51 @@ func (x *serverMCPSource) CapabilityEntries() []mcp.CapabilityEntry {
 			continue
 		}
 		seen[key] = true
-		// Registry model info carries id + provider only; per-model
-		// capability flags live in the catalog, which this source
-		// does not read directly. Report unknown-with-provenance so
-		// callers never mistake absence for unsupported.
-		out = append(out, mcp.CapabilityEntry{
+		entry := mcp.CapabilityEntry{
 			ProviderID: m.ProviderID,
 			ModelID:    m.ID,
 			Capability: "tool_calling",
-			Supported:  nil,
-			Native:     false,
-			Source:     "registry",
-			Confidence: 0.0,
-		})
+			Source:     "catalog",
+		}
+		if p, ok := catalog.ByID(m.ProviderID); ok {
+			switch p.ToolCalling {
+			case catalog.ToolCallingSupported:
+				supported := true
+				entry.Supported = &supported
+				entry.Native = true
+			case catalog.ToolCallingEmulated:
+				supported := false
+				entry.Supported = &supported
+				entry.Native = false
+			default:
+				entry.Supported = nil
+				entry.Native = false
+			}
+			entry.Confidence = catalogConfidence(p.Verification)
+			entry.Documentation = p.SourceURL
+		} else {
+			entry.Supported = nil
+			entry.Native = false
+			entry.Confidence = 0.0
+		}
+		out = append(out, entry)
 	}
 	return out
 }
 
 func (x *serverMCPSource) QuotaIntelligence(filter string) ([]mcp.QuotaIntelEntry, error) {
-	// Quota intelligence mirrors /api/quota/intelligence: pools,
-	// schedules, key budgets, internal budgets, free-tier providers.
-	// Read from the live ledger + catalog. Filter is echoed back
-	// but not applied here (the MCP tool handler applies it).
 	if x.srv.ledger == nil {
 		return nil, errMCPNotAvailable("QuotaIntelligence", "no ledger wired")
 	}
+	return quotaIntelligence(x.reqCtx(), time.Now(), x.srv.ledger)
+}
+
+func quotaIntelligence(ctx context.Context, now time.Time, l *ledger.Ledger) ([]mcp.QuotaIntelEntry, error) {
+	updated := now.Format(time.RFC3339)
 	out := []mcp.QuotaIntelEntry{}
-	now := time.Now().Format(time.RFC3339)
-	// Key budgets from the ledger.
-	if budgets, err := x.srv.ledger.ListKeyBudgets(x.reqCtx()); err == nil {
+	if budgets, err := l.ListKeyBudgets(ctx); err == nil {
 		for _, b := range budgets {
-			st, err := x.srv.ledger.KeyBudgetStatus(x.reqCtx(), b.KeyID, time.Now())
+			st, err := l.KeyBudgetStatus(ctx, b.KeyID, now)
 			if err != nil {
 				continue
 			}
@@ -2397,7 +2420,7 @@ func (x *serverMCPSource) QuotaIntelligence(filter string) ([]mcp.QuotaIntelEntr
 			} else if st.WarningReached {
 				state = "approaching_limit"
 			}
-			out = append(out, mcp.QuotaIntelEntry{
+			entry := mcp.QuotaIntelEntry{
 				Kind:       "key_budget",
 				ID:         b.KeyID,
 				Name:       b.KeyID,
@@ -2405,17 +2428,130 @@ func (x *serverMCPSource) QuotaIntelligence(filter string) ([]mcp.QuotaIntelEntr
 				Target:     b.KeyID,
 				BudgetUSD:  st.LimitUSD,
 				Consumed:   st.SpentUSD,
-				UsedPct:    0,
 				State:      state,
 				Source:     "ledger_budget",
 				Confidence: 0.95,
-				UpdatedAt:  now,
+				UpdatedAt:  updated,
 				Filters:    map[string]string{"key_id": b.KeyID},
-			})
+			}
 			if st.LimitUSD > 0 {
-				out[len(out)-1].UsedPct = st.SpentUSD / st.LimitUSD * 100
+				entry.UsedPct = st.SpentUSD / st.LimitUSD * 100
+			}
+			out = append(out, entry)
+		}
+	}
+	if budgets, err := l.ListInternalBudgets(ctx); err == nil {
+		for _, b := range budgets {
+			used, _, err := l.InternalBudgetUsage(ctx, b, now)
+			if err != nil {
+				continue
+			}
+			entry := mcp.QuotaIntelEntry{
+				Kind:       "internal_budget",
+				ID:         b.ID,
+				Name:       b.ID,
+				Scope:      b.Scope,
+				Target:     b.ID,
+				Provider:   b.ProviderID,
+				Model:      b.ModelID,
+				Source:     "ledger_internal_budget",
+				Confidence: 0.90,
+				UpdatedAt:  updated,
+				Filters:    map[string]string{"period": b.Period, "limit_type": b.LimitType},
+			}
+			if b.LimitType == ledger.InternalBudgetLimitCurrency {
+				entry.BudgetUSD = b.LimitValue
+			}
+			entry.Consumed = used
+			if b.LimitValue > 0 {
+				entry.UsedPct = used / b.LimitValue * 100
+				switch {
+				case used >= b.LimitValue:
+					entry.State = "exhausted"
+				case used/b.LimitValue >= 0.8:
+					entry.State = "approaching_limit"
+				default:
+					entry.State = "healthy"
+				}
+			} else {
+				entry.State = "unknown"
+			}
+			out = append(out, entry)
+		}
+	}
+	if pools, err := l.ListQuotaPools(ctx); err == nil {
+		for _, pool := range pools {
+			for _, dim := range pool.Dimensions {
+				used, _, err := l.PoolDimensionStatus(ctx, pool, dim, now)
+				if err != nil {
+					continue
+				}
+				entry := mcp.QuotaIntelEntry{
+					Kind:       "pool",
+					ID:         pool.ID,
+					Name:       pool.Name,
+					Scope:      "pool",
+					Target:     pool.ID,
+					Source:     "ledger_pool",
+					Confidence: 0.90,
+					UpdatedAt:  updated,
+					Filters:    map[string]string{"unit": dim.Unit, "window": dim.Window},
+				}
+				if dim.Unit == "usd" {
+					entry.BudgetUSD = dim.Limit
+				}
+				entry.Consumed = used
+				if dim.Limit > 0 {
+					entry.UsedPct = used / dim.Limit * 100
+					switch {
+					case used >= dim.Limit:
+						entry.State = "exhausted"
+					case used/dim.Limit >= 0.8:
+						entry.State = "approaching_limit"
+					default:
+						entry.State = "healthy"
+					}
+				} else {
+					entry.State = "unknown"
+				}
+				out = append(out, entry)
+			}
+			if schedules, err := l.ListQuotaSchedules(ctx, pool.ID); err == nil {
+				for _, sch := range schedules {
+					entry := mcp.QuotaIntelEntry{
+						Kind:       "schedule",
+						ID:         sch.ID,
+						Name:       sch.Label,
+						Scope:      "schedule",
+						Target:     sch.ID,
+						Source:     "ledger_schedule",
+						Confidence: 0.90,
+						UpdatedAt:  updated,
+						State:      "unknown",
+						Filters:    map[string]string{"pool_id": sch.PoolID, "budget_window": sch.BudgetWindow, "mode": sch.Mode},
+					}
+					if sch.BudgetUnit == "usd" && sch.BudgetValue != nil {
+						entry.BudgetUSD = *sch.BudgetValue
+					}
+					out = append(out, entry)
+				}
 			}
 		}
+	}
+	for _, p := range catalog.FreeTierProviders() {
+		out = append(out, mcp.QuotaIntelEntry{
+			Kind:       "free_tier",
+			ID:         p.ID,
+			Name:       p.Name,
+			Scope:      "provider",
+			Target:     p.ID,
+			Provider:   p.ID,
+			Source:     "catalog_free_tier",
+			Confidence: catalogConfidence(p.Verification),
+			UpdatedAt:  updated,
+			State:      "healthy",
+			Filters:    map[string]string{"provider_id": p.ID},
+		})
 	}
 	return out, nil
 }
@@ -2452,10 +2588,26 @@ func (x *serverMCPSource) BudgetForecast(keyID string) (mcp.BudgetForecastEntry,
 }
 
 func (x *serverMCPSource) CompressionStats() mcp.CompressionStatsEntry {
-	// Compression analytics from the live M6 cache layers.
-	// No compress field on Server in this build — return zero stats
-	// honestly rather than fabricating numbers.
-	stats := mcp.CompressionStatsEntry{Layers: 0, LastUpdated: time.Now().Format(time.RFC3339)}
+	stats := mcp.CompressionStatsEntry{LastUpdated: time.Now().Format(time.RFC3339)}
+	if x.srv.ledger == nil {
+		return stats
+	}
+	ctx := x.reqCtx()
+	rows, err := x.srv.ledger.CompressionByProvider(ctx, time.Now().Add(-24*time.Hour), time.Now())
+	if err != nil {
+		return stats
+	}
+	var original, saved int
+	for _, r := range rows {
+		original += r.PromptBeforeTokens
+		saved += r.TokensSaved
+	}
+	stats.Layers = len(rows)
+	stats.OriginalTokens = int64(original)
+	stats.CompressedTokens = int64(original - saved)
+	if original > 0 {
+		stats.SavingsPct = float64(saved) / float64(original) * 100
+	}
 	return stats
 }
 

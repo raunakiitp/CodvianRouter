@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -540,6 +541,26 @@ func mapClovaFinishReason(finishReason string) string {
 		return "stop"
 	}
 	return finishReason
+}
+
+// MapClovaToOpenAI maps a CLOVA Studio provider error into the OpenAI
+// client shape, preserving the provider HTTP status, status code and
+// message (recoverable via errors.As on *ClovaError).
+func MapClovaToOpenAI(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ce *ClovaError
+	if errors.As(err, &ce) {
+		return &OpenAIError{
+			StatusCode: ce.StatusCode,
+			Type:       openaiTypeForStatus(ce.StatusCode),
+			Code:       ce.Status.Code,
+			Message:    ce.Status.Message,
+			Provider:   ce,
+		}
+	}
+	return err
 }
 
 // ---------------------------------------------------------------------------
