@@ -1,7 +1,7 @@
 # A5 (MCP/A2A) + A6 (Translators) — STATE
 
 Last updated: 2026-11-30
-Current main: `040c3e352a78a2b5c069ba7eb15f028ea1cdb04f`
+Current main: `422692d166d7aaa86e157b05a892f57516494309`
 
 ## A6 — Translators: features landed
 
@@ -36,8 +36,9 @@ Registry facts verified from source at `2b066b6`:
 | A5-C7 | Scope model: `_meta` honoring on HTTP/SSE, wildcard scopes (`*`, trailing-`*`), documented rule that manage/admin do NOT expand into MCP tool scopes | `internal/mcp/scopes.go` | `scopes_test.go` |
 | A5-A2A-token | Real token counting via tiktoken in the A2A cost-estimation skill | `internal/server/a2a.go` | merged via PR #165 |
 | A5-R1 | Wire the heartbeat writer into the real stdio serve path: Server.Serve starts/stops a HeartbeatWriter when WithHeartbeatPath is set, and runMCPTo wires it (data-dir/mcp/heartbeat.json or runtime/mcp-heartbeat.json), so a running server writes the artifact every ~5 s. Fixes the stale header comment | internal/mcp/mcp.go, internal/mcp/heartbeat.go, cmd/codvian-router/doctor_configure_mcp.go | heartbeat_serve_test.go — real Serve path, fails when wiring removed |
+| A5-R7 | C8 tool-family decision record: every family in the C8 master list is named in `docs/decisions/a5-r7-families.md`. 13 families refused with the exact missing capability (pool, gamification, plugins, Notion, Obsidian, GitHub skills, local corpus, web tools, perplexity_research, radar_catalog, skills tools, 1proxy, compression CCR revival, RTK learn); pick_fastest_model and the RTK family verified already present on main (RTK via PR #187). No tool added - the repo does not back the remaining families, so padding the manifest would be canned data. | `docs/decisions/a5-r7-families.md` | doc only; `go build ./...`, `go test ./internal/mcp/`, `go test ./internal/apitest/` green; 35-tool pin unchanged |
 
-MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/list` at `70f76d1`.
+MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **35** tools in `tools/list` at `422692d` (32 plus the 3 RTK tools from PR #187).
 
 ## A5 — remaining
 
@@ -45,7 +46,7 @@ MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/li
 |----|------|--------|
 | A5-C4 | Lossless description compression for the MCP tool catalog | in progress |
 | A5-A2A-e2e | Real HTTP `skills/invoke` tests for every registered skill + card-vs-invoke drift test | in progress |
-| A5-C8 | Additional tools by family | in progress — only families buildable honestly from capabilities already in the repo; every refusal needs a decision record |
+| A5-C8 | Additional tools by family | decided - see `docs/decisions/a5-r7-families.md` (PR #192); every remaining family refused with its exact missing capability, 35-tool surface unchanged |
 
 ## PRs closed as superseded (verified, not merged)
 
