@@ -82,6 +82,12 @@ type Pair struct {
 	// Response converts a To-format response back into a From-format
 	// response.
 	Response func(any) (any, error)
+
+	// MapError maps an error from the To-format (provider) side into the
+	// From-format (client) error shape, preserving the provider error
+	// shape (HTTP status, code/type, message) in the mapped error. Nil
+	// means the error passes through unchanged.
+	MapError func(error) error
 }
 
 // Registry knows the formats and the directional conversion pairs.
@@ -204,6 +210,7 @@ func init() {
 		From: FormatOpenAI, To: FormatClaude,
 		Request:  func(req any) (any, error) { return wire.ConvertRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return wire.ConvertResponse(mustAnthropicResponsePtr(resp)) },
+		MapError: MapAnthropicToOpenAI,
 	})
 
 	// Pairs: openai <-> gemini (both owned by the native Gemini wire).
@@ -211,6 +218,7 @@ func init() {
 		From: FormatOpenAI, To: FormatGemini,
 		Request:  func(req any) (any, error) { return wire.ConvertGeminiRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return wire.ConvertGeminiResponse(mustGeminiResponsePtr(resp)) },
+		MapError: MapGeminiToOpenAI,
 	})
 
 	// Pairs: claude <-> gemini (owned by this package; both request
@@ -219,11 +227,13 @@ func init() {
 		From: FormatClaude, To: FormatGemini,
 		Request:  func(req any) (any, error) { return ConvertClaudeRequestToGemini(mustAnthropicRequestPtr(req)) },
 		Response: func(resp any) (any, error) { return geminiResponseToAnthropicResponse(mustGeminiResponsePtr(resp)) },
+		MapError: MapGeminiToAnthropic,
 	})
 	RegisterPair(&Pair{
 		From: FormatGemini, To: FormatClaude,
 		Request:  func(req any) (any, error) { return ConvertGeminiRequestToClaude(mustGeminiRequestPtr(req)) },
 		Response: func(resp any) (any, error) { return anthropicResponseToGeminiResponse(mustAnthropicResponsePtr(resp)) },
+		MapError: MapAnthropicToGemini,
 	})
 
 	// Pairs: openai <-> clova / kiro / cursor / antigravity /
@@ -233,16 +243,19 @@ func init() {
 		From: FormatOpenAI, To: FormatClova,
 		Request:  func(req any) (any, error) { return ConvertClovaRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return ConvertClovaResponse(mustClovaResponsePtr(resp)) },
+		MapError: MapClovaToOpenAI,
 	})
 	RegisterPair(&Pair{
 		From: FormatOpenAI, To: FormatKiro,
 		Request:  func(req any) (any, error) { return ConvertKiroRequest(mustChatRequest(req), "") },
 		Response: func(resp any) (any, error) { return ConvertKiroResponse(mustKiroResponseMsg(resp), "") },
+		MapError: MapKiroToOpenAI,
 	})
 	RegisterPair(&Pair{
 		From: FormatOpenAI, To: FormatCursor,
 		Request:  func(req any) (any, error) { return ConvertCursorCreateRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return ConvertCursorRunResult(mustCursorResultEvent(resp), "") },
+		MapError: MapCursorToOpenAI,
 	})
 	RegisterPair(&Pair{
 		From: FormatOpenAI, To: FormatAntigravity,
@@ -253,6 +266,7 @@ func init() {
 		From: FormatOpenAI, To: FormatOpenAIResponses,
 		Request:  func(req any) (any, error) { return ConvertResponsesRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return ConvertResponsesResponse(mustResponsesResponsePtr(resp)) },
+		MapError: MapResponsesToOpenAI,
 	})
 }
 
@@ -400,4 +414,21 @@ func mustResponsesResponsePtr(resp any) *ResponsesResponse {
 	default:
 		panic(fmt.Sprintf("translate: response is %T, want *ResponsesResponse", resp))
 	}
+}
+
+// MapError maps err from the To-format (provider) error shape into the
+// From-format (client) error shape using the registered pair's MapError,
+// when one is declared. Pairs without a MapError and unknown pairs
+// return err unchanged; a nil error stays nil. Mapping never replaces
+// the provider's shape: mapped openai-shaped errors wrap the original
+// provider error, so errors.As recovers it after translation.
+func MapError(from, to Format, err error) error {
+	if err == nil {
+		return nil
+	}
+	p, ok := PairForOf(from, to)
+	if !ok || p == nil || p.MapError == nil {
+		return err
+	}
+	return p.MapError(err)
 }
