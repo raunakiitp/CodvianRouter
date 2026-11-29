@@ -40,18 +40,27 @@ import (
 // Streaming is per pair: every registered pair sets Pair.Stream, and
 // translateStream always routes through the pair's own translator -- a
 // stream never falls back to a generic wire translator, and Anthropic
-// streams never go through bare wire.TranslateStream. Stream errors are
-// raw provider errors; translateStream maps them through the pair's own
-// MapError (registry.go), so each pair maps its provider's stream
-// errors into the client error shape (Anthropic -> *wire.AnthropicError
-// via wire.MapStreamError, Gemini -> *wire.GeminiError, CLOVA ->
-// *ClovaError, Cursor -> *CursorError, Kiro -> *KiroError, Responses ->
-// *ResponsesError, Antigravity passes *wire.GeminiError through).
+// streams never go through bare wire.TranslateStream. Both hub halves
+// map provider errors through the pair's own MapError (registry.go):
+// translateStream so a mid-stream error event carries the client shape
+// (Anthropic -> *wire.AnthropicError via wire.MapStreamError, Gemini ->
+// *wire.GeminiError, CLOVA -> *ClovaError, Cursor -> *CursorError, Kiro
+// -> *KiroError, Responses -> *ResponsesError, Antigravity -> the
+// Gemini-shaped envelope mapped by MapAntigravityToOpenAI), and
+// translateRequest so a provider error surfaced while converting the
+// request reaches an OpenAI-shaped client as *OpenAIError instead of
+// the bare provider type. Translation refusals (*UnrepresentableError)
+// are this package's own verdict, not the provider's error, and are
+// never remapped.
 
 // translateRequest converts a request in `from` format into a request
-// in `to` format using the registered pair. It panics on a type
-// mismatch between req and the pair's expected concrete request type
-// (a programming error, not a translatable failure).
+// in `to` format using the registered pair. A provider error raised
+// during conversion is mapped through the pair's MapError so the
+// client sees the provider's status/code/type/message in the client
+// shape -- and, for openai-shaped clients, can still recover the
+// provider error with errors.As. It panics on a type mismatch between
+// req and the pair's expected concrete request type (a programming
+// error, not a translatable failure).
 func translateRequest(from, to Format, req any) (any, error) {
 	if from == to {
 		return req, nil
@@ -76,9 +85,33 @@ func translateRequest(from, to Format, req any) (any, error) {
 	}
 	out, err := p.Request(req)
 	if err != nil {
-		return nil, err
+		return nil, mapRequestError(p, err)
 	}
-	return StripTarget(to, out)
+	stripped, err := StripTarget(to, out)
+	if err != nil {
+		return nil, mapRequestError(p, err)
+	}
+	return stripped, nil
+}
+
+// mapRequestError maps a request-path error through the pair MapError
+// so the client sees the provider error shape instead of the bare
+// provider type. A translation refusal (*UnrepresentableError) is the
+// hub's own verdict, not a provider failure: it keeps its classification so
+// callers still treat it as a failover signal. Non-provider errors pass
+// through unchanged -- every pair mapper errors.As-checks its provider
+// type and returns the error untouched otherwise.
+func mapRequestError(p *Pair, err error) error {
+	if err == nil || p == nil || p.MapError == nil {
+		return err
+	}
+	if IsUnrepresentable(err) {
+		return err
+	}
+	if mapped := p.MapError(err); mapped != nil {
+		return mapped
+	}
+	return err
 }
 
 // chatRequestValue unwraps the canonical OpenAI request value accepted

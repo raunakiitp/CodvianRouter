@@ -106,6 +106,21 @@ func TestMapErrorPreservesProviderShapePerPair(t *testing.T) {
 			},
 		},
 		{
+			name: "openai <- antigravity: 429 resource exhausted",
+			from: FormatOpenAI, to: FormatAntigravity,
+			err: &wire.GeminiError{StatusCode: 429, Status: "RESOURCE_EXHAUSTED", Message: "Resource exhausted", Retryable: true},
+			check: func(t *testing.T, got error) {
+				checkOpenAIError(t, got, 429, "rate_limit_error", "RESOURCE_EXHAUSTED", "Resource exhausted")
+				var ge *wire.GeminiError
+				if !errors.As(got, &ge) || ge.Status != "RESOURCE_EXHAUSTED" {
+					t.Errorf("provider shape lost: %v", got)
+				}
+				if !wire.IsRetryable(got) {
+					t.Error("retryability lost")
+				}
+			},
+		},
+		{
 			name: "openai <- responses: failed event",
 			from: FormatOpenAI, to: FormatOpenAIResponses,
 			err: &ResponsesError{Message: "invalid prompt"},
@@ -260,7 +275,7 @@ func TestMapErrorPreservesProviderShapePerPair(t *testing.T) {
 		})
 	}
 
-	t.Run("antigravity pair passes errors through unchanged", func(t *testing.T) {
+	t.Run("antigravity pair leaves non-provider errors unchanged", func(t *testing.T) {
 		orig := errors.New("antigravity stream reset")
 		got := MapError(FormatOpenAI, FormatAntigravity, orig)
 		if got != orig {
