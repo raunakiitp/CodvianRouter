@@ -93,7 +93,6 @@ type Pair struct {
 	// shape (HTTP status, code/type, message) in the mapped error. Nil
 	// means the error passes through unchanged.
 	MapError func(error) error
-}
 	// Stream translates the provider's streamed response for this pair
 	// (To format -> the canonical chat-completion chunks), emitting
 	// ChatChunk values via emit and returning the reassembled

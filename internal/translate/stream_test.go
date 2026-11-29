@@ -2,7 +2,6 @@ package translate
 
 import (
 	"errors"
-	"io"
 	"strings"
 	"testing"
 
@@ -49,10 +48,12 @@ const geminiOK = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"part
 const geminiRateLimit = "data: {\"error\":{\"code\":429,\"message\":\"Resource exhausted\",\"status\":\"RESOURCE_EXHAUSTED\"}}\n\n"
 
 // clovaOK is a CLOVA Studio v3 stream: a token event, then the result.
+// The result event carries the authoritative full text; it is not
+// re-emitted as a delta, so the emitted deltas are just the token text.
 const clovaOK = "event: token\n" +
-	"data: {\"message\":{\"content\":\"Hel\"},\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n" +
+	"data: {\"message\":{\"content\":\"Hel\"},\"usage\":{\"promptTokens\":1,\"completionTokens\":1,\"totalTokens\":2}}\n\n" +
 	"event: result\n" +
-	"data: {\"message\":{\"content\":\"Hello!\"},\"finishReason\":\"stop\",\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n"
+	"data: {\"message\":{\"content\":\"Hello!\"},\"finishReason\":\"stop\",\"usage\":{\"promptTokens\":1,\"completionTokens\":1,\"totalTokens\":2}}\n\n"
 
 // clovaError is a CLOVA SSE error event.
 const clovaError = "event: error\n" +
@@ -92,13 +93,13 @@ const antigravityRateLimit = "data: {\"response\":{\"error\":{\"code\":429,\"mes
 
 // responsesOK is an OpenAI Responses semantic-event stream.
 const responsesOK = "event: response.created\n" +
-	"data: {\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-4o\",\"status\":\"in_progress\"}}\n\n" +
+	"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-4o\",\"status\":\"in_progress\"}}\n\n" +
 	"event: response.output_text.delta\n" +
-	"data: {\"delta\":\"Hel\"}\n\n" +
+	"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hel\"}\n\n" +
 	"event: response.output_text.delta\n" +
-	"data: {\"delta\":\"lo!\"}\n\n" +
+	"data: {\"type\":\"response.output_text.delta\",\"delta\":\"lo!\"}\n\n" +
 	"event: response.completed\n" +
-	"data: {\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":6,\"total_tokens\":10}}}\n\n"
+	"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":6,\"total_tokens\":10}}}\n\n"
 
 // responsesError is a Responses SSE error event.
 const responsesError = "event: error\n" +
@@ -113,16 +114,17 @@ func TestHubStreamRoundTripPerPair(t *testing.T) {
 		wantFinish  string
 		wantUsage   wire.Usage
 		wantID      string
+		wantDeltas  string
 	}{
-		{"openai -> claude", FormatOpenAI, FormatClaude, anthropicOK, "Hello!", "stop", wire.Usage{PromptTokens: 5, CompletionTokens: 7, TotalTokens: 12}, ""},
-		{"gemini -> claude", FormatGemini, FormatClaude, anthropicOK, "Hello!", "stop", wire.Usage{PromptTokens: 5, CompletionTokens: 7, TotalTokens: 12}, ""},
-		{"openai -> gemini", FormatOpenAI, FormatGemini, geminiOK, "Hello!", "stop", wire.Usage{PromptTokens: 7, CompletionTokens: 5, TotalTokens: 12}, ""},
-		{"claude -> gemini", FormatClaude, FormatGemini, geminiOK, "Hello!", "stop", wire.Usage{PromptTokens: 7, CompletionTokens: 5, TotalTokens: 12}, ""},
-		{"openai -> clova", FormatOpenAI, FormatClova, clovaOK, "Hello!", "stop", wire.Usage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2}, ""},
-		{"openai -> kiro", FormatOpenAI, FormatKiro, kiroOK, "Hello!", "stop", wire.Usage{}, ""},
-		{"openai -> cursor", FormatOpenAI, FormatCursor, cursorOK, "Hello!", "stop", wire.Usage{}, "run_1"},
-		{"openai -> antigravity", FormatOpenAI, FormatAntigravity, antigravityOK, "Hello!", "stop", wire.Usage{PromptTokens: 7, CompletionTokens: 5, TotalTokens: 12}, ""},
-		{"openai -> openai-responses", FormatOpenAI, FormatOpenAIResponses, responsesOK, "Hello!", "stop", wire.Usage{PromptTokens: 4, CompletionTokens: 6, TotalTokens: 10}, "resp_1"},
+		{"openai -> claude", FormatOpenAI, FormatClaude, anthropicOK, "Hello!", "stop", wire.Usage{PromptTokens: 5, CompletionTokens: 7, TotalTokens: 12}, "", "Hello!"},
+		{"gemini -> claude", FormatGemini, FormatClaude, anthropicOK, "Hello!", "stop", wire.Usage{PromptTokens: 5, CompletionTokens: 7, TotalTokens: 12}, "", "Hello!"},
+		{"openai -> gemini", FormatOpenAI, FormatGemini, geminiOK, "Hello!", "stop", wire.Usage{PromptTokens: 7, CompletionTokens: 5, TotalTokens: 12}, "", "Hello!"},
+		{"claude -> gemini", FormatClaude, FormatGemini, geminiOK, "Hello!", "stop", wire.Usage{PromptTokens: 7, CompletionTokens: 5, TotalTokens: 12}, "", "Hello!"},
+		{"openai -> clova", FormatOpenAI, FormatClova, clovaOK, "Hello!", "stop", wire.Usage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2}, "", "Hel"},
+		{"openai -> kiro", FormatOpenAI, FormatKiro, kiroOK, "Hello!", "stop", wire.Usage{}, "", "Hello!"},
+		{"openai -> cursor", FormatOpenAI, FormatCursor, cursorOK, "Hello!", "stop", wire.Usage{}, "run_1", "Hello!"},
+		{"openai -> antigravity", FormatOpenAI, FormatAntigravity, antigravityOK, "Hello!", "stop", wire.Usage{PromptTokens: 7, CompletionTokens: 5, TotalTokens: 12}, "", "Hello!"},
+		{"openai -> openai-responses", FormatOpenAI, FormatOpenAIResponses, responsesOK, "Hello!", "stop", wire.Usage{PromptTokens: 4, CompletionTokens: 6, TotalTokens: 10}, "resp_1", "Hello!"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -182,9 +184,9 @@ func TestHubStreamEmptyPerPair(t *testing.T) {
 
 func assertStreamError(t *testing.T, from, to Format, sse string, check func(t *testing.T, err error)) {
 	t.Helper()
-	_, res, err := translateStream(from, to, strings.NewReader(sse), nil)
+	_, err := translateStream(from, to, strings.NewReader(sse), nil)
 	if err == nil {
-		t.Fatalf("translateStream(%s -> %s): got result %+v, want an error", from, to, res)
+		t.Fatalf("translateStream(%s -> %s): got no error, want one", from, to)
 	}
 	check(t, err)
 }
