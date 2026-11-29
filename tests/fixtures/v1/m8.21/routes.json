@@ -632,6 +632,16 @@
     "bootstrap": false
   },
   {
+    "method": "DELETE",
+    "path": "/api/mcp/stream/{id}",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "MCP Streamable HTTP transport: terminates one session (204; unknown or foreign ids are 404). Gateway-key auth; the mcp: scopes on the key govern tool calls inside.",
+    "auth_exempt": false,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
     "method": "GET",
     "path": "/api/mcp/tools",
     "tier": "MANAGEMENT",
@@ -661,6 +671,16 @@
     "scopes": [
       "admin"
     ],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/guardrails",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Live guardrail state (blocking config, redaction counts, recent redacted events) \u2014 no prompts, no keys.",
+    "auth_exempt": true,
+    "scopes": [],
     "bootstrap": false
   },
   {
