@@ -2164,6 +2164,46 @@ func (x *serverMCPSource) PriceKnown(providerName, model string) bool {
 	return s.getLedgerPrices().Known(providerName, model)
 }
 
+// ModelPrices returns the per-1M-token prices for a
+// (provider, model) pair from the live price book.
+func (x *serverMCPSource) ModelPrices(provider, model string) (promptPer1M, completionPer1M *float64, known bool) {
+	s := x.srv
+	if s.priceBook != nil {
+		if p, ok := s.priceBook.Lookup(provider, model); ok {
+			return p.InputUSDPer1M, p.OutputUSDPer1M, p.Known()
+		}
+	}
+	return nil, nil, false
+}
+
+// Transports implements a2a.TransportSource: the transports THIS
+// serve process actually exposes, read from live state, never a
+// hardcoded list. "http-gateway" is always present because the
+// caller is talking to this process over HTTP. "a2a" appears only
+// when the operator enabled the A2A endpoint (config A2AEnabled).
+// "mcp-sse" / "mcp-streamable-http" appear only when their M9.7
+// toggles are on. "mcp-stdio" is never listed here — this source
+// is the serve process; the stdio transport is a separate process
+// (registryMCPSource) that this HTTP source cannot observe.
+func (x *serverMCPSource) Transports() []string {
+	s := x.srv
+	out := []string{"http-gateway"}
+	if s.cfg != nil && s.cfg.A2AEnabled {
+		out = append(out, "a2a")
+	}
+	st := x.st
+	if st == nil {
+		st = mcpHTTPStateFor(s)
+	}
+	if st.transportEnabled(mcpTransportSSE) {
+		out = append(out, "mcp-sse")
+	}
+	if st.transportEnabled(mcpTransportStreamable) {
+		out = append(out, "mcp-streamable-http")
+	}
+	return out
+}
+
 // CacheStats reports the live in-memory cache layers. The
 // persistent tier is the same store as the exact layer in this
 // process, so it is reported Present=false with a note rather

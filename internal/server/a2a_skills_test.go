@@ -662,3 +662,50 @@ working:
 		t.Fatal("engine Chat never returned after release")
 	}
 }
+
+// TestA2ASkillsListCapabilitiesReportsLiveTransports is the
+// fail-when-removed test for A5-R6 transport reporting: the live
+// serve source MUST implement a2a.TransportSource, so
+// list-capabilities returns a real "transports" list (and NOT
+// the "not reported" note). With A2A enabled and the MCP SSE /
+// streamable toggles in a known state, the list is exactly what
+// the process actually serves — never a hardcoded copy. If the
+// Transports method is removed, the skill falls back to the
+// note and payload["transports"] is absent, failing this test.
+func TestA2ASkillsListCapabilitiesReportsLiveTransports(t *testing.T) {
+	srv, s, _ := newA2ASkillsServer(t)
+	status, out := a2aPost(t, srv, a2aSkillsBody("list-capabilities", `{}`), s.raw)
+	if status != http.StatusOK {
+		t.Fatalf("list-capabilities: status %d, want 200: %v", status, out)
+	}
+	if code := a2aErrCode(t, out); code != -1 {
+		t.Fatalf("list-capabilities: unexpected error %d (%s): %v", code, a2aErrMessage(t, out), out)
+	}
+	res, ok := out["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("list-capabilities: envelope has no result: %v", out)
+	}
+	raw, ok := res["transports"].([]any)
+	if !ok {
+		t.Fatalf("list-capabilities: transports = %v (absent or wrong type) — the live source does not implement TransportSource; want a real list", res["transports"])
+	}
+	// The serve source always reports http-gateway (the caller is on
+	// HTTP) and, because this rig enables A2A, "a2a".
+	seen := map[string]bool{}
+	for _, t2 := range raw {
+		if name, ok := t2.(string); ok {
+			seen[name] = true
+		}
+	}
+	if !seen["http-gateway"] {
+		t.Errorf("transports = %v, want http-gateway present (the caller is on HTTP)", raw)
+	}
+	if !seen["a2a"] {
+		t.Errorf("transports = %v, want a2a present (A2A enabled on this rig)", raw)
+	}
+	// Removing Transports would make the skill emit this note
+	// instead of the list — forbid it structurally here.
+	if note, ok := res["note"].(string); ok && strings.Contains(note, "transports: not reported") {
+		t.Errorf("list-capabilities carries the not-reported note %q — TransportSource is not wired", note)
+	}
+}

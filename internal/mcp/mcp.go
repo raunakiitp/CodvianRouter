@@ -128,6 +128,14 @@ type Source interface {
 	CheckQuota(keyID string) (QuotaReport, error)
 	SetBudgetGuard(keyID string, limitUSD float64, unpricedPolicy string, dailyLimitUSD, weeklyLimitUSD, monthlyLimitUSD *float64) error
 	PriceKnown(provider, model string) bool
+	// ModelPrices returns the per-1M-token prices for a
+	// (provider, model) pair: prompt (input) and completion
+	// (output). Both are non-nil when the price is fully known.
+	// Either may be nil when only one leg is configured — the
+	// blended price is then unknown. A fully unknown price
+	// returns (nil, nil, false). The model-level fallback is
+	// consulted when no pair price exists.
+	ModelPrices(provider, model string) (promptPer1M, completionPer1M *float64, known bool)
 	Status() StatusInfo
 	// M9.4 ops tools (internal/mcp/tools_ops.go). CacheStats
 	// reports the live M6 3-layer cache counts (a layer the

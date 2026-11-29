@@ -493,6 +493,18 @@ func (m *mockMCPSource) PriceKnown(provider, model string) bool {
 	}
 	return false
 }
+func (m *mockMCPSource) ModelPrices(provider, model string) (promptPer1M, completionPer1M *float64, known bool) {
+	for _, cell := range mockLedgerCells {
+		if cell.provider == provider && cell.model == model {
+			if !cell.priceKnown {
+				return nil, nil, false
+			}
+			p, c := cell.promptUSDPer1M, cell.promptUSDPer1M
+			return &p, &c, true
+		}
+	}
+	return nil, nil, false
+}
 
 // M9.4 Source methods over the seeded state: the cache has
 // fixed 3-layer counts (exact + persistent present, semantic
