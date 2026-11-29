@@ -77,6 +77,11 @@ func translateRequest(from, to Format, req any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		dep, err := applyRequestDepth(to, canonical)
+		if err != nil {
+			return nil, err
+		}
+		canonical = dep
 		stripped, err := StripCanonical(to, canonical)
 		if err != nil {
 			return nil, err
@@ -142,7 +147,11 @@ func translateResponse(from, to Format, resp any) (any, error) {
 	if !ok {
 		return nil, unrep("no translation pair %s -> %s", from, to)
 	}
-	return p.Response(resp)
+	out, err := p.Response(resp)
+	if err != nil {
+		return nil, err
+	}
+	return recoverTextToolCalls(to, out), nil
 }
 
 // translateStream converts the provider's streamed response for the
