@@ -1982,7 +1982,7 @@ const ROUTES = [
     "path": "/api/a2a/status",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "A2A operator status: enabled flag, live per-state task counts (operator-only aggregates across all owners), the six skill ids and the protocol version. Management auth (admin scope) required; while A2A is disabled it answers enabled:false with all-zero counts and never touches the store.",
+    "description": "A2A operator status: enabled flag, live per-state task counts (operator-only aggregates across all owners), the twelve skill ids and the protocol version. Management auth (admin scope) required; while A2A is disabled it answers enabled:false with all-zero counts and never touches the store.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -1994,7 +1994,7 @@ const ROUTES = [
     "path": "/.well-known/agent.json",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "A2A agent card (discovery document for the POST /a2a task interface): name, description, url, version, input/output modes, capabilities and the six skill descriptors \u2014 public, no auth; no task data, no keys, no provider details.",
+    "description": "A2A agent card (discovery document for the POST /a2a task interface): name, description, url, version, input/output modes, capabilities and the twelve skill descriptors \u2014 public, no auth; no task data, no keys, no provider details.",
     "auth_exempt": true,
     "scopes": [],
     "bootstrap": false

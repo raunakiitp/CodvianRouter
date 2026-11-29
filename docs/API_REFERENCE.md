@@ -219,7 +219,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** any authenticated key (no scope listed)
 - **Auth:** None — auth-exempt (Tier 3, explicitly off)
 - **Spawn-capable:** no
-- **Description:** A2A agent card (discovery document for the POST /a2a task interface): name, description, url, version, input/output modes, capabilities and the six skill descriptors — public, no auth; no task data, no keys, no provider details.
+- **Description:** A2A agent card (discovery document for the POST /a2a task interface): name, description, url, version, input/output modes, capabilities and the twelve skill descriptors — public, no auth; no task data, no keys, no provider details.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -2660,7 +2660,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** A2A operator status: enabled flag, live per-state task counts (operator-only aggregates across all owners), the six skill ids and the protocol version. Management auth (admin scope) required; while A2A is disabled it answers enabled:false with all-zero counts and never touches the store.
+- **Description:** A2A operator status: enabled flag, live per-state task counts (operator-only aggregates across all owners), the twelve skill ids and the protocol version. Management auth (admin scope) required; while A2A is disabled it answers enabled:false with all-zero counts and never touches the store.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 

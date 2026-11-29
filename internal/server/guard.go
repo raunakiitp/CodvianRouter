@@ -328,7 +328,7 @@ var guardRouteTable = []GuardRoute{
 	// them. The handler never opens the store while disabled
 	// (see A2AStatusHandler in a2a_status.go), so a disabled
 	// endpoint creates no tasks.db.
-	{Method: "GET", Path: "/api/a2a/status", Tier: TierManagement, Description: "A2A operator status: enabled flag, live per-state task counts (operator-only aggregates across all owners), the six skill ids and the protocol version. Management auth (admin scope) required; while A2A is disabled it answers enabled:false with all-zero counts and never touches the store.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/api/a2a/status", Tier: TierManagement, Description: "A2A operator status: enabled flag, live per-state task counts (operator-only aggregates across all owners), the twelve skill ids and the protocol version. Management auth (admin scope) required; while A2A is disabled it answers enabled:false with all-zero counts and never touches the store.", Scopes: []string{"admin"}},
 	// M9.9 A2A agent card: GET /.well-known/agent.json is PUBLIC
 	// (AuthExempt, no scopes) by design, not by omission. An
 	// agent card is a discovery document: the A2A spec serves it
@@ -343,7 +343,7 @@ var guardRouteTable = []GuardRoute{
 	// route (src/app/.well-known/agent.json/route.ts). There is
 	// nothing to protect here anyway: the card carries only the
 	// static document (name, description, url, version, modes,
-	// capabilities, the six skill descriptors) — no task data,
+	// capabilities, the twelve skill descriptors) — no task data,
 	// no keys, no provider details — and the task endpoint
 	// itself (POST /a2a) stays gateway-key authed. One
 	// deliberate divergence from the sector baseline: our card's url is
@@ -351,7 +351,7 @@ var guardRouteTable = []GuardRoute{
 	// agentCardBaseURL in server.go), never from the request —
 	// the sector baseline derives its base URL from the request, which
 	// trusts Host headers a caller can forge.
-	{Method: "GET", Path: "/.well-known/agent.json", Tier: TierManagement, Description: "A2A agent card (discovery document for the POST /a2a task interface): name, description, url, version, input/output modes, capabilities and the six skill descriptors — public, no auth; no task data, no keys, no provider details.", AuthExempt: true},
+	{Method: "GET", Path: "/.well-known/agent.json", Tier: TierManagement, Description: "A2A agent card (discovery document for the POST /a2a task interface): name, description, url, version, input/output modes, capabilities and the twelve skill descriptors — public, no auth; no task data, no keys, no provider details.", AuthExempt: true},
 	{Method: "POST", Path: "/v1/embeddings", Tier: TierManagement, Description: "Embeddings — OpenAI-compatible, routed through the same engine as chat completions (budgets, guardrails, ledger, route trace) but replay-exempt: exactly one upstream attempt, never replayed onto another target. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/multimodal-embeddings", Tier: TierManagement, Description: "Multimodal embeddings (text + image/media inputs) — routed through the engine, replay-exempt. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/rerank", Tier: TierManagement, Description: "Rerank — Cohere/LiteLLM shape (model, query, documents, top_n, return_documents), routed through the same engine as chat completions but replay-exempt: exactly one upstream attempt, never replayed onto another target. Gateway-key auth required.", Scopes: []string{"chat"}},
