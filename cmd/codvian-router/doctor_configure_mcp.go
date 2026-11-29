@@ -2440,6 +2440,14 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 			fmt.Fprintf(os.Stderr, "codvian-router mcp: audit log unavailable (%v); tool calls will not be audited\n", err)
 		}
 	}
+	// Heartbeat artifact: <data-dir>/mcp/heartbeat.json when a data dir
+	// is configured, otherwise runtime/mcp-heartbeat.json relative to
+	// the working directory (see internal/mcp.DefaultHeartbeatPath).
+	hbPath := mcp.DefaultHeartbeatPath
+	if cfg.DataDir != "" {
+		hbPath = filepath.Join(cfg.DataDir, "mcp", "heartbeat.json")
+	}
+	srv.WithHeartbeatPath(hbPath)
 	fmt.Fprintf(os.Stderr, "codvian-router mcp: stdio transport, %d tools (config %s)\n", len(mcp.Tools()), path)
 	if err := srv.Serve(in, out); err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: mcp: %v\n", err)
