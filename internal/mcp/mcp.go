@@ -472,6 +472,12 @@ type Server struct {
 	// behaviour. Production stdio wires one (cmd/codvian-router
 	// runMCPTo); tests wire one when they assert on the log.
 	audit *AuditLog
+	// heartbeatPath is the artifact path for the background
+	// heartbeat writer. Empty means the writer is not started.
+	// When set, Serve starts the writer before entering the
+	// stdio loop and stops it when the loop returns (see
+	// WithHeartbeatPath).
+	heartbeatPath string
 }
 
 // New builds a Server backed by src. version is reported in
@@ -563,6 +569,18 @@ func (s *Server) withIdentity(id ClientIdentity) *Server {
 // audit.go) and is kept on the log's LastError.
 func (s *Server) WithAuditLog(a *AuditLog) *Server {
 	s.audit = a
+	return s
+}
+
+// WithHeartbeatPath configures the background heartbeat writer
+// artifact path. When set, Serve starts the writer before entering
+// the stdio loop and stops it when the loop returns (EOF or write
+// error). The writer rewrites the artifact atomically every
+// HeartbeatInterval (5 s) with a strictly rising sequence and
+// wall-clock stamp, so an external watcher can prove the stdio
+// transport is alive. Empty path (the default) disables the writer.
+func (s *Server) WithHeartbeatPath(path string) *Server {
+	s.heartbeatPath = path
 	return s
 }
 
@@ -950,7 +968,17 @@ func readStdioLine(r *bufio.Reader) (line []byte, tooLong bool, err error) {
 // LocalOperator explicitly at construction (see New), so a bare
 // New() server served here would deny every tool. Every call is
 // bounded by the tool-call timeout in handleWithIdentity.
+// When a heartbeat path is configured (see WithHeartbeatPath),
+// Serve starts the writer before entering the stdio loop and
+// stops it when the loop returns, so the artifact lives exactly
+// as long as the server.
 func (s *Server) Serve(r io.Reader, w io.Writer) error {
+	var hb *HeartbeatWriter
+	if s.heartbeatPath != "" {
+		hb = NewHeartbeatWriter(s.src, s.heartbeatPath, HeartbeatInterval)
+		hb.Start(context.Background())
+		defer hb.Stop()
+	}
 	reader := bufio.NewReaderSize(r, 64*1024)
 	for {
 		line, tooLong, err := readStdioLine(reader)
