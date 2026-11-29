@@ -1,7 +1,7 @@
 # A5 (MCP/A2A) + A6 (Translators) — STATE
 
 Last updated: 2026-11-30
-Current main: `040c3e352a78a2b5c069ba7eb15f028ea1cdb04f`
+Current main: `c821bc04fc20e8d92e5abe997977f52c678b3532`
 
 ## A6 — Translators: features landed
 
@@ -36,6 +36,7 @@ Registry facts verified from source at `2b066b6`:
 | A5-C7 | Scope model: `_meta` honoring on HTTP/SSE, wildcard scopes (`*`, trailing-`*`), documented rule that manage/admin do NOT expand into MCP tool scopes | `internal/mcp/scopes.go` | `scopes_test.go` |
 | A5-A2A-token | Real token counting via tiktoken in the A2A cost-estimation skill | `internal/server/a2a.go` | merged via PR #165 |
 | A5-R1 | Wire the heartbeat writer into the real stdio serve path: Server.Serve starts/stops a HeartbeatWriter when WithHeartbeatPath is set, and runMCPTo wires it (data-dir/mcp/heartbeat.json or runtime/mcp-heartbeat.json), so a running server writes the artifact every ~5 s. Fixes the stale header comment | internal/mcp/mcp.go, internal/mcp/heartbeat.go, cmd/codvian-router/doctor_configure_mcp.go | heartbeat_serve_test.go — real Serve path, fails when wiring removed |
+| A5-R4 | Live restart proof: opens a REAL SSE session over TCP (GET /api/mcp/sse, endpoint event), asserts status shows 1 SSE session, POST /api/mcp/restart (admin key) answers 200 with sse_terminated >= 1, then proves teardown three ways: the open GET stream ENDS (client read gets EOF or closed), a later POST to that session id is 404, and status reports 0 SSE sessions. Routes/CLI untouched (A5-C6) | `internal/server/mcp_restart_live_test.go` | `TestMCPHTTPRestartTearsDownSSESession` — fails with sse_terminated = 0 when `terminateAll` is no-oped, and times out when `close(sess.done)` is dropped (stream stays open); both mutations verified then reverted |
 
 MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/list` at `70f76d1`.
 
@@ -60,6 +61,7 @@ MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/li
 - Zero competitor-router strings; `scripts/check-naming.py` green on every PR.
 |- A5-R1 / PR #188 merged with merge commit 040c3e3; five required checks green on PR head 3ea34ff before merge. The windows job showed an unrelated flaky TestRegistryMCPSourceCompressionStatsLive that is not a required merge gate.
 - A6-R3 feature PR #189 merged with merge commit `2b066b6`; five required checks green on PR head `518e597` before merge.
+- A5-R4 / PR #190 merged with merge commit `7217503b3ee492b28f7ef0ead9b68a9e0fca66bb`; five required checks (ci, client-smoke, bench-smoke, sbom-and-vuln, playwright) green on PR head `b694a3c` before merge. Branch was re-synced five times against a moving main (`c85f681`, `e5dc547`, `e1b39ea`, `b1ec834`, `b694a3c`); no conflicts, no A5-C6 code rewritten.
 
 ## Local environment note
 
