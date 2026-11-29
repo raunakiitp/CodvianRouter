@@ -927,3 +927,109 @@ func TestHandleWithIdentityAppliesToolCallTimeout(t *testing.T) {
 		t.Error("the Source never saw a bound context: WithContext was not called (H6)")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// A5-R2: _meta honoring. A JSON-RPC request may carry a top-level
+// _meta object; every response to that request (result or error)
+// echoes it back verbatim — same name, same value — on stdio and on
+// the HTTP/SSE transports alike. These tests drive the REAL Serve
+// loop and compare the decoded echo, so deleting the echo from
+// okResponse/errResponse fails them; nothing here greps the source.
+// ---------------------------------------------------------------------------
+
+// wantMetaEcho fails the test unless env carries a _meta value equal
+// to want (raw JSON text). Values are compared through JSON, never
+// bytes, so key order and number spellings do not matter.
+func wantMetaEcho(t *testing.T, env map[string]any, label, want string) {
+	t.Helper()
+	got, ok := env["_meta"]
+	if !ok {
+		t.Errorf("%s: response has no _meta key (envelope %v), want the request's %s echoed", label, env, want)
+		return
+	}
+	var wantVal any
+	if err := json.Unmarshal([]byte(want), &wantVal); err != nil {
+		t.Fatalf("%s: test bug: want _meta %q is not JSON: %v", label, want, err)
+	}
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("%s: response _meta does not re-marshal: %v", label, err)
+	}
+	wantJSON, _ := json.Marshal(wantVal)
+	if !bytes.Equal(gotJSON, wantJSON) {
+		t.Errorf("%s: _meta echo = %s, want %s", label, gotJSON, wantJSON)
+	}
+}
+
+// TestServeEchoesRequestMetaOnStdio proves the stdio transport echoes
+// the request _meta on every answered message: initialize, ping,
+// tools/list, a tools/call whose handler really runs (router_status
+// returns live data), and each error shape (method not found, unknown
+// tool, invalid request). A request without _meta gets no _meta key -
+// the echo copies the client object, it does not invent one.
+func TestServeEchoesRequestMetaOnStdio(t *testing.T) {
+	s := newTestServer()
+	steps := []struct {
+		id      int
+		line    string
+		meta    string
+		wantErr bool
+	}{
+		{1, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{},"_meta":{"progressToken":"tok-1","traceparent":"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01","client":{"lane":"a","depth":2}}}`, `{"progressToken":"tok-1","traceparent":"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01","client":{"lane":"a","depth":2}}`, false},
+		{2, `{"jsonrpc":"2.0","id":2,"method":"ping","_meta":{"progressToken":7}}`, `{"progressToken":7}`, false},
+		{3, `{"jsonrpc":"2.0","id":3,"method":"tools/list","_meta":{"page":2,"cursor":null}}`, `{"page":2,"cursor":null}`, false},
+		{4, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"router_status","arguments":{}},"_meta":{"progressToken":"call-4","nested":{"ok":true,"items":[1,"two"]}}}`, `{"progressToken":"call-4","nested":{"ok":true,"items":[1,"two"]}}`, false},
+		{5, `{"jsonrpc":"2.0","id":5,"method":"no/such/method","_meta":{"retry":1}}`, `{"retry":1}`, true},
+		{6, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}},"_meta":{"retry":2}}`, `{"retry":2}`, true},
+		{7, `{"jsonrpc":"1.0","id":7,"method":"ping","_meta":{"retry":3}}`, `{"retry":3}`, true},
+		{8, `{"jsonrpc":"2.0","id":8,"method":"ping"}`, ``, false},
+	}
+	var in strings.Builder
+	for _, st := range steps {
+		in.WriteString(st.line)
+		in.WriteString("\n")
+	}
+	var out bytes.Buffer
+	if err := s.Serve(strings.NewReader(in.String()), &out); err != nil {
+		t.Fatalf("Serve returned error: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != len(steps) {
+		t.Fatalf("Serve wrote %d response lines, want %d: %s", len(lines), len(steps), out.String())
+	}
+	for i, st := range steps {
+		var env map[string]any
+		if err := json.Unmarshal([]byte(lines[i]), &env); err != nil {
+			t.Fatalf("response %d is not JSON: %v (%s)", i, err, lines[i])
+		}
+		label := fmt.Sprintf("stdio response %d (id %d)", i, st.id)
+		if st.wantErr {
+			errObj, ok := env["error"].(map[string]any)
+			if !ok || errObj["code"] == nil {
+				t.Fatalf("%s: want an error envelope, got %v", label, env)
+			}
+		} else if _, ok := env["result"]; !ok {
+			t.Fatalf("%s: want a result envelope, got %v", label, env)
+		}
+		if st.meta == "" {
+			if v, ok := env["_meta"]; ok {
+				t.Errorf("%s: response invented a _meta key (%v) though the request carried none", label, v)
+			}
+			continue
+		}
+		wantMetaEcho(t, env, label, st.meta)
+	}
+
+	// The live tool payload still rides alongside the echo - the echo
+	// does not replace the result (this response also proves the call
+	// really dispatched through the registry).
+	var callResp map[string]any
+	if err := json.Unmarshal([]byte(lines[3]), &callResp); err != nil {
+		t.Fatalf("router_status response is not JSON: %v", err)
+	}
+	result, _ := callResp["result"].(map[string]any)
+	sc, _ := result["structuredContent"].(map[string]any)
+	if sc["listen"] != "127.0.0.1:20128" {
+		t.Errorf("router_status structuredContent = %v, want live listen 127.0.0.1:20128", sc)
+	}
+}
