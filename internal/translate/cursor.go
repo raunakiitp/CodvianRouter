@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -231,6 +232,26 @@ type CursorError struct {
 // Error implements error.
 func (e *CursorError) Error() string {
 	return fmt.Sprintf("cursor error: %s: %s", e.Code, e.Message)
+}
+
+// MapCursorToOpenAI maps a Cursor provider error into the OpenAI
+// client shape, preserving the provider error code and message
+// (recoverable via errors.As on *CursorError). Cursor has no HTTP
+// status on this surface, so StatusCode is 0.
+func MapCursorToOpenAI(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ce *CursorError
+	if errors.As(err, &ce) {
+		return &OpenAIError{
+			Type:     "invalid_request_error",
+			Code:     ce.Code,
+			Message:  ce.Message,
+			Provider: ce,
+		}
+	}
+	return err
 }
 
 // ---------------------------------------------------------------------------
