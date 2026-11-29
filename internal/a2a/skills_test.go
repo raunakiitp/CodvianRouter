@@ -207,23 +207,52 @@ func (f *fakeSkillSource) QuotaIntelligence(filter string) ([]mcp.QuotaIntelEntr
 }
 
 func (f *fakeSkillSource) BudgetForecast(keyID string) (mcp.BudgetForecastEntry, error) {
+	// A live burn-rate forecast: real spend + stored limit, priced from
+	// the ledger. key_id is echoed so the skill test can assert
+	// caller-scoping (the handler must report the key it was asked for).
 	return mcp.BudgetForecastEntry{
-		KeyID:            keyID,
-		InsufficientData: true,
-		UpdatedAt:        "2026-01-01T00:00:00Z",
+		KeyID:              keyID,
+		BurnRateUSDPerHour: 0.42,
+		SpendUSD24h:        10.08,
+		LimitUSD:           50,
+		LimitKnown:         true,
+		ProjectedExhaustAt: "2026-02-01T00:00:00Z",
+		InsufficientData:   false,
+		UpdatedAt:          "2026-01-15T12:00:00Z",
 	}, nil
 }
 
 func (f *fakeSkillSource) CompressionStats() mcp.CompressionStatsEntry {
-	return mcp.CompressionStatsEntry{Layers: 0, LastUpdated: "2026-01-01T00:00:00Z"}
+	// Live compression analytics: non-zero, so the compression-analytics
+	// skill test can assert it passes real (not zero) stats through.
+	return mcp.CompressionStatsEntry{
+		Layers:           3,
+		OriginalTokens:   1_200_000,
+		CompressedTokens: 720_000,
+		SavingsPct:       40.0,
+		InflationRate:    2.5,
+		BypassCount:      4,
+		LastUpdated:      "2026-01-15T12:00:00Z",
+	}
 }
 
 func (f *fakeSkillSource) EvalSchedules() ([]mcp.EvalScheduleEntry, error) {
-	return []mcp.EvalScheduleEntry{}, nil
+	return []mcp.EvalScheduleEntry{
+		{ID: "eval-nightly", Suite: "regression", EverySec: 86400, Enabled: true, TimeZone: "UTC", LastRun: "2026-01-14T00:00:00Z", NextRun: "2026-01-15T00:00:00Z", UseRealEngine: true},
+		{ID: "eval-weekly", Suite: "capability", EverySec: 604800, Enabled: false, TimeZone: "America/New_York", LastRun: "2026-01-08T00:00:00Z", NextRun: "2026-01-15T00:00:00Z", UseRealEngine: false},
+	}, nil
 }
 
 func (f *fakeSkillSource) OrgReport() mcp.OrgReportEntry {
-	return mcp.OrgReportEntry{UpdatedAt: "2026-01-01T00:00:00Z"}
+	return mcp.OrgReportEntry{
+		Orgs:           2,
+		Teams:          6,
+		Keys:           14,
+		BoundKeys:      12,
+		TotalBudgetUSD: 12500,
+		ConsumedUSD:    3120.50,
+		UpdatedAt:      "2026-01-15T12:00:00Z",
+	}
 }
 
 // fakeInvalidInputError stands in for mcp.ErrInvalidInput
@@ -1461,5 +1490,153 @@ func TestHealthReportLocalOperatorKeepsFullSet(t *testing.T) {
 	// absence assertion is not vacuous.
 	if dbs["note"] != "sentinel-note usage_events 99" {
 		t.Errorf("databases.note = %v, want the sentinel note kept for the operator", dbs["note"])
+	}
+}
+
+// --- P1.2 expansion skills: each executed through InvokeSkill ---
+//
+// Bug-hunt finding: the six expansion handlers (budget-forecasting,
+// cost-estimation, route-preview, compression-analytics,
+// eval-management, org-reporting) had NO test executing them. These
+// tests pin that each one runs against the live source and returns
+// non-degenerate results (real values from the fake's inputs, never
+// an all-zero or empty passthrough).
+
+func TestBudgetForecastingExecutes(t *testing.T) {
+	src := newFakeSkillSource()
+	out := invokeSkill(t, operatorCtx(), src, "budget-forecasting", map[string]any{"key_id": "key-1"})
+	if out["key_id"] != "key-1" {
+		t.Errorf("key_id = %v, want key-1 (the source echoes the key it forecast for)", out["key_id"])
+	}
+	if out["burn_rate_usd_per_hour"] != float64(0.42) || out["spend_usd_24h"] != float64(10.08) {
+		t.Errorf("forecast = %v, want the live burn rate $0.42/h and 24h spend $10.08", out)
+	}
+	if out["limit_known"] != true || out["limit_usd"] != float64(50) {
+		t.Errorf("forecast = %v, want limit_known true limit_usd 50", out)
+	}
+	if out["insufficient_data"] != false {
+		t.Errorf("insufficient_data = %v, want false (real forecast, not an insufficiency passthrough)", out["insufficient_data"])
+	}
+	if out["projected_exhaust_at"] != "2026-02-01T00:00:00Z" {
+		t.Errorf("projected_exhaust_at = %v, want 2026-02-01T00:00:00Z", out["projected_exhaust_at"])
+	}
+	if out["scope"] != "local-operator" {
+		t.Errorf("scope = %v, want local-operator", out["scope"])
+	}
+}
+
+func TestBudgetForecastingGatewayKeyScoped(t *testing.T) {
+	src := newFakeSkillSource()
+	out := invokeSkill(t, gatewayCtx("key-1"), src, "budget-forecasting", map[string]any{"key_id": "key-1"})
+	if out["scoped_to_key"] != "key-1" || out["scope"] != "gateway-key" {
+		t.Errorf("scope = %v scoped_to_key = %v, want gateway-key / key-1", out["scope"], out["scoped_to_key"])
+	}
+	if out["key_id"] != "key-1" {
+		t.Errorf("key_id = %v, want the caller's own key key-1", out["key_id"])
+	}
+	raw := resultJSON(t, out)
+	if strings.Contains(raw, `"key_id":"key-2"`) {
+		t.Errorf("result must not name another key: %s", raw)
+	}
+}
+
+func TestBudgetForecastingGatewayForeignKeyRejected(t *testing.T) {
+	src := newFakeSkillSource()
+	err := invokeSkillErr(t, gatewayCtx("key-1"), src, "budget-forecasting", map[string]any{"key_id": "key-2"})
+	if err == nil || !strings.Contains(err.Error(), `"key-2"`) {
+		t.Errorf("foreign-key error = %v, want refusal naming key-2", err)
+	}
+}
+
+func TestCostEstimationExecutes(t *testing.T) {
+	src := newFakeSkillSource()
+	out := invokeSkill(t, operatorCtx(), src, "cost-estimation", map[string]any{
+		"model":      "coder-model",
+		"messages":   `[{"role": "user", "content": "How do I build a router?"}]`,
+		"max_tokens": 512,
+	})
+	if out["model"] != "coder-model" {
+		t.Errorf("model = %v, want coder-model", out["model"])
+	}
+	// prompt_tokens is a real count (non-degenerate), not the
+	// len(prompt)/4 heuristic placeholder — that upgrade is tracked
+	// separately; here we pin that the skill executes and echoes input.
+	if pt, ok := out["prompt_tokens"].(float64); !ok || pt < 1 {
+		t.Errorf("prompt_tokens = %v, want a token count >= 1", out["prompt_tokens"])
+	}
+	if out["cost_known"] != false {
+		t.Errorf("cost_known = %v, want false (no price book wired through SkillSource yet)", out["cost_known"])
+	}
+}
+
+func TestRoutePreviewExecutes(t *testing.T) {
+	src := newFakeSkillSource()
+	out := invokeSkill(t, operatorCtx(), src, "route-preview", map[string]any{"model": "coder-model"})
+	if out["model"] != "coder-model" {
+		t.Errorf("model = %v, want coder-model", out["model"])
+	}
+	cands, ok := out["eligible_candidates"].([]any)
+	if !ok || len(cands) != 1 {
+		t.Fatalf("eligible_candidates = %v, want 1 candidate for coder-model", out["eligible_candidates"])
+	}
+	c, _ := cands[0].(map[string]any)
+	if c["provider_id"] != "p1" {
+		t.Errorf("provider_id = %v, want p1", c["provider_id"])
+	}
+	// Non-degenerate: capability metadata from the live registry, not an empty list.
+	if c["source"] != "test_fake" {
+		t.Errorf("source = %v, want test_fake", c["source"])
+	}
+}
+
+func TestCompressionAnalyticsExecutes(t *testing.T) {
+	src := newFakeSkillSource()
+	out := invokeSkill(t, operatorCtx(), src, "compression-analytics", nil)
+	if out["layers"] != float64(3) {
+		t.Errorf("layers = %v, want 3 (real compression stats, not zero)", out["layers"])
+	}
+	if out["original_tokens"] != float64(1_200_000) || out["compressed_tokens"] != float64(720_000) {
+		t.Errorf("tokens = %v/%v, want 1_200_000 / 720_000", out["original_tokens"], out["compressed_tokens"])
+	}
+	if out["savings_pct"] != float64(40) {
+		t.Errorf("savings_pct = %v, want 40", out["savings_pct"])
+	}
+	if out["bypass_count"] != float64(4) {
+		t.Errorf("bypass_count = %v, want 4", out["bypass_count"])
+	}
+}
+
+func TestEvalManagementExecutes(t *testing.T) {
+	src := newFakeSkillSource()
+	out := invokeSkill(t, operatorCtx(), src, "eval-management", nil)
+	schedules, ok := out["schedules"].([]any)
+	if !ok || len(schedules) != 2 {
+		t.Fatalf("schedules = %v, want 2 entries", out["schedules"])
+	}
+	first, _ := schedules[0].(map[string]any)
+	if first["id"] != "eval-nightly" || first["suite"] != "regression" {
+		t.Errorf("first schedule = %v, want eval-nightly regression", first)
+	}
+	// Non-degenerate: every row carries next_run (eval rows must not
+	// lack next_run — A5.3 honesty fix).
+	if _, has := first["next_run"]; !has {
+		t.Errorf("schedule row = %v, missing next_run", first)
+	}
+	if first["next_run"] != "2026-01-15T00:00:00Z" {
+		t.Errorf("next_run = %v, want 2026-01-15T00:00:00Z", first["next_run"])
+	}
+}
+
+func TestOrgReportingExecutes(t *testing.T) {
+	src := newFakeSkillSource()
+	out := invokeSkill(t, operatorCtx(), src, "org-reporting", nil)
+	if out["orgs"] != float64(2) || out["teams"] != float64(6) || out["keys"] != float64(14) {
+		t.Errorf("orgs/teams/keys = %v/%v/%v, want 2/6/14", out["orgs"], out["teams"], out["keys"])
+	}
+	if out["bound_keys"] != float64(12) {
+		t.Errorf("bound_keys = %v, want 12", out["bound_keys"])
+	}
+	if out["total_budget_usd"] != float64(12500) || out["consumed_usd"] != float64(3120.5) {
+		t.Errorf("budgets = %v/%v, want 12500 / 3120.5", out["total_budget_usd"], out["consumed_usd"])
 	}
 }
