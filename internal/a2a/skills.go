@@ -1100,7 +1100,7 @@ func skillHealthReport(ctx context.Context, src SkillSource, args json.RawMessag
 // --- list-capabilities ----------------------------------------------------
 //
 // Per-caller shape (Integration-B item C, bug-hunt finding 10):
-// the old handler returned the full set to anyone — all 6 skill
+// the old handler returned the full set to anyone — all skill
 // descriptors, all strategies, all MCP tool names, and router
 // facts including the gateway_keys count — with no caller check
 // at all. The handler now resolves the caller first (fail

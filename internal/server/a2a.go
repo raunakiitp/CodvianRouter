@@ -949,7 +949,7 @@ func a2aSkillErrorCode(err error) int {
 	return -32602
 }
 
-// handleA2ASkillsList runs skills/list: the six skill descriptors
+// handleA2ASkillsList runs skills/list: the twelve skill descriptors
 // from the A2A skill registry, in fixed order. No live state is
 // read and no args are needed — params, if any, are ignored.
 func (s *Server) handleA2ASkillsList(w http.ResponseWriter, req a2aRPCRequest) {

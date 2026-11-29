@@ -55,7 +55,7 @@ func a2aResultSkills(t *testing.T, out map[string]any) []any {
 }
 
 // TestA2ASkillsListReturnsTwelveDescriptors: skills/list returns the
-// 6 skill descriptors from the live registry, in fixed order —
+// 12 skill descriptors from the live registry, in fixed order —
 // the same list the agent card reports, never a hardcoded copy.
 func TestA2ASkillsListReturnsTwelveDescriptors(t *testing.T) {
 	srv := newA2ATestServer(t, &fakeEngine{}, t.TempDir(), true)

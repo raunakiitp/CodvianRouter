@@ -14,7 +14,7 @@
 //     401 in the default mode);
 //   - the feed values the section renders are exactly the live
 //     endpoint's values, enabled and disabled: enabled flag,
-//     all five per-state counts, the six skill ids, protocol
+//     all five per-state counts, the twelve skill ids, protocol
 //     version 2025-03-26 — and a keyless call is refused 401,
 //     which is why the section needs the key;
 //   - the served inline script parses (node --check).

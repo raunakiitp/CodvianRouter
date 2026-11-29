@@ -1,7 +1,7 @@
 // M9.9 A2A Agent Card tests (internal/server/a2a_card.go): real HTTP
 // via httptest — no mocks standing in for the wire.
 //
-// The six skill descriptors are passed literally, in the contract's
+// The twelve skill descriptors are passed literally, in the contract's
 // fixed order, for the fixture-based tests below; the real registry
 // is covered separately by TestA2AAgentCardRealSkillDescriptors,
 // which serves internal/a2a.SkillDescriptors() through the handler.
