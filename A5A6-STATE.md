@@ -1,7 +1,7 @@
 # A5 (MCP/A2A) + A6 (Translators) — STATE
 
-Last updated: 2026-11-29
-Current main: `70f76d1de523008695dd03d6d5cd919bfc66b004`
+Last updated: 2026-11-30
+Current main: `2b066b68f2ce35f285e1e994cad8e1ef6fac65b1`
 
 ## A6 — Translators: features landed
 
@@ -13,14 +13,17 @@ Current main: `70f76d1de523008695dd03d6d5cd919bfc66b004`
 | A6-D4 | Image translation depth: size<->aspect-ratio mapping, media integrity checks, nested tool-result images | `internal/translate/image.go` | `image_test.go` |
 | A6-D5 | Per-pair streaming translators — every registered pair sets `Pair.Stream`; streams never fall back to a generic wire translator | `internal/translate/hub.go`, `registry.go` | `stream_test.go` |
 | A6-D6 | Message-thread gate: `400 thread_unsupported_request` | `internal/translate/thread.go` | `internal/server/thread_gate_test.go` |
-| A6-D7 | Error mapping preserving provider error shape: `OpenAIError` wraps the provider error via `Unwrap()` so `errors.As` recovers it after translation; per-pair `MapError` on the registry, no central error map | `internal/translate/errors.go`, `registry.go`, `clova.go`, `cursor.go`, `kiro.go`, `responses.go` | `map_error_test.go` — 16 named per-pair cases (shape, status/code/type/message, retryability, pass-through, nil) |
+| A6-D7 | Error mapping preserving provider error shape: `OpenAIError` wraps the provider error via `Unwrap()` so `errors.As` recovers it after translation; per-pair `MapError` on the registry, no central error map | `internal/translate/errors.go`, `registry.go`, `clova.go`, `cursor.go`, `kiro.go`, `responses.go` | `map_error_test.go` — 17 named per-pair cases (shape, status/code/type/message, retryability, pass-through, nil) |
+| A6-R3 | Request-path error mapping: `translateRequest` routes the pair `Request` and final `StripTarget` errors through that pair MapError, so a provider error reaches an OpenAI-shaped client as `*OpenAIError` carrying the provider status/code/type/message and recoverable via `errors.As`; translation refusals (`*UnrepresentableError`) keep their failover classification and are never remapped | `internal/translate/hub.go` | `request_error_test.go` — per-pair request-path table (9 pairs) + refusal pass-through (9 pairs); fails when the hub mapping or a pair `MapError` is removed |
+| A6-R3b | Antigravity pair error mapping: Cloud Code Assist Gemini-shaped errors map to `*OpenAIError` (429 -> `rate_limit_error` / `RESOURCE_EXHAUSTED`) with the `*wire.GeminiError` wrapped for `errors.As`/`Unwrap` and retryability kept the provider own; the pair was the only one of nine with no `MapError` | `internal/translate/antigravity.go`, `registry.go` | `request_error_test.go` — `TestMapAntigravityToOpenAIPreservesProviderShape`, `TestEveryRegisteredPairHasMapError`; `stream_test.go` antigravity case |
 | A6-D3 | Web-tool shim: serialize tool definitions into the system prompt, parse `<tool-call>` back out | `internal/translate/webtool/` | `webtool_test.go` — 9 tests incl. round-trip |
 
-Registry facts verified from source at `70f76d1`:
+Registry facts verified from source at `2b066b6`:
 - 10 registered formats (`AllFormats`)
 - 9 registered directional pairs (`RegisterPair(&Pair{...})` in `registry.go`)
 - Codex is registered as a format only (patterns-only, no translator)
-- 14 test files under `internal/translate/`
+- 15 test files under `internal/translate/`
+- every one of the 9 pairs sets both `Pair.Stream` and `Pair.MapError`
 
 ## A5 — MCP/A2A: features landed
 
@@ -54,6 +57,7 @@ MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/li
 - Merge-commit only, never squash; never pushed to main directly; branch names `area/a5-*`, `area/a6-*`.
 - Every PR verified against live GitHub: the five required checks (ci, client-smoke, bench-smoke, sbom-and-vuln, playwright) green before merge; main SHA confirmed moved after each merge.
 - Zero competitor-router strings; `scripts/check-naming.py` green on every PR.
+- A6-R3 feature PR #189 merged with merge commit `2b066b6`; five required checks green on PR head `518e597` before merge.
 
 ## Local environment note
 
