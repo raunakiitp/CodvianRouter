@@ -62,6 +62,11 @@ type fakeSkillSource struct {
 	costCalls    int
 	lastCostKey  string
 	lastCostDays int
+	// prices, when set, is the per-1M-token price book the fake
+	// reports (key "provider/model"). Used by the cost-estimation
+	// fail-when-removed test: a priced pair must produce a real
+	// estimated_cost_usd, proving the skill reads ModelPrices.
+	prices map[string]struct{ PromptPer1M, CompletionPer1M float64 }
 }
 
 func newFakeSkillSource() *fakeSkillSource {
@@ -224,8 +229,16 @@ func (f *fakeSkillSource) BudgetForecast(keyID string) (mcp.BudgetForecastEntry,
 }
 
 func (f *fakeSkillSource) PriceKnown(provider, model string) bool {
-	// Test fake: no price book wired, so nothing is priced.
-	return false
+	_, ok := f.prices[provider+"/"+model]
+	return ok
+}
+
+func (f *fakeSkillSource) ModelPrices(provider, model string) (promptPer1M, completionPer1M *float64, known bool) {
+	if p, ok := f.prices[provider+"/"+model]; ok {
+		p1, c1 := p.PromptPer1M, p.CompletionPer1M
+		return &p1, &c1, true
+	}
+	return nil, nil, false
 }
 
 func (f *fakeSkillSource) CompressionStats() mcp.CompressionStatsEntry {
@@ -1652,5 +1665,51 @@ func TestOrgReportingExecutes(t *testing.T) {
 	}
 	if out["total_budget_usd"] != float64(12500) || out["consumed_usd"] != float64(3120.5) {
 		t.Errorf("budgets = %v/%v, want 12500 / 3120.5", out["total_budget_usd"], out["consumed_usd"])
+	}
+}
+
+// TestCostEstimationPricesFromLiveSource is the fail-when-removed
+// test for A5-R6: with a real (provider, model) price wired into
+// the source, the skill must return cost_known=true and a
+// non-zero estimated_cost_usd COMPUTED from that price, not a
+// flat invented rate. If the skill stops calling ModelPrices and
+// starts guessing, this fails.
+func TestCostEstimationPricesFromLiveSource(t *testing.T) {
+	src := newFakeSkillSource()
+	src.prices = map[string]struct{ PromptPer1M, CompletionPer1M float64 }{
+		"p1/coder-model": {PromptPer1M: 3.0, CompletionPer1M: 15.0},
+	}
+	const userMsg = "How do I build a router?"
+	const wantPromptTokens = "user: How do I build a router?\n"
+	tc, err := tokencount.Count("coder-model", wantPromptTokens)
+	if err != nil {
+		t.Fatalf("tokencount.Count: %v", err)
+	}
+	const maxTokens = 512
+	out := invokeSkill(t, operatorCtx(), src, "cost-estimation", map[string]any{
+		"model":       "coder-model",
+		"provider_id": "p1",
+		"messages":    "[{\"role\": \"user\", \"content\": \"" + userMsg + "\"}]",
+		"max_tokens":  maxTokens,
+	})
+	if out["cost_known"] != true {
+		t.Fatalf("cost_known = %v, want true with a priced provider-model pair", out["cost_known"])
+	}
+	if out["price_source"] != "price_book" {
+		t.Errorf("price_source = %v, want price_book", out["price_source"])
+	}
+	wantCost := float64(tc.Tokens)*3.0/1e6 + float64(maxTokens)*15.0/1e6
+	gotCost, ok := out["estimated_cost_usd"].(float64)
+	if !ok {
+		t.Fatalf("estimated_cost_usd = %v, want a number", out["estimated_cost_usd"])
+	}
+	if diff := gotCost - wantCost; diff > 1e-12 || diff < -1e-12 {
+		t.Errorf("estimated_cost_usd = %.12f, want %.12f (computed from the live price)", gotCost, wantCost)
+	}
+	if gotCost == 0 {
+		t.Error("estimated_cost_usd = 0 for a priced pair - the price was not used")
+	}
+	if pt, _ := out["prompt_tokens"].(float64); int(pt) != tc.Tokens {
+		t.Errorf("prompt_tokens = %v, want %d", out["prompt_tokens"], tc.Tokens)
 	}
 }

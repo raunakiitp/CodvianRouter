@@ -348,6 +348,13 @@ func (f *fakeSource) PriceKnown(provider, model string) bool {
 	_, ok := f.rates[provider+"/"+model]
 	return ok
 }
+func (f *fakeSource) ModelPrices(provider, model string) (promptPer1M, completionPer1M *float64, known bool) {
+	rate, ok := f.rates[provider+"/"+model]
+	if !ok {
+		return nil, nil, false
+	}
+	return &rate, &rate, true
+}
 func (f *fakeSource) Status() StatusInfo { return f.status }
 
 // CacheStats counts the fake's in-memory exact layer only; the

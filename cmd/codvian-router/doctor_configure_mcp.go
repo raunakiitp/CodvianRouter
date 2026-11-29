@@ -611,9 +611,21 @@ func (s *registryMCPSource) PriceKnown(provider, model string) bool {
 	return prices.Known(provider, model)
 }
 
+// ModelPrices returns the per-1M-token prices for a
+// (provider, model) pair from the real price book.
+func (s *registryMCPSource) ModelPrices(provider, model string) (promptPer1M, completionPer1M *float64, known bool) {
+	prices, err := s.ledgerPrices()
+	if err != nil || !prices.Known(provider, model) {
+		return nil, nil, false
+	}
+	promptRate := prices.Cost(provider, model, 1000000, 0)
+	completionRate := prices.Cost(provider, model, 0, 1000000)
+	return &promptRate, &completionRate, true
+}
+
 // promptUSDPer1M returns the prompt rate per 1M tokens for one
 // (provider, model) pair from the real price book, and whether
-// it is known. Unknown is nil — never a guessed rate, never $0.
+// it is known. Unknown is nil: never a guessed rate, never $0.
 func (s *registryMCPSource) promptUSDPer1M(provider, model string) (*float64, bool) {
 	prices, err := s.ledgerPrices()
 	if err != nil || !prices.Known(provider, model) {
