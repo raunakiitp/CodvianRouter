@@ -296,14 +296,21 @@ func TestHubStreamErrorMappingPerPair(t *testing.T) {
 		})
 	})
 
-	t.Run("openai -> antigravity: Gemini error passes through as *wire.GeminiError (no mapper)", func(t *testing.T) {
+	t.Run("openai -> antigravity: Gemini error maps to *OpenAIError wrapping *wire.GeminiError", func(t *testing.T) {
 		assertStreamError(t, FormatOpenAI, FormatAntigravity, antigravityRateLimit, func(t *testing.T, err error) {
-			var ge *wire.GeminiError
-			if !errors.As(err, &ge) {
-				t.Fatalf("got %T (%v), want *wire.GeminiError", err, err)
+			var oe *OpenAIError
+			if !errors.As(err, &oe) {
+				t.Fatalf("got %T (%v), want *OpenAIError", err, err)
 			}
-			if ge.StatusCode != 429 || ge.Status != "RESOURCE_EXHAUSTED" {
-				t.Errorf("mapped = %+v", ge)
+			if oe.StatusCode != 429 || oe.Type != "rate_limit_error" || oe.Code != "RESOURCE_EXHAUSTED" || oe.Message != "Resource exhausted" {
+				t.Errorf("mapped = %+v", oe)
+			}
+			var ge *wire.GeminiError
+			if !errors.As(err, &ge) || ge.StatusCode != 429 {
+				t.Errorf("provider shape lost: %v", err)
+			}
+			if !wire.IsRetryable(err) {
+				t.Error("retryability lost")
 			}
 		})
 	})
