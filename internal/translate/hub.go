@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"io"
 
 	"github.com/raunakiitp/codvian-router/internal/wire"
@@ -59,7 +60,41 @@ func translateRequest(from, to Format, req any) (any, error) {
 	if !ok {
 		return nil, unrep("no translation pair %s -> %s", from, to)
 	}
-	return p.Request(req)
+	// Strip the canonical request per the target format's config
+	// before conversion, so the converter receives only the
+	// parameters the target's policy allows.
+	if from == FormatOpenAI {
+		canonical, err := chatRequestValue(req)
+		if err != nil {
+			return nil, err
+		}
+		stripped, err := StripCanonical(to, canonical)
+		if err != nil {
+			return nil, err
+		}
+		req = stripped
+	}
+	out, err := p.Request(req)
+	if err != nil {
+		return nil, err
+	}
+	return StripTarget(to, out)
+}
+
+// chatRequestValue unwraps the canonical OpenAI request value accepted
+// by every openai -> target pair.
+func chatRequestValue(req any) (wire.ChatCompletionRequest, error) {
+	switch r := req.(type) {
+	case wire.ChatCompletionRequest:
+		return r, nil
+	case *wire.ChatCompletionRequest:
+		if r == nil {
+			return wire.ChatCompletionRequest{}, fmt.Errorf("translate: nil *wire.ChatCompletionRequest")
+		}
+		return *r, nil
+	default:
+		return wire.ChatCompletionRequest{}, fmt.Errorf("translate: request is %T, want wire.ChatCompletionRequest", req)
+	}
 }
 
 // translateResponse converts a response in `to` format back into a
