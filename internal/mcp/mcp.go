@@ -603,12 +603,16 @@ func toolArgsText(name string, args map[string]any) string {
 
 // request is one incoming JSON-RPC message. ID is raw so a string,
 // number or null id round-trips verbatim; a missing id marks a
-// notification, which gets no response.
+// notification, which gets no response. Meta is the optional _meta
+// object the client attached to the request; every response to this
+// request echoes it back (MCP _meta honoring), on stdio and on the
+// HTTP/SSE transports alike.
 type request struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params"`
+	Meta    json.RawMessage `json:"_meta"`
 }
 
 type response struct {
@@ -623,19 +627,44 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-func errResponse(id json.RawMessage, code int, msg string) []byte {
-	if id == nil {
-		id = json.RawMessage("null")
+func metaObject(meta json.RawMessage) map[string]any {
+	if len(meta) == 0 {
+		return nil
 	}
-	raw, _ := json.Marshal(response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: msg}})
+	var m map[string]any
+	if err := json.Unmarshal(meta, &m); err != nil {
+		return nil
+	}
+	return m
+}
+
+func okResponse(id json.RawMessage, meta json.RawMessage, result any) []byte {
+	body := map[string]any{"jsonrpc": "2.0"}
+	if id == nil {
+		body["id"] = nil
+	} else {
+		body["id"] = id
+	}
+	if m := metaObject(meta); m != nil {
+		body["_meta"] = m
+	}
+	body["result"] = result
+	raw, _ := json.Marshal(body)
 	return raw
 }
 
-func okResponse(id json.RawMessage, result any) []byte {
+func errResponse(id json.RawMessage, meta json.RawMessage, code int, msg string) []byte {
+	body := map[string]any{"jsonrpc": "2.0"}
 	if id == nil {
-		id = json.RawMessage("null")
+		body["id"] = nil
+	} else {
+		body["id"] = id
 	}
-	raw, _ := json.Marshal(response{JSONRPC: "2.0", ID: id, Result: result})
+	if m := metaObject(meta); m != nil {
+		body["_meta"] = m
+	}
+	body["error"] = map[string]any{"code": code, "message": msg}
+	raw, _ := json.Marshal(body)
 	return raw
 }
 
@@ -724,10 +753,10 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 	}
 	var req request
 	if err := json.Unmarshal(raw, &req); err != nil {
-		return errResponse(nil, -32700, fmt.Sprintf("parse error: %v", err))
+		return errResponse(nil, nil, -32700, fmt.Sprintf("parse error: %v", err))
 	}
 	if req.JSONRPC != "2.0" || req.Method == "" {
-		return errResponse(req.ID, -32600, "invalid request: expected a JSON-RPC 2.0 object with a method")
+		return errResponse(req.ID, req.Meta, -32600, "invalid request: expected a JSON-RPC 2.0 object with a method")
 	}
 	isNotification := len(req.ID) == 0
 	switch req.Method {
@@ -735,7 +764,7 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 		if isNotification {
 			return nil
 		}
-		return okResponse(req.ID, map[string]any{
+		return okResponse(req.ID, req.Meta, map[string]any{
 			"protocolVersion": ProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": ServerName, "version": s.version},
@@ -748,7 +777,7 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 		if isNotification {
 			return nil
 		}
-		return okResponse(req.ID, map[string]any{})
+		return okResponse(req.ID, req.Meta, map[string]any{})
 	case "tools/list":
 		if isNotification {
 			return nil
@@ -757,7 +786,7 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 		// a scoped caller sees only the tools its scopes permit
 		// calling. Off by default — the full cardinality-filtered
 		// manifest is announced, unchanged.
-		return okResponse(req.ID, map[string]any{"tools": dispatch.visibleToolsFor(dispatch.identity)})
+		return okResponse(req.ID, req.Meta, map[string]any{"tools": dispatch.visibleToolsFor(dispatch.identity)})
 	case "tools/call":
 		if isNotification {
 			return nil
@@ -780,7 +809,7 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 					tool = nameOnly.Name
 				}
 				s.auditCall(id, tool, nil, AuditDeny, fmt.Sprintf("invalid params: %v", err), nil, -32602)
-				return errResponse(req.ID, -32602, fmt.Sprintf("invalid params: %v", err))
+				return errResponse(req.ID, req.Meta, -32602, fmt.Sprintf("invalid params: %v", err))
 			}
 		}
 		// Visibility, scope check, then guardrail, then dispatch
@@ -796,7 +825,7 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 		if !s.isToolVisible(params.Name) {
 			errMsg := "unknown tool: " + params.Name
 			s.auditCall(id, params.Name, params.Arguments, AuditDeny, errMsg, nil, -32602)
-			return errResponse(req.ID, -32602, errMsg)
+			return errResponse(req.ID, req.Meta, -32602, errMsg)
 		}
 		// Scope check. Scope enforcement is ON by default with no
 		// off switch: a known tool the caller lacks scopes for
@@ -805,7 +834,7 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 		if required, known := RequiredScopes(params.Name); known {
 			if chk := CheckScopes(id.Scopes, required); !chk.Allowed {
 				s.auditCall(id, params.Name, params.Arguments, AuditDeny, chk.Reason, nil, ScopeDeniedCode)
-				return errResponse(req.ID, ScopeDeniedCode, "scope denied: "+chk.Reason)
+				return errResponse(req.ID, req.Meta, ScopeDeniedCode, "scope denied: "+chk.Reason)
 			}
 		}
 		// Guardrail, tool_args phase (see WithGuardrail): a blocked
@@ -815,7 +844,7 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 		if s.guard != nil {
 			if res := s.guard.Check(toolArgsText(params.Name, params.Arguments), guardrails.PhaseMCPToolArgs); res.Blocked {
 				s.auditCall(id, params.Name, params.Arguments, AuditDeny, "guardrail: "+res.BlockReason, nil, guardrails.PolicyRefusalCode)
-				return errResponse(req.ID, guardrails.PolicyRefusalCode, "policy refusal: "+res.BlockReason)
+				return errResponse(req.ID, req.Meta, guardrails.PolicyRefusalCode, "policy refusal: "+res.BlockReason)
 			}
 		}
 		// Dispatch through the copy built at call entry (see
@@ -833,15 +862,15 @@ func (s *Server) handleWithIdentity(ctx context.Context, raw []byte, id ClientId
 		result, errMsg := dispatch.callTool(params.Name, params.Arguments)
 		if errMsg != "" {
 			s.auditCall(id, params.Name, params.Arguments, AuditDeny, errMsg, nil, -32602)
-			return errResponse(req.ID, -32602, errMsg)
+			return errResponse(req.ID, req.Meta, -32602, errMsg)
 		}
 		s.auditCall(id, params.Name, params.Arguments, AuditAllow, "", result, 0)
-		return okResponse(req.ID, result)
+		return okResponse(req.ID, req.Meta, result)
 	default:
 		if isNotification {
 			return nil
 		}
-		return errResponse(req.ID, -32601, fmt.Sprintf("method not found: %s", req.Method))
+		return errResponse(req.ID, req.Meta, -32601, fmt.Sprintf("method not found: %s", req.Method))
 	}
 }
 
@@ -928,7 +957,7 @@ func (s *Server) Serve(r io.Reader, w io.Writer) error {
 			return fmt.Errorf("mcp: reading stdin: %w", err)
 		}
 		if tooLong {
-			resp := errResponse(nil, -32700, "parse error: message exceeds 1 MiB")
+			resp := errResponse(nil, nil, -32700, "parse error: message exceeds 1 MiB")
 			if _, err := w.Write(append(resp, '\n')); err != nil {
 				return fmt.Errorf("mcp: writing response: %w", err)
 			}
