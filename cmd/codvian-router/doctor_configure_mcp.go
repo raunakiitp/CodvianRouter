@@ -2248,7 +2248,8 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 		WithGuardrail(guard).
 		WithClientIdentity(mcp.LocalOperator()).
 		WithToolFilter(toolAllow, toolDeny).
-		WithMaxTools(maxTools)
+		WithMaxTools(maxTools).
+		WithScopeFilteredListing(opts.mcpScopeFilterList)
 	// M9.1: audit every stdio tool call to <data-dir>/mcp/audit.jsonl
 	// (inputs SHA-256-hashed, outputs truncated — see internal/mcp).
 	// A log that cannot be opened warns on stderr and the server
