@@ -196,6 +196,14 @@ type SkillSource interface {
 	DBHealth() mcp.DBHealth
 	RoutingStrategy(chain string) mcp.StrategyInfo
 	PriceKnown(provider, model string) bool
+	// ModelPrices returns the per-1M-token prices for a
+	// (provider, model) pair: prompt (input) and completion
+	// (output). Both are non-nil when the price is fully known.
+	// Either may be nil when only one leg is configured — the
+	// blended price is then unknown. A fully unknown price
+	// returns (nil, nil, false). The model-level fallback is
+	// consulted when no pair price exists.
+	ModelPrices(provider, model string) (promptPer1M, completionPer1M *float64, known bool)
 	// P1.2 ecosystem expansion — new data sources.
 	CapabilityEntries() []mcp.CapabilityEntry
 	QuotaIntelligence(filter string) ([]mcp.QuotaIntelEntry, error)
@@ -218,10 +226,18 @@ var _ SkillSource = (mcp.Source)(nil)
 // built from the server config that enabled them) reports their
 // names here. The known transport names are "a2a" (this JSON-RPC
 // endpoint), "http-gateway" (the /v1 gateway), "mcp-stdio",
-// "mcp-sse" and "mcp-streamable-http". No source implements this
-// today, so the field is omitted with a note — the list is never
-// hardcoded in this file, because a hardcoded list would drift
-// the moment a transport is enabled or disabled in config.
+// "mcp-sse" and "mcp-streamable-http". The HTTP serve source
+// (serverMCPSource, internal/server/mcp_http.go) implements it,
+// reading the live config + M9.7 transport toggles: "http-gateway"
+// always, "a2a" only when A2AEnabled, "mcp-sse" / "mcp-streamable-http"
+// only when their toggles are on. The stdio source
+// (registryMCPSource, cmd/codvian-router) does NOT implement it and
+// never reaches this skill: A2A skills are served only over the HTTP
+// /a2a transport (there is no stdio A2A transport; see
+// internal/server/a2a.go), and a stdio process cannot observe an HTTP
+// process's toggles — listing its own "mcp-stdio" there would describe
+// the wrong process. A source that does not implement it is reported
+// as not exposing transport state, never given a hardcoded list.
 // (Same optional-interface pattern as mcp's
 // modelStatsAvailable: a source that does not implement it is
 // treated as not reporting, never as an error.)
@@ -1251,11 +1267,14 @@ func skillCostEstimation(ctx context.Context, src SkillSource, args json.RawMess
 	}
 	tokCount := tc.Tokens
 
-	priceKnown := false
+	var estCostUSD *float64
 	priceSource := "unknown"
 	if providerID != "" {
-		priceKnown = src.PriceKnown(providerID, model)
-		if priceKnown {
+		promptPer1M, completionPer1M, known := src.ModelPrices(providerID, model)
+		if known && promptPer1M != nil && completionPer1M != nil {
+			// Cost = prompt_tokens * (prompt_per_1M / 1e6) + est_completion_tokens * (completion_per_1M / 1e6)
+			cost := float64(tokCount)*(*promptPer1M)/1e6 + maxTokens*(*completionPer1M)/1e6
+			estCostUSD = &cost
 			priceSource = "price_book"
 		}
 	}
@@ -1267,10 +1286,15 @@ func skillCostEstimation(ctx context.Context, src SkillSource, args json.RawMess
 		"est_completion_tokens": int(maxTokens),
 		"token_encoding":        tc.Encoding,
 		"token_estimated":       tc.Estimated,
-		"cost_known":            priceKnown,
+		"cost_known":            estCostUSD != nil,
 		"price_source":          priceSource,
-		"warning":               "Pricing not available through the MCP source; price book integration is a P1.7 follow-up",
 		"scope":                 "gateway-key",
+	}
+	if estCostUSD != nil {
+		payload["estimated_cost_usd"] = *estCostUSD
+	} else {
+		payload["estimated_cost_usd"] = nil
+		payload["warning"] = "price unknown for (provider, model) — no operator-configured price and no synced price available"
 	}
 	if isLocalOperator(ctx) {
 		payload["scope"] = "local-operator"

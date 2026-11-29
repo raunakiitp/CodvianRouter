@@ -59,11 +59,14 @@ func (pinStubSource) SetBudgetGuard(keyID string, limitUSD float64, unpricedPoli
 	return nil
 }
 func (pinStubSource) PriceKnown(provider, model string) bool { return false }
-func (pinStubSource) Status() mcp.StatusInfo                 { return mcp.StatusInfo{} }
-func (pinStubSource) CacheStats() mcp.CacheStats             { return mcp.CacheStats{} }
-func (pinStubSource) CacheFlush(tenant string) (int, error)  { return 0, nil }
-func (pinStubSource) DBHealth() mcp.DBHealth                 { return mcp.DBHealth{} }
-func (pinStubSource) DBStats() mcp.DBStats                   { return mcp.DBStats{} }
+func (pinStubSource) ModelPrices(provider, model string) (promptPer1M, completionPer1M *float64, known bool) {
+	return nil, nil, false
+}
+func (pinStubSource) Status() mcp.StatusInfo                { return mcp.StatusInfo{} }
+func (pinStubSource) CacheStats() mcp.CacheStats            { return mcp.CacheStats{} }
+func (pinStubSource) CacheFlush(tenant string) (int, error) { return 0, nil }
+func (pinStubSource) DBHealth() mcp.DBHealth                { return mcp.DBHealth{} }
+func (pinStubSource) DBStats() mcp.DBStats                  { return mcp.DBStats{} }
 func (pinStubSource) MemoryAdd(caller, text string) (mcp.MemoryEntry, error) {
 	return mcp.MemoryEntry{}, nil
 }
