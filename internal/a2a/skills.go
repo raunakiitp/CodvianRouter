@@ -415,6 +415,23 @@ var skillHandlers = map[string]skillHandler{
 	"org-reporting":         skillOrgReporting,
 }
 
+// SkillNames returns the names skills/invoke accepts — the keys
+// of the handler registry, sorted. It is derived from
+// skillHandlers, never from skillDescriptors, so a handler added
+// without a card descriptor (or a descriptor added without a
+// handler) shows up as a difference between SkillNames() and
+// SkillDescriptors() instead of being silently accepted. The A2A
+// dispatch and the agent card must agree on this set; callers use
+// it to pin that they do.
+func SkillNames() []string {
+	out := make([]string, 0, len(skillHandlers))
+	for name := range skillHandlers {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // InvokeSkill invokes one skill by name against the live source.
 // An unknown skill is an error naming the skill (the caller maps
 // it to -32602); a nil source is an error, never a panic — a
