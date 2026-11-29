@@ -775,6 +775,38 @@ const ROUTES = [
   },
   {
     "method": "GET",
+    "path": "/api/mcp/tools",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "MCP tool catalog: every tool the server offers with its required scopes \u2014 the same list the stdio server and GET /dashboard/mcp serve, so the three can never drift. Tool names and scopes only, no keys, no message content.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/mcp/audit/stats",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "MCP tool-call audit statistics: entry totals, rotation cap and drops, per-tool and per-decision counts \u2014 totals only, no entry content, no secrets.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/mcp/restart",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Tears down every live MCP remote-transport session (SSE + Streamable HTTP): sessions are terminated, open streams end, and the counts are reported. The enable toggles are untouched (POST /api/mcp/status sets them). Local-operator action; carries no secrets.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
     "path": "/dashboard/guardrails",
     "tier": "MANAGEMENT",
     "spawn_capable": false,

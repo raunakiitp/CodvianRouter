@@ -713,6 +713,9 @@ func run(args []string) int {
 	case "setup":
 		return runSetup(opts, positional[1:])
 	case "mcp":
+		if len(positional) > 1 {
+			return runMCPControl(opts, positional[1:])
+		}
 		return runMCP(opts)
 	case "provider":
 		return runProvider(opts, positional[1:])
@@ -786,6 +789,10 @@ Usage:
   codvian-router [--config PATH] setup [agent] [--model M] [--endpoint E] [--dry-run] [--revert]
                                                 one-command guided setup for AI coding agents (default: codevn; also claude, continue)
   codvian-router [--config PATH] mcp                MCP server on stdio (tools: router_status, provider_list, model_list)
+  codvian-router [--config PATH] [--port PORT] mcp status     show MCP remote-transport toggles + live session counts (GET /api/mcp/status)
+  codvian-router [--config PATH] [--port PORT] mcp enable <transport>   enable one MCP remote transport (sse/streamable; --key or CODVIAN_ROUTER_GATEWAY_KEY)
+  codvian-router [--config PATH] [--port PORT] mcp disable <transport>  disable one MCP remote transport (sse/streamable; --key or CODVIAN_ROUTER_GATEWAY_KEY)
+  codvian-router [--config PATH] [--port PORT] mcp restart      tear down all live MCP SSE/Streamable-HTTP sessions (POST /api/mcp/restart; --key or CODVIAN_ROUTER_GATEWAY_KEY)
   codvian-router [--config PATH] provider list        list configured providers
   codvian-router [--config PATH] provider add <base-url> <api-key> [--name NAME]
   codvian-router [--config PATH] provider add-catalog <catalog-id> <api-key> [--endpoint E] [--variant V] [--base-url URL]

@@ -472,6 +472,25 @@ func (st *mcpHTTPState) touch(sess *mcpHTTPSession) {
 	}
 }
 
+// terminateAll tears down every live remote-transport session
+// (SSE and Streamable HTTP), closing each session's done channel so
+// any open server-to-client stream ends, and returns how many were
+// terminated per transport. The transport enable toggles are not
+// touched.
+func (st *mcpHTTPState) terminateAll() (sse, streamable int) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for id := range st.sseSessions {
+		st.terminateLocked(st.sseSessions, id)
+		sse++
+	}
+	for id := range st.streamSessions {
+		st.terminateLocked(st.streamSessions, id)
+		streamable++
+	}
+	return sse, streamable
+}
+
 // counts returns the live session counts per transport, sweeping
 // idle sessions first so evicted ones are not counted.
 func (st *mcpHTTPState) counts() (sse, streamable int) {

@@ -78,6 +78,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /dashboard/guard", "GET /dashboard/audit", "GET /dashboard/mcp", "GET /dashboard/overview",
 		"GET /api/mcp/audit", "GET /api/mcp/status", "POST /api/mcp/status",
 		"GET /api/mcp/sse", "POST /api/mcp/sse", "POST /api/mcp/stream", "GET /api/mcp/stream", "DELETE /api/mcp/stream/{id}",
+		"GET /api/mcp/tools", "GET /api/mcp/audit/stats", "POST /api/mcp/restart",
 		"GET /dashboard/models", "POST /dashboard/models/refresh", "GET /dashboard/memstats", "GET /dashboard/catalog-audit", "GET /dashboard/logs",
 		"GET /dashboard/usage", "GET /dashboard/keys",
 		"POST /dashboard/auth/setup", "POST /dashboard/auth/login", "POST /dashboard/auth/logout", "POST /dashboard/auth/change",
@@ -212,6 +213,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	// /api/analytics/compression, /diversity, /auto-routing,
 	// /combo-health, B4-17) + 2 OAuth token endpoints (POST
 	// /oauth/token, POST /oauth/revoke, B3-07).
+	// + 3 A5-C6 MCP management routes (GET /api/mcp/tools, GET /api/mcp/audit/stats,
+	// POST /api/mcp/restart).
 	// 29 ALWAYS_PROTECTED = 16 pinned + PATCH /api/pricing and
 	// DELETE /api/cache (M8.15) + POST/DELETE /api/webhooks (M8.19)
 	// + PUT /api/webhooks/{id} (registration slice) + POST
@@ -240,8 +243,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 11 || counts[TierAlwaysProtected] != 60 || counts[TierManagement] != 287 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 11/60/287, the extra always-protected routes being the admin file-reclaim pair added for AUD-SEC-010, /readyz added for AUD-CFG-004, the A4 webhook test-send route, and the six A3 W1 provider OAuth connect routes as MANAGEMENT)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 11 || counts[TierAlwaysProtected] != 60 || counts[TierManagement] != 290 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 11/60/290, the extra always-protected routes being the admin file-reclaim pair added for AUD-SEC-010, /readyz added for AUD-CFG-004, the A4 webhook test-send route, and the six A3 W1 provider OAuth connect routes as MANAGEMENT)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
@@ -1069,8 +1072,8 @@ func TestExemptRoutesAreReadOnlyGet(t *testing.T) {
 	// guard.go:223 — plus POST /oauth/token and POST /oauth/revoke
 	// in B3-07: public by design, client auth is the code_verifier
 	// / client secret, not a gateway key).
-	if exempt != 61 {
-		t.Errorf("exempt routes = %d, want 61 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004)", exempt)
+	if exempt != 63 {
+		t.Errorf("exempt routes = %d, want 63 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004 + GET /api/mcp/tools and GET /api/mcp/audit/stats in A5-C6)", exempt)
 	}
 }
 
