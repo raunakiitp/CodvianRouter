@@ -623,7 +623,7 @@ func (s *Server) mcpRequireKey(w http.ResponseWriter, r *http.Request) (string, 
 // is allowed: the identity holds no scopes and every tool call
 // is denied -32002 by the MCP layer. A verifier that cannot name
 // scopes (static keys in tests) yields no scopes, so its keys
-// can initialise and list tools but call none — fail-closed.
+// cannot open a transport session and calls no tool — fail-closed.
 func (s *Server) mcpIdentityForRequest(w http.ResponseWriter, r *http.Request, keyID string) (mcp.ClientIdentity, bool) {
 	var scopes []string
 	if sv, ok := s.verifier.(ScopeVerifier); ok {
@@ -688,6 +688,10 @@ func (s *Server) mcpTransportGate(w http.ResponseWriter, r *http.Request, kind m
 	}
 	ident, ok := s.mcpIdentityForRequest(w, r, keyID)
 	if !ok {
+		return "", mcp.ClientIdentity{}, false
+	}
+	if _, verifiable := s.verifier.(ScopeVerifier); verifiable && !ident.HasScope(mcp.ScopeConnect) {
+		writeError(w, http.StatusForbidden, "MCP transport connect requires the "+mcp.ScopeConnect+" scope on the gateway key")
 		return "", mcp.ClientIdentity{}, false
 	}
 	if !s.mcpCheckRateLimit(w, r, keyID) {

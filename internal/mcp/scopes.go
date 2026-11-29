@@ -52,6 +52,7 @@ const ScopeDeniedCode = -32002
 // versa.
 const (
 	// Read scopes — one per existing read-only tool.
+	ScopeConnect       = "mcp:connect"
 	ScopeReadStatus    = "mcp:read:status"
 	ScopeReadProviders = "mcp:read:providers"
 	ScopeReadModels    = "mcp:read:models"
@@ -127,6 +128,7 @@ const (
 // AllScopes returns every scope in the set, in a stable order.
 func AllScopes() []string {
 	return []string{
+		ScopeConnect,
 		ScopeReadStatus,
 		ScopeReadProviders,
 		ScopeReadModels,

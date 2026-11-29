@@ -35,6 +35,7 @@ type mcpHTTPKeys struct {
 	admin, read, ops, memory, cache, wide, star, chat, mixed, empty string
 	cacheID                                                         string // gateway-key id of the cache key (for the tenant assertion)
 	count                                                           int    // keys issued (for the gateway_keys assertion)
+	noConnect                                                       string // valid MCP scope but no mcp:connect
 }
 
 func newMCPHTTPTestServer(t *testing.T) (*Server, *mcpHTTPKeys) {
@@ -49,16 +50,17 @@ func newMCPHTTPTestServer(t *testing.T) (*Server, *mcpHTTPKeys) {
 		}
 		return raw
 	}
-	keys.admin = issue("admin", []string{"chat", "admin"})
-	keys.read = issue("reader", []string{"mcp:read:status"})
-	keys.ops = issue("ops", []string{"mcp:manage:ops"})
-	keys.memory = issue("memory", []string{"mcp:manage:memory"})
-	keys.cache = issue("cache", []string{"mcp:manage:cache", "mcp:destructive"})
-	keys.wide = issue("wide", []string{"mcp:read:*"})
-	keys.star = issue("star", []string{"*"})
+	keys.admin = issue("admin", []string{"chat", "admin", "mcp:connect"})
+	keys.read = issue("reader", []string{"mcp:read:status", "mcp:connect"})
+	keys.ops = issue("ops", []string{"mcp:manage:ops", "mcp:connect"})
+	keys.memory = issue("memory", []string{"mcp:manage:memory", "mcp:connect"})
+	keys.cache = issue("cache", []string{"mcp:manage:cache", "mcp:destructive", "mcp:connect"})
+	keys.wide = issue("wide", []string{"mcp:read:*", "mcp:connect"})
+	keys.star = issue("star", []string{"*", "mcp:connect"})
 	keys.chat = issue("chat", []string{"chat"})
 	keys.mixed = issue("mixed", []string{"chat", "mcp:read:status"})
 	keys.empty = issue("empty", []string{})
+	keys.noConnect = issue("no-connect", []string{"mcp:read:status"})
 	srv := newTestServer(t, &fakeEngine{},
 		WithConfig(cfg),
 		WithDashboardProviders(mcpTestProviders{providers: []provider.DashboardProvider{
@@ -453,20 +455,20 @@ func TestMCPHTTPStreamableInitializeAndCall(t *testing.T) {
 	}
 }
 
-// TestMCPHTTPEmptyScopeKey proves a key with no scopes at all can
-// initialise and list tools, but every tool call is denied
-// -32002 by the MCP layer (fail-closed, not a transport error).
+// TestMCPHTTPEmptyScopeKey proves a key with no scopes at all cannot
+// open a transport session: the connect gate answers 403 naming
+// mcp:connect before any session exists. A key must hold mcp:connect
+// to speak MCP at all; the read/manage family scopes govern the tool
+// calls inside the session.
 func TestMCPHTTPEmptyScopeKey(t *testing.T) {
 	srv, keys := newMCPHTTPTestServer(t)
 	enableMCPTransport(t, srv, keys.admin, "streamable")
-	sessionID := mcpInitialize(t, srv, keys.empty)
-	rec := doMCPStreamPost(t, srv, keys.empty, sessionID, rpcBody(2, "tools/list", ""))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("tools/list with empty-scope key: status %d, want 200: %s", rec.Code, rec.Body.String())
+	rec := doMCPStreamPost(t, srv, keys.empty, "", rpcBody(1, "initialize", "{}"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("initialize with empty-scope key: status %d, want 403: %s", rec.Code, rec.Body.String())
 	}
-	env := mcpToolCall(t, srv, keys.empty, sessionID, 3, "router_status", "")
-	if code := rpcErrorCode(env); code != mcp.ScopeDeniedCode {
-		t.Fatalf("router_status with empty-scope key: error code %v, want -32002", code)
+	if !strings.Contains(rec.Body.String(), mcp.ScopeConnect) {
+		t.Fatalf("body = %s, want %s named", rec.Body.String(), mcp.ScopeConnect)
 	}
 }
 
@@ -1150,10 +1152,10 @@ func mcpToolError(t *testing.T, env map[string]any) (float64, string) {
 // key's rows seeded alongside it.
 func TestMCPHTTPM93LedgerBackend(t *testing.T) {
 	cfg := config.DefaultConfig(t.TempDir())
-	readKey, readRaw := issueScopedKey(t, cfg, "cost-reader", []string{"mcp:read:cost"})
-	manageKey, manageRaw := issueScopedKey(t, cfg, "cost-manager", []string{"mcp:manage:cost"})
-	_, routerRaw := issueScopedKey(t, cfg, "router", []string{"mcp:read:routing", "mcp:manage:routing"})
-	_, wideRaw := issueScopedKey(t, cfg, "wide", []string{"mcp:read:*"})
+	readKey, readRaw := issueScopedKey(t, cfg, "cost-reader", []string{"mcp:read:cost", "mcp:connect"})
+	manageKey, manageRaw := issueScopedKey(t, cfg, "cost-manager", []string{"mcp:manage:cost", "mcp:connect"})
+	_, routerRaw := issueScopedKey(t, cfg, "router", []string{"mcp:read:routing", "mcp:manage:routing", "mcp:connect"})
+	_, wideRaw := issueScopedKey(t, cfg, "wide", []string{"mcp:read:*", "mcp:connect"})
 	_, adminRaw := issueScopedKey(t, cfg, "admin", []string{"chat", "admin"})
 	// Combo validation reads providers from cfg (not the
 	// dashboard feed), so p1/p2 must exist here for
@@ -1463,6 +1465,7 @@ func newM910MCPHTTPTestServer(t *testing.T) (*Server, *m910Keys) {
 	cfg := config.DefaultConfig(t.TempDir())
 	keys := &m910Keys{}
 	issue := func(name string, scopes []string) (raw, id string) {
+		scopes = append(scopes, "mcp:connect")
 		k, raw := issueScopedKey(t, cfg, name, scopes)
 		keys.count++
 		return raw, k.ID
@@ -2070,8 +2073,8 @@ func TestMCPHTTPM910NeverCalledTools(t *testing.T) {
 func mcpHardeningTestServer(t *testing.T) (*Server, string, string, string) {
 	t.Helper()
 	cfg := config.DefaultConfig(t.TempDir())
-	_, routerA := issueScopedKey(t, cfg, "router-a", []string{"mcp:read:routing", "mcp:manage:routing"})
-	_, routerB := issueScopedKey(t, cfg, "router-b", []string{"mcp:read:routing", "mcp:manage:routing"})
+	_, routerA := issueScopedKey(t, cfg, "router-a", []string{"mcp:read:routing", "mcp:manage:routing", "mcp:connect"})
+	_, routerB := issueScopedKey(t, cfg, "router-b", []string{"mcp:read:routing", "mcp:manage:routing", "mcp:connect"})
 	_, adminRaw := issueScopedKey(t, cfg, "admin", []string{"chat", "admin"})
 	// Combo validation reads providers from cfg, so p1/p2 must
 	// exist here with keys for create_combo to validate.
