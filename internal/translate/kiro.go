@@ -3,6 +3,7 @@ package translate
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -534,4 +535,22 @@ func kiroErrorMessage(raw json.RawMessage) string {
 		trimmed = trimmed[:500]
 	}
 	return trimmed
+}
+
+// MapKiroToOpenAI maps a Kiro provider error into the OpenAI client
+// shape, preserving the provider message (recoverable via
+// errors.As on *KiroError).
+func MapKiroToOpenAI(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ke *KiroError
+	if errors.As(err, &ke) {
+		return &OpenAIError{
+			Type:     "invalid_request_error",
+			Message:  ke.Message,
+			Provider: ke,
+		}
+	}
+	return err
 }

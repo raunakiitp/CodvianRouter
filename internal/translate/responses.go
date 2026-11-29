@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -432,6 +433,24 @@ type ResponsesError struct {
 // Error implements error.
 func (e *ResponsesError) Error() string {
 	return "responses error: " + e.Message
+}
+
+// MapResponsesToOpenAI maps a Responses provider error into the OpenAI
+// client shape, preserving the provider message (recoverable via
+// errors.As on *ResponsesError).
+func MapResponsesToOpenAI(err error) error {
+	if err == nil {
+		return nil
+	}
+	var re *ResponsesError
+	if errors.As(err, &re) {
+		return &OpenAIError{
+			Type:     "invalid_request_error",
+			Message:  re.Message,
+			Provider: re,
+		}
+	}
+	return err
 }
 
 // ---------------------------------------------------------------------------
