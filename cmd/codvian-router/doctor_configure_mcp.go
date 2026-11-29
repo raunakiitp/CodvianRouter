@@ -2230,7 +2230,25 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 	// — it is just no longer the silent default: any future
 	// transport reusing New() + Handle() without opting in gets
 	// deny-all, not a full grant.
-	srv := mcp.New(&registryMCPSource{reg: reg, cfg: cfg, configPath: path}, Version).WithGuardrail(guard).WithClientIdentity(mcp.LocalOperator())
+	// CLI flags for MCP cardinality (A5.3 #1). CLI-provided allow/deny
+	// lists (comma-separated) and max-tools cap take precedence; empty/zero
+	// means "no filter, no cap".
+	var toolAllow, toolDeny []string
+	var maxTools int
+	if opts.mcpToolAllow != "" {
+		toolAllow = strings.Split(opts.mcpToolAllow, ",")
+	}
+	if opts.mcpToolDeny != "" {
+		toolDeny = strings.Split(opts.mcpToolDeny, ",")
+	}
+	if opts.mcpMaxTools != 0 {
+		maxTools = opts.mcpMaxTools
+	}
+	srv := mcp.New(&registryMCPSource{reg: reg, cfg: cfg, configPath: path}, Version).
+		WithGuardrail(guard).
+		WithClientIdentity(mcp.LocalOperator()).
+		WithToolFilter(toolAllow, toolDeny).
+		WithMaxTools(maxTools)
 	// M9.1: audit every stdio tool call to <data-dir>/mcp/audit.jsonl
 	// (inputs SHA-256-hashed, outputs truncated — see internal/mcp).
 	// A log that cannot be opened warns on stderr and the server
