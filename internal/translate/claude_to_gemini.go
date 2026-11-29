@@ -195,6 +195,9 @@ func claudeBlockToGeminiParts(b wire.AnthropicBlock, msgIndex, blockIdx int, too
 		}
 		switch b.Source.Type {
 		case "base64":
+			if err := ValidateImageMedia(ImageRef{MimeType: b.Source.MediaType, Data: b.Source.Data}); err != nil {
+				return nil, err
+			}
 			return []wire.GeminiPart{{InlineData: &wire.GeminiInlineData{
 				MimeType: b.Source.MediaType,
 				Data:     b.Source.Data,
@@ -279,6 +282,15 @@ func claudeToolResultText(b wire.AnthropicBlock) (string, error) {
 	case string:
 		return content, nil
 	case []any:
+		refs, err := ImagesInToolResult(content)
+		if err != nil {
+			return "", err
+		}
+		for _, ref := range refs {
+			if err := ValidateImageMedia(ref); err != nil {
+				return "", err
+			}
+		}
 		var texts []string
 		for i, item := range content {
 			obj, ok := item.(map[string]any)
@@ -289,6 +301,8 @@ func claudeToolResultText(b wire.AnthropicBlock) (string, error) {
 				if s, _ := obj["text"].(string); s != "" {
 					texts = append(texts, s)
 				}
+			} else if t == "image" {
+				return "", unrep("content[%d] is an image block nested in a tool result; Gemini's functionResponse carries JSON only and cannot represent inline image media", i)
 			} else {
 				return "", unrep("content[%d] block type %q has no text-only Gemini functionResponse equivalent", i, t)
 			}
@@ -404,6 +418,9 @@ func geminiPartToAnthropicBlock(p wire.GeminiPart) (*wire.AnthropicBlock, error)
 			Content:   string(resp),
 		}, nil
 	case p.InlineData != nil:
+		if err := ValidateImageMedia(ImageRef{MimeType: p.InlineData.MimeType, Data: p.InlineData.Data}); err != nil {
+			return nil, err
+		}
 		return &wire.AnthropicBlock{
 			Type: "image",
 			Source: &wire.AnthropicImageSource{
