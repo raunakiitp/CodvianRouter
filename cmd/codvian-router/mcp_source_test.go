@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/raunakiitp/codvian-router/internal/a2a"
+	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
 	"github.com/raunakiitp/codvian-router/internal/mcp"
@@ -1233,4 +1234,222 @@ func TestRegistryMCPSourceComboMetricsLedgerWideUnchanged(t *testing.T) {
 	// other-provider/z row is a non-member and stays out.
 	// Latency mean is (120+80+10*200)/12 = 2200/12.
 	checkRegistryComboMetrics(t, "ledger-wide", m, 15, 12, 2, 3300, 1500, 4800, 0.078, fptr(12.0/15.0), true, 2200.0/12.0, 12)
+}
+
+
+// P1.2 honesty tests for the stdio source: CompressionStats,
+// CapabilityEntries and QuotaIntelligence read live sources and
+// report real values; each test fails when its wiring is removed.
+
+func TestRegistryMCPSourceCompressionStatsLive(t *testing.T) {
+	src, _, _, _ := newTestMCPSource(t)
+	led, err := src.openLedger(true)
+	if err != nil {
+		t.Fatalf("openLedger(true): %v", err)
+	}
+	defer func() { _ = led.Close() }()
+	ctx := context.Background()
+	record := func(before, saved int) {
+		t.Helper()
+		if _, err := led.RecordUsage(ctx, ledger.Usage{
+			Provider:                   "p",
+			Model:                      "m",
+			PromptTokens:               before,
+			CompletionTokens:           0,
+			TotalTokens:                before,
+			PromptBeforeCompression:    before,
+			CompressionSavedTokens:     saved,
+			SplitKnown:                 true,
+			OK:                         true,
+		}, nil); err != nil {
+			t.Fatalf("RecordUsage: %v", err)
+		}
+	}
+	record(25, 11)
+	record(40, 20)
+
+	st := src.CompressionStats()
+	if st.Layers != 1 {
+		t.Errorf("Layers = %d, want 1 (provider p with compressed requests)", st.Layers)
+	}
+	if st.OriginalTokens != 65 {
+		t.Errorf("OriginalTokens = %d, want 65 (25 + 40)", st.OriginalTokens)
+	}
+	if st.CompressedTokens != 34 {
+		t.Errorf("CompressedTokens = %d, want 34 (65 - 31 saved)", st.CompressedTokens)
+	}
+	wantPct := float64(31) / float64(65) * 100
+	if math.Abs(st.SavingsPct-wantPct) > 1e-9 {
+		t.Errorf("SavingsPct = %v, want %v (31/65)", st.SavingsPct, wantPct)
+	}
+	if st.LastUpdated == "" {
+		t.Error("LastUpdated is empty")
+	}
+}
+
+func TestRegistryMCPSourceCapabilityEntriesCatalogFacts(t *testing.T) {
+	src, _, _, providerID := newTestMCPSource(t)
+	entries := src.CapabilityEntries()
+	var got *mcp.CapabilityEntry
+	for i := range entries {
+		if entries[i].ModelID == "model-a" {
+			got = &entries[i]
+		}
+	}
+	if got == nil {
+		t.Fatal("model-a entry missing")
+	}
+	p, ok := catalog.ByID("fireworks")
+	if !ok {
+		t.Fatal("fireworks missing from catalog; test fixture is stale")
+	}
+	wantNative := p.ToolCalling == catalog.ToolCallingSupported
+	if got.ProviderID != providerID || got.Capability != "tool_calling" || got.Source != "catalog" {
+		t.Errorf("entry = %+v, want providerID %s / tool_calling / catalog", got, providerID)
+	}
+	if got.Supported == nil || *got.Supported != wantNative {
+		t.Errorf("Supported = %v, want %v (catalog fact, live-wired)", got.Supported, wantNative)
+	}
+	if got.Native != wantNative {
+		t.Errorf("Native = %v, want %v", got.Native, wantNative)
+	}
+	if got.Confidence != catalogConfidenceDoctor(p.Verification) {
+		t.Errorf("Confidence = %v, want %v (verification-graded)", got.Confidence, catalogConfidenceDoctor(p.Verification))
+	}
+}
+
+func TestRegistryMCPSourceQuotaIntelligenceAllSources(t *testing.T) {
+	src, _, _, _ := newTestMCPSource(t)
+	led, err := src.openLedger(true)
+	if err != nil {
+		t.Fatalf("openLedger(true): %v", err)
+	}
+	defer func() { _ = led.Close() }()
+	ctx := context.Background()
+	const keyID = "key-1"
+
+	if err := led.SetKeyBudget(ctx, keyID, 10.0, ledger.UnpricedFailClosed); err != nil {
+		t.Fatalf("SetKeyBudget: %v", err)
+	}
+	prices := ledger.Prices{ledger.PriceKey{Model: "priced-model"}: ledger.ModelPrice{PromptPerToken: 10.0 / 1e6, CompletionPerToken: 30.0 / 1e6}}
+	if _, err := led.RecordUsage(ctx, ledger.Usage{
+		GatewayKeyID: keyID, Provider: "p", Model: "priced-model",
+		PromptTokens: 1000, CompletionTokens: 1000, TotalTokens: 2000,
+		SplitKnown: true, OK: true,
+	}, prices); err != nil {
+		t.Fatalf("RecordUsage: %v", err)
+	}
+	wantSpent := 0.04
+
+	if err := led.SetQuotaPool(ctx, ledger.QuotaPool{
+		ID: "pool-alpha", Name: "Alpha Pool",
+		Dimensions: []ledger.QuotaDimension{{Unit: "requests", Window: "daily", Limit: 1000}},
+		Allocations: []ledger.PoolAllocation{{KeyID: keyID, Weight: 100, Policy: "hard"}},
+	}); err != nil {
+		t.Fatalf("SetQuotaPool: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := led.RecordUsage(ctx, ledger.Usage{
+			GatewayKeyID: keyID, Provider: "p", Model: "m",
+			PromptTokens: 10, CompletionTokens: 0, TotalTokens: 10,
+			SplitKnown: true, OK: true,
+		}, nil); err != nil {
+			t.Fatalf("RecordUsage: %v", err)
+		}
+	}
+	if err := led.SetQuotaSchedule(ctx, ledger.QuotaSchedule{
+		ID: "sch-1", PoolID: "pool-alpha", Label: "daily cap",
+		BudgetValue: fptr(50), BudgetUnit: "usd", BudgetWindow: "daily", Enabled: true,
+	}); err != nil {
+		t.Fatalf("SetQuotaSchedule: %v", err)
+	}
+	if err := led.SetInternalBudget(ctx, ledger.InternalBudget{
+		ID: "ib-1", Scope: ledger.InternalBudgetScopeProvider, ProviderID: "p",
+		Period: "daily", LimitType: ledger.InternalBudgetLimitCurrency, LimitValue: 100, Enabled: true,
+	}); err != nil {
+		t.Fatalf("SetInternalBudget: %v", err)
+	}
+
+	rows, err := src.QuotaIntelligence("")
+	if err != nil {
+		t.Fatalf("QuotaIntelligence: %v", err)
+	}
+	byKind := map[string][]mcp.QuotaIntelEntry{}
+	for _, r := range rows {
+		byKind[r.Kind] = append(byKind[r.Kind], r)
+	}
+
+	var kb *mcp.QuotaIntelEntry
+	for i := range byKind["key_budget"] {
+		if byKind["key_budget"][i].Target == keyID {
+			kb = &byKind["key_budget"][i]
+		}
+	}
+	if kb == nil {
+		t.Fatalf("no key_budget row for key %s", keyID)
+	}
+	if kb.BudgetUSD != 10 || kb.Source != "ledger_budget" || kb.Confidence != 0.95 || kb.State != "healthy" {
+		t.Errorf("key_budget = %+v, want BudgetUSD=10 Source=ledger_budget Confidence=0.95 State=healthy", *kb)
+	}
+	if math.Abs(kb.Consumed-wantSpent) > 1e-9 {
+		t.Errorf("key_budget Consumed = %v, want %v (real ledger spend)", kb.Consumed, wantSpent)
+	}
+
+	var ib *mcp.QuotaIntelEntry
+	for i := range byKind["internal_budget"] {
+		if byKind["internal_budget"][i].ID == "ib-1" {
+			ib = &byKind["internal_budget"][i]
+		}
+	}
+	if ib == nil {
+		t.Fatal("no internal_budget row ib-1")
+	}
+	if ib.BudgetUSD != 100 || ib.Source != "ledger_internal_budget" || ib.State != "healthy" {
+		t.Errorf("internal_budget = %+v, want BudgetUSD=100 Source=ledger_internal_budget State=healthy", *ib)
+	}
+	if math.Abs(ib.Consumed-wantSpent) > 1e-9 {
+		t.Errorf("internal_budget Consumed = %v, want %v (real ledger spend)", ib.Consumed, wantSpent)
+	}
+
+	var pool *mcp.QuotaIntelEntry
+	for i := range byKind["pool"] {
+		if byKind["pool"][i].ID == "pool-alpha" && byKind["pool"][i].Filters["unit"] == "requests" {
+			pool = &byKind["pool"][i]
+		}
+	}
+	if pool == nil {
+		t.Fatal("no pool row for pool-alpha/requests")
+	}
+	if pool.Consumed != 4 {
+		t.Errorf("pool Consumed = %v, want 4 (1 priced + 3 request rows)", pool.Consumed)
+	}
+	if math.Abs(pool.UsedPct-0.4) > 1e-9 {
+		t.Errorf("pool UsedPct = %v, want 0.4 (4/1000)", pool.UsedPct)
+	}
+
+	var sch *mcp.QuotaIntelEntry
+	for i := range byKind["schedule"] {
+		if byKind["schedule"][i].ID == "sch-1" {
+			sch = &byKind["schedule"][i]
+		}
+	}
+	if sch == nil {
+		t.Fatal("no schedule row sch-1")
+	}
+	if sch.Source != "ledger_schedule" || sch.State != "unknown" || sch.BudgetUSD != 50 {
+		t.Errorf("schedule = %+v, want Source=ledger_schedule State=unknown BudgetUSD=50", *sch)
+	}
+
+	free := byKind["free_tier"]
+	if catalog.FreeTierCount() == 0 {
+		t.Fatal("catalog.FreeTierCount() = 0; free-tier wiring cannot be exercised")
+	}
+	if len(free) != catalog.FreeTierCount() {
+		t.Errorf("free_tier rows = %d, want %d (catalog.FreeTierCount)", len(free), catalog.FreeTierCount())
+	}
+	for _, r := range free {
+		if r.Source != "catalog_free_tier" || r.State != "healthy" || r.Provider == "" {
+			t.Errorf("free_tier row = %+v, want Source=catalog_free_tier State=healthy Provider set", r)
+		}
+	}
 }
