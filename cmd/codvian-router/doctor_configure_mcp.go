@@ -2339,8 +2339,8 @@ func (s *registryMCPSource) CompressionStats() mcp.CompressionStatsEntry {
 	}
 	var original, saved int
 	for _, r := range rows {
-		original += r.PromptBeforeCompression
-		saved += r.CompressionSavedTokens
+		original += r.PromptBeforeTokens
+		saved += r.TokensSaved
 	}
 	stats.Layers = len(rows)
 	stats.OriginalTokens = int64(original)
