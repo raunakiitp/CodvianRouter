@@ -5382,10 +5382,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// baseline, so any presented thread is refused with 400
 	// thread_unsupported_request until a format opts in.
 	if threadID := r.Header.Get("X-Codvian-Thread"); threadID != "" {
-		writeError(w, http.StatusBadRequest,
-			"thread_unsupported_request: message thread "+threadID+
-				" is not supported by the target wire format")
-		return
+		if !translate.SupportsThread(translate.FormatOpenAI) {
+			writeError(w, http.StatusBadRequest,
+				"thread_unsupported_request: message thread "+threadID+
+					" is not supported by the target wire format")
+			return
+		}
 	}
 
 	handlerStart := time.Now()
