@@ -2145,7 +2145,6 @@ func catalogConfidenceDoctor(v catalog.VerificationStatus) float64 {
 	}
 }
 
-
 func (s *registryMCPSource) QuotaIntelligence(filter string) ([]mcp.QuotaIntelEntry, error) {
 	if s.led == nil {
 		return nil, fmt.Errorf("mcp: QuotaIntelligence is not available over the MCP stdio transport yet — no ledger opened")
@@ -2304,7 +2303,6 @@ func quotaIntelligenceDoctor(ctx context.Context, now time.Time, l *ledger.Ledge
 	return out, nil
 }
 
-
 func (s *registryMCPSource) BudgetForecast(keyID string) (mcp.BudgetForecastEntry, error) {
 	if s.led == nil {
 		return mcp.BudgetForecastEntry{}, fmt.Errorf("mcp: BudgetForecast is not available over the MCP stdio transport yet — no ledger opened")
@@ -2350,7 +2348,6 @@ func (s *registryMCPSource) CompressionStats() mcp.CompressionStatsEntry {
 	}
 	return stats
 }
-
 
 func (s *registryMCPSource) EvalSchedules() ([]mcp.EvalScheduleEntry, error) {
 	// No eval store in stdio mode.

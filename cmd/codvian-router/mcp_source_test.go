@@ -1236,7 +1236,6 @@ func TestRegistryMCPSourceComboMetricsLedgerWideUnchanged(t *testing.T) {
 	checkRegistryComboMetrics(t, "ledger-wide", m, 15, 12, 2, 3300, 1500, 4800, 0.078, fptr(12.0/15.0), true, 2200.0/12.0, 12)
 }
 
-
 // P1.2 honesty tests for the stdio source: CompressionStats,
 // CapabilityEntries and QuotaIntelligence read live sources and
 // report real values; each test fails when its wiring is removed.
@@ -1252,15 +1251,15 @@ func TestRegistryMCPSourceCompressionStatsLive(t *testing.T) {
 	record := func(before, saved int) {
 		t.Helper()
 		if _, err := led.RecordUsage(ctx, ledger.Usage{
-			Provider:                   "p",
-			Model:                      "m",
-			PromptTokens:               before,
-			CompletionTokens:           0,
-			TotalTokens:                before,
-			PromptBeforeCompression:    before,
-			CompressionSavedTokens:     saved,
-			SplitKnown:                 true,
-			OK:                         true,
+			Provider:                "p",
+			Model:                   "m",
+			PromptTokens:            before,
+			CompletionTokens:        0,
+			TotalTokens:             before,
+			PromptBeforeCompression: before,
+			CompressionSavedTokens:  saved,
+			SplitKnown:              true,
+			OK:                      true,
 		}, nil); err != nil {
 			t.Fatalf("RecordUsage: %v", err)
 		}
@@ -1303,15 +1302,32 @@ func TestRegistryMCPSourceCapabilityEntriesCatalogFacts(t *testing.T) {
 	if !ok {
 		t.Fatal("fireworks missing from catalog; test fixture is stale")
 	}
-	wantNative := p.ToolCalling == catalog.ToolCallingSupported
 	if got.ProviderID != providerID || got.Capability != "tool_calling" || got.Source != "catalog" {
 		t.Errorf("entry = %+v, want providerID %s / tool_calling / catalog", got, providerID)
 	}
-	if got.Supported == nil || *got.Supported != wantNative {
-		t.Errorf("Supported = %v, want %v (catalog fact, live-wired)", got.Supported, wantNative)
-	}
-	if got.Native != wantNative {
-		t.Errorf("Native = %v, want %v", got.Native, wantNative)
+	switch p.ToolCalling {
+	case catalog.ToolCallingSupported:
+		if got.Supported == nil || *got.Supported != true {
+			t.Errorf("Supported = %v, want true (catalog fact, live-wired)", got.Supported)
+		}
+		if got.Native != true {
+			t.Errorf("Native = %v, want true", got.Native)
+		}
+	case catalog.ToolCallingEmulated:
+		if got.Supported == nil || *got.Supported != false {
+			t.Errorf("Supported = %v, want false (emulated, not native support)", got.Supported)
+		}
+		if got.Native != false {
+			t.Errorf("Native = %v, want false", got.Native)
+		}
+	default:
+		// unknown: reported explicitly, never guessed
+		if got.Supported != nil {
+			t.Errorf("Supported = %v, want nil (catalog states nothing)", got.Supported)
+		}
+		if got.Native != false {
+			t.Errorf("Native = %v, want false", got.Native)
+		}
 	}
 	if got.Confidence != catalogConfidenceDoctor(p.Verification) {
 		t.Errorf("Confidence = %v, want %v (verification-graded)", got.Confidence, catalogConfidenceDoctor(p.Verification))
@@ -1343,7 +1359,7 @@ func TestRegistryMCPSourceQuotaIntelligenceAllSources(t *testing.T) {
 
 	if err := led.SetQuotaPool(ctx, ledger.QuotaPool{
 		ID: "pool-alpha", Name: "Alpha Pool",
-		Dimensions: []ledger.QuotaDimension{{Unit: "requests", Window: "daily", Limit: 1000}},
+		Dimensions:  []ledger.QuotaDimension{{Unit: "requests", Window: "daily", Limit: 1000}},
 		Allocations: []ledger.PoolAllocation{{KeyID: keyID, Weight: 100, Policy: "hard"}},
 	}); err != nil {
 		t.Fatalf("SetQuotaPool: %v", err)

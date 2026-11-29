@@ -2398,7 +2398,6 @@ func (x *serverMCPSource) CapabilityEntries() []mcp.CapabilityEntry {
 	return out
 }
 
-
 func (x *serverMCPSource) QuotaIntelligence(filter string) ([]mcp.QuotaIntelEntry, error) {
 	if x.srv.ledger == nil {
 		return nil, errMCPNotAvailable("QuotaIntelligence", "no ledger wired")
@@ -2557,7 +2556,6 @@ func quotaIntelligence(ctx context.Context, now time.Time, l *ledger.Ledger) ([]
 	return out, nil
 }
 
-
 func (x *serverMCPSource) BudgetForecast(keyID string) (mcp.BudgetForecastEntry, error) {
 	// Burn-rate forecast from the server's usage/budget/forecast logic
 	// (Workstream B12): real ledger spend + stored budget limit.
@@ -2612,7 +2610,6 @@ func (x *serverMCPSource) CompressionStats() mcp.CompressionStatsEntry {
 	}
 	return stats
 }
-
 
 func (x *serverMCPSource) EvalSchedules() ([]mcp.EvalScheduleEntry, error) {
 	st, err := x.srv.ensureEvalStore()

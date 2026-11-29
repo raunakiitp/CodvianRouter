@@ -7,8 +7,8 @@ package server
 
 import (
 	"context"
-	"math"
 	"github.com/raunakiitp/codvian-router/internal/mcp"
+	"math"
 	"testing"
 
 	"github.com/raunakiitp/codvian-router/internal/catalog"
@@ -37,16 +37,16 @@ func TestCompressionStatsReadsLiveLedger(t *testing.T) {
 	record := func(provider string, before, saved int) {
 		t.Helper()
 		if _, err := led.RecordUsage(ctx, ledger.Usage{
-			GatewayKeyID:                keyID,
-			Provider:                    provider,
-			Model:                       "m",
-			PromptTokens:                before,
-			CompletionTokens:            0,
-			TotalTokens:                 before,
-			PromptBeforeCompression:     before,
-			CompressionSavedTokens:      saved,
-			SplitKnown:                  true,
-			OK:                          true,
+			GatewayKeyID:            keyID,
+			Provider:                provider,
+			Model:                   "m",
+			PromptTokens:            before,
+			CompletionTokens:        0,
+			TotalTokens:             before,
+			PromptBeforeCompression: before,
+			CompressionSavedTokens:  saved,
+			SplitKnown:              true,
+			OK:                      true,
 		}, nil); err != nil {
 			t.Fatalf("RecordUsage: %v", err)
 		}
@@ -138,7 +138,7 @@ func TestQuotaIntelligenceReadsAllLiveSources(t *testing.T) {
 
 	if err := led.SetQuotaPool(ctx, ledger.QuotaPool{
 		ID: "pool-alpha", Name: "Alpha Pool",
-		Dimensions: []ledger.QuotaDimension{{Unit: "requests", Window: "daily", Limit: 1000}},
+		Dimensions:  []ledger.QuotaDimension{{Unit: "requests", Window: "daily", Limit: 1000}},
 		Allocations: []ledger.PoolAllocation{{KeyID: keyID, Weight: 100, Policy: "hard"}},
 	}); err != nil {
 		t.Fatalf("SetQuotaPool: %v", err)
