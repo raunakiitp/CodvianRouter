@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -126,6 +127,46 @@ func ConvertAntigravityResponse(resp *AntigravityResponse) (*wire.ChatCompletion
 		return nil, unrep("antigravity response has no inner Gemini response")
 	}
 	return wire.ConvertGeminiResponse(resp.Response)
+}
+
+// ---------------------------------------------------------------------------
+// Error mapping: Antigravity provider error -> OpenAI client shape.
+//
+// The Cloud Code Assist error envelope is the Gemini one, on both
+// paths: unary failures answer a Google API error body
+// ({"error":{"code":429,"message":"...","status":"RESOURCE_EXHAUSTED"}})
+// and stream failures arrive inside the response envelope
+// ({"response":{"error":{...}}}), so the provider-side error type is
+// *wire.GeminiError (the stream translator unwraps the envelope before
+// the wire maps it). This pair therefore has its own MapError rather
+// than passing raw provider errors to an OpenAI-shaped client: the
+// mapped *OpenAIError reports the provider HTTP status, OpenAI error
+// type, provider status code and message, and keeps the provider error
+// accessible through errors.As / Unwrap so retryability is the
+// provider's, not an invented one.
+// ---------------------------------------------------------------------------
+
+// MapAntigravityToOpenAI maps a Google Antigravity (Cloud Code Assist)
+// provider error into the OpenAI client shape. It preserves the
+// provider HTTP status, status name (as both the OpenAI type and the
+// provider code) and message, and wraps the *wire.GeminiError so
+// errors.As recovers the provider shape after translation. Errors that
+// are not provider errors pass through unchanged.
+func MapAntigravityToOpenAI(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ge *wire.GeminiError
+	if errors.As(err, &ge) {
+		return &OpenAIError{
+			StatusCode: ge.StatusCode,
+			Type:       geminiToOpenAIType(ge.Status),
+			Code:       ge.Status,
+			Message:    ge.Message,
+			Provider:   ge,
+		}
+	}
+	return err
 }
 
 // ---------------------------------------------------------------------------
