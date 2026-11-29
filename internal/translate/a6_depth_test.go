@@ -248,7 +248,7 @@ func TestMarshalParseRoundTrip(t *testing.T) {
 	if !strings.Contains(xml, `<tool name="get_weather"`) {
 		t.Errorf("missing tool block: %s", xml)
 	}
-	if !strings.Contains(xml, `<parameter-schema>`) {
+	if !strings.Contains(xml, "<parameter name=") {
 		t.Errorf("missing parameter schema: %s", xml)
 	}
 	calls, err := ParseXMLToolCalls(`<tool-call name="get_weather">{"city":"Pune"}</tool-call>`)

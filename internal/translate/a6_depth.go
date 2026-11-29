@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/raunakiitp/codvian-router/internal/reasoning"
+	"github.com/raunakiitp/codvian-router/internal/translate/webtool"
 	"github.com/raunakiitp/codvian-router/internal/wire"
 )
 
@@ -282,68 +283,6 @@ func messageContentText(raw json.RawMessage) (string, error) {
 // self-closing <tool-call name="..." arguments="{...}"/> emission.
 var toolCallRe = regexp.MustCompile("(?is)<tool-call\\s+name=\"([^\"]*)\"(?:\\s+arguments=\"([^\"]*)\")?\\s*>(.*?)</tool-call>|<tool-call\\s+name=\"([^\"]*)\"\\s*/>")
 
-// MarshalToolsXML renders tool definitions into simple XML for injection
-// into the system prompt of text-only providers.
-func MarshalToolsXML(tools []wire.ToolDefinition) string {
-	var b strings.Builder
-	b.WriteString("<tools>")
-	for _, t := range tools {
-		if strings.TrimSpace(t.Function.Name) == "" {
-			continue
-		}
-		params := string(t.Function.Parameters)
-		if params == "" {
-			params = "{}"
-		}
-		b.WriteString("<tool name=\"" + escapeAttr(t.Function.Name) + "\"")
-		if t.Function.Description != "" {
-			b.WriteString(" description=\"" + escapeAttr(t.Function.Description) + "\"")
-		}
-		b.WriteString(">")
-		b.WriteString("<parameter-schema>" + escapeText(params) + "</parameter-schema>")
-		b.WriteString("</tool>")
-	}
-	b.WriteString("</tools>")
-	return b.String()
-}
-
-// ParseXMLToolCalls parses <tool-call> emissions into OpenAI-shaped tool
-// calls with stable, normalized ids.
-func ParseXMLToolCalls(text string) ([]wire.ToolCall, error) {
-	var out []wire.ToolCall
-	seen := make(map[string]bool)
-	for _, m := range toolCallRe.FindAllStringSubmatch(text, -1) {
-		name := m[1]
-		if name == "" {
-			name = m[4]
-		}
-		if strings.TrimSpace(name) == "" {
-			continue
-		}
-		args := strings.TrimSpace(m[3])
-		if args == "" {
-			args = m[2]
-		}
-		if args == "" {
-			args = "{}"
-		}
-		if !json.Valid([]byte(args)) {
-			return nil, fmt.Errorf("webtool: tool-call %q arguments are not valid JSON", name)
-		}
-		id := NormalizeToolCallID(name, args)
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, wire.ToolCall{
-			ID:       id,
-			Type:     "function",
-			Function: wire.ToolCallFunction{Name: name, Arguments: args},
-		})
-	}
-	return out, nil
-}
-
 func escapeAttr(s string) string {
 	s = strings.ReplaceAll(s, "&", "&amp;")
 	s = strings.ReplaceAll(s, "<", "&lt;")
@@ -404,4 +343,59 @@ func tcFnv1a(s string) uint64 {
 		h *= tcFnvPrime
 	}
 	return h
+}
+
+// MarshalToolsXML renders tool definitions into XML for the system prompt
+// of a text-only provider. Thin wrapper over the single webtool serializer.
+func MarshalToolsXML(tools []wire.ToolDefinition) string {
+	if len(tools) == 0 {
+		return ""
+	}
+	return "<tools>" + webtool.SerializeTools(tools) + "</tools>"
+}
+
+// rxAttrCall matches the self-closing arguments-attribute emission.
+var rxAttrCall = regexp.MustCompile("(?s)<tool-call\\s+name=\"([^\"]*)\"\\s+arguments=\"([^\"]*)\"\\s*/>")
+
+// ParseXMLToolCalls parses <tool-call> emissions into OpenAI-shaped tool
+// calls with stable normalized ids. Paired and plain self-closing forms go
+// through the single webtool parser; the arguments-attribute form is matched
+// here and validated identically. Invalid JSON arguments are an error.
+func ParseXMLToolCalls(text string) ([]wire.ToolCall, error) {
+	raw, err := webtool.ParseToolCalls(text)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range rxAttrCall.FindAllStringSubmatch(text, -1) {
+		raw = append(raw, wire.ToolCall{
+			Type:     "function",
+			Function: wire.ToolCallFunction{Name: m[1], Arguments: m[2]},
+		})
+	}
+	var out []wire.ToolCall
+	seen := make(map[string]bool)
+	for _, c := range raw {
+		name := c.Function.Name
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		args := strings.TrimSpace(c.Function.Arguments)
+		if args == "" {
+			args = "{}"
+		}
+		if !json.Valid([]byte(args)) {
+			return nil, fmt.Errorf("webtool: tool-call %q arguments are not valid JSON", name)
+		}
+		id := NormalizeToolCallID(name, args)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, wire.ToolCall{
+			ID:       id,
+			Type:     "function",
+			Function: wire.ToolCallFunction{Name: name, Arguments: args},
+		})
+	}
+	return out, nil
 }
