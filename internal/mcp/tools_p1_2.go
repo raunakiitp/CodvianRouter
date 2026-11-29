@@ -114,7 +114,7 @@ func init() {
 	RegisterToolScopes("quota_intelligence", ScopeReadQuota)
 	RegisterTool(Tool{
 		Name:        "quota_intelligence",
-		Description: "Unified quota intelligence across key budgets and catalog free-tier providers. Each row carries provenance (source, confidence, observation time) and a state: healthy, approaching_limit, exhausted, unavailable, unknown. Unknown is never confused with exhausted.",
+		Description: "Unified quota intelligence across key budgets, internal budgets, quota pools, pool schedules and catalog free-tier providers. Each row carries provenance (source, confidence, observation time) and a state: healthy, approaching_limit, exhausted, unavailable, unknown. Unknown is never confused with exhausted.",
 		InputSchema: schemaProps(map[string]any{
 			"key_id":      strProp("Optional gateway key id filter."),
 			"free_tier":   map[string]any{"type": "boolean", "description": "When true, only free-tier provider rows are returned."},
