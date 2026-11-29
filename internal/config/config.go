@@ -606,6 +606,14 @@ type MCPConfig struct {
 	MaxIterations int                `json:"max_iterations,omitempty"`
 	Servers       []MCPServerConfig  `json:"servers,omitempty"`
 	Controls      *mcptools.Controls `json:"controls,omitempty"`
+	// CompressDescriptions is the A5-C4 switch: announce the tool
+	// catalog with lossless description compression applied. Off
+	// (absent/false) is the default — the catalog is served exactly
+	// as registered. The CLI flag --mcp-compress-descriptions and the
+	// CODVIAN_MCP_COMPRESS_DESCRIPTIONS environment variable override
+	// this value; see mcp.CompressDescriptionsEnabled for the
+	// precedence rule.
+	CompressDescriptions bool `json:"compress_descriptions,omitempty"`
 }
 
 // mcpControlsJSON is the config-file wire shape of

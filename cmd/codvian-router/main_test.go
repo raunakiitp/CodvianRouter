@@ -103,6 +103,78 @@ func TestParseArgsMcpScopeFilterList(t *testing.T) {
 	}
 }
 
+// TestParseArgsMCPCompressDescriptions pins the A5-C4 switch: the flag
+// parses in both forms, records that it was passed (so it outranks the
+// env var and the config file), and defaults to "not set" — which is
+// what lets the lower layers decide.
+func TestParseArgsMCPCompressDescriptions(t *testing.T) {
+	opts, _, err := parseArgs([]string{"serve", "--mcp-compress-descriptions"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if !opts.mcpCompressDesc || !opts.mcpCompressDescSet {
+		t.Fatalf("--mcp-compress-descriptions: value=%v set=%v, want true/true", opts.mcpCompressDesc, opts.mcpCompressDescSet)
+	}
+
+	opts, _, err = parseArgs([]string{"serve", "--mcp-compress-descriptions=false"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if opts.mcpCompressDesc || !opts.mcpCompressDescSet {
+		t.Fatalf("--mcp-compress-descriptions=false: value=%v set=%v, want false/true (an explicit off must outrank env and config)",
+			opts.mcpCompressDesc, opts.mcpCompressDescSet)
+	}
+
+	opts, _, err = parseArgs([]string{"serve"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if opts.mcpCompressDescSet {
+		t.Fatal("flag reported as set without being passed — the env and config layers would be ignored")
+	}
+
+	if _, _, err := parseArgs([]string{"serve", "--mcp-compress-descriptions=maybe"}); err == nil {
+		t.Fatal("expected error for --mcp-compress-descriptions=maybe")
+	}
+}
+
+// TestMcpCompressDescriptionsResolution drives the real three-layer
+// resolver (CLI -> env -> config) that both transports use.
+func TestMcpCompressDescriptionsResolution(t *testing.T) {
+	cfgOn := &config.Config{MCP: &config.MCPConfig{CompressDescriptions: true}}
+	cfgOff := &config.Config{MCP: &config.MCPConfig{}}
+
+	// Config alone.
+	if !mcpCompressDescriptions(options{}, cfgOn) {
+		t.Error("config compress_descriptions=true was ignored")
+	}
+	if mcpCompressDescriptions(options{}, cfgOff) {
+		t.Error("config compress_descriptions=false produced true")
+	}
+	if mcpCompressDescriptions(options{}, &config.Config{}) {
+		t.Error("absent mcp block produced true, want the off default")
+	}
+
+	// Env outranks config.
+	t.Setenv("CODVIAN_MCP_COMPRESS_DESCRIPTIONS", "1")
+	if !mcpCompressDescriptions(options{}, cfgOff) {
+		t.Error("env CODVIAN_MCP_COMPRESS_DESCRIPTIONS=1 did not override config false")
+	}
+	t.Setenv("CODVIAN_MCP_COMPRESS_DESCRIPTIONS", "0")
+	if mcpCompressDescriptions(options{}, cfgOn) {
+		t.Error("env CODVIAN_MCP_COMPRESS_DESCRIPTIONS=0 did not override config true")
+	}
+
+	// CLI outranks env.
+	if mcpCompressDescriptions(options{mcpCompressDesc: true, mcpCompressDescSet: true}, cfgOff) != true {
+		t.Error("explicit --mcp-compress-descriptions did not override env 0")
+	}
+	t.Setenv("CODVIAN_MCP_COMPRESS_DESCRIPTIONS", "1")
+	if mcpCompressDescriptions(options{mcpCompressDesc: false, mcpCompressDescSet: true}, cfgOn) != false {
+		t.Error("explicit --mcp-compress-descriptions=false did not override env 1 and config true")
+	}
+}
+
 func TestParseArgsSubcommandsAndFlags(t *testing.T) {
 	opts, pos, err := parseArgs([]string{"--config", "/tmp/c.json", "--port=20199", "serve"})
 	if err != nil {

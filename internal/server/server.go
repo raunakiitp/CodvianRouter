@@ -868,6 +868,15 @@ type Server struct {
 	// wires the same log the MCP server records into, so the
 	// dashboard reads exactly what the server wrote.
 	mcpAudit *mcp.AuditLog
+	// mcpCompressDesc is the A5-C4 switch for the catalog this
+	// server advertises on GET /dashboard/mcp and GET /api/mcp/tools:
+	// when on, the tool descriptions and schema text are the
+	// losslessly compressed copies (internal/mcp/tools_desc.go) and
+	// both feeds report the measured byte counts. Off by default, so
+	// the feeds serve the catalog exactly as registered. Set by
+	// WithCompressedDescriptions; the stdio server reads the same
+	// switch through mcp.Server.WithCompressedDescriptions.
+	mcpCompressDesc bool
 	// mcpTransportMu guards the MCP remote-transport toggles
 	// below (M9.7 dashboard; the transports themselves are
 	// M9.2's). Both default OFF (fail-closed: a remote transport
@@ -1250,6 +1259,22 @@ type modelsDevStatusJSON struct {
 // loop is non-streaming only, documented in docs/mcp-selector.md.
 func WithMCPTools(r *mcptools.Registry) Option {
 	return func(s *Server) { s.mcpTools = r }
+}
+
+// WithCompressedDescriptions turns the A5-C4 lossless description
+// compressor on for the MCP tool catalog this server advertises on
+// GET /dashboard/mcp and GET /api/mcp/tools. Off by default: the
+// catalog is served exactly as registered. When on, each tool's
+// description and input-schema text is rewritten by
+// mcp.CompressToolCatalog — punctuation and layout noise collapsed,
+// optionality restated by `required` removed, envelope boilerplate
+// dropped — with every sentence, parameter name and constraint kept,
+// and both feeds report raw_bytes / compressed_bytes / ratio over the
+// exact payload they send. The stdio server is switched on separately
+// (mcp.Server.WithCompressedDescriptions) from the same resolved
+// config, so the two transports announce the same catalog.
+func WithCompressedDescriptions(on bool) Option {
+	return func(s *Server) { s.mcpCompressDesc = on }
 }
 
 // WithMCPAuditLog wires the MCP tool-call audit log into the

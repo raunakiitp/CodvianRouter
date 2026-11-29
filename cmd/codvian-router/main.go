@@ -180,6 +180,14 @@ type options struct {
 	// tools that caller's scopes permit calling. Off by default;
 	// manage/admin scopes never expand into MCP tool scopes either way.
 	mcpScopeFilterList bool
+	// MCP catalog description compression (A5-C4):
+	// --mcp-compress-descriptions[=true|false] turns on the lossless
+	// description/schema compressor for the advertised tool catalog.
+	// mcpCompressDescSet records whether the flag was passed at all,
+	// so an unset flag falls through to CODVIAN_MCP_COMPRESS_DESCRIPTIONS
+	// and then to the config file's mcp.compress_descriptions.
+	mcpCompressDesc    bool
+	mcpCompressDescSet bool
 }
 
 // parseArgs extracts every registered --flag (in "--flag value"
@@ -625,6 +633,16 @@ func parseArgs(args []string) (options, []string, error) {
 				return opts, nil, fmt.Errorf("--mcp-max-tools must be an integer: %w", err)
 			}
 			opts.mcpMaxTools = n
+		case a == "--mcp-compress-descriptions":
+			opts.mcpCompressDesc = true
+			opts.mcpCompressDescSet = true
+		case strings.HasPrefix(a, "--mcp-compress-descriptions="):
+			v, err := strconv.ParseBool(strings.TrimPrefix(a, "--mcp-compress-descriptions="))
+			if err != nil {
+				return opts, nil, fmt.Errorf("--mcp-compress-descriptions must be true or false: %w", err)
+			}
+			opts.mcpCompressDesc = v
+			opts.mcpCompressDescSet = true
 		case strings.HasPrefix(a, "--mcp-scope-filter-list="):
 			v, err := strconv.ParseBool(strings.TrimPrefix(a, "--mcp-scope-filter-list="))
 			if err != nil {
@@ -4820,6 +4838,19 @@ func sseBatchingEnabled() bool {
 // token cap for Responses continuations (CHECKLIST 263–264):
 // 0 when the responses block (or the config) is absent —
 // counting-only, never refused.
+// mcpCompressDescriptions resolves the A5-C4 catalog-compression
+// switch from the three operator layers: the CLI flag
+// --mcp-compress-descriptions, the CODVIAN_MCP_COMPRESS_DESCRIPTIONS
+// environment variable, and the config file's
+// mcp.compress_descriptions. Most local wins (see
+// mcp.CompressDescriptionsEnabled). When the config block is absent
+// the config layer contributes false, the documented default: the
+// catalog is announced exactly as registered.
+func mcpCompressDescriptions(opts options, cfg *config.Config) bool {
+	cfgValue := cfg != nil && cfg.MCP != nil && cfg.MCP.CompressDescriptions
+	return mcp.CompressDescriptionsEnabled(opts.mcpCompressDescSet, opts.mcpCompressDesc, os.Getenv, cfgValue)
+}
+
 func responsesSessionTokenCap(cfg *config.Config) int {
 	if cfg == nil || cfg.Responses == nil {
 		return 0
@@ -5368,6 +5399,11 @@ func runServe(opts options) int {
 		// servers are configured, in which case chat completions
 		// flow exactly as before.
 		server.WithMCPTools(mcpRegistry),
+		// A5-C4 catalog description compression: off unless the
+		// operator switched it on (CLI, env, or config). The feeds
+		// then serve the compressed catalog and report the measured
+		// byte counts alongside it.
+		server.WithCompressedDescriptions(mcpCompressDescriptions(opts, st.cfg)),
 		// MCP tool-call audit log (M9.1/M9.7): the same log the
 		// stdio server records into, so GET /api/mcp/audit
 		// reads what the HTTP transports logged. Nil when the
