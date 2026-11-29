@@ -11,7 +11,8 @@
 // rewritten atomically every 5 s with a strictly rising sequence
 // and a wall-clock stamp, so an external watcher can prove the
 // stdio transport is alive without speaking JSON-RPC. Serve starts
-// the writer when the stdio loop starts and stops it when the loop
+// the writer before entering the stdio loop when a heartbeat path
+// is configured via WithHeartbeatPath, and stops it when the loop
 // returns, so the artifact lives exactly as long as the server.
 
 package mcp

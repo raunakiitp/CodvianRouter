@@ -2429,18 +2429,26 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 		// same helper serve mode uses). Off by default.
 		WithCompressedDescriptions(mcpCompressDescriptions(opts, cfg))
 	// M9.1: audit every stdio tool call to <data-dir>/mcp/audit.jsonl
-	// (inputs SHA-256-hashed, outputs truncated — see internal/mcp).
-	// A log that cannot be opened warns on stderr and the server
-	// still runs unaudited: an audit failure must not take the
-	// stdio server down. No DataDir means no audit path.
-	if cfg.DataDir != "" {
-		if auditLog, err := mcp.OpenAuditLog(filepath.Join(cfg.DataDir, "mcp", "audit.jsonl")); err == nil {
-			srv.WithAuditLog(auditLog)
-		} else {
-			fmt.Fprintf(os.Stderr, "codvian-router mcp: audit log unavailable (%v); tool calls will not be audited\n", err)
+		// (inputs SHA-256-hashed, outputs truncated — see internal/mcp).
+		// A log that cannot be opened warns on stderr and the server
+		// still runs unaudited: an audit failure must not take the
+		// stdio server down. No DataDir means no audit path.
+		if cfg.DataDir != "" {
+			if auditLog, err := mcp.OpenAuditLog(filepath.Join(cfg.DataDir, "mcp", "audit.jsonl")); err == nil {
+				srv.WithAuditLog(auditLog)
+			} else {
+				fmt.Fprintf(os.Stderr, "codvian-router mcp: audit log unavailable (%v); tool calls will not be audited\n", err)
+			}
 		}
-	}
-	fmt.Fprintf(os.Stderr, "codvian-router mcp: stdio transport, %d tools (config %s)\n", len(mcp.Tools()), path)
+		// Heartbeat artifact: <data-dir>/mcp/heartbeat.json when a data dir
+		// is configured, otherwise runtime/mcp-heartbeat.json relative to
+		// the working directory (see internal/mcp.DefaultHeartbeatPath).
+		hbPath := mcp.DefaultHeartbeatPath
+		if cfg.DataDir != "" {
+			hbPath = filepath.Join(cfg.DataDir, "mcp", "heartbeat.json")
+		}
+		srv.WithHeartbeatPath(hbPath)
+		fmt.Fprintf(os.Stderr, "codvian-router mcp: stdio transport, %d tools (config %s)\n", len(mcp.Tools()), path)
 	if err := srv.Serve(in, out); err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: mcp: %v\n", err)
 		return 1
