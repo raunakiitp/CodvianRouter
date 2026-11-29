@@ -2489,10 +2489,9 @@ func runMCPControl(opts options, args []string) int {
 		}
 		return mcpControlPOST(base+"/api/mcp/restart", nil, key, true)
 	default:
-		fmt.Fprintln(os.Stderr, "codvian-router: unknown mcp subcommand %q", rest[0])
+		fmt.Fprintf(os.Stderr, "codvian-router: unknown mcp subcommand %q\n", rest[0])
 		return 2
 	}
-	return 0
 }
 
 // mcpControlPort resolves the gateway port like the other lifecycle
@@ -2537,12 +2536,12 @@ func mcpConsumeKeyFlag(args []string) (string, []string, bool) {
 // POST /api/mcp/status: {"transport":"sse"|"streamable","enabled":bool}.
 func mcpControlTransport(opts options, rest []string, base string, enabled bool, key string) int {
 	if len(rest) != 2 {
-		fmt.Fprintln(os.Stderr, "codvian-router: mcp %s <transport>", rest[0])
+		fmt.Fprintf(os.Stderr, "codvian-router: mcp %s <transport>\n", rest[0])
 		return 2
 	}
 	transport := rest[1]
 	if transport != "sse" && transport != "streamable" {
-		fmt.Fprintln(os.Stderr, "codvian-router: mcp: unknown transport %q (want sse or streamable)", transport)
+		fmt.Fprintf(os.Stderr, "codvian-router: mcp: unknown transport %q (want sse or streamable)\n", transport)
 		return 2
 	}
 	payload, err := json.Marshal(map[string]any{"transport": transport, "enabled": enabled})
@@ -2559,7 +2558,7 @@ func mcpControlTransport(opts options, rest []string, base string, enabled bool,
 func mcpControlGET(url string) int {
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(url)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "codvian-router: mcp: GET %s failed: %v", url, err)
+		fmt.Fprintf(os.Stderr, "codvian-router: mcp: GET %s failed: %v\n", url, err)
 		return 1
 	}
 	defer resp.Body.Close()
@@ -2593,7 +2592,7 @@ func mcpControlPOST(url string, body []byte, key string, requireKey bool) int {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "codvian-router: mcp: POST %s failed: %v", url, err)
+		fmt.Fprintf(os.Stderr, "codvian-router: mcp: POST %s failed: %v\n", url, err)
 		return 1
 	}
 	defer resp.Body.Close()

@@ -344,26 +344,30 @@ func (s *Server) handleMCPAudit(w http.ResponseWriter, r *http.Request) {
 		if end > len(entries) {
 			end = len(entries)
 		}
-		
+		resp.Entries = entries[offset:end]
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // mcpAuditStatsResponse is the GET /api/mcp/audit/stats payload: audit-log
 // totals only (never entry content, so no input hashes or output summaries
 // leave through this endpoint), plus per-tool and per-decision counts so
 // an operator can see traffic shape without reading the log itself.
 type mcpAuditStatsResponse struct {
-	Available   bool              `json:"available"`
-	Total       int               `json:"total"`
-	Cap         int               `json:"cap"`
-	Dropped     int               `json:"dropped"`
-	ByTool      map[string]int    `json:"by_tool,omitempty"`
-	ByDecision  map[string]int    `json:"by_decision,omitempty"`
-	LastError   string            `json:"last_error,omitempty"`
+	Available  bool           `json:"available"`
+	Total      int            `json:"total"`
+	Cap        int            `json:"cap"`
+	Dropped    int            `json:"dropped"`
+	ByTool     map[string]int `json:"by_tool,omitempty"`
+	ByDecision map[string]int `json:"by_decision,omitempty"`
+	LastError  string         `json:"last_error,omitempty"`
 }
 
 // mcpRestartResponse is the POST /api/mcp/restart payload: how many live
 // MCP remote-transport sessions were torn down, per transport.
 type mcpRestartResponse struct {
-	SSE           int `json:"sse_terminated"`
-	Streamable    int `json:"streamable_terminated"`
+	SSE             int `json:"sse_terminated"`
+	Streamable      int `json:"streamable_terminated"`
 	TerminatedTotal int `json:"terminated_total"`
 }
 
@@ -386,7 +390,7 @@ func (s *Server) handleMCPTools(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleMCPAuditStats serves GET /api/mcp/audit/stats: summary statistics
-// of the MCP tool-call audit log — totals only, so it cannot reveal any
+// of the MCP tool-call audit log - totals only, so it cannot reveal any
 // recorded input or output. Available is false when no audit log is wired.
 func (s *Server) handleMCPAuditStats(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -433,8 +437,8 @@ func (s *Server) handleMCPRestart(w http.ResponseWriter, r *http.Request) {
 	st := mcpHTTPStateFor(s)
 	sse, streamable := st.terminateAll()
 	writeJSON(w, http.StatusOK, mcpRestartResponse{
-		SSE:           sse,
-		Streamable:    streamable,
+		SSE:             sse,
+		Streamable:      streamable,
 		TerminatedTotal: sse + streamable,
 	})
 }
