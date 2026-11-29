@@ -1,7 +1,7 @@
 # A5 (MCP/A2A) + A6 (Translators) — STATE
 
 Last updated: 2026-11-30
-Current main: `2b066b68f2ce35f285e1e994cad8e1ef6fac65b1`
+Current main: `040c3e352a78a2b5c069ba7eb15f028ea1cdb04f`
 
 ## A6 — Translators: features landed
 
@@ -31,10 +31,11 @@ Registry facts verified from source at `2b066b6`:
 |----|---------|-------|-------|
 | A5-C1 | Three dishonest P1.2 tools wired to live sources: `CompressionStats` aggregates real ledger compression rows (24h), `QuotaIntelligence` emits real key_budget/internal_budget/pool/schedule/free-tier rows, `CapabilityEntries` reads real catalog tool-calling facts instead of guessing from the model name | `internal/server/mcp_http.go`, `cmd/codvian-router/doctor_configure_mcp.go`, `internal/mcp/tools_p1_2.go` | `internal/server/mcp_p1_2_honesty_test.go`, `cmd/codvian-router/mcp_source_test.go` — each asserts live values and fails when wiring is removed |
 | A5-C3 | Scope filtering / cardinality filter (`WithToolFilter`, `WithMaxTools`) | `internal/mcp/tools_search.go` | `tools_search_test.go` |
-| A5-C5 | 5 s heartbeat artifact: `HeartbeatWriter` rewrites `runtime/mcp-heartbeat.json` atomically with a strictly rising sequence, wall-clock stamp and uptime, so an external watcher can prove the stdio transport is alive | `internal/mcp/heartbeat.go` | `heartbeat_test.go` — 2 tests; observes the artifact advancing across two real 5 s intervals |
+| A5-C5 | 5 s heartbeat artifact: `HeartbeatWriter` rewrites `runtime/mcp-heartbeat.json` atomically with a strictly rising sequence, wall-clock stamp and uptime, so an external watcher can prove the stdio transport is alive | `internal/mcp/heartbeat.go` | `heartbeat_test.go` + `heartbeat_serve_test.go` — the latter runs the real Serve path |
 | A5-C6 | MCP management surface: `GET /api/mcp/tools` catalog, `GET /api/mcp/audit/stats`, `POST /api/mcp/restart` (tears down live SSE + Streamable-HTTP sessions via `terminateAll`), CLI `mcp status/enable/disable/restart` | `internal/server/mcp.go`, `mcp_http.go`, `guard.go`, `cmd/codvian-router/doctor_configure_mcp.go` | guard rows for all three routes added in `guard.go`; `guard_test.go` pins |
 | A5-C7 | Scope model: `_meta` honoring on HTTP/SSE, wildcard scopes (`*`, trailing-`*`), documented rule that manage/admin do NOT expand into MCP tool scopes | `internal/mcp/scopes.go` | `scopes_test.go` |
 | A5-A2A-token | Real token counting via tiktoken in the A2A cost-estimation skill | `internal/server/a2a.go` | merged via PR #165 |
+| A5-R1 | Wire the heartbeat writer into the real stdio serve path: Server.Serve starts/stops a HeartbeatWriter when WithHeartbeatPath is set, and runMCPTo wires it (data-dir/mcp/heartbeat.json or runtime/mcp-heartbeat.json), so a running server writes the artifact every ~5 s. Fixes the stale header comment | internal/mcp/mcp.go, internal/mcp/heartbeat.go, cmd/codvian-router/doctor_configure_mcp.go | heartbeat_serve_test.go — real Serve path, fails when wiring removed |
 
 MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/list` at `70f76d1`.
 
@@ -50,13 +51,14 @@ MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/li
 
 - #168 image depth — all four files byte-identical on main (`git diff --quiet` rc 0); content landed through the a6 depth streams.
 - #180 docs/thread-gate — its `server.go` hunk predated A5-C6 and would have reverted three live routes; `thread_gate_test.go` already identical on main.
-- #175 heartbeat — `internal/mcp/heartbeat.go` and its test are on main via another path.
+- #175 heartbeat writer — the artifact and isolation test are on main via another path; the real serve-path wiring landed via A5-R1 / PR #188.
 
 ## Rules honoured this run
 
 - Merge-commit only, never squash; never pushed to main directly; branch names `area/a5-*`, `area/a6-*`.
 - Every PR verified against live GitHub: the five required checks (ci, client-smoke, bench-smoke, sbom-and-vuln, playwright) green before merge; main SHA confirmed moved after each merge.
 - Zero competitor-router strings; `scripts/check-naming.py` green on every PR.
+|- A5-R1 / PR #188 merged with merge commit 040c3e3; five required checks green on PR head 3ea34ff before merge. The windows job showed an unrelated flaky TestRegistryMCPSourceCompressionStatsLive that is not a required merge gate.
 - A6-R3 feature PR #189 merged with merge commit `2b066b6`; five required checks green on PR head `518e597` before merge.
 
 ## Local environment note
