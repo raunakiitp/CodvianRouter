@@ -72,6 +72,37 @@ func TestParseArgsPprof(t *testing.T) {
 	}
 }
 
+// TestParseArgsMcpScopeFilterList pins the A5-C3 opt-in flag:
+// --mcp-scope-filter-list parses in both forms, defaults off,
+// and rejects non-boolean values.
+func TestParseArgsMcpScopeFilterList(t *testing.T) {
+	opts, _, err := parseArgs([]string{"serve", "--mcp-scope-filter-list=true"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if !opts.mcpScopeFilterList {
+		t.Fatalf("mcpScopeFilterList = false, want true")
+	}
+	opts, _, err = parseArgs([]string{"serve", "--mcp-scope-filter-list=false"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if opts.mcpScopeFilterList {
+		t.Fatalf("mcpScopeFilterList = true, want false")
+	}
+	// Default: off.
+	opts, _, err = parseArgs([]string{"serve"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if opts.mcpScopeFilterList {
+		t.Fatalf("mcpScopeFilterList = true, want false by default")
+	}
+	if _, _, err := parseArgs([]string{"serve", "--mcp-scope-filter-list=maybe"}); err == nil {
+		t.Fatal("expected error for --mcp-scope-filter-list=maybe")
+	}
+}
+
 func TestParseArgsSubcommandsAndFlags(t *testing.T) {
 	opts, pos, err := parseArgs([]string{"--config", "/tmp/c.json", "--port=20199", "serve"})
 	if err != nil {
