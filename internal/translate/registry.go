@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/raunakiitp/codvian-router/internal/wire"
 )
@@ -92,6 +93,15 @@ type Pair struct {
 	// shape (HTTP status, code/type, message) in the mapped error. Nil
 	// means the error passes through unchanged.
 	MapError func(error) error
+}
+	// Stream translates the provider's streamed response for this pair
+	// (To format -> the canonical chat-completion chunks), emitting
+	// ChatChunk values via emit and returning the reassembled
+	// StreamResult. Stream errors are raw provider errors; translateStream
+	// maps them through this pair's own MapError, so every pair maps its
+	// provider's stream errors into the client error shape and a stream
+	// never falls back to a generic translator.
+	Stream func(io.Reader, func(wire.ChatChunk) error) (wire.StreamResult, error)
 }
 
 // Registry knows the formats and the directional conversion pairs.
@@ -215,6 +225,7 @@ func init() {
 		Request:  func(req any) (any, error) { return wire.ConvertRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return wire.ConvertResponse(mustAnthropicResponsePtr(resp)) },
 		MapError: MapAnthropicToOpenAI,
+		Stream:   TranslateOpenAIToClaudeStream,
 	})
 
 	// Pairs: openai <-> gemini (both owned by the native Gemini wire).
@@ -223,6 +234,7 @@ func init() {
 		Request:  func(req any) (any, error) { return wire.ConvertGeminiRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return wire.ConvertGeminiResponse(mustGeminiResponsePtr(resp)) },
 		MapError: MapGeminiToOpenAI,
+		Stream:   TranslateOpenAIToGeminiStream,
 	})
 
 	// Pairs: claude <-> gemini (owned by this package; both request
@@ -232,12 +244,14 @@ func init() {
 		Request:  func(req any) (any, error) { return ConvertClaudeRequestToGemini(mustAnthropicRequestPtr(req)) },
 		Response: func(resp any) (any, error) { return geminiResponseToAnthropicResponse(mustGeminiResponsePtr(resp)) },
 		MapError: MapGeminiToAnthropic,
+		Stream:   TranslateClaudeToGeminiStream,
 	})
 	RegisterPair(&Pair{
 		From: FormatGemini, To: FormatClaude,
 		Request:  func(req any) (any, error) { return ConvertGeminiRequestToClaude(mustGeminiRequestPtr(req)) },
 		Response: func(resp any) (any, error) { return anthropicResponseToGeminiResponse(mustAnthropicResponsePtr(resp)) },
 		MapError: MapAnthropicToGemini,
+		Stream:   TranslateGeminiToClaudeStream,
 	})
 
 	// Pairs: openai <-> clova / kiro / cursor / antigravity /
@@ -248,29 +262,42 @@ func init() {
 		Request:  func(req any) (any, error) { return ConvertClovaRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return ConvertClovaResponse(mustClovaResponsePtr(resp)) },
 		MapError: MapClovaToOpenAI,
+		Stream: func(r io.Reader, emit func(wire.ChatChunk) error) (wire.StreamResult, error) {
+			return TranslateClovaStream(r, "", emit)
+		},
 	})
 	RegisterPair(&Pair{
 		From: FormatOpenAI, To: FormatKiro,
 		Request:  func(req any) (any, error) { return ConvertKiroRequest(mustChatRequest(req), "") },
 		Response: func(resp any) (any, error) { return ConvertKiroResponse(mustKiroResponseMsg(resp), "") },
 		MapError: MapKiroToOpenAI,
+		Stream: func(r io.Reader, emit func(wire.ChatChunk) error) (wire.StreamResult, error) {
+			return TranslateKiroStream(r, "", emit)
+		},
 	})
 	RegisterPair(&Pair{
 		From: FormatOpenAI, To: FormatCursor,
 		Request:  func(req any) (any, error) { return ConvertCursorCreateRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return ConvertCursorRunResult(mustCursorResultEvent(resp), "") },
 		MapError: MapCursorToOpenAI,
+		Stream: func(r io.Reader, emit func(wire.ChatChunk) error) (wire.StreamResult, error) {
+			return TranslateCursorStream(r, "", emit)
+		},
 	})
 	RegisterPair(&Pair{
 		From: FormatOpenAI, To: FormatAntigravity,
 		Request:  func(req any) (any, error) { return ConvertAntigravityRequest(mustChatRequest(req), "") },
 		Response: func(resp any) (any, error) { return ConvertAntigravityResponse(mustAntigravityResponsePtr(resp)) },
+		Stream:   TranslateAntigravityStream,
 	})
 	RegisterPair(&Pair{
 		From: FormatOpenAI, To: FormatOpenAIResponses,
 		Request:  func(req any) (any, error) { return ConvertResponsesRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return ConvertResponsesResponse(mustResponsesResponsePtr(resp)) },
 		MapError: MapResponsesToOpenAI,
+		Stream: func(r io.Reader, emit func(wire.ChatChunk) error) (wire.StreamResult, error) {
+			return TranslateResponsesStream(r, emit)
+		},
 	})
 }
 
