@@ -228,6 +228,9 @@ func newMCPSSEServer(t *testing.T) (*httptest.Server, mcpSSEKeys) {
 	cfg := config.DefaultConfig(t.TempDir())
 	keys := mcpSSEKeys{}
 	issue := func(dst *string, idDst *string, name, suffix string, scopes []string) {
+		if len(scopes) > 0 {
+			scopes = append(scopes, "mcp:connect")
+		}
 		raw, id := issueMCPSSEFixedKey(t, cfg, name, suffix, scopes)
 		*dst = raw
 		if idDst != nil {
