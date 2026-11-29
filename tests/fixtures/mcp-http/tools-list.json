@@ -4,7 +4,7 @@
   "name": "tools-list",
   "fixture": true,
   "transport": "streamable",
-  "recorded_from": "recorded 2026-11-19 by running the real internal/server Server (exported API only: server.New + config.IssueKey + With* options, standard p1/p2 + a/b/c feed; no ledger wired) over httptest (loopback) via POST /api/mcp/stream with a test gateway key; response captured verbatim. Recorded data only, no live provider call.",
+  "recorded_from": "recorded 2026-11-29 by running the real internal/mcp Server in-process over stdio via mcp.Serve; response captured verbatim. Mock data only, no live provider call. Regenerated for the 35-tool surface after the A5-C8 RTK family landed.",
   "key": "read",
   "method": "tools/list",
   "request": {
@@ -43,7 +43,7 @@
         },
         {
           "name": "best_combo_for_task",
-          "description": "Recommend a combo for a task, ranked on measured ledger metrics (success rate, cost per request, mean latency) and the task's strategy preference (coding tasks prefer code, fast tasks fastest, cheap tasks cheapest). A combo with no history ranks on strategy match alone and is reported as metrics-unknown. A cost/latency constraint a combo cannot be checked against (unknown price, no latency) does not exclude it \u2014 the result reports the constraint as not applied for that combo.",
+          "description": "Recommend a combo for a task, ranked on measured ledger metrics (success rate, cost per request, mean latency) and the task's strategy preference (coding tasks prefer code, fast tasks fastest, cheap tasks cheapest). A combo with no history ranks on strategy match alone and is reported as metrics-unknown. A cost/latency constraint a combo cannot be checked against (unknown price, no latency) does not exclude it — the result reports the constraint as not applied for that combo.",
           "inputSchema": {
             "properties": {
               "max_cost_usd": {
@@ -67,11 +67,23 @@
         },
         {
           "name": "budget_forecasting",
-          "inputSchema": null
+          "description": "Burn-rate forecast for one gateway key: 24h spend, active window limit, projected exhaustion time, and status (ok/projected/exhausted/insufficient_data). Computed purely from real ledger spend + stored limit; never fabricates a forecast.",
+          "inputSchema": {
+            "properties": {
+              "key_id": {
+                "description": "Gateway key id (required).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key_id"
+            ],
+            "type": "object"
+          }
         },
         {
           "name": "cache_flush",
-          "description": "DESTRUCTIVE: evict the caller's own cached entries only. The tenant is the authenticated caller, never an argument \u2014 other tenants' entries are untouched. Requires mcp:manage:cache AND mcp:destructive.",
+          "description": "DESTRUCTIVE: evict the caller's own cached entries only. The tenant is the authenticated caller, never an argument — other tenants' entries are untouched. Requires mcp:manage:cache AND mcp:destructive.",
           "inputSchema": {
             "properties": {},
             "type": "object"
@@ -87,11 +99,24 @@
         },
         {
           "name": "capability_discovery",
-          "inputSchema": null
+          "description": "List per-provider/model capability facts with provenance (source, verification status, observation time, confidence). Capabilities reported by the registry: tool_calling. Unknown is reported explicitly — never guessed from a model name.",
+          "inputSchema": {
+            "properties": {
+              "model_id": {
+                "description": "Optional model id filter (requires provider_id).",
+                "type": "string"
+              },
+              "provider_id": {
+                "description": "Optional provider id filter.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
         },
         {
           "name": "check_quota",
-          "description": "Quota position for one gateway key from the real ledger: the rolling 5-hour budget (limit, priced spend, remaining, at-limit) plus the daily/weekly/monthly calendar windows and the unpriced-usage policy. A key with no budget is unlimited (has_budget=false, no invented cap). A gateway-key caller may only check its own key id (omit it, or pass your own id \u2014 another key's id is rejected).",
+          "description": "Quota position for one gateway key from the real ledger: the rolling 5-hour budget (limit, priced spend, remaining, at-limit) plus the daily/weekly/monthly calendar windows and the unpriced-usage policy. A key with no budget is unlimited (has_budget=false, no invented cap). A gateway-key caller may only check its own key id (omit it, or pass your own id — another key's id is rejected).",
           "inputSchema": {
             "properties": {
               "key_id": {
@@ -104,11 +129,15 @@
         },
         {
           "name": "compression_analytics",
-          "inputSchema": null
+          "description": "Live compression analytics: layers, original/compressed token counts, savings percentage, inflation rate, and bypass count. No provider call is made.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
         },
         {
           "name": "cost_report",
-          "description": "Cost report from the real ledger and price book: requests, tokens, and priced cost over a window, per model. Usage whose price is unknown is reported as UNKNOWN (cost_known=false, unpriced tokens/models listed), never as $0. The local operator may omit key_id for all keys or name any key; a gateway-key caller may only report on its own key id (omit it, or pass your own id \u2014 another key's id is rejected).",
+          "description": "Cost report from the real ledger and price book: requests, tokens, and priced cost over a window, per model. Usage whose price is unknown is reported as UNKNOWN (cost_known=false, unpriced tokens/models listed), never as $0. The local operator may omit key_id for all keys or name any key; a gateway-key caller may only report on its own key id (omit it, or pass your own id — another key's id is rejected).",
           "inputSchema": {
             "properties": {
               "days": {
@@ -169,11 +198,15 @@
         },
         {
           "name": "eval_management",
-          "inputSchema": null
+          "description": "List scheduled evaluation schedules with suite, interval, enabled state, timezone, last run, and next run. Read-only: no schedule mutations through this tool (use the /api/eval/schedules REST API for create/edit/pause/resume/delete).",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
         },
         {
           "name": "explain_route",
-          "description": "Explain how a model would be routed: the effective strategy and its rule, and the attempt order over the providers offering the model (declared order). Dry run \u2014 no provider is called. Strategies that re-rank do so at request time from live signals this tool does not observe; the result says so. Optionally restrict the order to one combo's members.",
+          "description": "Explain how a model would be routed: the effective strategy and its rule, and the attempt order over the providers offering the model (declared order). Dry run — no provider is called. Strategies that re-rank do so at request time from live signals this tool does not observe; the result says so. Optionally restrict the order to one combo's members.",
           "inputSchema": {
             "properties": {
               "combo": {
@@ -193,7 +226,7 @@
         },
         {
           "name": "get_combo_metrics",
-          "description": "Measured ledger history for one combo's member providers (all time): requests, successes, errors, success rate, tokens, cost, and mean latency over recent successful events (at most the 500 most recent events \u2014 older events do not affect the mean). Cost is a lower bound when any of the combo's tokens are unpriced (cost_known=false) \u2014 unpriced usage is never reported as $0.",
+          "description": "Measured ledger history for one combo's member providers (all time): requests, successes, errors, success rate, tokens, cost, and mean latency over recent successful events (at most the 500 most recent events — older events do not affect the mean). Cost is a lower bound when any of the combo's tokens are unpriced (cost_known=false) — unpriced usage is never reported as $0.",
           "inputSchema": {
             "properties": {
               "name": {
@@ -225,7 +258,7 @@
         },
         {
           "name": "memory_add",
-          "description": "Store a free-text memory under the caller's own namespace in the local file-backed memory store. No embeddings, no external service \u2014 the text is stored as written.",
+          "description": "Store a free-text memory under the caller's own namespace in the local file-backed memory store. No embeddings, no external service — the text is stored as written.",
           "inputSchema": {
             "properties": {
               "text": {
@@ -249,7 +282,7 @@
         },
         {
           "name": "memory_search",
-          "description": "Search the caller's own stored memories by case-insensitive substring match. Results are ranked by occurrence count, then recency \u2014 the returned matches field is the raw occurrence count, not a relevance score.",
+          "description": "Search the caller's own stored memories by case-insensitive substring match. Results are ranked by occurrence count, then recency — the returned matches field is the raw occurrence count, not a relevance score.",
           "inputSchema": {
             "properties": {
               "query": {
@@ -265,7 +298,11 @@
         },
         {
           "name": "org_reporting",
-          "inputSchema": null
+          "description": "Organization/team reporting summary: org count, team count, key count, bound key count, total budget, consumed budget. Read-only.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
         },
         {
           "name": "pick_fastest_model",
@@ -286,19 +323,108 @@
         },
         {
           "name": "provider_discovery",
-          "inputSchema": null
+          "description": "List every configured provider with its models, wire format, enabled state, catalog id and verification status. Read-only: no provider keys or credentials are ever returned.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
         },
         {
           "name": "quota_intelligence",
-          "inputSchema": null
+          "description": "Unified quota intelligence across key budgets, internal budgets, quota pools, pool schedules and catalog free-tier providers. Each row carries provenance (source, confidence, observation time) and a state: healthy, approaching_limit, exhausted, unavailable, unknown. Unknown is never confused with exhausted.",
+          "inputSchema": {
+            "properties": {
+              "free_tier": {
+                "description": "When true, only free-tier provider rows are returned.",
+                "type": "boolean"
+              },
+              "key_id": {
+                "description": "Optional gateway key id filter.",
+                "type": "string"
+              },
+              "provider_id": {
+                "description": "Optional provider id filter.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
         },
         {
           "name": "route_preview",
-          "inputSchema": null
+          "description": "Dry-run route preview: given a model, returns eligible candidates, estimated cost, strategy, and notes. Makes no provider call and consumes no quota.",
+          "inputSchema": {
+            "properties": {
+              "model": {
+                "description": "Model id (required).",
+                "type": "string"
+              },
+              "prompt_tokens": {
+                "description": "Optional prompt token count for context-fit check.",
+                "type": "number"
+              }
+            },
+            "required": [
+              "model"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "rtk_detect",
+          "description": "Classify command/tool output with the real RTK detector: which pack matches (id and score; empty when none does), whether the text reads as tool output at all, and the text's line count. Pure detection — the text is not returned and nothing is filtered or stored.",
+          "inputSchema": {
+            "properties": {
+              "command": {
+                "description": "Optional shell command that produced the text, e.g. \"go test ./...\". A command-prefix match scores 10; content signals score 1 each.",
+                "type": "string"
+              },
+              "text": {
+                "description": "The command/tool output to classify (required, at most 256 KiB).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "rtk_filter",
+          "description": "Filter command/tool output with the real RTK implementation and report what it actually changed: lines in/out, dropped and omitted line counts, whether output differs, and the matched pack id. Failure and summary lines are always kept and whole lines are never cut mid-string (properties of the underlying filter). Level \"\" (the default) returns the text unchanged. No provider is called and no quota is spent.",
+          "inputSchema": {
+            "properties": {
+              "command": {
+                "description": "Optional shell command that produced the text; used for pack detection.",
+                "type": "string"
+              },
+              "level": {
+                "description": "Intensity level: \"minimal\", \"standard\", \"aggressive\", or \"\" for disabled (returns the text unchanged). Omitted means the standard level.",
+                "type": "string"
+              },
+              "text": {
+                "description": "The command/tool output to filter (required, at most 256 KiB).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "rtk_packs",
+          "description": "The RTK tool-output filter's real implemented pack catalog: pack ids in detection-priority order, their count, and the available intensity levels. The count is the real one reported by internal/compress at call time (18 today) — not the number published upstream, and no savings percentage is claimed anywhere in this reply.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
         },
         {
           "name": "set_budget_guard",
-          "description": "Set a budget guard for one gateway key in the real ledger: a rolling 5-hour USD cap (limit_usd, required, >= 0), optional calendar daily/weekly/monthly USD caps, and the unpriced-usage policy (fail_closed by default \u2014 a capped key refuses unpriced models; count_as_zero lets them through counting $0). The guard applies to spend from the moment it is set; existing usage history is untouched. A gateway-key caller may only guard its own key id (omit it, or pass your own id \u2014 another key's id is rejected).",
+          "description": "Set a budget guard for one gateway key in the real ledger: a rolling 5-hour USD cap (limit_usd, required, >= 0), optional calendar daily/weekly/monthly USD caps, and the unpriced-usage policy (fail_closed by default — a capped key refuses unpriced models; count_as_zero lets them through counting $0). The guard applies to spend from the moment it is set; existing usage history is untouched. A gateway-key caller may only guard its own key id (omit it, or pass your own id — another key's id is rejected).",
           "inputSchema": {
             "properties": {
               "daily_limit_usd": {
@@ -378,7 +504,7 @@
         },
         {
           "name": "switch_combos",
-          "description": "Set the session-active combo (the default combo the routing tools report). The serving router has no single active combo \u2014 every group is always addressable \u2014 so this selects the MCP session's default only; it never changes what the serving router routes. Pass active=false to clear the active selection.",
+          "description": "Set the session-active combo (the default combo the routing tools report). The serving router has no single active combo — every group is always addressable — so this selects the MCP session's default only; it never changes what the serving router routes. Pass active=false to clear the active selection.",
           "inputSchema": {
             "properties": {
               "active": {
@@ -475,20 +601,20 @@
       "result.tools.25.inputSchema": null,
       "result.tools.26.name": "route_preview",
       "result.tools.26.inputSchema": null,
-      "result.tools.27.name": "set_budget_guard",
+      "result.tools.27.name": "rtk_detect",
       "result.tools.27.inputSchema": null,
-      "result.tools.28.name": "set_routing_strategy",
+      "result.tools.28.name": "rtk_filter",
       "result.tools.28.inputSchema": null,
-      "result.tools.29.name": "simulate_route",
+      "result.tools.29.name": "rtk_packs",
       "result.tools.29.inputSchema": null,
-      "result.tools.30.name": "switch_combos",
+      "result.tools.30.name": "set_budget_guard",
       "result.tools.30.inputSchema": null,
-      "result.tools.31.name": "tool_search",
+      "result.tools.31.name": "set_routing_strategy",
       "result.tools.31.inputSchema": null
     },
     "http_status": 200,
     "json_lengths": {
-      "result.tools": 32
+      "result.tools": 35
     }
   },
   "notes": "tools/list over Streamable HTTP announces all 24 tools (every name pinned, not just the 3 built-ins); the list is unfiltered by caller scopes."

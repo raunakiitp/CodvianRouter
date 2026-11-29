@@ -29,7 +29,7 @@
       "structuredContent": {
         "audit_log": "enabled",
         "protocol_version": "2025-03-26",
-        "tool_count": 32,
+        "tool_count": 35,
         "uptime_seconds": 0
       }
     }
@@ -46,7 +46,7 @@
       "jsonrpc": "2.0",
       "result.structuredContent.audit_log": "enabled",
       "result.structuredContent.protocol_version": "2025-03-26",
-      "result.structuredContent.tool_count": 32,
+      "result.structuredContent.tool_count": 35,
       "result.structuredContent.uptime_seconds": null
     },
     "http_status": 202
