@@ -404,7 +404,7 @@ func TestHubOpenAIAntigravityRoundTrip(t *testing.T) {
 
 func TestHubOpenAIResponsesRoundTrip(t *testing.T) {
 	req := testOpenAIRequest()
-	req.Stop = nil // Responses refuses stop; the surface has no stop parameter
+	req.Stop = nil // stop is dropped by the responses strip config; the surface has no stop-sequences parameter
 	out, err := translateRequest(FormatOpenAI, FormatOpenAIResponses, req)
 	if err != nil {
 		t.Fatalf("translateRequest(openai -> openai-responses) failed: %v", err)

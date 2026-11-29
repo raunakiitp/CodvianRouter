@@ -88,6 +88,42 @@ const (
 	ScopeDestructive = "mcp:destructive"
 )
 
+// Manage/admin scopes never expand into MCP tool scopes.
+//
+// Holding a manage scope (mcp:manage:routing, mcp:manage:cost, ...)
+// or any admin-style grant does NOT authorize any MCP tool call,
+// and it never widens into the read scopes a tool requires: every
+// tool requires its own scope(s), and ALL of them must be covered
+// by the caller's grants (AND semantics, see CheckScopes). A key
+// with only mcp:manage:routing cannot call explain_route
+// (mcp:read:routing), cannot see it on a scope-filtered tools/list,
+// and cannot discover it through tool_search. A trailing-wildcard
+// grant such as mcp:manage:* covers manage scopes only — ScopeMatches
+// never lets mcp:manage:* cover mcp:read:status. There is no manage
+// super-scope and no admin bypass: a key lacking a tool's required
+// scopes is denied with -32002 before dispatch whether or not
+// scope-filtered listing is opted into. The only grant covering
+// every tool is `*`, issued solely to the local operator on stdio
+// (see identity.go); remote keys are never granted it by default.
+//
+// Manage/admin scopes never expand into MCP tool scopes.
+//
+// Holding a manage scope (mcp:manage:routing, mcp:manage:cost, ...)
+// or any admin-style grant does NOT authorize any MCP tool call,
+// and it never widens into the read scopes a tool requires: every
+// tool requires its own scope(s), and ALL of them must be covered
+// by the caller's grants (AND semantics, see CheckScopes). A key
+// with only mcp:manage:routing cannot call explain_route
+// (mcp:read:routing), cannot see it on a scope-filtered tools/list,
+// and cannot discover it through tool_search. A trailing-wildcard
+// grant such as mcp:manage:* covers manage scopes only — ScopeMatches
+// never lets mcp:manage:* cover mcp:read:status. There is no manage
+// super-scope and no admin bypass: a key lacking a tool's required
+// scopes is denied with -32002 before dispatch whether or not
+// scope-filtered listing is opted into. The only grant covering
+// every tool is `*`, issued solely to the local operator on stdio
+// (see identity.go); remote keys are never granted it by default.
+//
 // AllScopes returns every scope in the set, in a stable order.
 func AllScopes() []string {
 	return []string{

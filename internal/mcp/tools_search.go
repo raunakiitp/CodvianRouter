@@ -19,8 +19,9 @@
 // dedicated narrower scope would fragment the 9-scope set for a
 // read that reveals nothing beyond tools/list, so it takes the
 // status-read scope, the same scope as router_status. It does NOT
-// filter results by the caller's scopes, for the same reason
-// tools/list does not: listing is not calling, and the scope
+// filter results by the caller's scopes by default: the scope-filtered
+// listing opt-in (WithScopeFilteredListing) makes tool_search exclude
+// tools the caller cannot call. Listing is not calling, and the scope
 // check still gates every tools/call.
 //
 // # heartbeat (scope mcp:read:status)
@@ -235,7 +236,7 @@ func toolSearch(s *Server, args map[string]any) (map[string]any, string) {
 			query = q
 		}
 	}
-	hits := searchTools(s.visibleTools(), query)
+	hits := searchTools(s.visibleToolsFor(s.identity), query)
 	return toolResult(map[string]any{
 		"query": query,
 		"count": len(hits),
@@ -268,9 +269,10 @@ func toolHeartbeat(s *Server, args map[string]any) (map[string]any, string) {
 // (<= 0 means no cap). The zero value filters nothing.
 
 type ToolFilter struct {
-	Allow    []string
-	Deny     []string
-	MaxTools int
+	Allow         []string
+	Deny          []string
+	MaxTools      int
+	ScopeFiltered bool
 }
 
 var (
@@ -387,6 +389,71 @@ func (s *Server) WithMaxTools(n int) *Server {
 	f.MaxTools = n
 	setServerFilter(s, f)
 	return s
+}
+
+// WithScopeFilteredListing opts this server into scope-filtered
+// listings, and returns the server, for chaining. When on, tools/list
+// and tool_search announce only the tools the caller's scopes permit
+// calling — a scoped caller never sees a tool it cannot call. Off
+// (the default), the full cardinality-filtered manifest is announced
+// to every caller and the scope check still gates every tools/call.
+//
+// Opt-in only: manage/admin scopes do NOT expand into MCP tool
+// scopes — every tool's required scopes must all be covered by the
+// caller's grants (AND semantics), and the only grant covering every
+// tool is `*`, issued solely to the local operator on stdio.
+// See internal/mcp/scopes.go for the rule.
+func (s *Server) WithScopeFilteredListing(on bool) *Server {
+	serverFiltersMu.Lock()
+	defer serverFiltersMu.Unlock()
+	f := serverFilters[s]
+	if f == nil {
+		f = &ToolFilter{}
+	}
+	f.ScopeFiltered = on
+	setServerFilter(s, f)
+	return s
+}
+
+// scopeFilterOn reports whether this server has opted into
+// scope-filtered listings (see WithScopeFilteredListing). Lookup
+// mirrors toolFilter: exact server entry first, then the Source-keyed
+// entry a withIdentity copy falls back to.
+func (s *Server) scopeFilterOn() bool {
+	serverFiltersMu.RLock()
+	defer serverFiltersMu.RUnlock()
+	f := serverFilters[s]
+	if f == nil {
+		if key, ok := sourceFilterKey(s.src); ok {
+			f = sourceFilters[key]
+		}
+	}
+	return f != nil && f.ScopeFiltered
+}
+
+// visibleToolsFor returns the tools visible to id: the
+// cardinality-filtered manifest, plus — when the server opted into
+// scope-filtered listing — only the tools id's scopes permit calling.
+// Unknown tools and tools whose required scopes id lacks are
+// omitted, so a scoped caller never sees a tool it cannot call.
+func (s *Server) visibleToolsFor(id ClientIdentity) []Tool {
+	tools := applyToolFilter(Tools(), s.toolFilter())
+	if !s.scopeFilterOn() {
+		return tools
+	}
+	out := make([]Tool, 0, len(tools))
+	for _, t := range tools {
+		required, known := RequiredScopes(t.Name)
+		if !known {
+			// Unreachable: RegisterTool guarantees a scope
+			// assignment for every registered tool.
+			continue
+		}
+		if CheckScopes(id.Scopes, required).Allowed {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // toolFilter returns a copy of this server's filter (nil when no

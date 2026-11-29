@@ -3,6 +3,7 @@ package translate
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -43,7 +44,7 @@ import (
 // RECORDED DIVERGENCES from an ideal full mapping:
 //   - Sampling parameters (temperature, top_p, max_tokens, stop) have
 //     no field in the captured conversationState shape. They are
-//     dropped, never invented.
+//     dropped, never invented: declared in the FormatKiro strip config (internal/translate/strip.go), not decided here.
 //   - There is no system-prompt field; the system/developer message is
 //     folded into the first user message's content (the approach every
 //     captured community client uses).
@@ -534,4 +535,22 @@ func kiroErrorMessage(raw json.RawMessage) string {
 		trimmed = trimmed[:500]
 	}
 	return trimmed
+}
+
+// MapKiroToOpenAI maps a Kiro provider error into the OpenAI client
+// shape, preserving the provider message (recoverable via
+// errors.As on *KiroError).
+func MapKiroToOpenAI(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ke *KiroError
+	if errors.As(err, &ke) {
+		return &OpenAIError{
+			Type:     "invalid_request_error",
+			Message:  ke.Message,
+			Provider: ke,
+		}
+	}
+	return err
 }
