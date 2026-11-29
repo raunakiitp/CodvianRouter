@@ -37,8 +37,9 @@ Registry facts verified from source at `2b066b6`:
 | A5-A2A-token | Real token counting via tiktoken in the A2A cost-estimation skill | `internal/server/a2a.go` | merged via PR #165 |
 | A5-R6 | Cost-estimation pricing wired to the live ledger price book (`ModelPrices` on SkillSource/mcp.Source and both real sources; `estimated_cost_usd` computed as prompt*input/1M + completion*output/1M, unknown reported null with a warning, never a flat invented rate) + `TransportSource` implemented on the HTTP serve source from live config and M9.7 toggles, with the stdio source recorded as a by-design limitation; smart-routing stays recommendation-only | `internal/a2a/skills.go`, `internal/mcp/mcp.go`, `internal/server/mcp_http.go`, `cmd/codvian-router/doctor_configure_mcp.go` | `TestCostEstimationPricesFromLiveSource` (a2a), `TestA2ASkillsListCapabilitiesReportsLiveTransports` (server) - both fail when the wiring is removed; `docs/decisions/a5-r6-a2a-leftovers.md`; merged via PR #195 |
 | A5-R1 | Wire the heartbeat writer into the real stdio serve path: Server.Serve starts/stops a HeartbeatWriter when WithHeartbeatPath is set, and runMCPTo wires it (data-dir/mcp/heartbeat.json or runtime/mcp-heartbeat.json), so a running server writes the artifact every ~5 s. Fixes the stale header comment | internal/mcp/mcp.go, internal/mcp/heartbeat.go, cmd/codvian-router/doctor_configure_mcp.go | heartbeat_serve_test.go — real Serve path, fails when wiring removed |
+| A5-R7 | C8 tool-family decision record: every family in the C8 master list is named in `docs/decisions/a5-r7-families.md`. 13 families refused with the exact missing capability (pool, gamification, plugins, Notion, Obsidian, GitHub skills, local corpus, web tools, perplexity_research, radar_catalog, skills tools, 1proxy, compression CCR revival, RTK learn); pick_fastest_model and the RTK family verified already present on main (RTK via PR #187). No tool added - the repo does not back the remaining families, so padding the manifest would be canned data. | `docs/decisions/a5-r7-families.md` | doc only; `go build ./...`, `go test ./internal/mcp/`, `go test ./internal/apitest/` green; 35-tool pin unchanged |
 
-MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/list` at `70f76d1`.
+MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **35** tools in `tools/list` at `422692d` (32 plus the 3 RTK tools from PR #187).
 
 ## A5 — remaining
 
@@ -46,8 +47,7 @@ MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/li
 |----|------|--------|
 | A5-C4 | Lossless description compression for the MCP tool catalog | in progress |
 | A5-A2A-e2e | Real HTTP `skills/invoke` tests for every registered skill + card-vs-invoke drift test | in progress |
-| A5-C8 | Additional tools by family | in progress — only families buildable honestly from capabilities already in the repo; every refusal needs a decision record |
-| A5-R6 | A2A leftovers: cost-estimation live price book + TransportSource for the HTTP serve source (stdio recorded by design) | DONE — PR #195 merged; decision: `docs/decisions/a5-r6-a2a-leftovers.md` |
+| A5-C8 | Additional tools by family | decided - see `docs/decisions/a5-r7-families.md` (PR #192); every remaining family refused with its exact missing capability, 35-tool surface unchanged |
 
 ## PRs closed as superseded (verified, not merged)
 
