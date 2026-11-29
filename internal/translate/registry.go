@@ -62,7 +62,7 @@ type FormatInfo struct {
 	Supported bool
 	// SupportsThread is true when the format can carry an explicit
 	// conversation thread ID (X-Codvian-Thread). No format supports
-// threads at this baseline; formats opt in as thread support lands.
+	// threads at this baseline; formats opt in as thread support lands.
 	SupportsThread bool
 	// Reason records why a format is not (yet) supported; empty when
 	// Supported is true.
