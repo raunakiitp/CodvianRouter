@@ -1,7 +1,7 @@
 # A5 (MCP/A2A) + A6 (Translators) — STATE
 
 Last updated: 2026-11-30
-Current main: `040c3e352a78a2b5c069ba7eb15f028ea1cdb04f`
+Current main: `c821bc04fc20e8d92e5abe997977f52c678b3532`
 
 ## A6 — Translators: features landed
 
@@ -35,6 +35,7 @@ Registry facts verified from source at `2b066b6`:
 | A5-C6 | MCP management surface: `GET /api/mcp/tools` catalog, `GET /api/mcp/audit/stats`, `POST /api/mcp/restart` (tears down live SSE + Streamable-HTTP sessions via `terminateAll`), CLI `mcp status/enable/disable/restart` | `internal/server/mcp.go`, `mcp_http.go`, `guard.go`, `cmd/codvian-router/doctor_configure_mcp.go` | guard rows for all three routes added in `guard.go`; `guard_test.go` pins |
 | A5-C7 | Scope model: `_meta` honoring on HTTP/SSE, wildcard scopes (`*`, trailing-`*`), documented rule that manage/admin do NOT expand into MCP tool scopes | `internal/mcp/scopes.go` | `scopes_test.go` |
 | A5-A2A-token | Real token counting via tiktoken in the A2A cost-estimation skill | `internal/server/a2a.go` | merged via PR #165 |
+| A5-R6 | Cost-estimation pricing wired to the live ledger price book (`ModelPrices` on SkillSource/mcp.Source and both real sources; `estimated_cost_usd` computed as prompt*input/1M + completion*output/1M, unknown reported null with a warning, never a flat invented rate) + `TransportSource` implemented on the HTTP serve source from live config and M9.7 toggles, with the stdio source recorded as a by-design limitation; smart-routing stays recommendation-only | `internal/a2a/skills.go`, `internal/mcp/mcp.go`, `internal/server/mcp_http.go`, `cmd/codvian-router/doctor_configure_mcp.go` | `TestCostEstimationPricesFromLiveSource` (a2a), `TestA2ASkillsListCapabilitiesReportsLiveTransports` (server) - both fail when the wiring is removed; `docs/decisions/a5-r6-a2a-leftovers.md`; merged via PR #195 |
 | A5-R1 | Wire the heartbeat writer into the real stdio serve path: Server.Serve starts/stops a HeartbeatWriter when WithHeartbeatPath is set, and runMCPTo wires it (data-dir/mcp/heartbeat.json or runtime/mcp-heartbeat.json), so a running server writes the artifact every ~5 s. Fixes the stale header comment | internal/mcp/mcp.go, internal/mcp/heartbeat.go, cmd/codvian-router/doctor_configure_mcp.go | heartbeat_serve_test.go — real Serve path, fails when wiring removed |
 
 MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/list` at `70f76d1`.
@@ -46,6 +47,7 @@ MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/li
 | A5-C4 | Lossless description compression for the MCP tool catalog | in progress |
 | A5-A2A-e2e | Real HTTP `skills/invoke` tests for every registered skill + card-vs-invoke drift test | in progress |
 | A5-C8 | Additional tools by family | in progress — only families buildable honestly from capabilities already in the repo; every refusal needs a decision record |
+| A5-R6 | A2A leftovers: cost-estimation live price book + TransportSource for the HTTP serve source (stdio recorded by design) | DONE — PR #195 merged; decision: `docs/decisions/a5-r6-a2a-leftovers.md` |
 
 ## PRs closed as superseded (verified, not merged)
 
@@ -60,6 +62,7 @@ MCP tool catalog fact: `internal/mcp/mcp_test.go` pins **32** tools in `tools/li
 - Zero competitor-router strings; `scripts/check-naming.py` green on every PR.
 |- A5-R1 / PR #188 merged with merge commit 040c3e3; five required checks green on PR head 3ea34ff before merge. The windows job showed an unrelated flaky TestRegistryMCPSourceCompressionStatsLive that is not a required merge gate.
 - A6-R3 feature PR #189 merged with merge commit `2b066b6`; five required checks green on PR head `518e597` before merge.
+- A5-R6 feature PR #195 merged with merge commit `c821bc04`; five required checks (ci, client-smoke, bench-smoke, sbom-and-vuln, playwright) green on PR head `6495860` before merge.
 
 ## Local environment note
 
