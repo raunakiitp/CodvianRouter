@@ -90,6 +90,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/strategy"
 	"github.com/raunakiitp/codvian-router/internal/strategytree"
 	"github.com/raunakiitp/codvian-router/internal/tokencount"
+	"github.com/raunakiitp/codvian-router/internal/translate"
 	"github.com/raunakiitp/codvian-router/internal/webhooks"
 	"github.com/raunakiitp/codvian-router/web"
 )
@@ -5375,6 +5376,20 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	// Message-thread gate (A6-D6): an explicit conversation thread ID
+	// (X-Codvian-Thread) may only be continued on a target wire format
+	// that supports threads. No format supports threads at this
+	// baseline, so any presented thread is refused with 400
+	// thread_unsupported_request until a format opts in.
+	if threadID := r.Header.Get("X-Codvian-Thread"); threadID != "" {
+		if !translate.SupportsThread(translate.FormatOpenAI) {
+			writeError(w, http.StatusBadRequest,
+				"thread_unsupported_request: message thread "+threadID+
+					" is not supported by the target wire format")
+			return
+		}
+	}
+
 	handlerStart := time.Now()
 	var req provider.ChatRequest
 	engineCalled := false

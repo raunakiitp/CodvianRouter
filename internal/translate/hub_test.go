@@ -468,3 +468,41 @@ func TestHubUnknownPairsFail(t *testing.T) {
 		t.Fatal("openai-response has no response converter")
 	}
 }
+
+func TestGateThreadUnsupported(t *testing.T) {
+	err := GateThread(FormatOpenAI, FormatClaude, "thread-1")
+	if err == nil {
+		t.Fatal("GateThread(openai -> claude, thread-1) must fail")
+	}
+	if !IsThreadUnsupported(err) {
+		t.Fatalf("err = %v, want a thread-unsupported error", err)
+	}
+	code, ok := ThreadCode(err)
+	if !ok || code != "thread_unsupported_request" {
+		t.Fatalf("ThreadCode = %q, %v, want thread_unsupported_request", code, ok)
+	}
+	if !strings.Contains(err.Error(), "thread-1") || !strings.Contains(err.Error(), "openai -> claude") {
+		t.Errorf("message = %q, want the thread id and direction", err.Error())
+	}
+}
+
+func TestGateThreadEmptyPasses(t *testing.T) {
+	if err := GateThread(FormatOpenAI, FormatClaude, ""); err != nil {
+		t.Fatalf("empty thread must pass: %v", err)
+	}
+	if err := GateThread(FormatOpenAI, FormatOpenAI, ""); err != nil {
+		t.Fatalf("empty thread on the same format must pass: %v", err)
+	}
+}
+
+func TestGateThreadRefusesEveryThreadAtBaseline(t *testing.T) {
+	// Baseline: no target format supports threads, so any non-empty
+	// thread is refused on every direction.
+	for _, from := range AllFormats {
+		for _, to := range AllFormats {
+			if err := GateThread(from, to, "thread-1"); err == nil {
+				t.Errorf("GateThread(%s -> %s, thread-1) must fail at baseline", from, to)
+			}
+		}
+	}
+}
