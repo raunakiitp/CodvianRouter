@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 358
+# Routes: 359
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -74,8 +74,9 @@ GET /api/mcp/sse | MANAGEMENT | scopes=- | auth=key | MCP SSE transport: opens t
 POST /api/mcp/sse | MANAGEMENT | scopes=- | auth=key | MCP SSE transport: sends one JSON-RPC message for a session opened by GET; answers 202, the response arriving on the stream. Gateway-key auth; the mcp: scopes on the key govern tool calls inside.
 POST /api/mcp/stream | MANAGEMENT | scopes=- | auth=key | MCP Streamable HTTP transport: one JSON-RPC message per POST; an initialize opens a session (Mcp-Session-Id header). Gateway-key auth; the mcp: scopes on the key govern tool calls inside.
 GET /api/mcp/stream | MANAGEMENT | scopes=- | auth=key | MCP Streamable HTTP transport: opens the server-to-client stream for a session (closing it does not terminate the session). Gateway-key auth; the mcp: scopes on the key govern tool calls inside.
-DELETE /api/mcp/stream/{id} | MANAGEMENT | scopes=- | auth=key | MCP Streamable HTTP transport: terminates one session (204; unknown or foreign ids are 404). Gateway-key auth; the mcp: scopes on the key govern tool calls inside.
-GET /dashboard/guardrails | MANAGEMENT | scopes=- | auth=exempt | Live guardrail state (blocking config, redaction counts, recent redacted events) — no prompts, no keys.
+GET /api/mcp/tools | MANAGEMENT | scopes=- | auth=exempt | MCP tool catalog: every tool the server offers with its required scopes — the same list the stdio server and GET /dashboard/mcp serve, so the three can never drift. Tool names and scopes only, no keys, no message content.
+GET /api/mcp/audit/stats | MANAGEMENT | scopes=- | auth=exempt | MCP tool-call audit statistics: entry totals, rotation cap and drops, per-tool and per-decision counts — totals only, no entry content, no secrets.
+POST /api/mcp/restart | MANAGEMENT | scopes=admin | auth=key | Tears down every live MCP remote-transport session (SSE + Streamable HTTP): sessions are terminated, open streams end, and the counts are reported. The enable toggles are untouched (POST /api/mcp/status sets them). Local-operator action; carries no secrets.
 POST /dashboard/guardrails | MANAGEMENT | scopes=admin | auth=key | Replaces the guardrail blocking config (toggles only; log redaction is always on and not toggleable). Local-operator dashboard action on the localhost-bound server — carries no secrets.
 GET /dashboard/plugins | MANAGEMENT | scopes=- | auth=exempt | Live plugin registry: registered plugins, hook points, per-hook call/error/denial/panic counts, recent response shapes — counts only, no prompts, no keys, no response content.
 GET /dashboard/verification | MANAGEMENT | scopes=- | auth=exempt | Honest verification status: what is proven in this VM vs what still needs CI on the first tag, a live browser, a second host, or a real Docker host — statuses only, no keys, no secrets.

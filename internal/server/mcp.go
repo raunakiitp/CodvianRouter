@@ -344,7 +344,97 @@ func (s *Server) handleMCPAudit(w http.ResponseWriter, r *http.Request) {
 		if end > len(entries) {
 			end = len(entries)
 		}
-		resp.Entries = entries[offset:end]
+		
+// mcpAuditStatsResponse is the GET /api/mcp/audit/stats payload: audit-log
+// totals only (never entry content, so no input hashes or output summaries
+// leave through this endpoint), plus per-tool and per-decision counts so
+// an operator can see traffic shape without reading the log itself.
+type mcpAuditStatsResponse struct {
+	Available   bool              `json:"available"`
+	Total       int               `json:"total"`
+	Cap         int               `json:"cap"`
+	Dropped     int               `json:"dropped"`
+	ByTool      map[string]int    `json:"by_tool,omitempty"`
+	ByDecision  map[string]int    `json:"by_decision,omitempty"`
+	LastError   string            `json:"last_error,omitempty"`
+}
+
+// mcpRestartResponse is the POST /api/mcp/restart payload: how many live
+// MCP remote-transport sessions were torn down, per transport.
+type mcpRestartResponse struct {
+	SSE           int `json:"sse_terminated"`
+	Streamable    int `json:"streamable_terminated"`
+	TerminatedTotal int `json:"terminated_total"`
+}
+
+// mcpToolsCatalog is the GET /api/mcp/tools response shape.
+type mcpToolsCatalog struct {
+	Tools []mcpToolFeed `json:"tools"`
+}
+
+// handleMCPTools serves GET /api/mcp/tools: the MCP tool catalog — the
+// same mcp.Tools() list the stdio server and GET /dashboard/mcp serve,
+// each entry carrying its required scopes from the M9.1 scope table.
+// Read-only metadata (tool names, descriptions, input schemas, scopes):
+// no keys, no base URLs, no message content, unauthenticated by design.
+func (s *Server) handleMCPTools(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, mcpToolsCatalog{Tools: mcpToolsFeed()})
+}
+
+// handleMCPAuditStats serves GET /api/mcp/audit/stats: summary statistics
+// of the MCP tool-call audit log — totals only, so it cannot reveal any
+// recorded input or output. Available is false when no audit log is wired.
+func (s *Server) handleMCPAuditStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	resp := mcpAuditStatsResponse{Available: false}
+	if s.mcpAudit != nil {
+		resp.Available = true
+		resp.Cap = s.mcpAudit.Cap()
+		resp.Dropped = s.mcpAudit.Dropped()
+		if n, err := s.mcpAudit.Count(); err == nil {
+			resp.Total = n
+		}
+		entries, err := s.mcpAudit.List(0)
+		if err == nil {
+			byTool := map[string]int{}
+			byDecision := map[string]int{}
+			for _, e := range entries {
+				byTool[e.Tool]++
+				byDecision[string(e.Decision)]++
+			}
+			resp.ByTool = byTool
+			resp.ByDecision = byDecision
+		}
+		if err := s.mcpAudit.LastError(); err != nil {
+			resp.LastError = err.Error()
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleMCPRestart serves POST /api/mcp/restart: it tears down every live
+// MCP remote-transport session (SSE + Streamable HTTP), closing the
+// sessions' done channels so any open server-to-client stream ends, and
+// reports how many were terminated. The transport enable toggles are
+// untouched — they are set with POST /api/mcp/status — so a restart
+// clears sessions only, not the operator's intent.
+func (s *Server) handleMCPRestart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	st := mcpHTTPStateFor(s)
+	sse, streamable := st.terminateAll()
+	writeJSON(w, http.StatusOK, mcpRestartResponse{
+		SSE:           sse,
+		Streamable:    streamable,
+		TerminatedTotal: sse + streamable,
+	})
 }

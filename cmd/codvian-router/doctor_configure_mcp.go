@@ -2443,3 +2443,167 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 	}
 	return 0
 }
+
+// runMCPControl handles `codvian-router mcp status | enable <transport> |
+// disable <transport> | restart`: operator actions against the running
+// gateway's MCP management API (GET/POST /api/mcp/status,
+// POST /api/mcp/restart). `mcp` with no subcommand still runs the stdio
+// server (runMCP).
+func runMCPControl(opts options, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "codvian-router: mcp expects a subcommand: status | enable <transport> | disable <transport> | restart")
+		usage(os.Stderr)
+		return 2
+	}
+	port := mcpControlPort(opts)
+	if port == 0 {
+		return 1
+	}
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+
+	key, rest, ok := mcpConsumeKeyFlag(args)
+	if !ok {
+		return 2
+	}
+	if len(rest) == 0 {
+		fmt.Fprintln(os.Stderr, "codvian-router: mcp expects a subcommand: status | enable <transport> | disable <transport> | restart")
+		usage(os.Stderr)
+		return 2
+	}
+
+	switch rest[0] {
+	case "status":
+		if len(rest) > 1 {
+			fmt.Fprintln(os.Stderr, "codvian-router: mcp status takes no arguments")
+			return 2
+		}
+		return mcpControlGET(base + "/api/mcp/status")
+	case "enable":
+		return mcpControlTransport(opts, rest, base, true, key)
+	case "disable":
+		return mcpControlTransport(opts, rest, base, false, key)
+	case "restart":
+		if len(rest) > 1 {
+			fmt.Fprintln(os.Stderr, "codvian-router: mcp restart takes no arguments")
+			return 2
+		}
+		return mcpControlPOST(base+"/api/mcp/restart", nil, key, true)
+	default:
+		fmt.Fprintln(os.Stderr, "codvian-router: unknown mcp subcommand %q", rest[0])
+		return 2
+	}
+	return 0
+}
+
+// mcpControlPort resolves the gateway port like the other lifecycle
+// commands: --port wins, then the config file's listen port, then 20128.
+func mcpControlPort(opts options) int {
+	configPath, err := resolveConfigPath(opts.configPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 0
+	}
+	return resolveLifecyclePort(opts, configPath)
+}
+
+// mcpConsumeKeyFlag pulls an optional --key flag (or --key=value) out of
+// args, falling back to CODVIAN_ROUTER_GATEWAY_KEY, and returns the key
+// plus the remaining args. A missing key is not an error here: status is
+// auth-exempt; the POST paths require one and check it themselves.
+func mcpConsumeKeyFlag(args []string) (string, []string, bool) {
+	key := os.Getenv("CODVIAN_ROUTER_GATEWAY_KEY")
+	out := args[:0]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--key" {
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "codvian-router: --key requires a value")
+				return "", nil, false
+			}
+			key = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--key=") {
+			key = strings.TrimPrefix(a, "--key=")
+			continue
+		}
+		out = append(out, a)
+	}
+	return key, out, true
+}
+
+// mcpControlTransport flips one MCP remote transport toggle with
+// POST /api/mcp/status: {"transport":"sse"|"streamable","enabled":bool}.
+func mcpControlTransport(opts options, rest []string, base string, enabled bool, key string) int {
+	if len(rest) != 2 {
+		fmt.Fprintln(os.Stderr, "codvian-router: mcp %s <transport>", rest[0])
+		return 2
+	}
+	transport := rest[1]
+	if transport != "sse" && transport != "streamable" {
+		fmt.Fprintln(os.Stderr, "codvian-router: mcp: unknown transport %q (want sse or streamable)", transport)
+		return 2
+	}
+	payload, err := json.Marshal(map[string]any{"transport": transport, "enabled": enabled})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return mcpControlPOST(base+"/api/mcp/status", payload, key, true)
+}
+
+// mcpControlGET performs a GET and prints the response body. The MCP
+// status/tools/audit-stats reads are auth-exempt management feeds, so no
+// key is required.
+func mcpControlGET(url string) int {
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(url)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "codvian-router: mcp: GET %s failed: %v", url, err)
+		return 1
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	out := strings.TrimSpace(string(body))
+	if out != "" {
+		fmt.Println(out)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 1
+	}
+	return 0
+}
+
+// mcpControlPOST performs an authenticated POST (Authorization: Bearer
+// <key>) and prints the response body. requireKey is true for the
+// mutating MCP management endpoints (transport toggle, restart).
+func mcpControlPOST(url string, body []byte, key string, requireKey bool) int {
+	if requireKey && key == "" {
+		fmt.Fprintln(os.Stderr, "codvian-router: mcp: gateway key required (pass --key or set CODVIAN_ROUTER_GATEWAY_KEY)")
+		return 2
+	}
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(string(body)))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "codvian-router: mcp: POST %s failed: %v", url, err)
+		return 1
+	}
+	defer resp.Body.Close()
+	body, _ = io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	out := strings.TrimSpace(string(body))
+	if out != "" {
+		fmt.Println(out)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 1
+	}
+	return 0
+}
