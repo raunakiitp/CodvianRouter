@@ -118,9 +118,10 @@ func TestAllScopesKnown(t *testing.T) {
 	all := AllScopes()
 	// 21 scopes: the M9.1 eleven plus ten P1.2 ecosystem-expansion
 	// scopes (read: capabilities, quota, budget, cost_est,
-	// routing_plan, compression, eval, org; manage: eval, org).
-	if len(all) != 21 {
-		t.Fatalf("AllScopes() has %d scopes, want 21: %v", len(all), all)
+	// routing_plan, compression, eval, org; manage: eval, org) and
+	// mcp:connect (the transport-connect grant).
+	if len(all) != 22 {
+		t.Fatalf("AllScopes() has %d scopes, want 22: %v", len(all), all)
 	}
 	seen := map[string]bool{}
 	for _, s := range all {
