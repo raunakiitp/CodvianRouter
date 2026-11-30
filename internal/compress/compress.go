@@ -1514,7 +1514,10 @@ func runHeadroomViaPool(msgs []provider.Message, ids []string, ctx EngineContext
 		if len(r.Result.Messages) == 1 {
 			out[i] = r.Result.Messages[0]
 		}
-		for _, id := range appliedByIdx[i] {
+		mu.Lock()
+		got := append([]string(nil), appliedByIdx[i]...)
+		mu.Unlock()
+		for _, id := range got {
 			if !seen[id] {
 				seen[id] = true
 				applied = append(applied, id)
