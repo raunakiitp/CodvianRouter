@@ -149,10 +149,14 @@ type EngineAvailability struct {
 // compress.go, plus the M7.4 RTK tool-output filter, the M7.5
 // Caveman-lite prose condensation (both landed and wired into
 // Apply by the M7 merge wave), the Wave 12 heuristic pruning
-// (B4-33) and progressive aging (B4-31) engines. Still false:
-// session-dedup (store exists, flag off by default), headroom
-// (no tabular engine wired), summarisation (no summariser model
-// runs in-router by design), SLM tier (not implemented).
+// (B4-31) and progressive aging (B4-33) engines, and the B4-27
+// / B4-28 / B4-29 headroom tabular engines (SmartCrusher
+// lossless columnar rewrite, Ionizer lossy row sampling,
+// Relevance lossy sentence scoring — wired into Apply by this
+// merge). Still false: session-dedup (store exists, flag off by
+// default until the server threads a store in), summarisation
+// (no summariser model runs in-router by design), SLM tier
+// (not implemented).
 func DefaultAvailability() EngineAvailability {
 	return EngineAvailability{
 		Lossless:          true,
@@ -160,7 +164,7 @@ func DefaultAvailability() EngineAvailability {
 		RTK:               true,
 		Caveman:           true,
 		SessionDedup:      false,
-		Headroom:          false,
+		Headroom:          true,
 		MessageAging:      true,
 		Summarization:     false,
 		HeuristicPruning:  true,
@@ -261,12 +265,10 @@ type ModePipeline struct {
 }
 
 // step builds a ModeStep for one engine under an availability,
-// attaching the budget only to lossy drop/truncate steps.
-func buildStep(engine string, budgetTokens int, avail EngineAvailability) ModeStep {
-	lossy := engine == StepLossyDropped || engine == StepLossyTruncated ||
-		engine == EngineRTK || engine == EngineCaveman ||
-		engine == EngineMessageAging || engine == EngineSummarization ||
-		engine == EngineHeuristicPrune || engine == EngineSLMTier
+// attaching the budget only to lossy drop/truncate steps. lossy
+// flags whether the step may drop or rewrite content — it drives
+// ModePipeline.RequiresLossyOptIn.
+func buildStep(engine string, budgetTokens int, avail EngineAvailability, lossy bool) ModeStep {
 	budget := 0
 	if (engine == StepLossyDropped || engine == StepLossyTruncated) && budgetTokens > 0 {
 		budget = budgetTokens
@@ -285,9 +287,9 @@ func buildStep(engine string, budgetTokens int, avail EngineAvailability) ModeSt
 // in Apply's order (compress.go applyLossless).
 func losslessSteps(avail EngineAvailability) []ModeStep {
 	return []ModeStep{
-		buildStep(StepWhitespace, 0, avail),
-		buildStep(StepDedupeSystem, 0, avail),
-		buildStep(StepToolResults, 0, avail),
+		buildStep(StepWhitespace, 0, avail, false),
+		buildStep(StepDedupeSystem, 0, avail, false),
+		buildStep(StepToolResults, 0, avail, false),
 	}
 }
 
@@ -297,8 +299,8 @@ func losslessSteps(avail EngineAvailability) []ModeStep {
 // it does not age, summarise, or prune.
 func lossySteps(budgetTokens int, avail EngineAvailability) []ModeStep {
 	return []ModeStep{
-		buildStep(StepLossyDropped, budgetTokens, avail),
-		buildStep(StepLossyTruncated, budgetTokens, avail),
+		buildStep(StepLossyDropped, budgetTokens, avail, true),
+		buildStep(StepLossyTruncated, budgetTokens, avail, true),
 	}
 }
 
@@ -330,8 +332,9 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		steps = losslessSteps(avail)
 	case ModeStandard:
 		// the sector baseline standard IS Caveman (filler removal). The lite
-		// prefix runs first (lossless-first rule), then Caveman.
-		steps = append(losslessSteps(avail), buildStep(EngineCaveman, 0, avail))
+		// prefix runs first (lossless-first rule), then the headroom tabular
+		// crusher (lossless), then Caveman.
+		steps = append(losslessSteps(avail), buildStep(EngineHeadroom, 0, avail, false), buildStep(EngineCaveman, 0, avail, false))
 	case ModeAggressive:
 		// the sector baseline aggressive: message aging + tool-result
 		// compression + summarisation. Ours today: lite prefix,
@@ -342,23 +345,26 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		// runs in-router by design).
 		steps = append(losslessSteps(avail), lossySteps(budgetTokens, avail)...)
 		steps = append(steps,
-			buildStep(EngineMessageAging, 0, avail),
-			buildStep(EngineSummarization, 0, avail))
+			buildStep(EngineHeadroom, 0, avail, true),
+			buildStep(EngineMessageAging, 0, avail, false),
+			buildStep(EngineSummarization, 0, avail, false))
 	case ModeUltra:
 		// the sector baseline ultra: heuristic pruning (+ optional SLM tier),
 		// independent of aggressive (no aging, no summariser).
-		// Ours today: lite prefix, extractive lossy pair, then
-		// heuristic pruning (landed, Wave 12) and the SLM tier
-		// marked unavailable.
+		// Ours today: lite prefix, extractive lossy pair, then the headroom
+		// tabular engines (Ionizer row sampling + Relevance sentence scoring,
+		// both lossy behind the lossy opt-in), then heuristic pruning
+		// (landed, Wave 12) and the SLM tier marked unavailable.
 		steps = append(losslessSteps(avail), lossySteps(budgetTokens, avail)...)
 		steps = append(steps,
-			buildStep(EngineHeuristicPrune, 0, avail),
-			buildStep(EngineSLMTier, 0, avail))
+			buildStep(EngineHeadroom, 0, avail, true),
+			buildStep(EngineHeuristicPrune, 0, avail, false),
+			buildStep(EngineSLMTier, 0, avail, false))
 	case ModeRTK:
 		// RTK mode is exactly the RTK engine (command-output
 		// filtering). It has no lite prefix: on a tool-output
 		// prompt the filter IS the mode. Available since M7.4.
-		steps = []ModeStep{buildStep(EngineRTK, 0, avail)}
+		steps = []ModeStep{buildStep(EngineRTK, 0, avail, true)}
 	case ModeStacked:
 		// the sector baseline stacked default is RTK → Caveman. Ours runs
 		// the lossless steps FIRST (the lossless-first rule in
@@ -368,8 +374,8 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		// coordinator does not "fix" it back silently.
 		steps = append(losslessSteps(avail), lossySteps(budgetTokens, avail)...)
 		steps = append(steps,
-			buildStep(EngineRTK, 0, avail),
-			buildStep(EngineCaveman, 0, avail))
+			buildStep(EngineRTK, 0, avail, false),
+			buildStep(EngineCaveman, 0, avail, false))
 	default:
 		return ModePipeline{}, fmt.Errorf("unknown compression mode %q (valid: off, lite, standard, aggressive, ultra, rtk, stacked)", string(mode))
 	}
