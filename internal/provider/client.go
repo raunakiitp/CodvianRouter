@@ -383,6 +383,14 @@ type CompressionRequest struct {
 	RTKLevel                 string `json:"rtk_level,omitempty"`
 	PreserveSystemPromptMode string `json:"preserve_system_prompt_mode,omitempty"`
 	ToolResultMaxChars       int    `json:"tool_result_max_chars,omitempty"`
+	// SessionID scopes the cross-turn session-dedup store. Empty means no session.
+	SessionID string `json:"session_id,omitempty"`
+	// SessionDedup replaces repeated assistant/tool blocks across turns of the same session.
+	// Requires SessionID.
+	SessionDedup bool `json:"session_dedup,omitempty"`
+	// OutputStyle selects one of the five output styles. Empty means no style transform.
+	// Lossy: requires lossy_max_prompt_tokens > 0.
+	OutputStyle string `json:"output_style,omitempty"`
 }
 
 // PreCompressionSnapshot is the request as the client sent it: the
@@ -1073,10 +1081,10 @@ func (r *ChatRequest) UnmarshalJSON(data []byte) error {
 		dec.DisallowUnknownFields()
 		var strict CompressionRequest
 		if err := dec.Decode(&strict); err != nil {
-			return fmt.Errorf("provider: invalid compression: %s (known fields: lossless, lossy_max_prompt_tokens, mode, rtk_level)", routingDecodeDetail(err))
+			return fmt.Errorf("provider: invalid compression: %s (known fields: lossless, lossy_max_prompt_tokens, mode, rtk_level, session_id, session_dedup, output_style)", routingDecodeDetail(err))
 		}
 		if strict.LossyMaxPromptTokens < 0 {
-			return fmt.Errorf("provider: invalid compression: lossy_max_prompt_tokens must be >= 0 (known fields: lossless, lossy_max_prompt_tokens, mode, rtk_level)")
+			return fmt.Errorf("provider: invalid compression: lossy_max_prompt_tokens must be >= 0 (known fields: lossless, lossy_max_prompt_tokens, mode, rtk_level, session_id, session_dedup, output_style)")
 		}
 		r.Compression = &strict
 	}

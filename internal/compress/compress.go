@@ -74,6 +74,7 @@
 package compress
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -178,6 +179,17 @@ func Decide(req *provider.CompressionRequest, model string, losslessModels []str
 	if req != nil && req.ToolResultMaxChars > 0 {
 		return true, lossyMax, "request"
 	}
+	// A7.1: an explicit mode is itself an opt-in. Naming a mode in
+	// the request (lite, standard, aggressive, ultra, rtk, stacked)
+	// selects that pipeline; without this the engine only ever
+	// consulted the lossless flag, the lossy budget and the
+	// operator model list, so every named mode outside that list
+	// silently did nothing. off stays off.
+	if req != nil && req.Mode != "" {
+		if m, err := ParseMode(req.Mode); err == nil && m != ModeOff {
+			return true, lossyMax, "request-mode"
+		}
+	}
 	for _, m := range losslessModels {
 		if m == model {
 			return true, 0, "model-config"
@@ -270,6 +282,22 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 	}
 	res.Verified = true
 	out := losslessOut
+
+	// Session-dedup (B4-23): repeated assistant/tool blocks across
+	// turns of one session are replaced by [dedup:ref sha=…]
+	// markers pointing at their earlier occurrence in this session.
+	// Runs after the lossless equivalence check so the markers can
+	// never trip it, and before the lossy/mode engines so deduped
+	// bytes are never re-measured as lossy work. Skipped unless the
+	// request opts in (non-empty session id and a store).
+	if opts.DedupStore != nil && opts.SessionID != "" {
+		deduped := DeduplicateSession(out, opts.DedupStore, opts.SessionID)
+		if !reflect.DeepEqual(out, deduped) {
+			res.Steps = append(res.Steps, StepSessionDedup)
+		}
+		out = deduped
+	}
+
 	// preLossy is the fidelity gate's reference input: the gate
 	// runs on the lossy transform only, so lossless changes
 	// must never trip it (see finalGates in pipeline.go).
@@ -348,6 +376,35 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 	// the mode=rtk step and the stacked pipeline's RTK stage
 	// filter at the same level.
 	rtkLevel := effectiveRTKLevel(req, opts)
+
+	// Headroom (B4-27/B4-28/B4-29): tabular engines run through the
+	// existing registry with an EngineContext. The SmartCrusher
+	// columnar rewrite (lossless) runs for standard; aggressive and
+	// ultra add the lossy Ionizer row sampler and Relevance sentence
+	// scorer, both only under the lossy opt-in.
+	if mode != ModeOff {
+		headroom := headroomEngines(mode, lossyMax > 0)
+		if len(headroom) > 0 {
+			ctx := EngineContext{RTKLevel: rtkLevel}
+			var applied []string
+			if opts.Pool != nil && len(out) > 1 {
+				pooled, pooledApplied, ok := runHeadroomViaPool(out, headroom, ctx, opts.Pool)
+				if ok {
+					out, applied = pooled, pooledApplied
+				} else {
+					out, applied = DefaultRegistry().Run(out, headroom, ctx)
+				}
+			} else {
+				out, applied = DefaultRegistry().Run(out, headroom, ctx)
+			}
+			for _, id := range applied {
+				step := engineStepName(id)
+				if !contains(res.Steps, step) {
+					res.Steps = append(res.Steps, step)
+				}
+			}
+		}
+	}
 
 	lossyChanged := false
 	if lossyMax > 0 && mode != ModeOff {
@@ -1401,6 +1458,73 @@ func ApplyWithEngines(model string, msgs []provider.Message, req *provider.Compr
 		}
 	}
 	return out, res
+}
+
+// headroomEngines returns the headroom step's engine selection for one
+// mode: the SmartCrusher lossless columnar rewrite for standard; the
+// lossy Ionizer row sampler and Relevance sentence scorer for
+// aggressive and ultra, which run only under the lossy opt-in.
+func headroomEngines(mode Mode, lossyOptIn bool) []string {
+	switch mode {
+	case ModeStandard:
+		return []string{EngineSmartCrusher}
+	case ModeAggressive, ModeUltra:
+		if !lossyOptIn {
+			return nil
+		}
+		return []string{EngineIonizer, EngineRelevance}
+	}
+	return nil
+}
+
+// runHeadroomViaPool fans the headroom engines out over the worker
+// pool, one job per message: every headroom engine transforms each
+// message independently, so the pooled result is identical to the
+// serial run. On any job error it reports ok=false so the caller can
+// fall back to serial.
+func runHeadroomViaPool(msgs []provider.Message, ids []string, ctx EngineContext, pool *CompressionPool) ([]provider.Message, []string, bool) {
+	reg := DefaultRegistry()
+	out := make([]provider.Message, len(msgs))
+	copy(out, msgs)
+	var mu sync.Mutex
+	appliedByIdx := map[int][]string{}
+	futures := make([]*CompressionFuture, len(msgs))
+	for i := range msgs {
+		i := i
+		futures[i] = pool.Submit(context.Background(), CompressionJob{
+			Messages: []provider.Message{msgs[i]},
+			Run: func(_ context.Context, m []provider.Message, _ StackedConfig) (StackedResult, error) {
+				om, applied := reg.Run(m, ids, ctx)
+				mu.Lock()
+				appliedByIdx[i] = applied
+				mu.Unlock()
+				return StackedResult{Messages: om}, nil
+			},
+		})
+	}
+	applied := []string{}
+	seen := map[string]bool{}
+	ok := true
+	for i, f := range futures {
+		r := f.Wait()
+		if r.Err != nil {
+			ok = false
+			break
+		}
+		if len(r.Result.Messages) == 1 {
+			out[i] = r.Result.Messages[0]
+		}
+		for _, id := range appliedByIdx[i] {
+			if !seen[id] {
+				seen[id] = true
+				applied = append(applied, id)
+			}
+		}
+	}
+	if !ok {
+		return msgs, nil, false
+	}
+	return out, applied, true
 }
 
 // ---- Session-dedup (B4-23, Stage 1) ----
