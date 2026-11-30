@@ -85,6 +85,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
@@ -214,6 +215,9 @@ type poolJob struct {
 // NewCompressionPool.
 type CompressionPool struct {
 	cfg PoolConfig
+	// submitted counts jobs handed to Submit: an observable counter
+	// proving the pool is exercised on the production path.
+	submitted atomic.Uint64
 
 	mu     sync.Mutex // guards closed; never held across Submit's queue send (see Submit)
 	closed bool
@@ -243,6 +247,11 @@ func (p *CompressionPool) Size() int { return p.cfg.Size }
 // QueueSize returns the configured queue capacity.
 func (p *CompressionPool) QueueSize() int { return p.cfg.QueueSize }
 
+// Submitted returns the number of jobs handed to Submit since the
+// pool was created: an observable counter proving the pool is
+// exercised on the production path.
+func (p *CompressionPool) Submitted() uint64 { return p.submitted.Load() }
+
 // Submit enqueues job and returns its future immediately. The
 // job runs under ctx (plus its timeout). If the pool is closed
 // the future resolves at once with ErrPoolClosed. If the queue
@@ -261,6 +270,7 @@ func (p *CompressionPool) Submit(ctx context.Context, job CompressionJob) *Compr
 		return f
 	}
 	p.mu.Unlock()
+	p.submitted.Add(1)
 	pj := poolJob{job: job, ctx: ctx, future: f}
 	// The send is OUTSIDE p.mu. Holding mu across the send
 	// serialised concurrent submitters: a second blocked

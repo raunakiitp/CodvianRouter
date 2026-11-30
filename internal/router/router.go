@@ -1467,6 +1467,17 @@ type Engine struct {
 	// FrozenPrefix stays nil, so behaviour is unchanged.
 	prefixFreezeObserve func([]provider.Message)
 	prefixFreezeChecker func([]provider.Message) bool
+	// sessionDedupStore is the process-wide cross-turn
+	// session-dedup store (internal/compress.B4-23). One per
+	// engine process; a restart forgets it (a missed dedup costs
+	// tokens, never correctness — a marker only ever names
+	// content this process has seen). maybeCompress hands it to
+	// ApplyWithOptions for opted-in requests.
+	sessionDedupStore *compress.SessionDedupStore
+	// compressionPool runs multi-message headroom work off the
+	// request hot path (internal/compress.M7.8). Created in
+	// NewEngine and lives for the process.
+	compressionPool *compress.CompressionPool
 	// quotaShare is the live quota-share DRR state (Phase D, D4):
 	// one pool per chain signature, guarded by e.mu. See
 	// orderQuotaShare (cascade.go).
@@ -1684,6 +1695,8 @@ func NewEngine(clients map[string]provider.Client, ledger Ledger, cfg Config) *E
 	// path is configured (row 2) — a missing/unreadable file
 	// starts clean; see breaker_store.go.
 	eng.loadBreakerStore()
+	eng.sessionDedupStore = compress.NewSessionDedupStore()
+	eng.compressionPool = compress.NewCompressionPool(compress.PoolConfig{})
 	return eng
 }
 
@@ -4451,10 +4464,19 @@ func (e *Engine) maybeCompress(req provider.ChatRequest) provider.ChatRequest {
 	if req.Compressed != nil && req.Compressed.Model == req.Model {
 		return req
 	}
+	var sessionID string
+	var dedupStore *compress.SessionDedupStore
+	if req.Compression != nil && req.Compression.SessionDedup && req.Compression.SessionID != "" {
+		sessionID = req.Compression.SessionID
+		dedupStore = e.sessionDedupStore
+	}
 	msgs, res := compress.ApplyWithOptions(req.Model, req.Messages, req.Compression, e.cfg.CompressionLosslessModels, req.Compressed, compress.ApplyOptions{
 		IsCachingProvider: e.anyCachingProvider(),
 		HasCacheControl:   false,
 		FrozenPrefix:      e.prefixFreezeChecker,
+		SessionID:         sessionID,
+		DedupStore:        dedupStore,
+		Pool:              e.compressionPool,
 	})
 	req.Messages = msgs
 	req.Compressed = res

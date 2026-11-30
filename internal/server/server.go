@@ -6105,6 +6105,24 @@ func validateChatRequest(req *provider.ChatRequest) string {
 		if _, err := compress.ParseMode(req.Compression.Mode); err != nil {
 			return err.Error()
 		}
+		if p, _ := compress.ResolveMode(compress.Mode(req.Compression.Mode), 0, compress.DefaultAvailability()); !p.Available {
+			return fmt.Sprintf("compression.mode %q is unavailable: missing engine(s) %s", req.Compression.Mode, strings.Join(p.Unavailable, ", "))
+		}
+	}
+	if req.Compression != nil && req.Compression.OutputStyle != "" {
+		var known bool
+		for _, s := range compress.StyleEngines {
+			if s == req.Compression.OutputStyle {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return fmt.Sprintf("compression.output_style must be one of %s", strings.Join(compress.StyleEngines, ", "))
+		}
+		if req.Compression.LossyMaxPromptTokens <= 0 {
+			return "compression.output_style requires compression.lossy_max_prompt_tokens > 0"
+		}
 	}
 	if req.Compression != nil && req.Compression.RTKLevel != "" {
 		if level, ok := compress.ParseRTKLevel(req.Compression.RTKLevel); !ok || level == "" {

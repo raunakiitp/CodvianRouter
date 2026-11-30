@@ -83,6 +83,32 @@ func (s *Server) applyCompression(req *provider.ChatRequest) {
 	msgs, res := compress.ApplyWithOptions(req.Model, req.Messages, req.Compression, losslessModels, req.Compressed, opts)
 	req.Messages = msgs
 	req.Compressed = res
+
+	// Row B4-49: an output style is a lossy extra step on top of
+	// the resolved mode pipeline — independent of mode. It runs
+	// only under the lossy opt-in; without it nothing changes and
+	// nothing is reported (a style must never silently drop
+	// content outside the opt-in).
+	if req.Compression != nil && req.Compression.OutputStyle != "" && req.Compression.LossyMaxPromptTokens > 0 {
+		styled, styleRes := compress.ApplyWithEngines(req.Model, msgs, req.Compression, losslessModels, res, []string{req.Compression.OutputStyle}, engineContext(req.Compression))
+		req.Messages = styled
+		if styleRes != nil {
+			req.Compressed = styleRes
+		}
+	}
+}
+
+// engineContext builds an EngineContext from the per-request
+// compression options: RTK level for engines that honor it
+// (headroom tables).
+func engineContext(c *provider.CompressionRequest) compress.EngineContext {
+	ctx := compress.EngineContext{}
+	if c != nil && c.RTKLevel != "" {
+		if level, ok := compress.ParseRTKLevel(c.RTKLevel); ok {
+			ctx.RTKLevel = level
+		}
+	}
+	return ctx
 }
 
 // compressionModeName is the X-Codvian-Compression value for a
