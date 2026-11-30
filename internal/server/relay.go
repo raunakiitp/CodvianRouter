@@ -1874,7 +1874,7 @@ func (s *Server) handleMessagesTranslated(w http.ResponseWriter, ctx context.Con
 	// ResponseStreamRedactor in handleMessagesStream when
 	// sanitization is on.
 	if err == nil && resp != nil {
-		if blocked := s.applyResponseGuardrails(w, resp, allowed); blocked {
+		if blocked := s.applyResponseGuardrails(w, resp, &req, allowed); blocked {
 			s.recordMetrics(ctx, req, resp, errGuardrailResponseBlocked, start)
 			s.recordTelemetry(ctx, s.responseMeta(ctx, req, resp, start), http.StatusForbidden)
 			return

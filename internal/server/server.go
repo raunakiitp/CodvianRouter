@@ -2096,8 +2096,73 @@ func New(engine Engine, opts ...Option) *Server {
 	// failure — the store is lazy and re-opens on first API use).
 	s.startEvalScheduler()
 
-	s.handler = s.withLogging(s.withIPControl(s.withAudit(mux)))
+	s.handler = s.withLogging(s.withIPControl(s.withAudit(injectionMiddleware(mux))))
 	return s
+}
+
+// injectionBodyCap bounds how much of a POST/PUT/PATCH body the
+// injection middleware reads into memory (1 MiB). The verdict itself
+// is scored over only the first InjectionScanLimit (16 KiB) bytes.
+const injectionBodyCap = 1 << 20
+
+// injectionBlockBody is the 403 JSON envelope for a request rejected
+// by the mandatory injection scan.
+type injectionBlockBody struct {
+	Error injectionBlockError `json:"error"`
+}
+
+type injectionBlockError struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Code    string `json:"code"`
+}
+
+// injectionMiddleware wraps the mux so every POST, PUT and PATCH body
+// is scanned with guardrails.ScoreInjection before the handler runs.
+//
+// It is the NON-DISABLEABLE boundary: it ignores every disable channel
+// — the key's DisabledGuardrails, the request body's
+// disabledGuardrails, the request metadata's disabledGuardrails, and
+// both X-Codvian-Disabled-Guardrails / X-Codvian-Disable-Guardrails
+// headers. None of them can weaken it. A block-level verdict answers
+// 403 and the handler never runs. The body is restored so downstream
+// handlers can read and parse it.
+func injectionMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Read the body up to the cap. io.LimitReader returns EOF
+		// after cap bytes, so r.Body is left positioned at the end of
+		// what we read (EOF for small bodies, mid-stream for large
+		// ones); we stitch it back below so the handler sees the
+		// complete body in order.
+		body, err := io.ReadAll(io.LimitReader(r.Body, injectionBodyCap))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, injectionBlockBody{Error: injectionBlockError{
+				Message: "could not read request body",
+				Type:    "invalid_request_error",
+				Code:    "injection_attack_blocked",
+			}})
+			return
+		}
+		// ScoreInjection scans only the first InjectionScanLimit bytes
+		// (16 KiB) for the verdict, as documented. The full body (up
+		// to the cap) is still read so nothing is lost for the handler.
+		if v := guardrails.ScoreInjection(string(body)); v.Level == guardrails.InjectionLevelBlock {
+			writeJSON(w, http.StatusForbidden, injectionBlockBody{Error: injectionBlockError{
+				Message: "injection attack blocked",
+				Type:    "invalid_request_error",
+				Code:    "injection_attack_blocked",
+			}})
+			return
+		}
+		// Restore the body (what we read, followed by anything the
+		// cap left in the stream) so the handler can parse it.
+		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+		next.ServeHTTP(w, r)
+	})
 }
 
 // handleCacheFlush serves POST /admin/cache/flush (M1.5, Tier 2):
@@ -5890,7 +5955,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// handleChatStream when response sanitization is on (B3-22),
 	// with tool-call arguments accumulated per call and checked
 	// once complete.
-	if blocked := s.applyResponseGuardrails(w, resp, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyResponseGuardrails(w, resp, &req, s.keyGuardrailScope(r)); blocked {
 		s.recordMetrics(ctx, req, resp, errGuardrailResponseBlocked, start)
 		// As above: withheld (403), no headers — record it
 		// server-side as a policy refusal.
@@ -6497,6 +6562,9 @@ func (s *Server) applyGuardrails(ctx context.Context, w http.ResponseWriter, req
 	if allowed != nil {
 		s.scopedGuardrailEvals.Add(1)
 	}
+	// Merge the caller's body + metadata disable channels into the
+	// effective scope so they apply to this (request) phase too.
+	allowed = guardrails.ApplyDisables(allowed, requestDisableList(req))
 	res := s.guardrails.CheckScoped(requestText(req), guardrails.PhaseRequest, allowed)
 	if len(res.Findings) == 0 {
 		if s.recorder != nil {
@@ -6693,7 +6761,8 @@ func restoreVaultTokens(resp *provider.ChatResponse, v *guardrails.Vault) int {
 // ResponseStreamRedactor in handleChatStream when sanitization is
 // on (see B3-22); with sanitization off, the request-side check
 // still applies to every stream.
-func (s *Server) applyResponseGuardrails(w http.ResponseWriter, resp *provider.ChatResponse, allowed []string) (blocked bool) {
+func (s *Server) applyResponseGuardrails(w http.ResponseWriter, resp *provider.ChatResponse, req *provider.ChatRequest, allowed []string) (blocked bool) {
+	allowed = guardrails.ApplyDisables(allowed, requestDisableList(req))
 	res := s.guardrails.CheckScoped(responseText(resp), guardrails.PhaseResponse, allowed)
 	if len(res.Findings) == 0 {
 		if s.recorder != nil {
