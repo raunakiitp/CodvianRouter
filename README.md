@@ -308,6 +308,8 @@ instead of degrading to chat.
 | SSE | `GET /api/mcp/sse` + `POST` | session-bound |
 | Streamable HTTP | `POST/GET/DELETE /api/mcp/stream` | full session lifecycle |
 
+Surfaces, counted from code: **10 registered wire formats** (8 with translators), **9 directional translation pairs**, and **12 A2A skills**. The MCP tool count above is the same list the stdio server and GET /dashboard/mcp serve.
+
 Security model: gateway-key auth in a **disjoint `mcp:` scope namespace**
 (an `admin`, `chat` or `*` scope key is refused — no privilege
 escalation), per-key and per-IP rate limits that answer `429` with
