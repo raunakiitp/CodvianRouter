@@ -5,7 +5,9 @@ from source on main, not from a prior summary. Base at run start: 731c1e5.
 
 ## Current main
 
-328ee85 - Merge PR #201 (A5-R3 mcp:connect transport gate).
+2e9e64a - Merge PR #203 (state and README correction). Last code merge: 328ee85, PR #201, A5-R3 mcp:connect transport gate.
+Remainder-run PRs #188 through #203 merged (state/doc PRs included); #199 closed unmerged, superseded by #203.
+Required CI checks all green: ci, client-smoke, bench-smoke, sbom-and-vuln, playwright (plus fuzz, windows, redis, secret-scan, real-bench).
 
 ## What shipped, and where
 
