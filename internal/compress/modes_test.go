@@ -64,9 +64,9 @@ func TestResolveModeTable(t *testing.T) {
 	}{
 		{ModeOff, nil, true, false, nil},
 		{ModeLite, lossless, true, false, nil},
-		{ModeStandard, append(append([]string{}, lossless...), EngineCaveman), true, true, nil},
-		{ModeAggressive, append(append(append([]string{}, lossless...), lossy...), EngineMessageAging, EngineSummarization), false, true, []string{EngineSummarization}},
-		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineHeuristicPrune, EngineSLMTier), false, true, []string{EngineSLMTier}},
+		{ModeStandard, append(append([]string{}, lossless...), EngineHeadroom, EngineCaveman), true, false, nil},
+		{ModeAggressive, append(append(append([]string{}, lossless...), lossy...), EngineHeadroom, EngineMessageAging, EngineSummarization), false, true, []string{EngineSummarization}},
+		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineHeadroom, EngineHeuristicPrune, EngineSLMTier), false, true, []string{EngineSLMTier}},
 		{ModeRTK, []string{EngineRTK}, true, true, nil},
 		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineRTK, EngineCaveman), true, true, nil},
 	}
@@ -149,7 +149,7 @@ func TestResolveModeAvailabilityToggle(t *testing.T) {
 	if len(p.Unavailable) != 1 || p.Unavailable[0] != EngineCaveman {
 		t.Fatalf("standard with Caveman unavailable: Unavailable=%v, want [%q]", p.Unavailable, EngineCaveman)
 	}
-	equalStrings(t, stepEngines(t, p), []string{StepWhitespace, StepDedupeSystem, StepToolResults, EngineCaveman})
+	equalStrings(t, stepEngines(t, p), []string{StepWhitespace, StepDedupeSystem, StepToolResults, EngineHeadroom, EngineCaveman})
 
 	avail2 := DefaultAvailability()
 	avail2.Lossless = false
@@ -180,6 +180,20 @@ func TestResolveModeAvailabilityToggle(t *testing.T) {
 			}
 		}
 	}
+	// Flip headroom off: standard's headroom step becomes the
+	// only unavailable step.
+	avail4 := DefaultAvailability()
+	avail4.Headroom = false
+	p, err = ResolveMode(ModeStandard, 0, avail4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Available {
+		t.Fatalf("standard with headroom unavailable: Available=true, want false")
+	}
+	if len(p.Unavailable) != 1 || p.Unavailable[0] != EngineHeadroom {
+		t.Fatalf("standard with headroom unavailable: Unavailable=%v, want [%q]", p.Unavailable, EngineHeadroom)
+	}
 }
 
 func TestEscalationLadder(t *testing.T) {
@@ -198,12 +212,13 @@ func TestEscalationLadder(t *testing.T) {
 			t.Errorf("ladder[%d] = %q, want %q", i, ladder[i].Engine, want)
 		}
 	}
-	// Today lite, rtk, caveman, message-aging and heuristic-pruning
-	// are live (M7.4/M7.5 landed and the M7 merge wave wired them
-	// in; B4-31/B4-33 wired aging and pruning in Wave 12); every
-	// other stage reports unavailable WITH a reason — never
+	// Today lite, rtk, headroom, caveman, message-aging and
+	// heuristic-pruning are live (M7.4/M7.5 landed and the M7 merge
+	// wave wired them in; B4-27/B4-28/B4-29 headroom and B4-31/B4-33
+	// wired the tabular engines, aging and pruning in Wave 12);
+	// every other stage reports unavailable WITH a reason — never
 	// silently absent.
-	live := map[string]bool{EngineLite: true, EngineRTK: true, EngineCaveman: true, EngineMessageAging: true, EngineHeuristicPrune: true}
+	live := map[string]bool{EngineLite: true, EngineRTK: true, EngineHeadroom: true, EngineCaveman: true, EngineMessageAging: true, EngineHeuristicPrune: true}
 	for _, s := range ladder {
 		if live[s.Engine] {
 			if !s.Available {

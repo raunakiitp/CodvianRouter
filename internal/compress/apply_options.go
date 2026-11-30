@@ -106,6 +106,23 @@ type ApplyOptions struct {
 	// output fits the lossy budget when the request names no
 	// explicit mode.
 	UseBudgetDial bool
+	// SessionID scopes the cross-turn session-dedup store
+	// (internal/compress.B4-23): repeated assistant/tool blocks
+	// across turns of the same session become [dedup:ref sha=…]
+	// markers. Empty means no session: session dedup is skipped.
+	SessionID string
+	// DedupStore, when non-nil together with a non-empty
+	// SessionID, is handed to Apply for session-dedup. Nil means
+	// no session dedup even when SessionID is set.
+	DedupStore *SessionDedupStore
+	// Pool, when non-nil, runs the per-message headroom engines
+	// over the compression worker pool instead of serially
+	// (multi-message requests only; a single-message request always
+	// runs serially). Results are identical to the serial path
+	// because every headroom engine transforms each message
+	// independently, so fan-out cannot change the output. Nil means
+	// serial.
+	Pool *CompressionPool
 }
 
 // ApplyWithOptions is Apply with caller-supplied options (see
