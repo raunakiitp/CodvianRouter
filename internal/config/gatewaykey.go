@@ -87,7 +87,12 @@ type GatewayKey struct {
 	// exist. An empty list names no guardrail: the key is
 	// guarded by the global blocking config exactly like a key
 	// without the field.
-	Guardrails []string `json:"guardrails,omitempty"`
+	Guardrails []string
+	// DisabledGuardrails names guardrails this key may skip (A8.1): the
+	// caller-side personal-data, secret and modality bridges. Injection is
+	// never disableable for any key, by any channel. Normalized and
+	// deduplicated by guardrails.NormalizeDisableNames.
+	DisabledGuardrails []string `json:"disabled_guardrails,omitempty"`
 	// Disabled is the per-key kill switch (M1.3): a disabled key
 	// never verifies — VerifyGatewayKey skips it — so it stops
 	// authenticating on the very next request, with no restart

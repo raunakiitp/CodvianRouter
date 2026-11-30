@@ -757,7 +757,14 @@ type ChatRequest struct {
 	EffortPolicy string           `json:"-"`
 	Stop         []string         `json:"stop,omitempty"`
 	Tools        []ToolDefinition `json:"tools,omitempty"`
-	ToolChoice   json.RawMessage  `json:"tool_choice,omitempty"`
+	// DisabledGuardrails lists guardrails the caller wants skipped for this
+	// request (A8.1). Injection can never be disabled here, by anyone.
+	// Values are normalized and deduplicated by guardrails.NormalizeDisableNames.
+	DisabledGuardrails []string `json:"disabledGuardrails,omitempty"`
+	// Metadata carries optional per-request metadata; the same disable list
+	// may ride inside it (metadata.disabledGuardrails).
+	Metadata   *RequestMetadata `json:"metadata,omitempty"`
+	ToolChoice json.RawMessage  `json:"tool_choice,omitempty"`
 	// Strategy is the per-request routing strategy (A2-1): the
 	// batch-2 "strategy" request-body field on
 	// POST /v1/chat/completions. It names one strategy from
