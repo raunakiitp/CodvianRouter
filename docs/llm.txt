@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 361
+# Routes: 364
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -377,6 +377,9 @@ GET /api/org/analytics | MANAGEMENT | scopes=admin | auth=key | Organization-lev
 GET /api/org/teams/{id}/analytics | MANAGEMENT | scopes=admin | auth=key | Team-level usage analytics for a specific team (budget status, member breakdown). Gateway-key auth required.
 POST /api/cost/estimate | MANAGEMENT | scopes=admin | auth=key | Pre-dispatch cost estimate (P1.7): local token count (wire-framed calibrated tiktoken when a wire is given, tools and multimodal parts included), provider- or model-level pricing with cached-input/cache-write rates, explicit unknown-price handling, requested-output-token estimation and an optional read-only budget check. Never calls a provider — an estimate is not an invoice. Gateway-key auth required.
 POST /api/cost/reconcile | MANAGEMENT | scopes=admin | auth=key | Reconcile an estimate against provider-reported usage (P1.7): actual cost from the price book including cached-input and cache-write legs, with status usage_missing / actual_unknown / estimate_unknown / reconciled and a variance only when both sides are known. Never calls a provider. Gateway-key auth required.
+GET /api/modality/stats | MANAGEMENT | scopes=- | auth=exempt | Modality bridge stats: describe/transcribe attempts, cache hits and misses, reroute/describe/transcribe/unbridged decision counts — counts only, no keys, no message content.
+POST /v1/modality/video/extract | LOCAL_ONLY | scopes=admin | auth=key | Extracts frames from an uploaded video with ffmpeg: refuses with a named error when ffmpeg is not installed, never fakes frames. Localhost only; admin gateway key required.
+GET /v1/modality/video/handles/{id}/frames/{n} | MANAGEMENT | scopes=- | auth=exempt | Drilldown for one extracted video frame: the frame's offset in the source video, from a TTL'd bridge handle.
 
 ## Examples (one per family)
 health: curl http://127.0.0.1:8080/healthz  # -> {"status":"ok"}

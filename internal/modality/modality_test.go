@@ -323,3 +323,100 @@ func TestDescribeMediaTranscribeAndError(t *testing.T) {
 		t.Fatalf("no-media path: n=%d err=%v", n, err)
 	}
 }
+
+func TestBridgeDescribeAndTranscribe(t *testing.T) {
+	vpool := []Candidate{
+		{ProviderID: "p", ModelID: "vis", Model: provider.Model{ID: "vis", Vision: true, VisionKnown: true}},
+	}
+	apool := []Candidate{
+		{ProviderID: "p", ModelID: "stt", Model: provider.Model{ID: "stt", Audio: true, AudioKnown: true}},
+	}
+	target := provider.Model{ID: "text-only", Vision: false, VisionKnown: true, Audio: false, AudioKnown: true}
+
+	d, alt, reasons := Bridge(target, []Modality{Vision}, vpool, BridgePolicy{Describe: true})
+	if d != Describe || alt.ModelID != "vis" || alt.ProviderID != "p" {
+		t.Fatalf("describe Bridge = %v %q %q, want Describe vis p; reasons %v", d, alt.ModelID, alt.ProviderID, reasons)
+	}
+
+	d, alt, reasons = Bridge(target, []Modality{Audio}, apool, BridgePolicy{Transcribe: true})
+	if d != Transcribe || alt.ModelID != "stt" {
+		t.Fatalf("transcribe Bridge = %v %q, want Transcribe stt; reasons %v", d, alt.ModelID, reasons)
+	}
+
+	// Bridging disabled: legacy reroute still applies; no silent describe.
+	d, alt, _ = Bridge(target, []Modality{Vision}, vpool, BridgePolicy{})
+	if d != Reroute || alt.ModelID != "vis" {
+		t.Fatalf("disabled Bridge = %v %q, want Reroute vis", d, alt.ModelID)
+	}
+}
+
+func TestBridgeNoVisionProviderFailClosed(t *testing.T) {
+	target := provider.Model{ID: "text-only", Vision: false, VisionKnown: true}
+	vpool := []Candidate{
+		{ProviderID: "p", ModelID: "vis", Model: provider.Model{ID: "vis", Vision: true, VisionKnown: true}},
+	}
+
+	// Describe not enabled: legacy reroute still applies (today only reroute
+	// runs); the image is not described, but it is not sent to a text-only
+	// target either — it goes to the confirmed vision-capable pool model.
+	d, alt, reasons := Bridge(target, []Modality{Vision}, vpool, BridgePolicy{})
+	if d != Reroute || alt.ModelID != "vis" {
+		t.Fatalf("describe disabled Bridge = %v %q, want Reroute vis; reasons %v", d, alt.ModelID, reasons)
+	}
+
+	// Pool model declares Vision but VisionKnown is false: not a confirmed
+	// capability, so it must not describe the image.
+	unproven := []Candidate{
+		{ProviderID: "p", ModelID: "claims-vis", Model: provider.Model{ID: "claims-vis", Vision: true}},
+	}
+	d, _, reasons = Bridge(target, []Modality{Vision}, unproven, BridgePolicy{Describe: true})
+	if d != Unbridged {
+		t.Fatalf("unproven vision Bridge = %v, want Unbridged; reasons %v", d, reasons)
+	}
+
+	// Describe enabled with a confirmed vision model: Describe, not Unbridged.
+	d, alt, _ = Bridge(target, []Modality{Vision}, vpool, BridgePolicy{Describe: true})
+	if d != Describe || alt.ModelID != "vis" {
+		t.Fatalf("enabled describe Bridge = %v %q, want Describe vis", d, alt.ModelID)
+	}
+}
+
+func TestBridgeForcedModelWithoutDeclarationIgnored(t *testing.T) {
+	vpool := []Candidate{
+		{ProviderID: "p", ModelID: "vis", Model: provider.Model{ID: "vis", Vision: true, VisionKnown: true}},
+	}
+	target := provider.Model{ID: "text-only", Vision: false, VisionKnown: true}
+
+	// Forced model lacks a confirmed vision declaration: ignored, falls back
+	// to the legacy reroute at the confirmed vision-capable pool model.
+	d, alt, _ := Bridge(target, []Modality{Vision}, vpool, BridgePolicy{
+		Describe: true,
+		ForcedDescribeCandidate: &Candidate{ProviderID: "p", ModelID: "ghost", Model: provider.Model{ID: "ghost"}},
+	})
+	if d != Reroute || alt.ModelID != "vis" {
+		t.Fatalf("forced-without-declaration Bridge = %v %q, want Reroute vis", d, alt.ModelID)
+	}
+
+	// Forced model confirmed capable: used even though not in the pool.
+	d, alt, _ = Bridge(target, []Modality{Vision}, nil, BridgePolicy{
+		Describe: true,
+		ForcedDescribeCandidate: &Candidate{ProviderID: "p", ModelID: "pinned-vis", Model: provider.Model{ID: "pinned-vis", Vision: true, VisionKnown: true}},
+	})
+	if d != Describe || alt.ModelID != "pinned-vis" {
+		t.Fatalf("pinned describe Bridge = %v %q, want Describe pinned-vis", d, alt.ModelID)
+	}
+}
+
+func TestBridgePartiallyBridgeableStaysUnbridged(t *testing.T) {
+	target := provider.Model{ID: "text-only", Vision: false, VisionKnown: true, Audio: false, AudioKnown: true}
+	vpool := []Candidate{
+		{ProviderID: "p", ModelID: "vis", Model: provider.Model{ID: "vis", Vision: true, VisionKnown: true}},
+	}
+
+	// Image + audio input, only vision can be bridged: partial bridging is not
+	// allowed — stay unbridged rather than leaking raw audio to a text-only target.
+	d, _, reasons := Bridge(target, []Modality{Vision, Audio}, vpool, BridgePolicy{Describe: true, Transcribe: true})
+	if d != Unbridged {
+		t.Fatalf("partial Bridge = %v, want Unbridged; reasons %v", d, reasons)
+	}
+}

@@ -75,6 +75,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/mcp"
 	"github.com/raunakiitp/codvian-router/internal/mcptools"
 	"github.com/raunakiitp/codvian-router/internal/metrics"
+	"github.com/raunakiitp/codvian-router/internal/modality"
 	"github.com/raunakiitp/codvian-router/internal/modelsync"
 	"github.com/raunakiitp/codvian-router/internal/oauth"
 	"github.com/raunakiitp/codvian-router/internal/observability"
@@ -541,7 +542,14 @@ func (a providerRegistryAdapter) Models(_ context.Context) ([]Model, error) {
 // Server is the OpenAI-compatible HTTP gateway.
 type Server struct {
 	engine   Engine
-	verifier KeyVerifier
+	// VideoExtractor extracts frames from uploaded videos; nil
+	// means the default ffmpeg extractor, which refuses honestly
+	// when ffmpeg is not installed — no frames are ever faked.
+	VideoExtractor modality.Extractor
+	// VideoStore holds per-principal extraction caps and TTL'd
+	// drilldown handles for the video bridge.
+	VideoStore *modality.Store
+	verifier   KeyVerifier
 	cfg      *config.Config // nil = no config loaded (settings export answers 503)
 	// oauth is the lazy OAuth 2.0 issuer (B3-07, oauth_api.go):
 	// created on first OAuth use from cfg.DataDir (in-memory
@@ -1520,6 +1528,17 @@ func WithVersion(v string) Option {
 	return func(s *Server) { s.version = v }
 }
 
+// WithVideoBridge wires the video bridge: an extractor (ffmpeg at
+// runtime; refuses honestly with a named error when ffmpeg is not
+// installed — no frames are ever faked) and the per-principal cap
+// and TTL store for drilldown handles.
+func WithVideoBridge(extractor modality.Extractor, store *modality.Store) Option {
+	return func(s *Server) {
+		s.VideoExtractor = extractor
+		s.VideoStore = store
+	}
+}
+
 func WithListenAddr(addr string) Option {
 	return func(s *Server) { s.listenAddr = addr }
 }
@@ -2095,6 +2114,13 @@ func New(engine Engine, opts ...Option) *Server {
 	// P3-B: start the scheduled-evaluation loop (no-op on a store
 	// failure — the store is lazy and re-opens on first API use).
 	s.startEvalScheduler()
+
+	// M8.3 modality bridges: stats endpoint + video extraction and
+	// drilldown (guard rows at the end of the guard table in
+	// guard.go — added there as one contiguous block).
+	s.register(mux, "GET", "/api/modality/stats", s.handleModalityStats)
+	s.register(mux, "POST", "/v1/modality/video/extract", s.handleVideoExtract)
+	s.register(mux, "GET", "/v1/modality/video/handles/{id}/frames/{n}", s.handleVideoFrame)
 
 	s.handler = s.withLogging(s.withIPControl(s.withAudit(mux)))
 	return s
@@ -5565,7 +5591,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// without IDs) and no auto key is generated. The ID itself is
 	// never logged, stored, or returned.
 	req.CallerID = s.callerKeyID(r)
-	// B4-19 Idempotency-Key (billing safety): a client that
+	// Key scopes the caller holds — gates the modality bridge
+	// (B3-24): a key without the required bridge scope gets the
+	// legacy reroute/unbridged path, never a silent transform.
+	req.KeyScopes = s.keyScopes(r)
+	// B4-19 Idempotency-Key (billing safety):
 	// retries after a timeout must not double-charge. The claim
 	// runs here — after decode/validation, before every gate —
 	// so a replay never touches budgets, traffic, sessions or
@@ -5923,6 +5953,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	s.setAutoRouteHeader(ctx, w)
 	s.setStrategyHeader(w)
 	s.setDecisionHeader(w, model, req.Model)
+	s.setBridgeHeader(w)
 	s.setCompressionHeader(w, &req)
 	s.setMCPHeader(w, loop)
 	// Telemetry headers (M2.1, choke point): cost/tokens/latency/
@@ -8144,7 +8175,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 		if !decisionSet {
 			decisionSet = true
 			s.setStreamDecisionHeader(w, req.Model)
-		}
+			s.setBridgeHeader(w)
+				}
 		d := streamDelta{Content: tail}
 		if first {
 			d.Role = "assistant"
@@ -8169,7 +8201,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 		if !decisionSet {
 			decisionSet = true
 			s.setStreamDecisionHeader(w, req.Model)
-		}
+			s.setBridgeHeader(w)
+				}
 		content := redactor.WriteChunk(chunk.Content)
 		content = vaultRestorer.WriteChunk(content)
 		// Response sanitization cut (B3-22, block mode): the
@@ -8635,5 +8668,66 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 		// joins to the response headers and the stream trailer.
 		s.logger.Printf("method=%s path=%s model=%s status=%d latency_ms=%d request_id=%s",
 			r.Method, r.URL.Path, guardrails.Redact(lf.model), rec.status, time.Since(start).Milliseconds(), reqID)
-	})
-}
+			})
+			}
+
+			// keyScopes returns the gateway-key scopes the caller behind r
+			// holds, or nil when the caller is unauthenticated or the key
+			// cannot be resolved. It gates the modality bridge: a key
+			// without the required bridge scope is never silently bridged.
+			func (s *Server) keyScopes(r *http.Request) []string {
+			if s.cfg == nil {
+			return nil
+			}
+			key, ok := s.cfg.VerifyGatewayKey(requestKey(r))
+			if !ok {
+			return nil
+			}
+			return key.Scopes
+			}
+
+			// setBridgeHeader marks the response with the modality bridge
+			// outcome (B3-24): the decision applied (describe, transcribe,
+			// reroute), the model/provider used, and how many media parts
+			// were transformed. It follows the decision header's conservatism
+			// — only set when the bridge ran, only for this request's record.
+			func (s *Server) setBridgeHeader(w http.ResponseWriter) {
+			if s.decisionSuppressed() {
+			return
+			}
+			info, ok := s.lastDecision()
+			if !ok || info.Bridge == nil {
+			return
+			}
+			b := info.Bridge
+			v := b.Decision
+			if b.Provider != "" {
+			v += ";provider=" + b.Provider
+			}
+			if b.Model != "" {
+			v += ";model=" + b.Model
+			}
+			if b.Parts > 0 {
+			v += ";parts=" + strconv.Itoa(b.Parts)
+			}
+			w.Header().Set("X-Codvian-Bridge", v)
+			}
+
+			// handleModalityStats serves GET /api/modality/stats: live bridge
+			// outcome counts for the dashboard — describe and transcribe
+			// attempts, cache hits and misses, and reroute/describe/
+			// transcribe/unbridged decision counts. Counts only: no keys, no
+			// message content.
+			func (s *Server) handleModalityStats(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+			}
+			var snap modality.Snapshot
+			if sp, ok := s.engine.(interface{ ModalityStats() *modality.Stats }); ok {
+			if st := sp.ModalityStats(); st != nil {
+				snap = st.Snapshot()
+			}
+			}
+			writeJSON(w, http.StatusOK, snap)
+			}

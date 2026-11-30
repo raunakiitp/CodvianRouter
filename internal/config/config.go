@@ -440,7 +440,45 @@ type Config struct {
 	// pinned model that disappears is simply not shown.
 	Shortlist []string `json:"shortlist,omitempty"`
 
+	// Bridges tunes the modality bridges (B3-24): media-to-text
+	// describe/transcribe and the video bridge. Nil means
+	// media-to-text bridging is disabled — the legacy
+	// reroute/unbridged behaviour still runs.
+	Bridges *BridgesConfig `json:"bridges,omitempty"`
+
 	Extensions map[string]json.RawMessage `json:"-"`
+}
+
+// BridgesConfig is the operator's modality bridge configuration
+// (B3-24): which media-to-text transformations are allowed, which
+// models are pinned for them, and which gateway-key scope a
+// caller must hold to use the bridge.
+type BridgesConfig struct {
+	// Enable is the master switch for media-to-text bridging.
+	// False leaves the bridge in its legacy reroute/unbridged
+	// behaviour: no describe/transcribe transformation runs.
+	Enable bool `json:"enable,omitempty"`
+	// Describe enables picture/video -> text describe bridging.
+	Describe *BridgeModel `json:"describe,omitempty"`
+	// Transcribe enables audio -> text transcribe bridging.
+	Transcribe *BridgeModel `json:"transcribe,omitempty"`
+	// Video enables the video bridge (extraction, contact sheet,
+	// drilldown) for video input.
+	Video bool `json:"video,omitempty"`
+	// Scope is the gateway-key scope required to use the bridge
+	// (e.g. "bridge"). Empty means no scope gate.
+	Scope string `json:"scope,omitempty"`
+}
+
+// BridgeModel is one operator-pinned bridge model: the configured
+// provider + model id. It is used only when the model's
+// capability declaration confirms it capable of the modality;
+// otherwise it is ignored — a pinned model never silently
+// becomes a describer or transcriber.
+type BridgeModel struct {
+	Enabled  bool   `json:"enabled,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // KeyBudgetConfig is one key's rolling 5-hour USD budget in the

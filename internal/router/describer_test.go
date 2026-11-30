@@ -166,28 +166,40 @@ func TestMaybeBridgeModalityAudioVideo(t *testing.T) {
 
 	t.Run("audio-reroutes", func(t *testing.T) {
 		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
-		got, req := eng.maybeBridgeModality(chain, mediaReq("text-model", audioPart), nil, "")
+		got, req, _, err := eng.maybeBridgeModality(context.Background(), chain, mediaReq("text-model", audioPart), nil, "")
+		if err != nil {
+			t.Fatalf("maybeBridgeModality = %v", err)
+		}
 		if req.Model != "audio-model" || len(got) == 0 || got[0].ProviderID != "audio" {
 			t.Fatalf("audio reroute = chain %v model %q, want audio/audio-model", got, req.Model)
 		}
 	})
 	t.Run("video-reroutes", func(t *testing.T) {
 		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
-		got, req := eng.maybeBridgeModality(chain, mediaReq("text-model", videoPart), nil, "")
+		got, req, _, err := eng.maybeBridgeModality(context.Background(), chain, mediaReq("text-model", videoPart), nil, "")
+		if err != nil {
+			t.Fatalf("maybeBridgeModality = %v", err)
+		}
 		if req.Model != "video-model" || len(got) == 0 || got[0].ProviderID != "video" {
 			t.Fatalf("video reroute = chain %v model %q, want video/video-model", got, req.Model)
 		}
 	})
 	t.Run("vision-still-reroutes", func(t *testing.T) {
 		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
-		got, req := eng.maybeBridgeModality(chain, mediaReq("text-model", imagePart), nil, "")
+		got, req, _, err := eng.maybeBridgeModality(context.Background(), chain, mediaReq("text-model", imagePart), nil, "")
+		if err != nil {
+			t.Fatalf("maybeBridgeModality = %v", err)
+		}
 		if req.Model != "vision-model" || len(got) == 0 || got[0].ProviderID != "vision" {
 			t.Fatalf("vision reroute = chain %v model %q, want vision/vision-model", got, req.Model)
 		}
 	})
 	t.Run("unknown-head-fails-open", func(t *testing.T) {
 		chain := []Attempt{{ProviderID: "text", Model: "unknown-model"}}
-		got, req := eng.maybeBridgeModality(chain, mediaReq("unknown-model", audioPart), nil, "")
+		got, req, _, err := eng.maybeBridgeModality(context.Background(), chain, mediaReq("unknown-model", audioPart), nil, "")
+		if err != nil {
+			t.Fatalf("maybeBridgeModality = %v", err)
+		}
 		if req.Model != "unknown-model" || len(got) != 1 || got[0].Model != "unknown-model" {
 			t.Fatalf("unknown head = chain %v model %q, want untouched", got, req.Model)
 		}
@@ -201,14 +213,14 @@ func TestMaybeBridgeModalityAudioVideo(t *testing.T) {
 		}
 		eng2 := NewEngine(map[string]provider.Client{}, nil, cfg2)
 		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
-		got, req := eng2.maybeBridgeModality(chain, mediaReq("text-model", audioPart), nil, "")
+		got, req, _, _ := eng2.maybeBridgeModality(context.Background(), chain, mediaReq("text-model", audioPart), nil, "")
 		if req.Model != "text-model" || len(got) != 1 {
 			t.Fatalf("no alternative = chain %v model %q, want untouched", got, req.Model)
 		}
 	})
 	t.Run("text-only-untouched", func(t *testing.T) {
 		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
-		got, req := eng.maybeBridgeModality(chain, testReq(), nil, "")
+		got, req, _, _ := eng.maybeBridgeModality(context.Background(), chain, testReq(), nil, "")
 		if req.Model != "" || len(got) != 1 {
 			t.Fatalf("text-only = chain %v model %q, want untouched", got, req.Model)
 		}
@@ -230,12 +242,12 @@ func TestMaybeBridgeModalityAudioVideo(t *testing.T) {
 		eng3 := NewEngine(map[string]provider.Client{}, nil, cfg3)
 		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
 		// Vision reroutes under the legacy hooks.
-		got, req := eng3.maybeBridgeModality(chain, mediaReq("text-model", imagePart), nil, "")
+		got, req, _, _ := eng3.maybeBridgeModality(context.Background(), chain, mediaReq("text-model", imagePart), nil, "")
 		if req.Model != "vision-model" {
 			t.Fatalf("legacy vision = model %q, want vision-model", req.Model)
 		}
 		// Audio fails open under the legacy hooks (no audio source).
-		got, req = eng3.maybeBridgeModality(chain, mediaReq("text-model", audioPart), nil, "")
+		got, req, _, _ = eng3.maybeBridgeModality(context.Background(), chain, mediaReq("text-model", audioPart), nil, "")
 		if req.Model != "text-model" || len(got) != 1 {
 			t.Fatalf("legacy audio = chain %v model %q, want untouched", got, req.Model)
 		}
@@ -243,7 +255,7 @@ func TestMaybeBridgeModalityAudioVideo(t *testing.T) {
 	t.Run("no-hooks-untouched", func(t *testing.T) {
 		eng4 := NewEngine(map[string]provider.Client{}, nil, testConfig())
 		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
-		got, req := eng4.maybeBridgeModality(chain, mediaReq("text-model", audioPart), nil, "")
+		got, req, _, _ := eng4.maybeBridgeModality(context.Background(), chain, mediaReq("text-model", audioPart), nil, "")
 		if req.Model != "text-model" || len(got) != 1 {
 			t.Fatalf("no hooks = chain %v model %q, want untouched", got, req.Model)
 		}

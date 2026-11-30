@@ -33,6 +33,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,12 +114,27 @@ const (
 	// required is known to block it — proceed as requested.
 	Direct Decision = iota
 	// Reroute: the target is confirmed incapable of a required
-	// modality and a capable alternative exists in the pool.
+	// modality and a capable alternative exists in the pool — the
+	// whole request (media included) is retargeted at the
+	// alternative.
 	Reroute
 	// Unbridged: the target is confirmed incapable but no pool
 	// model serves the blocking modality — proceed unbridged;
 	// the upstream refuses honestly, exactly as before.
 	Unbridged
+	// Describe: the target is confirmed incapable of a required
+	// vision/video modality, a pool model confirmed capable of it
+	// exists, and operator config enables bridging — the media
+	// parts are described or transcribed to text by the capable
+	// model and the resulting text-only request is served by the
+	// original target. Raw media is never sent to a model without
+	// a confirmed capability declaration.
+	Describe
+	// Transcribe: the audio form of Describe — an input_audio part
+	// is transcribed to text by a confirmed audio-capable pool
+	// model and the text-only request is served by the original
+	// target.
+	Transcribe
 )
 
 // Decide resolves the bridge for one request: the target model,
@@ -149,6 +165,153 @@ func Decide(target provider.Model, required []Modality, pool []Candidate) (Decis
 		}
 	}
 	return Unbridged, Candidate{}
+}
+
+// Bridge resolves one request's media through the bridge: it
+// returns the decision, the candidate model to bridge through,
+// and reason strings for the route trace.
+//
+// When operator config enables bridging for a blocked modality
+// and a pool model is confirmed capable of it, the decision is
+// Describe or Transcribe: the serving target is kept, the media is
+// converted to text first, and only text reaches the target.
+// Otherwise the legacy reroute applies: the first pool model
+// confirmed capable of every blocked modality (and incapable of
+// none required) wins. When neither applies the request stays
+// Unbridged — raw media is never forwarded to a model that cannot
+// take it, and a partially bridgeable request is not split: it
+// stays unbridged rather than bridging some media and sending the
+// rest raw.
+//
+// A forced model (policy.ForcedDescribeCandidate /
+// ForcedTranscribeCandidate) is used when set: it must already be
+// resolved against the capability hook and confirmed capable of
+// the modality, otherwise it is ignored — a pinned model without
+// a capability declaration never silently becomes a describer.
+func Bridge(target provider.Model, required []Modality, pool []Candidate, policy BridgePolicy) (Decision, Candidate, []string) {
+	if len(required) == 0 {
+		return Direct, Candidate{}, nil
+	}
+	var blocked []Modality
+	for _, mod := range required {
+		if ok, known := Supports(target, mod); known && !ok {
+			blocked = append(blocked, mod)
+		}
+	}
+	if len(blocked) == 0 {
+		return Direct, Candidate{}, nil
+	}
+
+	reasons := make([]string, 0, len(blocked))
+	transformed := 0
+	var chosen Candidate
+	var decision Decision
+
+	for _, mod := range blocked {
+		if !modalityEnabled(policy, mod) {
+			reasons = append(reasons, mod.String()+": bridging not enabled")
+			continue
+		}
+		cand := transformCandidate(target, required, mod, pool, policy)
+		if cand == nil {
+			reasons = append(reasons, mod.String()+": no capable model in pool")
+			continue
+		}
+		chosen = *cand
+		transformed++
+		decision = modDecision(mod)
+	}
+
+	if transformed == 0 || transformed != len(blocked) {
+		// Fail closed: either nothing can be bridged, or some
+		// blocked modality has no capable model — do not leak raw
+		// media for the unbridgeable remainder. Fall back to a
+		// full reroute when one candidate serves every blocked
+		// modality, otherwise stay unbridged.
+		for _, c := range pool {
+			if servesAll(c.Model, blocked) && incapableOfNone(c.Model, required) {
+				return Reroute, c, reasons
+			}
+		}
+		return Unbridged, Candidate{}, reasons
+	}
+
+	return decision, chosen, reasons
+}
+
+func modalityEnabled(policy BridgePolicy, mod Modality) bool {
+	switch mod {
+	case Vision:
+		return policy.Describe
+	case Video:
+		return policy.Video
+	case Audio:
+		return policy.Transcribe
+	default:
+		return false
+	}
+}
+
+func modDecision(mod Modality) Decision {
+	switch mod {
+	case Audio:
+		return Transcribe
+	default:
+		return Describe
+	}
+}
+
+func transformCandidate(target provider.Model, required []Modality, mod Modality, pool []Candidate, policy BridgePolicy) *Candidate {
+	var forced *Candidate
+	switch mod {
+	case Vision, Video:
+		forced = policy.ForcedDescribeCandidate
+	case Audio:
+		forced = policy.ForcedTranscribeCandidate
+	}
+	if forced != nil {
+		if ok, known := Supports(forced.Model, mod); known && ok {
+			return forced
+		}
+		// Pinned model lacks a confirmed capability declaration:
+		// ignore it, never invent the capability.
+		return nil
+	}
+	for _, c := range pool {
+		if ok, known := Supports(c.Model, mod); known && ok && incapableOfNone(c.Model, required) {
+			return &c
+		}
+	}
+	return nil
+}
+
+// BridgePolicy is the operator's modality bridge configuration:
+// which media-to-text transformations are allowed, which models
+// are forced for them, and which gateway-key scope a caller must
+// hold to use the bridge.
+type BridgePolicy struct {
+	// Describe enables picture/video -> text bridging (Describe
+	// outcome). Disabled means picture/video input to a confirmed
+	// incapable target stays unbridged or reroutes as before.
+	Describe bool
+	// Transcribe enables audio -> text bridging (Transcribe
+	// outcome).
+	Transcribe bool
+	// Video enables the video bridge (extraction, contact sheet,
+	// drilldown) outcome for video input.
+	Video bool
+	// ForcedDescribeCandidate pins the model used for describe:
+	// resolved by the router from the operator-configured model +
+	// provider and checked against the capability declaration.
+	ForcedDescribeCandidate *Candidate
+	// ForcedTranscribeCandidate pins the model used for
+	// transcription, same discipline.
+	ForcedTranscribeCandidate *Candidate
+	// Scope is the gateway-key scope required to use the bridge
+	// ("bridge"). Empty means no scope gate. The router enforces
+	// it per request; a key without the scope gets the unbridged
+	// path instead of a silent bridge.
+	Scope string
 }
 
 // servesAll reports whether a model is confirmed capable of every
@@ -446,6 +609,8 @@ type Snapshot struct {
 	Direct               int
 	Reroute              int
 	Unbridged            int
+	Describe             int
+	Transcribe           int
 }
 
 // RecordDescribe records one describe attempt (vision/video).
@@ -512,6 +677,10 @@ func (s *Stats) RecordDecision(d Decision) {
 		s.snapshot.Reroute++
 	case Unbridged:
 		s.snapshot.Unbridged++
+	case Describe:
+		s.snapshot.Describe++
+	case Transcribe:
+		s.snapshot.Transcribe++
 	}
 }
 
@@ -605,6 +774,14 @@ func DescribeMedia(ctx context.Context, d MediaDescriber, cache *Cache, stats *S
 				stats.RecordDescribe(false)
 			}
 			return msgs, 0, fmt.Errorf("modality: %s %s: %w", verb, mod, err)
+		}
+		if strings.TrimSpace(text) == "" {
+			if mod == Audio {
+				stats.RecordTranscribe(false)
+			} else {
+				stats.RecordDescribe(false)
+			}
+			return msgs, 0, fmt.Errorf("modality: %s %s: empty reply", verb, mod)
 		}
 		if mod == Audio {
 			stats.RecordTranscribe(true)
