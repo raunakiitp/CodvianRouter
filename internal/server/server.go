@@ -541,7 +541,7 @@ func (a providerRegistryAdapter) Models(_ context.Context) ([]Model, error) {
 
 // Server is the OpenAI-compatible HTTP gateway.
 type Server struct {
-	engine   Engine
+	engine Engine
 	// VideoExtractor extracts frames from uploaded videos; nil
 	// means the default ffmpeg extractor, which refuses honestly
 	// when ffmpeg is not installed — no frames are ever faked.
@@ -550,7 +550,7 @@ type Server struct {
 	// drilldown handles for the video bridge.
 	VideoStore *modality.Store
 	verifier   KeyVerifier
-	cfg      *config.Config // nil = no config loaded (settings export answers 503)
+	cfg        *config.Config // nil = no config loaded (settings export answers 503)
 	// oauth is the lazy OAuth 2.0 issuer (B3-07, oauth_api.go):
 	// created on first OAuth use from cfg.DataDir (in-memory
 	// only when cfg is nil or has no data dir). oauthMu guards
@@ -8176,7 +8176,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 			decisionSet = true
 			s.setStreamDecisionHeader(w, req.Model)
 			s.setBridgeHeader(w)
-				}
+		}
 		d := streamDelta{Content: tail}
 		if first {
 			d.Role = "assistant"
@@ -8202,7 +8202,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 			decisionSet = true
 			s.setStreamDecisionHeader(w, req.Model)
 			s.setBridgeHeader(w)
-				}
+		}
 		content := redactor.WriteChunk(chunk.Content)
 		content = vaultRestorer.WriteChunk(content)
 		// Response sanitization cut (B3-22, block mode): the
@@ -8668,66 +8668,66 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 		// joins to the response headers and the stream trailer.
 		s.logger.Printf("method=%s path=%s model=%s status=%d latency_ms=%d request_id=%s",
 			r.Method, r.URL.Path, guardrails.Redact(lf.model), rec.status, time.Since(start).Milliseconds(), reqID)
-			})
-			}
+	})
+}
 
-			// keyScopes returns the gateway-key scopes the caller behind r
-			// holds, or nil when the caller is unauthenticated or the key
-			// cannot be resolved. It gates the modality bridge: a key
-			// without the required bridge scope is never silently bridged.
-			func (s *Server) keyScopes(r *http.Request) []string {
-			if s.cfg == nil {
-			return nil
-			}
-			key, ok := s.cfg.VerifyGatewayKey(requestKey(r))
-			if !ok {
-			return nil
-			}
-			return key.Scopes
-			}
+// keyScopes returns the gateway-key scopes the caller behind r
+// holds, or nil when the caller is unauthenticated or the key
+// cannot be resolved. It gates the modality bridge: a key
+// without the required bridge scope is never silently bridged.
+func (s *Server) keyScopes(r *http.Request) []string {
+	if s.cfg == nil {
+		return nil
+	}
+	key, ok := s.cfg.VerifyGatewayKey(requestKey(r))
+	if !ok {
+		return nil
+	}
+	return key.Scopes
+}
 
-			// setBridgeHeader marks the response with the modality bridge
-			// outcome (B3-24): the decision applied (describe, transcribe,
-			// reroute), the model/provider used, and how many media parts
-			// were transformed. It follows the decision header's conservatism
-			// — only set when the bridge ran, only for this request's record.
-			func (s *Server) setBridgeHeader(w http.ResponseWriter) {
-			if s.decisionSuppressed() {
-			return
-			}
-			info, ok := s.lastDecision()
-			if !ok || info.Bridge == nil {
-			return
-			}
-			b := info.Bridge
-			v := b.Decision
-			if b.Provider != "" {
-			v += ";provider=" + b.Provider
-			}
-			if b.Model != "" {
-			v += ";model=" + b.Model
-			}
-			if b.Parts > 0 {
-			v += ";parts=" + strconv.Itoa(b.Parts)
-			}
-			w.Header().Set("X-Codvian-Bridge", v)
-			}
+// setBridgeHeader marks the response with the modality bridge
+// outcome (B3-24): the decision applied (describe, transcribe,
+// reroute), the model/provider used, and how many media parts
+// were transformed. It follows the decision header's conservatism
+// — only set when the bridge ran, only for this request's record.
+func (s *Server) setBridgeHeader(w http.ResponseWriter) {
+	if s.decisionSuppressed() {
+		return
+	}
+	info, ok := s.lastDecision()
+	if !ok || info.Bridge == nil {
+		return
+	}
+	b := info.Bridge
+	v := b.Decision
+	if b.Provider != "" {
+		v += ";provider=" + b.Provider
+	}
+	if b.Model != "" {
+		v += ";model=" + b.Model
+	}
+	if b.Parts > 0 {
+		v += ";parts=" + strconv.Itoa(b.Parts)
+	}
+	w.Header().Set("X-Codvian-Bridge", v)
+}
 
-			// handleModalityStats serves GET /api/modality/stats: live bridge
-			// outcome counts for the dashboard — describe and transcribe
-			// attempts, cache hits and misses, and reroute/describe/
-			// transcribe/unbridged decision counts. Counts only: no keys, no
-			// message content.
-			func (s *Server) handleModalityStats(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet {
-			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-			}
-			var snap modality.Snapshot
-			if sp, ok := s.engine.(interface{ ModalityStats() *modality.Stats }); ok {
-			if st := sp.ModalityStats(); st != nil {
-				snap = st.Snapshot()
-			}
-			}
-			writeJSON(w, http.StatusOK, snap)
-			}
+// handleModalityStats serves GET /api/modality/stats: live bridge
+// outcome counts for the dashboard — describe and transcribe
+// attempts, cache hits and misses, and reroute/describe/
+// transcribe/unbridged decision counts. Counts only: no keys, no
+// message content.
+func (s *Server) handleModalityStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var snap modality.Snapshot
+	if sp, ok := s.engine.(interface{ ModalityStats() *modality.Stats }); ok {
+		if st := sp.ModalityStats(); st != nil {
+			snap = st.Snapshot()
+		}
+	}
+	writeJSON(w, http.StatusOK, snap)
+}

@@ -119,9 +119,9 @@ func (s *Server) handleVideoExtract(w http.ResponseWriter, r *http.Request) {
 	cs, _ = modality.ContactSheetLayout(len(tl.Frames), 1280, 720, 160, 90)
 	handle, expires := store.CreateHandle(principal, fileName, tl, videoBridgeTTL)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"handle":       handle,
-		"expires_at":   expires,
-		"timeline":     tl,
+		"handle":        handle,
+		"expires_at":    expires,
+		"timeline":      tl,
 		"contact_sheet": cs,
 	})
 }
@@ -155,9 +155,9 @@ func (s *Server) handleVideoFrame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"handle":   id,
-		"frame":    n,
-		"video":    video,
+		"handle":    id,
+		"frame":     n,
+		"video":     video,
 		"offset_ms": tl.Frames[n].Offset.Milliseconds(),
 	})
 }
