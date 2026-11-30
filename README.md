@@ -98,7 +98,7 @@ for the request you made. State lives in a local SQLite ledger.
 | Cache | Exact-match and semantic caching with tenant-scoped keys |
 | Context | Prompt compression (lite → ultra) and tool-output compression with fidelity checks |
 | Guardrails | PII detection/redaction, prompt-injection checks, secret redaction, SSRF-safe fetch |
-| Agents | MCP server (32 tools; stdio + SSE + Streamable HTTP), A2A tasks with streaming and owner scoping |
+| Agents | MCP server (35 tools; stdio + SSE + Streamable HTTP), A2A tasks with streaming and owner scoping |
 | Ops | Local dashboard, `/healthz` + `/readyz`, digest-pinned Docker images, SBOM and vulnerability scanning in CI |
 
 ## Architecture
@@ -300,7 +300,7 @@ instead of degrading to chat.
 
 ## MCP and A2A
 
-**MCP: 32 tools** (3 built-in + 29 registered) over three transports:
+**MCP: 35 tools** (3 built-in + 32 registered) over three transports:
 
 | Transport | Endpoint | Notes |
 |---|---|---|
