@@ -1,0 +1,38 @@
+# Codvian Router — A8.4 nightly injection red-team gate.
+#
+# Runs every payload in internal/guardrails/redteam/corpus.txt through
+# guardrails.ScoreInjection and asserts each scores at the BLOCK level.
+# Purely local: no network, no classifier, no secrets. Scheduled nightly;
+# also runs on push/PR so regressions are caught before merge.
+#
+# PINNING POLICY (mirrors ci.yml): every tool is pinned to an exact
+# commit SHA, never `latest` or a floating tag.
+
+name: redteam-nightly
+
+on:
+  schedule:
+    - cron: "0 2 * * *" # 02:00 UTC daily
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  redteam:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Run the red-team injection corpus
+        # -run RedTeam matches TestRedTeamInjectionCorpus and
+        # TestRedTeamCleanPayloadDoesNotBlock in internal/guardrails/redteam.
+        run: go test -count=1 ./internal/guardrails/... -run RedTeam

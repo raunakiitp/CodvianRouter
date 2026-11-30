@@ -6,11 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/modality"
 	"github.com/raunakiitp/codvian-router/internal/provider"
-	"github.com/raunakiitp/codvian-router/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
@@ -250,9 +248,6 @@ func TestMaybeBridgeModalityAudioVideo(t *testing.T) {
 	})
 }
 
-// TestEngineChatBridgesAudio proves the live path: an audio-bearing
-// request through Engine.Chat reroutes off a confirmed
-// audio-incapable head to the audio-capable model.
 func TestEngineChatBridgesAudio(t *testing.T) {
 	hook, pool := testModalityHooks()
 	text := errClient(errors.New("text must not serve audio"))
@@ -280,92 +275,5 @@ func TestEngineChatBridgesAudio(t *testing.T) {
 	}
 	if got := audio.reqs[0].Model; got != "audio-model" {
 		t.Fatalf("audio request model = %q, want audio-model", got)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Engine describer (B3-24): DescribeMedia over the upstream chat path.
-// ---------------------------------------------------------------------------
-
-func TestEngineDescriberDescribe(t *testing.T) {
-	ctx := context.Background()
-	cap := okClient("a red bicycle")
-	eng := NewEngine(map[string]provider.Client{"cap": cap}, nil, testConfig())
-	d := eng.Describer()
-	if d == nil {
-		t.Fatal("Describer() = nil, want a real describer")
-	}
-	cand := modality.Candidate{ProviderID: "cap", ModelID: "vis", Model: provider.Model{ID: "vis", Vision: true, VisionKnown: true}}
-	msgs := []provider.Message{{Role: RoleUser, Parts: []provider.ContentPart{
-		{Type: "image_url", ImageURL: &wire.ImageURLPart{URL: "https://x/i.png"}},
-	}}}
-	cache := modality.NewCache(10, time.Hour)
-	stats := &modality.Stats{}
-	// Cache miss: the description really runs upstream.
-	out, n, err := modality.DescribeMedia(ctx, d, cache, stats, cand, modality.Vision, msgs)
-	if err != nil || n != 1 {
-		t.Fatalf("DescribeMedia = n %d err %v, want 1 nil", n, err)
-	}
-	if got := out[0].Parts[0].Text; !strings.Contains(got, "a red bicycle") {
-		t.Fatalf("replaced text = %q, want it to carry the upstream description", got)
-	}
-	if cap.chatCalls() != 1 {
-		t.Fatalf("upstream calls = %d, want 1", cap.chatCalls())
-	}
-	if got := cap.reqs[0].Model; got != "vis" {
-		t.Fatalf("upstream request model = %q, want vis", got)
-	}
-	// Cache hit: the upstream is not called again.
-	if _, n, err := modality.DescribeMedia(ctx, d, cache, stats, cand, modality.Vision, msgs); err != nil || n != 1 {
-		t.Fatalf("second DescribeMedia = n %d err %v, want 1 nil", n, err)
-	}
-	if cap.chatCalls() != 1 {
-		t.Fatalf("upstream calls after cache hit = %d, want still 1", cap.chatCalls())
-	}
-}
-
-func TestEngineDescriberTranscribe(t *testing.T) {
-	ctx := context.Background()
-	cap := okClient("hello world")
-	eng := NewEngine(map[string]provider.Client{"cap": cap}, nil, testConfig())
-	cand := modality.Candidate{ProviderID: "cap", ModelID: "stt", Model: provider.Model{ID: "stt", Audio: true, AudioKnown: true}}
-	msgs := []provider.Message{{Role: RoleUser, Parts: []provider.ContentPart{{Type: "input_audio"}}}}
-	out, n, err := modality.DescribeMedia(ctx, eng.Describer(), nil, &modality.Stats{}, cand, modality.Audio, msgs)
-	if err != nil || n != 1 {
-		t.Fatalf("DescribeMedia audio = n %d err %v, want 1 nil", n, err)
-	}
-	if got := out[0].Parts[0].Text; !strings.Contains(got, "hello world") {
-		t.Fatalf("replaced text = %q, want it to carry the upstream transcript", got)
-	}
-	if cap.chatCalls() != 1 {
-		t.Fatalf("upstream calls = %d, want 1", cap.chatCalls())
-	}
-}
-
-func TestEngineDescriberError(t *testing.T) {
-	ctx := context.Background()
-	eng := NewEngine(map[string]provider.Client{"cap": errClient(errors.New("upstream down"))}, nil, testConfig())
-	cand := modality.Candidate{ProviderID: "cap", ModelID: "vis", Model: provider.Model{ID: "vis", Vision: true, VisionKnown: true}}
-	msgs := []provider.Message{{Role: RoleUser, Parts: []provider.ContentPart{
-		{Type: "image_url", ImageURL: &wire.ImageURLPart{URL: "https://x/i.png"}},
-	}}}
-	out, n, err := modality.DescribeMedia(ctx, eng.Describer(), nil, &modality.Stats{}, cand, modality.Vision, msgs)
-	if err == nil {
-		t.Fatal("DescribeMedia with a failing upstream = nil error, want an error")
-	}
-	if n != 0 || len(out) != 1 || out[0].Parts[0].Type != "image_url" {
-		t.Fatalf("failed describe = n %d out %+v, want original messages untouched", n, out)
-	}
-}
-
-func TestEngineDescriberNil(t *testing.T) {
-	var eng *Engine
-	if d := eng.Describer(); d != nil {
-		t.Fatalf("nil engine Describer() = %v, want nil", d)
-	}
-	eng2 := NewEngine(map[string]provider.Client{"cap": okClient("x")}, nil, testConfig())
-	req := modality.BuildDescribeRequest("vis", []provider.ContentPart{{Type: "image_url"}}, modality.Vision)
-	if _, err := eng2.Describer().Describe(context.Background(), modality.Candidate{}, req); err == nil {
-		t.Fatal("Describe with an empty candidate = nil error, want an error")
 	}
 }

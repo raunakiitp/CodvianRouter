@@ -595,6 +595,12 @@ var guardRouteTable = []GuardRoute{
 	// P3-C Cost Estimation & Reconciliation
 	{Method: "POST", Path: "/api/cost/estimate", Tier: TierManagement, Description: "Pre-dispatch cost estimate (P1.7): local token count (wire-framed calibrated tiktoken when a wire is given, tools and multimodal parts included), provider- or model-level pricing with cached-input/cache-write rates, explicit unknown-price handling, requested-output-token estimation and an optional read-only budget check. Never calls a provider — an estimate is not an invoice. Gateway-key auth required.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/api/cost/reconcile", Tier: TierManagement, Description: "Reconcile an estimate against provider-reported usage (P1.7): actual cost from the price book including cached-input and cache-write legs, with status usage_missing / actual_unknown / estimate_unknown / reconciled and a variance only when both sides are known. Never calls a provider. Gateway-key auth required.", Scopes: []string{"admin"}},
+	// A8.4 personal-data settings (M10 Wave 3): GET/PUT the PII type
+	// selection plus the active personal-data template, and a preview of
+	// what a sample text would redact. Admin scope; management tier.
+	{Method: "GET", Path: "/api/settings/pii", Tier: TierManagement, Description: "Personal-data settings: the enabled/disabled state of every built-in PII type plus the active personal-data template name. Management auth (admin scope) required.", Scopes: []string{"admin"}},
+	{Method: "PUT", Path: "/api/settings/pii", Tier: TierManagement, Description: "Personal-data settings: replaces the PII type selection (per-type enabled flags) and/or activates a personal-data template preset. Management auth (admin scope) required; an unknown type or template answers 400.", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/api/settings/pii/preview", Tier: TierManagement, Description: "PII preview: for a sample text, reports which findings would be redacted (pattern labels and counts only, never the raw matched value). Optionally activates a template first via the template field. Management auth (admin scope) required.", Scopes: []string{"admin"}},
 }
 
 // RouteTable returns a copy of the guard classification table: every
@@ -766,7 +772,10 @@ func (s *Server) register(mux *http.ServeMux, method, path string, handler http.
 	// policy, then the handler — so a scope refusal is never
 	// masked by a policy refusal, and every authenticated route
 	// (spend and bare read alike) is policy-checked.
-	scoped := s.requireScope(s.requireKeyPolicy(h), route.Scopes)
+	// The A8.4 agent guard wraps the handler inside scope as well:
+	// auth, then scope, then agent identity, then the handler — an
+	// off or nil guard is a no-op and reads no headers.
+	scoped := s.requireAgentGuard(s.requireScope(s.requireKeyPolicy(h), route.Scopes))
 	// B3-04 dashboard auth endpoints (POST /dashboard/auth/*):
 	// the login surface authenticates by password / session, not
 	// by gateway key, so the tier wrappers below cannot guard
