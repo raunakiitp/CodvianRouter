@@ -764,6 +764,13 @@ type Server struct {
 	// WithResponseSanitization; the mode itself is the store's,
 	// set by WithResponseGuardMode.
 	responseSanitization bool
+	// agentGuard (A8.4): detects third-party AI coding tools by user-agent
+	// and app header, in monitor or block mode. Nil = off; nothing is
+	// checked and no header is read. Wiring only — the operator supplies
+	// the pattern list and mode via WithAgentGuard; no default patterns
+	// are ever shipped, so no competing product name or trademark is
+	// baked in.
+	agentGuard *guardrails.AgentGuard
 	// plugins is the in-process plugin registry (CHECKLIST 201):
 	// pre-request hooks run after the built-in guardrails,
 	// post-response hooks run on delivered responses. Nil = no
@@ -1391,6 +1398,32 @@ func WithResponseSanitization(enabled bool) Option {
 	return func(s *Server) { s.responseSanitization = enabled }
 }
 
+// WithAgentGuard wires the A8.4 agent guard: the operator supplies the
+// mode and pattern list; no defaults are shipped. Nil guard = off.
+func WithAgentGuard(g *guardrails.AgentGuard) Option {
+	return func(s *Server) { s.agentGuard = g }
+}
+
+// requireAgentGuard is the A8.4 agent-identity middleware: when an agent
+// guard is wired, it inspects the User-Agent and app header against the
+// operator's pattern list. Monitor mode records and allows; block mode
+// refuses with HTTP 403 and the stable policy-refusal code. An off or nil
+// guard is a no-op, so no header is read and no request is affected.
+func (s *Server) requireAgentGuard(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.agentGuard == nil {
+			next(w, r)
+			return
+		}
+		blocked, _ := s.agentGuard.Check(r.Header.Get("User-Agent"), r.Header.Get("X-Codvian-App"))
+		if blocked {
+			writePolicyRefusal(w, "agent-guard", "request")
+			return
+		}
+		next(w, r)
+	}
+}
+
 // WithResponseGuardMode sets the response-sanitization mode on the
 // server's guardrail store (redact, warn or block; default redact).
 // An invalid mode is ignored and the store keeps its current mode.
@@ -1905,6 +1938,11 @@ func New(engine Engine, opts ...Option) *Server {
 	s.registerEvalRoutes(mux)
 	s.registerOrgRoutes(mux)
 	s.registerCostRoutes(mux)
+	// A8.4 personal-data settings (M10 Wave 3): PII type selection,
+	// active template, and preview.
+	s.register(mux, "GET", "/api/settings/pii", s.handlePIISettings)
+	s.register(mux, "PUT", "/api/settings/pii", s.handlePIISettings)
+	s.register(mux, "POST", "/api/settings/pii/preview", s.handlePIISettingsPreview)
 	s.register(mux, "GET", "/api/usage/om-usage", s.handleOmUsage)
 	s.register(mux, "GET", "/api/cache/stats", s.handleCacheStats)
 	s.register(mux, "GET", "/api/telemetry/model-latency-stats", s.handleModelLatencyStats)
@@ -6988,6 +7026,150 @@ func (s *Server) handleGuardrailsUpdate(w http.ResponseWriter, r *http.Request) 
 }
 
 // ---------------------------------------------------------------------------
+// A8.4 personal-data settings (M10 Wave 3): PII type selection, active
+// template, and preview. Admin scope, management tier.
+
+// piiSettingsType is one built-in PII type with its enabled state, as
+// exposed by the settings API.
+type piiSettingsType struct {
+	Pattern string `json:"pattern"`
+	Kind    string `json:"kind"`
+	Enabled bool   `json:"enabled"`
+}
+
+// piiSettingsRequest is the PUT /api/settings/pii body: either an explicit
+// per-type selection (types) and/or a personal-data template to activate
+// (template).
+type piiSettingsRequest struct {
+	Template string            `json:"template,omitempty"`
+	Types    []piiSettingsType `json:"types,omitempty"`
+}
+
+// piiSettingsResponse is the GET/PUT /api/settings/pii body: the full type
+// selection plus the active personal-data template name.
+type piiSettingsResponse struct {
+	Types          []piiSettingsType `json:"types"`
+	ActiveTemplate string            `json:"active_template"`
+}
+
+// handlePIISettings serves GET and PUT /api/settings/pii.
+// GET returns the enabled/disabled state of every built-in PII type plus
+// the active personal-data template name. PUT replaces the selection and/or
+// activates a template; an unknown type or template answers 400.
+func (s *Server) handlePIISettings(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.handlePIISettingsGet(w, r)
+		return
+	case http.MethodPut:
+		s.handlePIISettingsPut(w, r)
+		return
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+}
+
+func (s *Server) handlePIISettingsGet(w http.ResponseWriter, r *http.Request) {
+	types := s.guardrails.ListTypes()
+	out := make([]piiSettingsType, 0, len(types))
+	for _, t := range types {
+		out = append(out, piiSettingsType{Pattern: t.Pattern, Kind: t.Kind, Enabled: t.Enabled})
+	}
+	writeJSON(w, http.StatusOK, piiSettingsResponse{
+		Types:          out,
+		ActiveTemplate: s.guardrails.ActiveTemplate(),
+	})
+}
+
+func (s *Server) handlePIISettingsPut(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req piiSettingsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid personal-data settings: expected JSON {\"template\": name, \"types\": [{\"pattern\": name, \"enabled\": bool}]}")
+		return
+	}
+	if req.Template != "" {
+		// Activating a template is the authoritative operation: validate
+		// the preset (loud 400 on unknown), enable each member, remember it.
+		if err := s.guardrails.ApplyTemplate(req.Template); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	// Explicit per-type selection, applied after any template so it can
+	// override individual types. Each named type must be a known built-in.
+	for _, t := range req.Types {
+		if t.Pattern == "" {
+			continue
+		}
+		if err := s.guardrails.SetTypeEnabled(t.Pattern, t.Enabled); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		// An explicit type selection clears the active template: the
+		// state is no longer exactly any one preset.
+		s.guardrails.SetActiveTemplate("")
+	}
+	// Rebuild the current selection and active template for the response.
+	types := s.guardrails.ListTypes()
+	out := make([]piiSettingsType, 0, len(types))
+	for _, t := range types {
+		out = append(out, piiSettingsType{Pattern: t.Pattern, Kind: t.Kind, Enabled: t.Enabled})
+	}
+	writeJSON(w, http.StatusOK, piiSettingsResponse{
+		Types:          out,
+		ActiveTemplate: s.guardrails.ActiveTemplate(),
+	})
+}
+
+// handlePIISettingsPreview serves POST /api/settings/pii/preview: for a
+// sample text, reports which findings would be redacted (labels and counts
+// only, never the raw matched value). Optionally activates a template first.
+func (s *Server) handlePIISettingsPreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		Text     string `json:"text"`
+		Template string `json:"template,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid preview request: expected {\"text\": string, \"template\": name}")
+		return
+	}
+	if req.Template != "" {
+		if err := s.guardrails.ApplyTemplate(req.Template); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	// Scan on a throwaway store so the preview never mutates live counters
+	// or toggles, but honours the currently active type selection.
+	preview := guardrails.NewStoreWith(s.guardrails.Config())
+	res := preview.Check(req.Text, guardrails.PhaseRequest)
+	findings := res.Findings
+	out := make([]struct {
+		Pattern string `json:"pattern"`
+		Kind    string `json:"kind"`
+		Count   int    `json:"count"`
+	}, 0, len(findings))
+	for _, f := range findings {
+		out = append(out, struct {
+			Pattern string `json:"pattern"`
+			Kind    string `json:"kind"`
+			Count   int    `json:"count"`
+		}{Pattern: f.Pattern, Kind: f.Kind, Count: f.Count})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"findings":        out,
+		"active_template": preview.ActiveTemplate(),
+	})
+}
+
+// ---------------------------------------------------------------------------
 // Routing strategies (GET/POST /dashboard/strategies).
 //
 // Both endpoints are intentionally NOT auth-gated, like /dashboard
@@ -8220,9 +8402,14 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 	// and decision-header handling, so a stream whose entire
 	// content was withheld still opens with a proper chunk.
 	emitTail := func() {
+		// Redaction pass on the held tail.
 		tail := redactor.Flush()
 		if tail != "" {
+			// Restore vault tokens first, then re-redact so a restored
+			// PII value is caught by the final redaction pass
+			// (restore-then-redact, never redact-then-restore).
 			tail = vaultRestorer.WriteChunk(tail)
+			tail = guardrails.Redact(tail)
 		}
 		tail += vaultRestorer.Flush()
 		if tail == "" {
@@ -8257,8 +8444,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 			decisionSet = true
 			s.setStreamDecisionHeader(w, req.Model)
 		}
-		content := redactor.WriteChunk(chunk.Content)
-		content = vaultRestorer.WriteChunk(content)
+		content := vaultRestorer.WriteChunk(chunk.Content) // restore first
+		content = redactor.WriteChunk(content)             // then redact: restore-then-redact
 		// Response sanitization cut (B3-22, block mode): the
 		// redactor withheld the first line carrying a finding,
 		// so nothing further may be emitted. Returning the

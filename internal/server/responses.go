@@ -1705,8 +1705,8 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 			}
 		}
 		if chunk.Content != "" {
-			content := redactor.WriteChunk(chunk.Content)
-			content = vaultRestorer.WriteChunk(content)
+			content := vaultRestorer.WriteChunk(chunk.Content) // restore first
+			content = redactor.WriteChunk(content)             // then redact
 			// Response sanitization cut (B3-22, block mode):
 			// the redactor withheld the first line carrying
 			// a finding, so nothing further may be emitted.
@@ -1888,7 +1888,10 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 	// text (full) like any other delta.
 	tail := redactor.Flush()
 	if tail != "" {
+		// Restore vault tokens first, then re-redact so a restored PII
+		// value is caught by the final redaction pass (restore-then-redact).
 		tail = vaultRestorer.WriteChunk(tail)
+		tail = guardrails.Redact(tail)
 	}
 	tail += vaultRestorer.Flush()
 	if tail != "" {

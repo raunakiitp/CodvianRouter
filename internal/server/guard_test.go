@@ -178,6 +178,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/providers/{id}/capabilities",
 		// P1.9 Scheduled Evaluation Dashboard.
 		"GET /api/eval/schedules/{id}/trends",
+		// A8.4 personal-data settings (M10 Wave 3).
+		"GET /api/settings/pii", "PUT /api/settings/pii", "POST /api/settings/pii/preview",
 	}
 	if len(expected) != len(table) {
 		t.Errorf("route table has %d entries, expected %d (a route was added without updating the table, or vice versa)", len(table), len(expected))
@@ -243,7 +245,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 11 || counts[TierAlwaysProtected] != 60 || counts[TierManagement] != 290 {
+	if counts[TierLocalOnly] != 11 || counts[TierAlwaysProtected] != 60 || counts[TierManagement] != 293 {
 		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 11/60/290, the extra always-protected routes being the admin file-reclaim pair added for AUD-SEC-010, /readyz added for AUD-CFG-004, the A4 webhook test-send route, and the six A3 W1 provider OAuth connect routes as MANAGEMENT)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }

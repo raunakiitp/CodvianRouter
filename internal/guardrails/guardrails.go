@@ -1238,6 +1238,10 @@ type Store struct {
 	// SecurityRefusal* constants). Recorded by
 	// RecordSecurityRefusal; read by Stats.
 	securityRefusals map[string]uint64
+	// activeTemplate is the name of the active personal-data
+	// preset (see templates.go), or "" when no preset is active
+	// and the type selection was set explicitly.
+	activeTemplate string
 }
 
 // Security refusal reasons (CHECKLIST 245-246): the labels the

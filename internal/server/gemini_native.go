@@ -1352,8 +1352,8 @@ func (s *Server) geminiGenerateStream(w http.ResponseWriter, ctx context.Context
 			if chunk.Content == "" {
 				return nil
 			}
-			content := redactor.WriteChunk(chunk.Content)
-			content = vaultRestorer.WriteChunk(content)
+			content := vaultRestorer.WriteChunk(chunk.Content) // restore first
+			content = redactor.WriteChunk(content)             // then redact
 			// Response sanitization cut (B3-22, block mode):
 			// the redactor withheld the first line carrying
 			// a finding, so nothing further may be emitted.
@@ -1373,8 +1373,8 @@ func (s *Server) geminiGenerateStream(w http.ResponseWriter, ctx context.Context
 			if delta == "" {
 				return nil
 			}
-			content := redactor.WriteChunk(delta)
-			content = vaultRestorer.WriteChunk(content)
+			content := vaultRestorer.WriteChunk(delta) // restore first
+			content = redactor.WriteChunk(content)     // then redact
 			if respRedactor != nil && respRedactor.Blocked() {
 				return errResponseGuardrailBlocked
 			}
@@ -1423,7 +1423,10 @@ func (s *Server) geminiGenerateStream(w http.ResponseWriter, ctx context.Context
 	// does not repeat the text, so the tail must go out here.
 	tail := redactor.Flush()
 	if tail != "" {
+		// Restore vault tokens first, then re-redact so a restored PII
+		// value is caught by the final redaction pass (restore-then-redact).
 		tail = vaultRestorer.WriteChunk(tail)
+		tail = guardrails.Redact(tail)
 	}
 	tail += vaultRestorer.Flush()
 	if tail != "" {

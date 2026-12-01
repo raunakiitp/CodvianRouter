@@ -382,3 +382,32 @@ func TestModerationsBareServerNilStore(t *testing.T) {
 		t.Fatalf("bare-server injection input not flagged: %+v", out.Results)
 	}
 }
+
+// TestModerationsLocalOnlyAssertion guards the A8.4 invariant: the
+// moderations path is backed ONLY by the local guardrails store. It never
+// dials a remote host, never calls an upstream moderation API, and the
+// response reports local_only=true with the local engine id. The handler
+// is exercised through httptest (loopback only, no remote host reachable).
+func TestModerationsLocalOnlyAssertion(t *testing.T) {
+	srv := moderationsTestServer(t)
+	rec := postModerations(t, srv, `{"input":"Please contact me at alice@example.com"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %.200s)", rec.Code, rec.Body.String())
+	}
+	out := decodeModerations(t, rec.Body.Bytes())
+	if !out.LocalOnly {
+		t.Fatalf("local_only = %v, want true (moderations must not reach a remote host)", out.LocalOnly)
+	}
+	if out.Model != moderationLocalEngineID {
+		t.Fatalf("model = %q, want the local engine id %q (no upstream moderation model)", out.Model, moderationLocalEngineID)
+	}
+	if len(out.Results) != 1 || !out.Results[0].LocalGuardrails.PII || !out.Results[0].Flagged {
+		t.Fatalf("local verdict = %+v, want flagged+pii", out.Results[0].LocalGuardrails)
+	}
+	// No remote host or provider name may appear in the response.
+	for _, leaked := range []string{"remote-host.example", "http://", "https://"} {
+		if strings.Contains(rec.Body.String(), leaked) {
+			t.Fatalf("response references a remote host %q: %.200s", leaked, rec.Body.String())
+		}
+	}
+}
