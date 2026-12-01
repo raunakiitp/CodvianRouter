@@ -44,8 +44,14 @@ The canonical gate is executable and runs in continuous integration:
 
 Both the Python script and the Go test build their patterns from character
 fragments, so the banned literals do not exist as contiguous strings in the
-gate source. Those two files are therefore the only files excluded from the
-scan — a structural exclusion: they must carry the pattern tables.
+gate source. The two gate sources are the structural exclusions, but not the only
+ones: the script's EXCLUDE_PATTERNS list also skips 30 other files that
+are not ours to judge — Go module metadata, the compiled binary, catalog
+data mirrors that reproduce third-party provider names verbatim, the
+GitHub workflows directory, and a handful of release / P1 records. In
+total 32 tracked files (of 1,961 at 5aa7be2) are excluded; the gate scans
+the remaining 1,929. The list is disclosed in the script; run `git ls-files
+| python3 scripts/check-naming.py` to see the exact scanned count.
 
 ## 3. Sanctioned exception: the lowercase retired route path
 
