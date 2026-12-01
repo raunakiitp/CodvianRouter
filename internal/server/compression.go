@@ -6,6 +6,7 @@ import (
 
 	"github.com/raunakiitp/codvian-router/internal/compress"
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/router"
 )
 
 // Lossless-first compression on the server path (CHECKLIST 183).
@@ -68,6 +69,15 @@ func (s *Server) applyCompression(req *provider.ChatRequest) {
 			HasCacheControl:   false,
 			FrozenPrefix:      pf.PrefixFreezeChecker(),
 		}
+	}
+	// A7.1: hand the engine's headroom worker pool into ApplyWithOptions so
+	// multi-message headroom work runs off the request goroutine on the
+	// server path too (the engine's maybeCompress short-circuits on the
+	// stamp the server sets here, so the pool must be passed at this point
+	// or headroom never touches it on the HTTP path). Set AFTER the
+	// prefixFreeze branch, which rebuilds opts and would drop it.
+	if eng, ok := s.engine.(*router.Engine); ok && eng.CompressionPool() != nil {
+		opts.Pool = eng.CompressionPool()
 	}
 	// Row B4-25: the per-request RTK level rides on
 	// req.Compression (body field rtk_level, or the

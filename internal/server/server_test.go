@@ -2325,26 +2325,14 @@ func TestValidateChatRequestModes(t *testing.T) {
 		}
 	}
 
-	// off, lite, standard, rtk, stacked all resolve with available
-	// engines under DefaultAvailability.
-	for _, mode := range []string{"off", "lite", "standard", "rtk", "stacked"} {
+	// Every named mode resolves with available engines under
+	// DefaultAvailability. aggressive gained the B4-34 extractive
+	// summariser and ultra was re-gated to heuristic-only (A7.1), so
+	// all seven run on the HTTP chat path.
+	for _, mode := range []string{"off", "lite", "standard", "aggressive", "ultra", "rtk", "stacked"} {
 		msg := validateChatRequest(newReq(&provider.CompressionRequest{Mode: mode}))
 		if msg != "" {
 			t.Errorf("mode %q should be available, got: %s", mode, msg)
-		}
-	}
-
-	// aggressive (summarisation) and ultra (SLM tier) name engines
-	// this build does not run: the HTTP surface must refuse with the
-	// honest reason, never silently drop them.
-	for _, mode := range []string{"aggressive", "ultra"} {
-		msg := validateChatRequest(newReq(&provider.CompressionRequest{Mode: mode}))
-		if msg == "" {
-			t.Errorf("mode %q should be unavailable", mode)
-			continue
-		}
-		if !strings.Contains(msg, "unavailable") {
-			t.Errorf("mode %q should report unavailability, got: %s", mode, msg)
 		}
 	}
 

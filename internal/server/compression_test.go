@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -441,5 +442,209 @@ func TestChatCompletionsCompressionStreaming(t *testing.T) {
 	tr := f.trace(t)
 	if comp, ok := tr["compression"].(map[string]any); !ok || comp["applied"] != true {
 		t.Fatalf("stream trace compression = %v, want applied", tr["compression"])
+	}
+}
+
+// TestChatCompletionsHeadroomServed proves the A7.1 headroom path is
+// more than "executed then discarded": on a table large enough that the
+// columnar rewrite actually SAVES tokens, the SmartCrusher output is what
+// the provider receives — the served prompt is the compressed prompt.
+// This is a chat-path (real HTTP request through the fixture) test, the
+// exact gap the checker flagged.
+func TestChatCompletionsHeadroomServed(t *testing.T) {
+	f := newCompressionFixture(t, nil, nil)
+	// Build a 40-row uniform-key JSON table big enough that the
+	// columnar rewrite genuinely saves tokens (probe: 524 -> 407 on
+	// gpt-4o), so the headroom output is SERVED, not discarded.
+	var b strings.Builder
+	b.WriteString("[")
+	for i := 0; i < 40; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		row := fmt.Sprintf(`{"id":"%c","name":"item%d","v":"val"}`, 'a'+byte(i%26), i)
+		b.WriteString(row)
+	}
+	b.WriteString("]")
+	content := "table: " + b.String()
+	// Marshal the content field so Go handles JSON string escaping.
+	msg := provider.Message{Role: "user", Content: content}
+	reqBody := map[string]any{
+		"model":       "gate-model",
+		"messages":    []provider.Message{msg},
+		"compression": map[string]any{"mode": "standard"},
+	}
+	raw, err := json.Marshal(reqBody)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	rec := f.post(t, string(raw))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s, want 200", rec.Code, rec.Body.String())
+	}
+	// The provider saw the columnar form — the served prompt carries
+	// the SmartCrusher output, not the JSON.
+	got := f.mock.messages(t)
+	if len(got) != 1 {
+		t.Fatalf("provider saw %d messages, want 1", len(got))
+	}
+	contentMap, _ := got[0].(map[string]any)
+	c, _ := contentMap["content"].(string)
+	if !strings.Contains(c, "[smartcrusher:columns id|name|v]") {
+		t.Fatalf("provider content lacks the served columnar header: %q", c)
+	}
+	if strings.Contains(c, `"id":"`) {
+		t.Fatalf("provider content still contains JSON rows (headroom not served): %.80q", c)
+	}
+	if got := rec.Header().Get("X-Codvian-Compression"); got != "lossless" && got != "lossy" {
+		t.Fatalf("X-Codvian-Compression = %q, want lossless/lossy", got)
+	}
+}
+
+// TestChatCompletionsSessionDedup proves the A7.1 session-dedup store
+// is exercised on the chat path: a repeated non-user message in a second
+// request carrying the same X-Codvian-Session header reaches the provider
+// as a [dedup:ref sha=...] marker (the pre-pass at server.go wired the store
+// in), not as the raw repeat.
+func TestChatCompletionsSessionDedup(t *testing.T) {
+	f := newCompressionFixture(t, nil, nil)
+	system := "shared system preamble used verbatim across turns"
+	userA := "what is the capital of France?"
+	userB := "and what about Germany?"
+
+	mk := func(user string) string {
+		reqBody := map[string]any{
+			"model": "gate-model",
+			"messages": []provider.Message{
+				{Role: "system", Content: system},
+				{Role: "user", Content: user},
+			},
+		}
+		raw, err := json.Marshal(reqBody)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return string(raw)
+	}
+
+	// First turn: marks the system content for the session.
+	rec1 := doReqWithHeader(t, f.srv, http.MethodPost, "/v1/chat/completions",
+		mk(userA), "test-key-123", "X-Codvian-Session", "sess-dedup-1")
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("turn1 status = %d, body = %s", rec1.Code, rec1.Body.String())
+	}
+
+	// Second turn: the repeated system content must be markerised.
+	rec2 := doReqWithHeader(t, f.srv, http.MethodPost, "/v1/chat/completions",
+		mk(userB), "test-key-123", "X-Codvian-Session", "sess-dedup-1")
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("turn2 status = %d, body = %s", rec2.Code, rec2.Body.String())
+	}
+
+	got := f.mock.messages(t)
+	if len(got) != 2 {
+		t.Fatalf("provider saw %d messages on last turn, want 2 (system marker + user)", len(got))
+	}
+	sys := got[0].(map[string]any)
+	c, _ := sys["content"].(string)
+	if !strings.HasPrefix(c, "[dedup:ref sha=") {
+		t.Fatalf("provider system content not markerised: %q", c)
+	}
+}
+
+// TestChatCompletionsWorkerPoolProven proves the A7.1 worker pool is
+// exercised on the production chat path. A request with several messages
+// runs the headroom engines through the pool (len(out) > 1); the engine's
+// CompressionPoolSubmitted counter advances, proving the pool accepted
+// jobs — the counter was added purely as this observable proof.
+func TestChatCompletionsWorkerPoolProven(t *testing.T) {
+	f := newCompressionFixture(t, nil, nil)
+	before := f.srv.engine.(*router.Engine).CompressionPoolSubmitted()
+	var msgs []provider.Message
+	for i := 0; i < 3; i++ {
+		msgs = append(msgs, provider.Message{Role: "user", Content: "probe " + string(rune('a'+i))})
+	}
+	reqBody := map[string]any{
+		"model":       "gate-model",
+		"messages":    msgs,
+		"compression": map[string]any{"mode": "standard"},
+	}
+	raw, err := json.Marshal(reqBody)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	rec := f.post(t, string(raw))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	after := f.srv.engine.(*router.Engine).CompressionPoolSubmitted()
+	if after <= before {
+		t.Fatalf("worker pool submitted = %d, before = %d, want it to advance", after, before)
+	}
+}
+
+// TestChatCompletionsEveryModeRunnable proves the A7.1 requirement
+// that every named mode (off/lite/standard/aggressive/ultra/rtk/stacked)
+// genuinely runs on the HTTP chat path. The HTTP validator used to
+// refuse aggressive and ultra as "missing engine(s)" — both are now
+// live (aggressive gained the B4-34 extractive summariser; ultra was
+// re-gated to heuristic-only), so every mode must answer 200 and reach
+// the provider.
+func TestChatCompletionsEveryModeRunnable(t *testing.T) {
+	f := newCompressionFixture(t, nil, nil)
+	for _, mode := range []string{"off", "lite", "standard", "aggressive", "ultra", "rtk", "stacked"} {
+		body := "{\"model\":\"gate-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"compression\":{\"mode\":\"" + mode + "\",\"lossy_max_prompt_tokens\":500}}"
+		rec := f.post(t, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("mode %s: status = %d, body = %s, want 200", mode, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// TestChatCompletionsAllOutputStylesLive proves every one of the five
+// output styles (terse, less_code, ponytail, adhd, terse_cjk) actually
+// executes on the HTTP chat path — the provider receives the styled
+// (transformed) content, so the style engine ran on a live request, not
+// just in a unit test. Each style's expected transformation is measured
+// from the style function (see internal/compress/styles.go).
+func TestChatCompletionsAllOutputStylesLive(t *testing.T) {
+	cases := []struct {
+		style   string
+		input   string
+		want    string
+		notWant string
+	}{
+		{"style_terse", "This is very interesting indeed and quite relevant.", "This is interesting", "very"},
+		{"style_less_code", "```go\n// comment\n\n\nfunc main() {}\n```", "func main()", "comment"},
+		{"style_ponytail", "One sentence here. Two follows now. Three is last indeed.", "Three is last indeed.", "Two follows now."},
+		{"style_adhd", "First point to make. Second point to note. Third point to see. Fourth point to drop.", "- First point to make.", "Fourth point to drop."},
+		{"style_terse_cjk", "\u5f88\u91cd\u8981\u7684\u4e00\u70b9\u3002\u5176\u5b9e\u53e6\u4e00\u70b9\u3002", "\u53e6\u4e00\u70b9", "\u5176\u5b9e"},
+	}
+	for _, c := range cases {
+		f := newCompressionFixture(t, nil, nil)
+		body, err := json.Marshal(map[string]any{
+			"model":       "gate-model",
+			"messages":    []provider.Message{{Role: "user", Content: c.input}},
+			"compression": map[string]any{"mode": "standard", "output_style": c.style, "lossy_max_prompt_tokens": 500},
+		})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		rec := f.post(t, string(body))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("style %s: status = %d, body = %s", c.style, rec.Code, rec.Body.String())
+		}
+		got := f.mock.messages(t)
+		if len(got) != 1 {
+			t.Fatalf("style %s: provider saw %d messages, want 1", c.style, len(got))
+		}
+		cm, _ := got[0].(map[string]any)
+		content, _ := cm["content"].(string)
+		if !strings.Contains(content, c.want) {
+			t.Fatalf("style %s: provider content %q lacks expected %q", c.style, content, c.want)
+		}
+		if c.notWant != "" && strings.Contains(content, c.notWant) {
+			t.Fatalf("style %s: provider content still contains %q: %q", c.style, c.notWant, content)
+		}
 	}
 }

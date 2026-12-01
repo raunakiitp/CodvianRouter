@@ -131,6 +131,10 @@ const (
 	// pruning step ran (code thinning + binary-search truncation
 	// + oldest-first dropping) as part of the ultra mode.
 	StepHeuristicPrune = "heuristic_pruned_tokens"
+	// StepSummarization records that the B4-34 extractive summariser
+	// ran (a long plain-text message was reduced to its highest-
+	// scoring sentences inside a [COMPRESSED: ...] marker).
+	StepSummarization = "extractive_summarized"
 	// StepToolResultCap records that the G22 Lite tool-result
 	// cap ran (a pre-current-turn tool result over the opted-in
 	// cap was truncated; see toolcap.go).
@@ -498,6 +502,18 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 						lossyChanged = true
 					}
 					out = pruned
+				case EngineSummarization:
+					// Aggressive's extractive summariser (B4-34):
+					// long plain-text messages are reduced to their
+					// highest-scoring sentences inside a
+					// [COMPRESSED: ...] marker. Genuinely extractive —
+					// no model runs, no word is invented.
+					sm, n := SummarizeMessages(out)
+					if n > 0 {
+						res.Steps = append(res.Steps, StepSummarization)
+						lossyChanged = true
+					}
+					out = sm
 				}
 			}
 		}
