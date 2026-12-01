@@ -1212,7 +1212,7 @@ func (s *Server) geminiGenerate(w http.ResponseWriter, r *http.Request, model st
 		writeGeminiError(w, errNilUpstreamResponse)
 		return
 	}
-	if blocked := s.applyResponseGuardrails(w, resp, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyResponseGuardrails(w, resp, &req, s.keyGuardrailScope(r)); blocked {
 		return
 	}
 	s.recordMetrics(ctx, req, resp, nil, start)

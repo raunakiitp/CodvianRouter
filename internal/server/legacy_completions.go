@@ -468,7 +468,7 @@ func (s *Server) handleLegacyCompletions(w http.ResponseWriter, r *http.Request)
 	// delivery, as on chat. A blocked response is refused with
 	// 403 / -32001 and its content never leaves the router.
 	s.applyPostResponsePlugins(ctx, &req, resp)
-	if blocked := s.applyResponseGuardrails(w, resp, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyResponseGuardrails(w, resp, &req, s.keyGuardrailScope(r)); blocked {
 		s.recordMetrics(ctx, req, resp, errGuardrailResponseBlocked, start)
 		s.recordTelemetry(ctx, s.responseMeta(ctx, req, resp, start), http.StatusForbidden)
 		return

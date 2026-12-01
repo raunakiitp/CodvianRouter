@@ -1249,7 +1249,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Response guardrail, non-streaming only, like chat.
-	if blocked := s.applyResponseGuardrails(w, resp, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyResponseGuardrails(w, resp, &chat, s.keyGuardrailScope(r)); blocked {
 		s.recordMetrics(ctx, chat, resp, errGuardrailResponseBlocked, start)
 		return
 	}
