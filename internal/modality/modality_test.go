@@ -390,7 +390,7 @@ func TestBridgeForcedModelWithoutDeclarationIgnored(t *testing.T) {
 	// Forced model lacks a confirmed vision declaration: ignored, falls back
 	// to the legacy reroute at the confirmed vision-capable pool model.
 	d, alt, _ := Bridge(target, []Modality{Vision}, vpool, BridgePolicy{
-		Describe: true,
+		Describe:                true,
 		ForcedDescribeCandidate: &Candidate{ProviderID: "p", ModelID: "ghost", Model: provider.Model{ID: "ghost"}},
 	})
 	if d != Reroute || alt.ModelID != "vis" {
@@ -399,7 +399,7 @@ func TestBridgeForcedModelWithoutDeclarationIgnored(t *testing.T) {
 
 	// Forced model confirmed capable: used even though not in the pool.
 	d, alt, _ = Bridge(target, []Modality{Vision}, nil, BridgePolicy{
-		Describe: true,
+		Describe:                true,
 		ForcedDescribeCandidate: &Candidate{ProviderID: "p", ModelID: "pinned-vis", Model: provider.Model{ID: "pinned-vis", Vision: true, VisionKnown: true}},
 	})
 	if d != Describe || alt.ModelID != "pinned-vis" {

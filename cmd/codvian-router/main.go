@@ -69,10 +69,10 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/mcp"
 	"github.com/raunakiitp/codvian-router/internal/mcptools"
 	"github.com/raunakiitp/codvian-router/internal/metrics"
+	"github.com/raunakiitp/codvian-router/internal/modality"
 	"github.com/raunakiitp/codvian-router/internal/modelsync"
 	"github.com/raunakiitp/codvian-router/internal/observability"
 	"github.com/raunakiitp/codvian-router/internal/plugins"
-	"github.com/raunakiitp/codvian-router/internal/modality"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/providerlogin"
 	"github.com/raunakiitp/codvian-router/internal/readiness"
@@ -6474,10 +6474,10 @@ func bridgePolicy(cfg *config.Config, reg *provider.Registry) *modality.BridgePo
 		return nil
 	}
 	bp := &modality.BridgePolicy{
-		Describe:  cfg.Bridges.Enable && cfg.Bridges.Describe != nil && cfg.Bridges.Describe.Enabled,
+		Describe:   cfg.Bridges.Enable && cfg.Bridges.Describe != nil && cfg.Bridges.Describe.Enabled,
 		Transcribe: cfg.Bridges.Enable && cfg.Bridges.Transcribe != nil && cfg.Bridges.Transcribe.Enabled,
-		Video:     cfg.Bridges.Enable && cfg.Bridges.Video,
-		Scope:     cfg.Bridges.Scope,
+		Video:      cfg.Bridges.Enable && cfg.Bridges.Video,
+		Scope:      cfg.Bridges.Scope,
 	}
 	resolveForced := func(m *config.BridgeModel, mod modality.Modality) *modality.Candidate {
 		if m == nil || !m.Enabled || m.Model == "" {

@@ -143,11 +143,11 @@ func TimelineFrom(duration, interval time.Duration) (*Timeline, error) {
 // operator renders the sheet from this layout and the drilldown
 // frames.
 type ContactSheet struct {
-	Cols   int
-	Rows   int
-	CellW  int
-	CellH  int
-	Cells  []SheetCell
+	Cols  int
+	Rows  int
+	CellW int
+	CellH int
+	Cells []SheetCell
 }
 
 // SheetCell is one cell of a contact sheet: which frame it shows and
