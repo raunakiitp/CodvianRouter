@@ -318,14 +318,20 @@ func TestEstimateAfterTokens(t *testing.T) {
 	if after != 9020 || src != EstimateMeasured {
 		t.Errorf("lite estimate = (%d, %q), want (9020, measured-m7.1-corpus)", after, src)
 	}
-	// Unmeasured engines are labelled as published planning factors.
-	after, src = EstimateAfterTokens(ModeStandard, 10000)
-	if after != 7000 || src != EstimatePublishedPlanningFactor {
-		t.Errorf("standard estimate = (%d, %q), want (7000, published-planning)", after, src)
-	}
-	after, src = EstimateAfterTokens(ModeStacked, 10000)
-	if after != 5950 || src != EstimateDerived {
-		t.Errorf("stacked estimate = (%d, %q), want (5950, derived rtk x caveman)", after, src)
+	// Every non-off factor is MEASURED on the A7.2 corpus (pinned by
+	// TestMeasureModeTotalsPinned in evalharness): no published planning
+	// factors remain.
+	for _, tc := range []struct {
+		mode Mode
+		want int
+	}{
+		{ModeStandard, 6310}, {ModeAggressive, 5990}, {ModeUltra, 6899},
+		{ModeRTK, 6800}, {ModeStacked, 6770},
+	} {
+		after, src = EstimateAfterTokens(tc.mode, 10000)
+		if after != tc.want || src != EstimateMeasured {
+			t.Errorf("%s estimate = (%d, %q), want (%d, measured)", tc.mode, after, src, tc.want)
+		}
 	}
 	after, _ = EstimateAfterTokens(ModeLite, 0)
 	if after != 0 {
@@ -361,19 +367,18 @@ func TestDialCheapestFitting(t *testing.T) {
 		t.Errorf("needs-lite estimate source = %q, want measured", res.EstimateSource)
 	}
 	// Needs standard: budget 8000, prompt 10000. Lite estimates
-	// 9020 > 8000; standard estimates 7000 (fits) and is the
-	// cheapest fitting mode. Aggressive and ultra are
-	// unavailable and must be NAMED in SkippedUnavailable — the
-	// dial scans past them on the way to stacked.
+	// 9020 > 8000; standard estimates 6310 (MEASURED, fits) and is the
+	// cheapest fitting mode. Aggressive and ultra are live now too,
+	// but standard is the cheapest fitting — the dial stops there.
 	res, err = PickCheapestFitting(10000, 8000, avail)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.SelectedMode != ModeStandard || !res.Fit || res.EstimatedAfterTokens != 7000 {
-		t.Errorf("needs-standard dial = %+v, want standard/fit/7000", res)
+	if res.SelectedMode != ModeStandard || !res.Fit || res.EstimatedAfterTokens != 6310 {
+		t.Errorf("needs-standard dial = %+v, want standard/fit/6310", res)
 	}
-	if res.EstimateSource != EstimatePublishedPlanningFactor {
-		t.Errorf("needs-standard estimate source = %q, want published-planning", res.EstimateSource)
+	if res.EstimateSource != EstimateMeasured {
+		t.Errorf("needs-standard estimate source = %q, want measured", res.EstimateSource)
 	}
 	if res.StrongestAvailable != ModeStacked {
 		t.Errorf("StrongestAvailable = %q, want stacked", res.StrongestAvailable)
@@ -381,8 +386,8 @@ func TestDialCheapestFitting(t *testing.T) {
 	// Nothing available fits: budget 2000, prompt 10000. With the
 	// full default availability every mode from lite up is live, so
 	// use a LIMITED availability (aggressive + ultra engines off) to
-	// keep the skip-recording intent: lite 9020 no, standard 7000 no,
-	// stacked 5950 no — aggressive and ultra are unavailable and must
+	// keep the skip-recording intent: lite 9020 no, standard 6310 no,
+	// stacked 6770 no — aggressive and ultra are unavailable and must
 	// be NAMED in SkippedUnavailable, not silently skipped.
 	limited := avail
 	limited.Summarization = false
@@ -396,8 +401,8 @@ func TestDialCheapestFitting(t *testing.T) {
 	if res.SelectedMode != ModeStacked || res.Fit {
 		t.Errorf("no-fit dial = %+v, want stacked/no-fit", res)
 	}
-	if res.EstimatedAfterTokens != 5950 {
-		t.Errorf("no-fit dial estimate = %d, want 5950", res.EstimatedAfterTokens)
+	if res.EstimatedAfterTokens != 6770 {
+		t.Errorf("no-fit dial estimate = %d, want 6770", res.EstimatedAfterTokens)
 	}
 	if res.StrongestAvailable != ModeStacked {
 		t.Errorf("StrongestAvailable = %q, want stacked", res.StrongestAvailable)
@@ -428,26 +433,28 @@ func TestDialCheapestFitting(t *testing.T) {
 	}
 
 	// All-available build: the dial walks up EXACTLY as far as
-	// needed. 10000 tokens, budget 6500: lite 9020 no, standard
-	// 7000 no, aggressive 5500 yes -> aggressive.
+	// needed. 10000 tokens, budget 6100: lite 9020 no, standard
+	// 6310 no, aggressive 5990 yes -> aggressive.
 	all := EngineAvailability{Lossless: true, LossyDropTruncate: true, RTK: true, Caveman: true, SessionDedup: true, Headroom: true, MessageAging: true, Summarization: true, HeuristicPruning: true, SLMTier: true}
-	res, err = PickCheapestFitting(10000, 6500, all)
+	res, err = PickCheapestFitting(10000, 6100, all)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.SelectedMode != ModeAggressive || !res.Fit || res.EstimatedAfterTokens != 5500 {
-		t.Errorf("all-available dial = %+v, want aggressive/fit/5500", res)
+	if res.SelectedMode != ModeAggressive || !res.Fit || res.EstimatedAfterTokens != 5990 {
+		t.Errorf("all-available dial = %+v, want aggressive/fit/5990", res)
 	}
 	if len(res.SkippedUnavailable) != 0 {
 		t.Errorf("all-available dial skipped %v, want none", res.SkippedUnavailable)
 	}
-	// Same build, budget 4000: ultra 4000 fits exactly -> ultra.
+	// Same build, budget 4000: no measured mode's estimate fits
+	// (standard 6310, aggressive 5990, ultra 6899, stacked 6770) —
+	// the dial stops at the strongest available mode, honest miss.
 	res, err = PickCheapestFitting(10000, 4000, all)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.SelectedMode != ModeUltra || !res.Fit {
-		t.Errorf("ultra-fit dial = %+v, want ultra/fit", res)
+	if res.SelectedMode != ModeStacked || res.Fit {
+		t.Errorf("no-fit all-available dial = %+v, want stacked/no-fit", res)
 	}
 }
 
@@ -462,15 +469,15 @@ func TestEscalateFrom(t *testing.T) {
 		t.Errorf("fits-at-start = %+v, want lite/fit/no escalations", res)
 	}
 	// From off, budget 8000, prompt 10000: off 10000 no -> lite
-	// 9020 no -> standard 7000 yes. Exactly two escalations,
-	// and no unavailable mode is passed over (the walk stops at
-	// the first fit, before aggressive/ultra are scanned).
+	// 9020 no -> standard 6310 yes (MEASURED). Exactly two
+	// escalations, and no unavailable mode is passed over (the walk
+	// stops at the first fit, before aggressive/ultra are scanned).
 	res, err = EscalateFrom(ModeOff, 10000, 8000, avail)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.SelectedMode != ModeStandard || !res.Fit || res.EstimatedAfterTokens != 7000 {
-		t.Errorf("escalate-from-off = %+v, want standard/fit/7000", res)
+	if res.SelectedMode != ModeStandard || !res.Fit || res.EstimatedAfterTokens != 6310 {
+		t.Errorf("escalate-from-off = %+v, want standard/fit/6310", res)
 	}
 	if len(res.Escalations) != 2 || res.Escalations[0].From != ModeOff || res.Escalations[0].To != ModeLite ||
 		res.Escalations[1].From != ModeLite || res.Escalations[1].To != ModeStandard {
@@ -550,10 +557,10 @@ func TestEscalateFrom(t *testing.T) {
 	}
 
 	// All-available build: escalation walks exactly one rung at a
-	// time. From lite, 10000 tokens, budget 6500: lite 9020 no ->
-	// standard 7000 no -> aggressive 5500 yes. Two escalations.
+	// time. From lite, 10000 tokens, budget 6100: lite 9020 no ->
+	// standard 6310 no -> aggressive 5990 yes. Two escalations.
 	all := EngineAvailability{Lossless: true, LossyDropTruncate: true, RTK: true, Caveman: true, SessionDedup: true, Headroom: true, MessageAging: true, Summarization: true, HeuristicPruning: true, SLMTier: true}
-	res, err = EscalateFrom(ModeLite, 10000, 6500, all)
+	res, err = EscalateFrom(ModeLite, 10000, 6100, all)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,9 +592,9 @@ func TestEscalateFrom(t *testing.T) {
 // cover RTK available (fits, and does-not-fit escalating to stacked).
 func TestEscalateFromRTKStart(t *testing.T) {
 	avail := DefaultAvailability()
-	// RTK available but does not fit: 10000 tokens, budget 8000
-	// (rtk 8500). RTK->stacked, stacked 5950 fits.
-	res, err := EscalateFrom(ModeRTK, 10000, 8000, avail)
+	// RTK available but does not fit: 10000 tokens, budget 6780
+	// (measured rtk 6800). RTK->stacked, stacked 6770 fits.
+	res, err := EscalateFrom(ModeRTK, 10000, 6780, avail)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +633,8 @@ func TestEscalateFromRTKStart(t *testing.T) {
 	if !skipped[ModeRTK] {
 		t.Errorf("rtk-unavailable did not record the RTK skip: %+v", res)
 	}
-	// RTK available and fits: 10000 tokens, budget 9000 (rtk 8500).
+	// RTK available and fits: 10000 tokens, budget 9000 (measured rtk
+	// 6800, so it fits with room to spare).
 	res, err = EscalateFrom(ModeRTK, 10000, 9000, avail)
 	if err != nil {
 		t.Fatal(err)
@@ -634,7 +642,7 @@ func TestEscalateFromRTKStart(t *testing.T) {
 	if res.SelectedMode != ModeRTK || !res.Fit || len(res.Escalations) != 0 {
 		t.Errorf("rtk-available-fits = %+v, want rtk/fit/no escalations", res)
 	}
-	if res.EstimatedAfterTokens != 8500 {
-		t.Errorf("rtk-available-fits estimate = %d, want 8500", res.EstimatedAfterTokens)
+	if res.EstimatedAfterTokens != 6800 {
+		t.Errorf("rtk-available-fits estimate = %d, want 6800", res.EstimatedAfterTokens)
 	}
 }
