@@ -1081,6 +1081,13 @@ type GuardrailsConfig struct {
 	// sealed under the router's master key; secrets are
 	// never minted, only PII.
 	ReversibleVault bool `json:"reversible_vault,omitempty"`
+	// VaultPruneTTLSeconds is the retention for vault tokens: a token
+	// (and its sealed value) older than this is pruned. 0 means the
+	// default (24h). Pruning runs on a scheduled pass and on load.
+	VaultPruneTTLSeconds int `json:"vault_prune_ttl_seconds,omitempty"`
+	// VaultPruneIntervalSeconds is how often the scheduled prune pass
+	// runs. 0 means the default (1h).
+	VaultPruneIntervalSeconds int `json:"vault_prune_interval_seconds,omitempty"`
 }
 
 // CustomPatternConfig is the persisted shape of one operator

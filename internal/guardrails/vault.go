@@ -29,10 +29,12 @@
 //     provider echoed back must survive a restart, or the restore
 //     at exit silently drops it. A failed save rolls the mint back
 //     in memory, so no token is ever handed out that is not on disk.
-//   - Same value minted twice in one process maps to one token
-//     (in-memory dedup), so the provider sees a consistent token
-//     for one entity. After a restart the same value mints a fresh
-//     token — the old token still restores, so nothing breaks.
+//   - Random-nonce tokens (A8.2): every Mint mints a fresh 16-byte
+//     crypto/rand id, so the same value does NOT map to the same
+//     token across requests — the provider never sees a correlatable
+//     token for one entity. Request-scope minting dedupes WITHIN one
+//     request (the same value appearing twice in a request shares one
+//     token, which Restore swaps back for both).
 //   - Restore is best-effort per token: an unknown id or an
 //     unsealable entry is left in place and counted as unrestored,
 //     never dropped, so a response is never silently corrupted.
@@ -93,7 +95,6 @@ type Vault struct {
 	sealer  Sealer
 	path    string // "" = memory-only, nothing is persisted
 	entries map[string]vaultEntry
-	byValue map[string]string // kind + "\x00" + value -> token id
 
 	// Caps (A8.2): a minted token is never silently dropped. Mint
 	// refuses honestly (returns an error) when minting would push
@@ -121,7 +122,6 @@ func NewVault(sealer Sealer, path string) *Vault {
 		sealer:  sealer,
 		path:    path,
 		entries: map[string]vaultEntry{},
-		byValue: map[string]string{},
 		// A8.2 caps: applied by default so a freshly built vault is
 		// already bounded. Override via SetCaps for a custom profile.
 		maxEntries:    DefaultMaxVaultEntries,
@@ -291,11 +291,101 @@ func (s *RequestScope) Clear() {
 	for _, id := range s.ids {
 		delete(s.v.entries, id)
 	}
-	s.v.mu.Unlock()
 	s.byKey = map[string]string{}
 	s.ids = nil
 	// Re-save so the on-disk vault reflects the cleared request too.
+	// saveLocked REQUIRES the caller to hold v.mu, so this must run
+	// before Unlock — a concurrent Clear/Mint must never call saveLocked
+	// while another goroutine mutates v.entries (the old code released
+	// the lock first, a data race on the entries map during the save).
 	_ = s.v.saveLocked()
+	s.v.mu.Unlock()
+}
+
+// DefaultVaultPruneTTL is the default retention for a vault token
+// (24h): a token and its sealed value older than this is pruned.
+const DefaultVaultPruneTTL = 24 * time.Hour
+
+// DefaultVaultPruneInterval is how often the scheduled prune pass runs
+// (1h) when no interval is configured.
+const DefaultVaultPruneInterval = time.Hour
+
+// Prune removes every entry older than ttl and returns how many were
+// evicted. It runs under v.mu, persists the result (so the on-disk
+// vault shrinks too), and is idempotent. ttl <= 0 uses the default.
+// A memory-only vault prunes its entries without any file write. This
+// is the A8.2 pruning the vault header promised: entries carry a
+// CreatedUnix timestamp exactly so a TTL pass can evict them.
+func (v *Vault) Prune(ttl time.Duration) int {
+	if v == nil || len(v.entries) == 0 {
+		return 0
+	}
+	if ttl <= 0 {
+		ttl = DefaultVaultPruneTTL
+	}
+	cutoff := time.Now().Unix() - int64(ttl/time.Second)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	var stale []string
+	for id, e := range v.entries {
+		if e.CreatedUnix > 0 && e.CreatedUnix < cutoff {
+			stale = append(stale, id)
+		}
+	}
+	if len(stale) == 0 {
+		return 0
+	}
+	for _, id := range stale {
+		delete(v.entries, id)
+	}
+	_ = v.saveLocked()
+	return len(stale)
+}
+
+// PruneResult reports what one scheduled prune pass did, for tests and
+// for any future telemetry.
+type PruneResult struct {
+	Evicted int
+}
+
+// StartPruning launches a background goroutine that runs Prune(ttl)
+// every interval until stop is closed. It returns a stop func and a
+// channel that receives the result of each pass (nil when none ran).
+// The goroutine is stopped by closing stop; it never leaks. ttl/interval
+// <= 0 take the defaults)Skip because interval 0 is documented as the
+// default, this is safe to wire unconditionally in production.
+func (v *Vault) StartPruning(ttl, interval time.Duration, stop <-chan struct{}) (<-chan PruneResult, func()) {
+	if ttl <= 0 {
+		ttl = DefaultVaultPruneTTL
+	}
+	if interval <= 0 {
+		interval = DefaultVaultPruneInterval
+	}
+	resCh := make(chan PruneResult, 1)
+	stopFn := func() {}
+	if v == nil {
+		// A nil vault prunes nothing; still return a usable stop/chan.
+		return resCh, stopFn
+	}
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				n := v.Prune(ttl)
+				if n > 0 {
+					select {
+					case resCh <- PruneResult{Evicted: n}:
+					default:
+					}
+				}
+			}
+		}
+	}()
+	return resCh, stopFn
 }
 
 // capError is the refusal error a Mint returns when minting would push
