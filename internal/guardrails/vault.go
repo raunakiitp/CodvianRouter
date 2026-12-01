@@ -94,18 +94,53 @@ type Vault struct {
 	path    string // "" = memory-only, nothing is persisted
 	entries map[string]vaultEntry
 	byValue map[string]string // kind + "\x00" + value -> token id
+
+	// Caps (A8.2): a minted token is never silently dropped. Mint
+	// refuses honestly (returns an error) when minting would push
+	// the vault past a cap; the caller falls back to the dead
+	// placeholder, so a cap can never leak a value.
+	maxEntries    int // 0 = unlimited
+	maxValueLen   int // 0 = unlimited
+	maxTotalBytes int // 0 = unlimited; summed over sealed values
 }
+
+// Vault caps defaults (A8.2). A value is bounded so a single field
+// cannot bloat the vault; the entry and total-byte bounds keep a
+// long-lived process from growing the on-disk vault without limit.
+const (
+	DefaultMaxVaultEntries    = 1000
+	DefaultMaxVaultValueLen   = 256
+	DefaultMaxVaultTotalBytes = 64 * 1024
+)
 
 // NewVault returns a Vault sealing with sealer and persisting to
 // path ("" = memory-only). Entries are not loaded: call Load
 // after construction when path names an existing vault file.
 func NewVault(sealer Sealer, path string) *Vault {
-	return &Vault{
+	v := &Vault{
 		sealer:  sealer,
 		path:    path,
 		entries: map[string]vaultEntry{},
 		byValue: map[string]string{},
+		// A8.2 caps: applied by default so a freshly built vault is
+		// already bounded. Override via SetCaps for a custom profile.
+		maxEntries:    DefaultMaxVaultEntries,
+		maxValueLen:   DefaultMaxVaultValueLen,
+		maxTotalBytes: DefaultMaxVaultTotalBytes,
 	}
+	return v
+}
+
+// SetCaps replaces the vault's A8.2 caps. A zero value in a field
+// means that cap is disabled (0 = unlimited). Call before any Mint
+// on a fresh vault; changing caps on a live vault is applied at the
+// next Mint, never retroactively.
+func (v *Vault) SetCaps(maxEntries, maxValueLen, maxTotalBytes int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.maxEntries = maxEntries
+	v.maxValueLen = maxValueLen
+	v.maxTotalBytes = maxTotalBytes
 }
 
 // Load reads persisted entries from the vault file. A missing
@@ -159,10 +194,14 @@ func (v *Vault) Mint(kind, value string) (string, error) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	key := kind + "\x00" + value
-	if id, ok := v.byValue[key]; ok {
-		return tokenString(kind, id), nil
+	if v.maxValueLen > 0 && len(value) > v.maxValueLen {
+		return "", &capError{what: "value length", limit: v.maxValueLen}
 	}
+	if v.maxEntries > 0 && len(v.entries) >= v.maxEntries {
+		return "", &capError{what: "entries", limit: v.maxEntries}
+	}
+	// Random nonce token (A8.2): every Mint mints a fresh token, so
+	// the same value does not map to the same token across requests.
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", fmt.Errorf("guardrails: vault token id: %w", err)
@@ -172,14 +211,126 @@ func (v *Vault) Mint(kind, value string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("guardrails: vault seal failed: %w", err)
 	}
+	if v.maxTotalBytes > 0 && totalVaultBytes(v.entries)+len(sealed) > v.maxTotalBytes {
+		return "", &capError{what: "total bytes", limit: v.maxTotalBytes}
+	}
 	v.entries[id] = vaultEntry{Kind: kind, Sealed: sealed, CreatedUnix: time.Now().Unix()}
-	v.byValue[key] = id
 	if err := v.saveLocked(); err != nil {
 		delete(v.entries, id)
-		delete(v.byValue, key)
 		return "", err
 	}
 	return tokenString(kind, id), nil
+}
+
+// totalVaultBytes sums the sealed-value lengths across the vault's
+// entries (the persisted size driver) for the A8.2 total-byte cap.
+func totalVaultBytes(entries map[string]vaultEntry) int {
+	n := 0
+	for _, e := range entries {
+		n += len(e.Sealed)
+	}
+	return n
+}
+
+// RequestScope tracks the tokens minted for one request so they can be
+// cleared together when the request finishes (A8.2 per-request
+// clearing). It dedupes within the request: the same value appearing
+// twice in one request mints one token, which both occurrences share
+// and which Restore swaps back correctly. A scope is NOT safe for
+// concurrent use; create one per request and clear it exactly once.
+type RequestScope struct {
+	v     *Vault
+	byKey map[string]string // kind + "\x00" + value -> token id
+	ids   []string          // token ids minted in this request, in order
+}
+
+// BeginRequest opens a per-request mint scope over v. A nil vault
+// yields a nil scope whose Mint always fails closed (the caller falls
+// back to the dead placeholder) and whose Clear is a no-op.
+func (v *Vault) BeginRequest() *RequestScope {
+	if v == nil {
+		return nil
+	}
+	return &RequestScope{v: v, byKey: map[string]string{}}
+}
+
+// Mint mints kind/value into the underlying vault within this request
+// scope. Within the scope the same value is minted once and shared.
+// A cap refusal or a mint failure falls back to the dead placeholder
+// exactly as Mint does — the value is never leaked.
+func (s *RequestScope) Mint(kind, value string) (string, error) {
+	if s == nil || s.v == nil {
+		return "", errors.New("guardrails: nil request scope cannot mint")
+	}
+	key := kind + "\x00" + value
+	if id, ok := s.byKey[key]; ok {
+		return tokenString(kind, id), nil
+	}
+	tok, err := s.v.Mint(kind, value)
+	if err != nil {
+		return "", err
+	}
+	// Mint already guarantees a 32-hex id on success (see tokenString).
+	m := TokenRegexp.FindStringSubmatch(tok)
+	if m == nil {
+		return tok, nil
+	}
+	s.byKey[key] = m[2]
+	s.ids = append(s.ids, m[2])
+	return tok, nil
+}
+
+// Clear removes every entry this request minted from the underlying
+// vaultabbey, restoring its size. It is idempotent and safe to call
+// more than once. Tokens another request minted are never touched.
+func (s *RequestScope) Clear() {
+	if s == nil || s.v == nil || len(s.ids) == 0 {
+		return
+	}
+	s.v.mu.Lock()
+	for _, id := range s.ids {
+		delete(s.v.entries, id)
+	}
+	s.v.mu.Unlock()
+	s.byKey = map[string]string{}
+	s.ids = nil
+	// Re-save so the on-disk vault reflects the cleared request too.
+	_ = s.v.saveLocked()
+}
+
+// capError is the refusal error a Mint returns when minting would push
+// the vault past an A8.2 cap. tokenFor degrades to the dead placeholder
+// on it, so a capped mint never mints and never leaks the value.
+type capError struct {
+	what  string // "entries", "value length", "total bytes"
+	limit int
+}
+
+func (e *capError) Error() string {
+	return "guardrails: vault cap refused mint: " + e.what + " limit " + itoaCap(e.limit)
+}
+
+// itoaCap renders the cap limit for the refusal message (local, no strconv).
+func itoaCap(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [20]byte
+	i := len(b)
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		b[i] = '-'
+	}
+	return string(b[i:])
 }
 
 // tokenFor mints match under pattern and returns the token and
@@ -396,6 +547,33 @@ func RedactWithVault(text string, v *Vault) (string, int) {
 	if v == nil {
 		return Redact(text), 0
 	}
-	out, _, minted := scanVault(text, v)
+	out, _, minted := scanVault(text, v.BeginRequest())
 	return out, minted
+}
+
+// RedactWithVaultScope is RedactWithVault minting through a caller's
+// per-request scope, so the tokens can be cleared together when the
+// request finishes (A8.2 per-request clearing). A nil scope or nil
+// vault degrades to plain redaction. Callers must Clear the scope
+// after the response is restored.
+func RedactWithVaultScope(text string, scope *RequestScope) (string, int) {
+	if scope == nil {
+		return Redact(text), 0
+	}
+	out, _, minted := scanVault(text, scope)
+	return out, minted
+}
+
+// RestoreVaultText swaps every vault token in text back for its
+// original value and reports how many were restored. It is the
+// engine-direct counterpart to the server's response-path restore:
+// an engine caller that skipped the server's response handling calls
+// it on each response text surface it delivers, so a redacted
+// request still hands the caller its own values back. A nil vault is
+// a no-op (returns text unchanged, 0).
+func RestoreVaultText(text string, v *Vault) (string, int) {
+	if v == nil {
+		return text, 0
+	}
+	return v.Restore(text)
 }

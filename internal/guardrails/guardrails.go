@@ -871,7 +871,22 @@ func scan(text string) (string, []Finding) {
 // of dead placeholders (see RedactWithVault); secrets and
 // injections are never minted. It returns the rewritten text,
 // the findings, and how many tokens were minted.
-func scanVault(text string, vault *Vault) (string, []Finding, int) {
+// scopeMint mints a PII match into the vault through a per-request
+// scope, or returns the dead placeholder (never the value) when the
+// scope is nil or the mint is refused. This is what lets the server
+// mint per-request and clear the tokens together afterwards.
+func scopeMint(scope *RequestScope, pattern, match, placeholder string) (string, bool) {
+	if scope == nil {
+		return placeholder, false
+	}
+	tok, err := scope.Mint(pattern, match)
+	if err != nil {
+		return placeholder, false
+	}
+	return tok, true
+}
+
+func scanVault(text string, scope *RequestScope) (string, []Finding, int) {
 	if text == "" {
 		return "", nil, 0
 	}
@@ -915,10 +930,10 @@ func scanVault(text string, vault *Vault) (string, []Finding, int) {
 		// survive untouched.
 		if v := patternValidators[r.pattern]; v != nil {
 			var n int
-			if vault != nil && r.kind == KindPII {
+			if scope != nil && r.kind == KindPII {
 				var m int
 				out, n, m = replaceValidatedVault(out, r.re, v, func(match string) (string, bool) {
-					return vault.tokenFor(r.pattern, match, r.placeholder)
+					return scopeMint(scope, r.pattern, match, r.placeholder)
 				})
 				minted += m
 			} else {
@@ -935,9 +950,9 @@ func scanVault(text string, vault *Vault) (string, []Finding, int) {
 			continue
 		}
 		findings = append(findings, Finding{Kind: r.kind, Pattern: r.pattern, Count: len(matches)})
-		if vault != nil && r.kind == KindPII {
+		if scope != nil && r.kind == KindPII {
 			out = r.re.ReplaceAllStringFunc(out, func(match string) string {
-				tok, ok := vault.tokenFor(r.pattern, match, r.placeholder)
+				tok, ok := scopeMint(scope, r.pattern, match, r.placeholder)
 				if ok {
 					minted++
 				}

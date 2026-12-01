@@ -2,6 +2,10 @@ package router
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +18,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/autorouter"
+	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/routetrace"
 	"github.com/raunakiitp/codvian-router/internal/tokencount"
@@ -2503,5 +2508,76 @@ func TestEngineUnkeyedLedgerKeepsOldBehaviour(t *testing.T) {
 	}
 	if led.count() != 1 {
 		t.Fatalf("ledger calls = %d, want 1", led.count())
+	}
+}
+
+// a8VaultSealer is a stdlib-only AES-GCM sealer for the A8.2
+// engine-direct vault test (same shape as guardrails' test sealer).
+type a8VaultSealer struct{ key [32]byte }
+
+func (a *a8VaultSealer) Seal(plain []byte) (string, error) {
+	block, err := aes.NewCipher(a.key[:])
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	return "test:" + base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, plain, nil)), nil
+}
+
+func (a *a8VaultSealer) Unseal(sealed string) ([]byte, error) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(sealed, "test:"))
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(a.key[:])
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) < gcm.NonceSize() {
+		return nil, errors.New("a8 sealer: too short")
+	}
+	return gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], nil)
+}
+
+// TestEngineDirectVaultRestore proves the engine-direct Chat path
+// restores a redacted request's own values back when the reversible
+// vault is armed via SetReversibleVault (A8.2). The server response
+// path already restores; an engine caller that skips it must get the
+// same restore here.
+func TestEngineDirectVaultRestore(t *testing.T) {
+	sealer := &a8VaultSealer{}
+	copy(sealer.key[:], []byte("a8-test-sealer-key-32-bytes-long!!"))
+	v := guardrails.NewVault(sealer, "")
+	// The fake client echoes a vault token back in its reply, as a
+	// provider would for a redacted request.
+	_ = v
+	// The engine-restore path only fires when a token is IN the
+	// response. Mint one first, then have the client echo it.
+	tok, err := v.Mint("email", "alice@example.com")
+	if err != nil {
+		t.Fatalf("vault mint: %v", err)
+	}
+	client := &fakeClient{chatFn: func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+		return &provider.ChatResponse{Content: "contact " + tok + " please"}, nil
+	}}
+	eng := NewEngine(map[string]provider.Client{"b": client}, &fakeLedger{}, testConfig())
+	eng.SetReversibleVault(v)
+	resp, _, err := eng.ChatWithChain(context.Background(), []Attempt{{ProviderID: "b", Model: "m2"}}, testReq())
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if resp.Content != "contact alice@example.com please" {
+		t.Fatalf("engine-direct restore = %q, want %q", resp.Content, "contact alice@example.com please")
 	}
 }

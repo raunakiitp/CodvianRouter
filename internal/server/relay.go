@@ -1789,6 +1789,13 @@ func (s *Server) forwardVerbatim(w http.ResponseWriter, ctx context.Context, raw
 // withhold, and cuts a stream through the engine's cancel cause,
 // exactly like the chat-completions stream cut.
 func (s *Server) handleMessagesTranslated(w http.ResponseWriter, ctx context.Context, parsed *relay.ParseResult, req provider.ChatRequest, head messagesHeader, reason string, start time.Time, asyncRun *guardrails.AsyncRun, allowed []string) {
+
+	// A8.2 per-request PII vault scope (mirrors handleChatCompletions).
+	scope := (*guardrails.RequestScope)(nil)
+	if s.reversibleVault != nil {
+		scope = s.reversibleVault.BeginRequest()
+		defer scope.Clear()
+	}
 	if lf := logFieldsFrom(ctx); lf != nil {
 		lf.model = req.Model
 	}
@@ -1801,7 +1808,7 @@ func (s *Server) handleMessagesTranslated(w http.ResponseWriter, ctx context.Con
 	// Guardrails run on the canonical request before any provider
 	// is dialled, exactly as on /v1/chat/completions. A block is a
 	// 400 with a kind label only — the prompt is never echoed.
-	if blocked := s.applyGuardrails(ctx, w, &req, allowed); blocked {
+	if blocked := s.applyGuardrails(ctx, w, &req, allowed, scope); blocked {
 		return
 	}
 	// Plugin pre-request hooks (CHECKLIST 201), same as on

@@ -55,6 +55,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"io"
 	"net/http"
 	"strconv"
@@ -282,6 +283,13 @@ func toLegacyResponse(req provider.ChatRequest, resp *provider.ChatResponse) leg
 
 // handleLegacyCompletions serves POST /v1/completions.
 func (s *Server) handleLegacyCompletions(w http.ResponseWriter, r *http.Request) {
+
+	// A8.2 per-request PII vault scope (mirrors handleChatCompletions).
+	scope := (*guardrails.RequestScope)(nil)
+	if s.reversibleVault != nil {
+		scope = s.reversibleVault.BeginRequest()
+		defer scope.Clear()
+	}
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -357,7 +365,7 @@ func (s *Server) handleLegacyCompletions(w http.ResponseWriter, r *http.Request)
 	req.CacheControls = parseCacheControls(r)
 	// Guardrails run on the prompt BEFORE any provider is
 	// dialled; a blocked request makes zero provider calls.
-	if blocked := s.applyGuardrails(ctx, w, &req, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyGuardrails(ctx, w, &req, s.keyGuardrailScope(r), scope); blocked {
 		return
 	}
 	// Plugin pre-request hooks, after the built-in guardrails

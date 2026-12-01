@@ -86,6 +86,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -600,6 +601,13 @@ var a2aAdmitHeaderAllow = []string{
 //     mid-flight are therefore not enforced for A2A — a known
 //     limitation, recorded here, not a silent skip.
 func (s *Server) a2aAdmit(ctx context.Context, r *http.Request, keyID string, msgs []provider.Message, model string) (chatReq *provider.ChatRequest, runCtx context.Context, resID, sessionKey string, headers http.Header, refusal *a2aAdmissionRefusal) {
+
+	// A8.2 per-request PII vault scope (mirrors handleChatCompletions).
+	scope := (*guardrails.RequestScope)(nil)
+	if s.reversibleVault != nil {
+		scope = s.reversibleVault.BeginRequest()
+		defer scope.Clear()
+	}
 	runCtx = ctx
 	chatReq = &provider.ChatRequest{
 		Model:         model,
@@ -678,7 +686,7 @@ func (s *Server) a2aAdmit(ctx context.Context, r *http.Request, keyID string, ms
 	// Guardrails run on the full inbound request BEFORE any
 	// provider is dialled, under the caller's key scope.
 	rec = httptest.NewRecorder()
-	if blocked := s.applyGuardrails(ctx, rec, chatReq, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyGuardrails(ctx, rec, chatReq, s.keyGuardrailScope(r), scope); blocked {
 		return fail(rec, "guardrail", "")
 	}
 	collect(rec)

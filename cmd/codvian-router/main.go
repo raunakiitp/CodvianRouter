@@ -5189,6 +5189,13 @@ func runServe(opts options) int {
 		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
 		return 1
 	}
+	// Engine-direct PII restore (A8.2): arm the engine's Chat path with
+	// the same vault the server response path uses, so a request routed
+	// straight through the engine (skipping the server's response
+	// handling) still hands the caller its own values back.
+	if st.engine != nil && piiVault != nil {
+		st.engine.SetReversibleVault(piiVault)
+	}
 	srv := server.New(st.serving,
 		server.WithVersion(Version),
 		// Request tracing (Phase 2 observability): the build-tagged

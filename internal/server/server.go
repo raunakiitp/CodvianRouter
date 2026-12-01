@@ -5529,6 +5529,16 @@ func (s *Server) applyCompressionPrePass(r *http.Request, req *provider.ChatRequ
 }
 
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+
+	// A8.2 per-request PII vault scope: mint redaction tokens into
+	// this request's scope and clear them when the request finishes, so
+	// the vault never grows unbounded and one request's tokens never
+	// outlive it. The scope is nil when the reversible vault is off.
+	scope := (*guardrails.RequestScope)(nil)
+	if s.reversibleVault != nil {
+		scope = s.reversibleVault.BeginRequest()
+		defer scope.Clear()
+	}
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -5769,7 +5779,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// writePolicyRefusal) — never with a 400, and never with an
 	// upstream code: the prompt is never echoed back, and no
 	// provider call, ledger row or fallback attempt is made for it.
-	if blocked := s.applyGuardrails(ctx, w, &req, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyGuardrails(ctx, w, &req, s.keyGuardrailScope(r), scope); blocked {
 		return
 	}
 	// Plugin pre-request hooks (CHECKLIST 201): after the
@@ -6598,29 +6608,45 @@ func (s *Server) runWSChatStream(conn *websocket.Conn, ctx context.Context, req 
 // It returns how many tokens were minted. A nil vault behaves
 // exactly like rewriteRequest.
 func rewriteRequestWithVault(req *provider.ChatRequest, v *guardrails.Vault) int {
+	return rewriteRequestWithVaultScope(req, v, nil)
+}
+
+// rewriteRequestWithVaultScope is rewriteRequestWithVault minting through
+// a per-request scope when one is given: every PII match is minted into
+// the vault and replaced by its token, so the provider sees tokens, never
+// the PII. Secrets keep their dead placeholders. When scope is nil it
+// mints directly into the vault (the pre-A8.2 path). It returns how many
+// tokens were minted. A nil vault behaves exactly like rewriteRequest.
+func rewriteRequestWithVaultScope(req *provider.ChatRequest, v *guardrails.Vault, scope *guardrails.RequestScope) int {
 	if v == nil {
 		rewriteRequest(req)
 		return 0
 	}
 	minted := 0
+	redact := func(text string) (string, int) {
+		if scope != nil {
+			return guardrails.RedactWithVaultScope(text, scope)
+		}
+		return guardrails.RedactWithVault(text, v)
+	}
 	for i := range req.Messages {
 		m := &req.Messages[i]
 		if m.Content != "" {
 			var n int
-			m.Content, n = guardrails.RedactWithVault(m.Content, v)
+			m.Content, n = redact(m.Content)
 			minted += n
 		}
 		for j := range m.Parts {
 			if m.Parts[j].Type == "text" && m.Parts[j].Text != "" {
 				var n int
-				m.Parts[j].Text, n = guardrails.RedactWithVault(m.Parts[j].Text, v)
+				m.Parts[j].Text, n = redact(m.Parts[j].Text)
 				minted += n
 			}
 		}
 		for j := range m.ToolCalls {
 			if m.ToolCalls[j].Function.Arguments != "" {
 				var n int
-				m.ToolCalls[j].Function.Arguments, n = guardrails.RedactWithVault(m.ToolCalls[j].Function.Arguments, v)
+				m.ToolCalls[j].Function.Arguments, n = redact(m.ToolCalls[j].Function.Arguments)
 				minted += n
 			}
 		}
@@ -6645,7 +6671,7 @@ func rewriteRequestWithVault(req *provider.ChatRequest, v *guardrails.Vault) int
 // allowed is the per-key scope (CHECKLIST 277 (d)): nil runs the
 // global set; a non-nil list runs only the named guardrails
 // (built-in kinds + configured external names) for this key.
-func (s *Server) applyGuardrails(ctx context.Context, w http.ResponseWriter, req *provider.ChatRequest, allowed []string) (blocked bool) {
+func (s *Server) applyGuardrails(ctx context.Context, w http.ResponseWriter, req *provider.ChatRequest, allowed []string, scope *guardrails.RequestScope) (blocked bool) {
 	if allowed != nil {
 		s.scopedGuardrailEvals.Add(1)
 	}
@@ -6712,7 +6738,7 @@ func (s *Server) applyGuardrails(ctx context.Context, w http.ResponseWriter, req
 	// secret the rewrite already stripped.
 	if s.requestRewrite && len(res.Findings) > 0 {
 		if s.reversibleVault != nil {
-			minted := rewriteRequestWithVault(req, s.reversibleVault)
+			minted := rewriteRequestWithVaultScope(req, s.reversibleVault, scope)
 			s.logger.Printf("guardrail: request rewritten with vault tokens (redacted %d finding(s), minted %d token(s) before provider)", len(res.Findings), minted)
 		} else {
 			rewriteRequest(req)

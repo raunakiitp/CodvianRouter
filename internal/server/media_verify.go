@@ -80,6 +80,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"io"
 	"net/http"
 	"strings"
@@ -596,6 +597,13 @@ func (s *Server) mediaStatusForEngineError(err error) int {
 // engine call, then the upstream status + body verbatim. The
 // per-endpoint differences live in the mediaSpec.
 func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec mediaSpec) {
+
+	// A8.2 per-request PII vault scope (mirrors handleChatCompletions).
+	scope := (*guardrails.RequestScope)(nil)
+	if s.reversibleVault != nil {
+		scope = s.reversibleVault.BeginRequest()
+		defer scope.Clear()
+	}
 	handlerStart := time.Now()
 	if r.Method != spec.method {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -702,7 +710,7 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 	}
 	// Guardrails run on the bookkeeping text BEFORE any provider
 	// is dialled. A blocked request makes zero provider calls.
-	if blocked := s.applyGuardrails(ctx, w, &bookReq, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyGuardrails(ctx, w, &bookReq, s.keyGuardrailScope(r), scope); blocked {
 		return
 	}
 	// Plugin pre-request hooks (CHECKLIST 219-220): the same

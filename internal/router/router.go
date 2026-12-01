@@ -596,6 +596,14 @@ type Config struct {
 	// ModalityStats tallies bridge outcomes for the dashboard.
 	// Nil disables recording. Safe for concurrent use; nil-safe.
 	ModalityStats *modality.Stats
+	// ReversibleVault, when set, is the reversible PII token vault
+	// (guardrails) threaded into the engine-direct Chat path. The
+	// server-facing request flow already restores vault tokens when it
+	// redacts; an engine-direct caller (one that skips the server's
+	// response handling) gets the same restore here, so a redacted
+	// request routed straight through the engine still hands the caller
+	// its own values back. Nil leaves the response untouched.
+	ReversibleVault *guardrails.Vault
 	// BridgePolicy is the operator's media-to-text bridge
 	// configuration: which describe/transcribe/video
 	// transformations are allowed, which models are forced for
@@ -1704,6 +1712,14 @@ func NewEngine(clients map[string]provider.Client, ledger Ledger, cfg Config) *E
 // Config.DisableAdaptiveLimiter is set. A nil limiter is the
 // documented fail-open stub: TryAcquire always admits, Record
 // no-ops, Snapshot is empty (see internal/adaptive).
+// SetReversibleVault wires the reversible PII token vault onto an
+// already-built Engine (main builds the engine before the vault is
+// constructed, so the engine-direct restore path is armed after
+// construction). A nil vault leaves the engine's Chat restore OFF.
+func (e *Engine) SetReversibleVault(v *guardrails.Vault) {
+	e.cfg.ReversibleVault = v
+}
+
 func limiterFor(cfg Config) *adaptive.Limiter {
 	if cfg.DisableAdaptiveLimiter {
 		return nil
@@ -5072,6 +5088,22 @@ func (e *Engine) failoverRetryAllowed(hasNextTarget bool) bool {
 // public method keeps the old signature (no dispatch) so
 // existing callers and tests are untouched.
 func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req provider.ChatRequest, reqStrategy string, dispatchExplicitOrder bool) (resp *provider.ChatResponse, trace *routetrace.RouteTrace, err error) {
+	// A8.2 engine-direct PII restore: a redacted request routed
+	// straight through the engine (skipping the server's response
+	// handling) still hands the caller its own values back. Nil vault
+	// or nil response is a no-op.
+	defer func() {
+		if resp != nil && e.cfg.ReversibleVault != nil {
+			if resp.Content != "" {
+				resp.Content, _ = guardrails.RestoreVaultText(resp.Content, e.cfg.ReversibleVault)
+			}
+			for i := range resp.ToolCalls {
+				if resp.ToolCalls[i].Function.Arguments != "" {
+					resp.ToolCalls[i].Function.Arguments, _ = guardrails.RestoreVaultText(resp.ToolCalls[i].Function.Arguments, e.cfg.ReversibleVault)
+				}
+			}
+		}
+	}()
 	// Request-scoped attribution (CHECKLIST 317-318): the
 	// finished trace is published into the caller's sink as
 	// well as LastTrace, so the caller attributes this

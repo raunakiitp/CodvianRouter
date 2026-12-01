@@ -985,6 +985,13 @@ func (s *Server) storeResponsesRecord(id string, req responsesRequest, transcrip
 // s.engine.Chat directly: the MCP selector loop is a chat
 // completions feature and never runs for Responses.
 func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
+
+	// A8.2 per-request PII vault scope (mirrors handleChatCompletions).
+	scope := (*guardrails.RequestScope)(nil)
+	if s.reversibleVault != nil {
+		scope = s.reversibleVault.BeginRequest()
+		defer scope.Clear()
+	}
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -1114,7 +1121,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	s.applyDeploymentParams(w, &chat)
 	// Guardrails run on the translated request BEFORE any
 	// provider is dialled, exactly as on chat completions.
-	if blocked := s.applyGuardrails(ctx, w, &chat, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyGuardrails(ctx, w, &chat, s.keyGuardrailScope(r), scope); blocked {
 		return
 	}
 	// Plugin pre-request hooks (CHECKLIST 201), same as on
