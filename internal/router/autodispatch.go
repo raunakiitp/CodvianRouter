@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/autorouter"
+	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/modality"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/sla"
@@ -426,6 +427,20 @@ func (e *Engine) maybeBridgeModality(ctx context.Context, chain []Attempt, req p
 	if len(required) == 0 {
 		return chain, req, nil, nil
 	}
+	// A8.1: a caller who disabled a bridge in their disable channels must
+	// have that bridge SKIPPED — the operator policy is the outer gate, but
+	// the caller's list is an independent, additive subtraction. A disabled
+	// vision/audio/video bridge means: leave the media untouched and proceed
+	// unbridged (the target either accepts it or the request fails upstream);
+	// never silently transform it. Checked against the DETECTED modalities so
+	// a disabled bridge is skipped whatever decision the policy would reach
+	// (Direct stays Direct; Reroute/Describe/Transcribe all fall through).
+	disabledBridges := guardrails.DisabledBridges(disabledGuardrails(req))
+	for _, m := range required {
+		if disabledBridges[bridgeNameFor(m)] {
+			return chain, req, nil, nil
+		}
+	}
 	first := chain[0]
 	// The decision needs the target as a provider.Model; the
 	// struct is populated from the live hook above, never
@@ -493,6 +508,34 @@ func (e *Engine) maybeBridgeModality(ctx context.Context, chain []Attempt, req p
 // the operator requires a gateway-key scope for the bridge, a
 // caller whose key lacks it gets media-to-text bridging disabled
 // for this request — the key is never silently bridged.
+// disabledGuardrails returns the caller's disable channels that reach
+// the engine: the request body's disabledGuardrails plus any carried on
+// the request metadata. The router does not see the key's own disable
+// list (that is applied by the server's key-scope path); the body and
+// metadata channels are the ones this layer must honour.
+// bridgeNameFor maps a detected modality to the caller-facing bridge
+// name used in the disable channels (vision/audio/video).
+func bridgeNameFor(m modality.Modality) string {
+	switch m {
+	case modality.Vision:
+		return "vision"
+	case modality.Audio:
+		return "audio"
+	case modality.Video:
+		return "video"
+	}
+	return ""
+}
+
+func disabledGuardrails(req provider.ChatRequest) []string {
+	var out []string
+	out = append(out, req.DisabledGuardrails...)
+	if req.Metadata != nil {
+		out = append(out, req.Metadata.DisabledGuardrails...)
+	}
+	return out
+}
+
 func (e *Engine) bridgePolicyFor(req provider.ChatRequest) *modality.BridgePolicy {
 	p := e.cfg.BridgePolicy
 	if p == nil || p.Scope == "" {

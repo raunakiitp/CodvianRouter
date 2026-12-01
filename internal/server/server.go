@@ -5938,7 +5938,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// instead of claiming an action that never happened. A nil
 	// run means no async guardrail is configured: no goroutines,
 	// no overhead.
-	asyncRun := s.guardrails.StartAsyncScoped(requestText(&req), req.Stream, s.keyGuardrailScope(r))
+	// A8.1: the caller's body + metadata disable channels must apply to the
+	// async run too — a caller-disabled check must not fire late, on the
+	// stream, and cut it with -32001. The sync helper (above) merges them;
+	// the async scope starts from the key scope and subtracts the same list.
+	asyncScope := guardrails.ApplyDisables(s.keyGuardrailScope(r), requestDisableList(&req))
+	asyncRun := s.guardrails.StartAsyncScoped(requestText(&req), req.Stream, asyncScope)
 	if asyncRun != nil {
 		defer asyncRun.Finish()
 	}
@@ -6405,7 +6410,8 @@ func (s *Server) handleWebSocketChat(w http.ResponseWriter, r *http.Request) {
 	// Run the same pre-call gates and streaming as handleChatStream
 	ctx := r.Context()
 	start := time.Now()
-	asyncRun := s.guardrails.StartAsyncScoped(requestText(&req), true, s.keyGuardrailScope(r))
+	asyncScope := guardrails.ApplyDisables(s.keyGuardrailScope(r), requestDisableList(&req))
+	asyncRun := s.guardrails.StartAsyncScoped(requestText(&req), true, asyncScope)
 	if asyncRun != nil {
 		defer asyncRun.Finish()
 	}

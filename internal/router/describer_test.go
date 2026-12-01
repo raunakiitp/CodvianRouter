@@ -289,3 +289,85 @@ func TestEngineChatBridgesAudio(t *testing.T) {
 		t.Fatalf("audio request model = %q, want audio-model", got)
 	}
 }
+
+// TestMaybeBridgeModalityCallerDisables proves the A8.1 caller-disable
+// list actually skips the named bridges. The bridge decision reads the
+// operator policy; a caller who disabled vision/audio/video in their
+// disable channels must have that bridge skipped regardless — media
+// left untouched, no reroute, no describe/transcribe.
+func TestMaybeBridgeModalityCallerDisables(t *testing.T) {
+	hook, pool := testModalityHooks()
+	cfg := testConfig()
+	cfg.ModalityCapability = hook
+	cfg.ModalityPool = pool
+	cfg.ChainFor = func(model string) []Attempt {
+		return []Attempt{{ProviderID: strings.TrimSuffix(model, "-model"), Model: model}}
+	}
+	eng := NewEngine(map[string]provider.Client{}, nil, cfg)
+	audioPart := provider.ContentPart{Type: "input_audio"}
+	videoPart := provider.ContentPart{Type: "video_url"}
+	imagePart := provider.ContentPart{Type: "image_url"}
+
+	// Without a disable, each bridges (reroute in this fixture).
+	base := func(p provider.ContentPart) provider.ChatRequest { return mediaReq("text-model", p) }
+
+	// video disabled: video request stays unbridged at the text model.
+	t.Run("video-disabled", func(t *testing.T) {
+		req := base(videoPart)
+		req.DisabledGuardrails = []string{"video"}
+		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
+		got, rq, bt, err := eng.maybeBridgeModality(context.Background(), chain, req, nil, "")
+		if err != nil {
+			t.Fatalf("maybeBridgeModality = %v", err)
+		}
+		if rq.Model != "text-model" || len(got) != 1 || bt != nil {
+			t.Fatalf("video-disabled: chain %v model %q bt %v, want untouched/unbridged", got, rq.Model, bt)
+		}
+	})
+	// audio disabled: audio request stays unbridged at the text model.
+	t.Run("audio-disabled", func(t *testing.T) {
+		req := base(audioPart)
+		req.DisabledGuardrails = []string{"audio"}
+		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
+		got, rq, bt, err := eng.maybeBridgeModality(context.Background(), chain, req, nil, "")
+		if err != nil {
+			t.Fatalf("maybeBridgeModality = %v", err)
+		}
+		if rq.Model != "text-model" || len(got) != 1 || bt != nil {
+			t.Fatalf("audio-disabled: chain %v model %q bt %v, want untouched/unbridged", got, rq.Model, bt)
+		}
+	})
+	// vision disabled: image request stays unbridged at the text model.
+	t.Run("vision-disabled", func(t *testing.T) {
+		req := base(imagePart)
+		req.DisabledGuardrails = []string{"vision"}
+		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
+		got, rq, bt, err := eng.maybeBridgeModality(context.Background(), chain, req, nil, "")
+		if err != nil {
+			t.Fatalf("maybeBridgeModality = %v", err)
+		}
+		if rq.Model != "text-model" || len(got) != 1 || bt != nil {
+			t.Fatalf("vision-disabled: chain %v model %q bt %v, want untouched/unbridged", got, rq.Model, bt)
+		}
+	})
+	// bridges umbrella disables all three.
+	t.Run("bridges-umbrella", func(t *testing.T) {
+		for _, part := range []provider.ContentPart{audioPart, videoPart, imagePart} {
+			req := base(part)
+			req.DisabledGuardrails = []string{"bridges"}
+			chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
+			got, rq, bt, _ := eng.maybeBridgeModality(context.Background(), chain, req, nil, "")
+			if rq.Model != "text-model" || len(got) != 1 || bt != nil {
+				t.Fatalf("bridges umbrella part %s: chain %v model %q bt %v, want untouched", part.Type, got, rq.Model, bt)
+			}
+		}
+	})
+	// Control: without a disable the bridge still fires.
+	t.Run("no-disable-still-bridges", func(t *testing.T) {
+		chain := []Attempt{{ProviderID: "text", Model: "text-model"}}
+		_, rq, _, _ := eng.maybeBridgeModality(context.Background(), chain, base(audioPart), nil, "")
+		if rq.Model != "audio-model" {
+			t.Fatalf("control: model %q, want audio-model (bridge still on)", rq.Model)
+		}
+	})
+}

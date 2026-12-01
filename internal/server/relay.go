@@ -569,7 +569,11 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	// verdicts ran on this path.
 	var asyncRun *guardrails.AsyncRun
 	if s.guardrails != nil {
-		asyncRun = s.guardrails.StartAsyncOnScoped(requestText(&req), head.Stream, "messages", s.keyGuardrailScope(r))
+		// A8.1: apply the caller's body + metadata disables to the async
+		// relay scope too, so a caller-disabled check cannot fire late on
+		// the relay stream and cut it.
+		asyncScope := guardrails.ApplyDisables(s.keyGuardrailScope(r), requestDisableList(&req))
+		asyncRun = s.guardrails.StartAsyncOnScoped(requestText(&req), head.Stream, "messages", asyncScope)
 	}
 	if asyncRun != nil {
 		defer asyncRun.Finish()

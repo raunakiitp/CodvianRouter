@@ -757,3 +757,64 @@ func TestGuardrailsPostPreservesAsyncEntries(t *testing.T) {
 		t.Fatalf("rejected POST changed the store: async = %+v", stats.Async)
 	}
 }
+
+// TestAsyncGuardrailCallerDisabledDoesNotRun proves the A8.1 async-path
+// gap is closed: a caller who disables a check in their disable channels
+// must not have that check run ASYNC and later cut the stream. The async
+// scope now merges the caller's body/metadata disables (server.go), so a
+// disabled toxicity check never dials the classifier — hits stay 0.
+func TestAsyncGuardrailCallerDisabledDoesNotRun(t *testing.T) {
+	classifier := newAsyncClassifier(t, "block", "toxicity")
+	store := asyncGuardrailStore(t, guardrails.ModeAsync, classifier)
+	_, fallbackURL, _, _, _ := asyncStreamMocks(t)
+	led := &asyncGateLedger{}
+
+	// Point the engine at the FAST mock (fallback completes immediately)
+	// so the request returns promptly — the slow mock deliberately holds
+	// the stream open and would make the test take 30s.
+	fastEng := router.NewEngine(map[string]provider.Client{
+		"fallback": mustClient(t, fallbackURL, "fallback-key"),
+	}, led, router.Config{
+		MaxAttempts: 5, HedgeDelay: -1,
+		BackoffBase: time.Millisecond, BackoffMax: 5 * time.Millisecond,
+		BreakerThreshold: 5, BreakerOpenFor: time.Minute, RetryAfterCap: 30 * time.Second,
+		ChainFor: func(model string) []router.Attempt {
+			return []router.Attempt{{ProviderID: "fallback", Model: model}}
+		},
+	})
+	rec3 := metrics.NewRecorder()
+	srv2 := newTestServer(t, fastEng, WithGuardrails(store), WithMetrics(rec3), WithTimeout(30*time.Second))
+
+	// The caller disabled the toxicity check in the request body. The
+	// provider completes; the async classifier must never be dialled — a
+	// disabled check cannot run async and cut a stream with -32001.
+	body := `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"stream":true,"disabledGuardrails":["toxicity"]}`
+	rec2 := doReq(t, srv2, http.MethodPost, "/v1/chat/completions", body, "test-key-123")
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s, want 200", rec2.Code, rec2.Body.String())
+	}
+	if strings.Contains(rec2.Body.String(), "policy_refusal") || strings.Contains(rec2.Body.String(), "-32001") {
+		t.Fatalf("body contains a refusal frame despite the disabled check:\n%s", rec2.Body.String())
+	}
+	if !strings.Contains(rec2.Body.String(), "data: [DONE]") {
+		t.Fatalf("body missing [DONE]:\n%s", rec2.Body.String())
+	}
+	if classifier.hits.Load() != 0 {
+		t.Fatalf("async classifier hits = %d, want 0 (a disabled check must not run async)", classifier.hits.Load())
+	}
+	// The caller-disabled check must not have been billed as a block.
+	rows := led.snapshot()
+	for _, r := range rows {
+		if r.ok == false {
+			t.Fatalf("ledger row %+v is a failure, want all ok (no async block)", r)
+		}
+	}
+}
+func mustClient(t *testing.T, url, key string) provider.Client {
+	t.Helper()
+	c, err := provider.NewClient(url, key, provider.WithTimeout(10*time.Second), provider.WithAllowPrivateDestinations(true))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	return c
+}
