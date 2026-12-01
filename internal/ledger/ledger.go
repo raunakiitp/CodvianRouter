@@ -2250,14 +2250,31 @@ type CompressionProviderRow struct {
 // stored on each usage row (prompt before compression + tokens
 // saved, local estimates — see Usage), never from a separate
 // compression log.
+func (l *Ledger) CompressionByProviderInclusive(ctx context.Context, start, end time.Time) ([]CompressionProviderRow, error) {
+	return l.compressionByProvider(ctx, start, end, true)
+}
+
 func (l *Ledger) CompressionByProvider(ctx context.Context, start, end time.Time) ([]CompressionProviderRow, error) {
+	return l.compressionByProvider(ctx, start, end, false)
+}
+
+// compressionByProvider is the shared compression-totals query. The
+// upper bound is exclusive when inclusive is false (the calendar-window
+// contract) and inclusive when true (the "everything up to now"
+// contract, which must count a row stamped in the same millisecond as
+// now — the exclusive form drops it under a coarse clock).
+func (l *Ledger) compressionByProvider(ctx context.Context, start, end time.Time, inclusive bool) ([]CompressionProviderRow, error) {
+	op := "<"
+	if inclusive {
+		op = "<="
+	}
 	rows, err := l.rdb.QueryContext(ctx, `
 		SELECT provider,
 		       COUNT(*) AS requests,
 		       SUM(prompt_before_compression_tokens) AS prompt_before,
 		       SUM(compression_saved_tokens) AS saved
 		FROM usage_events
-		WHERE ts >= ? AND ts < ? AND compression_saved_tokens > 0
+		WHERE ts >= ? AND ts `+op+` ? AND compression_saved_tokens > 0
 		GROUP BY provider
 		ORDER BY saved DESC`,
 		start.UnixMilli(), end.UnixMilli())
