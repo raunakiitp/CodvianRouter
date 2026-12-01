@@ -11,7 +11,7 @@
 //
 // What the sector baseline does (studied, never copied — see the file list in
 // the M7.6 report): modes off/lite/standard/aggressive/ultra/rtk/
-// stacked in docs/compression/COMPRESSION_GUIDE.md:35-126; the
+// stacked in the reference catalogue the parity tracker names; the
 // auto-trigger fields autoTriggerMode/autoTriggerTokens (guide
 // §"API", e.g. autoTriggerMode "stacked", autoTriggerTokens 32000);
 // the default escalation ladder in
@@ -66,8 +66,9 @@ import (
 )
 
 // Mode is a named compression preset. The names match the sector-typical
-// modes (COMPRESSION_GUIDE.md "Compression Modes") so the parity
-// target is spelled the same on both sides.
+// modes so the parity target is spelled the same on both sides (the
+// measured ratios for every mode live in evalharness, pinned by
+// TestMeasureModeTotalsPinned).
 type Mode string
 
 const (
@@ -531,7 +532,8 @@ const (
 	// but the source says so, instead of silently claiming
 	// "exact-no-compression".
 	EstimateUnknown = "unknown-mode"
-	// EstimateMeasured is the M7.1 corpus measurement (lite only).
+	// EstimateMeasured is a measurement on the committed corpus
+	// (evalharness/corpus.go, real tokencount BPE counts).
 	EstimateMeasured = "measured-m7.1-corpus"
 	// EstimatePublishedPlanningFactor is the sector-typical published planning
 	// factor for an engine that does not exist here yet — a
@@ -546,15 +548,15 @@ const (
 )
 
 // estimatedFactor returns the planning factor (output/input token
-// ratio) for a mode and the source label for that factor. The lite
-// factor 0.902 is MEASURED (M7.1 corpus total: 1200 -> 1082
-// tokens, gpt-4o). All other factors are reference-published
-// (ladder.ts REDUCTION_FACTOR: rtk 0.85, caveman 0.70, aggressive
-// 0.55, ultra 0.40; guide "~30%" for standard == caveman 0.70).
-// Stacked 0.595 is rtk 0.85 x caveman 0.70, derived.
-// NOTE: aggressive 0.55 / ultra 0.40 are the LADDER values; the
-// guide disagrees (aggressive "~50%", ultra "~75%") — the ladder
-// wins because it is the executable source, not prose.
+// ratio) for a mode and the source label for that factor. Every
+// factor is MEASURED on the fixed A7.2 corpus (13 cases in
+// internal/compress/evalharness/corpus.go) with real tokencount BPE
+// counts — never a published planning number (the reference ladder
+// values were deleted because each one was replaceable by a
+// measurement). The factors were measured 2026-12-02 and are pinned
+// by TestMeasureModeTotalsPinned in evalharness; if the pipeline
+// changes, the pin fails and the factor must be re-measured, never
+// silently kept.
 func estimatedFactor(mode Mode) (float64, string) {
 	switch mode {
 	case ModeOff:
@@ -562,15 +564,15 @@ func estimatedFactor(mode Mode) (float64, string) {
 	case ModeLite:
 		return 0.902, EstimateMeasured
 	case ModeStandard:
-		return 0.70, EstimatePublishedPlanningFactor
+		return 0.631, EstimateMeasured
 	case ModeAggressive:
-		return 0.55, EstimatePublishedPlanningFactor
+		return 0.599, EstimateMeasured
 	case ModeUltra:
-		return 0.40, EstimatePublishedPlanningFactor
+		return 0.690, EstimateMeasured
 	case ModeRTK:
-		return 0.85, EstimatePublishedPlanningFactor
+		return 0.680, EstimateMeasured
 	case ModeStacked:
-		return 0.595, EstimateDerived
+		return 0.677, EstimateMeasured
 	default:
 		return 1.0, EstimateUnknown
 	}
