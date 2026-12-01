@@ -69,6 +69,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/mcp"
 	"github.com/raunakiitp/codvian-router/internal/mcptools"
 	"github.com/raunakiitp/codvian-router/internal/metrics"
+	"github.com/raunakiitp/codvian-router/internal/modality"
 	"github.com/raunakiitp/codvian-router/internal/modelsync"
 	"github.com/raunakiitp/codvian-router/internal/observability"
 	"github.com/raunakiitp/codvian-router/internal/plugins"
@@ -3547,6 +3548,9 @@ func openStack(opts options) (*stack, error) {
 		VisionPool:         router.VisionPoolFunc(reg),
 		ModalityCapability: router.ModalityCapabilityFunc(reg),
 		ModalityPool:       router.ModalityPoolFunc(reg),
+		ModalityCache:      modality.NewCache(modality.DefaultCacheMaxEntries, modality.DefaultCacheTTL),
+		ModalityStats:      &modality.Stats{},
+		BridgePolicy:       bridgePolicy(cfg, reg),
 		// P1.5 capability gate: a live lookup (never a stale snapshot)
 		// plus the operator's verified-capability requirements from
 		// config. Empty requirements leave the chain untouched.
@@ -6458,4 +6462,49 @@ func runDBImport(opts options, file string) int {
 	fmt.Printf("imported %d event(s), skipped %d duplicate(s) (never double-counted)\n", imported, dups)
 	fmt.Printf("ledger now holds %d request(s), $%.6g total spend — existing history was preserved, nothing was reset\n", sum.Requests, sum.CostUSD)
 	return 0
+}
+
+// bridgePolicy builds the operator's media-to-text bridge policy
+// from config. Pinned models are resolved against the registry's
+// capability record and used only when confirmed capable of the
+// modality; a pinned model without a confirmed declaration is
+// ignored, never invented.
+func bridgePolicy(cfg *config.Config, reg *provider.Registry) *modality.BridgePolicy {
+	if cfg.Bridges == nil {
+		return nil
+	}
+	bp := &modality.BridgePolicy{
+		Describe:   cfg.Bridges.Enable && cfg.Bridges.Describe != nil && cfg.Bridges.Describe.Enabled,
+		Transcribe: cfg.Bridges.Enable && cfg.Bridges.Transcribe != nil && cfg.Bridges.Transcribe.Enabled,
+		Video:      cfg.Bridges.Enable && cfg.Bridges.Video,
+		Scope:      cfg.Bridges.Scope,
+	}
+	resolveForced := func(m *config.BridgeModel, mod modality.Modality) *modality.Candidate {
+		if m == nil || !m.Enabled || m.Model == "" {
+			return nil
+		}
+		p, ok := reg.Get(m.Provider)
+		if !ok || p == nil {
+			return nil
+		}
+		var model provider.Model
+		found := false
+		for _, m2 := range p.Models {
+			if m2.ID == m.Model {
+				model = m2
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil
+		}
+		if ok, known := modality.Supports(model, mod); !known || !ok {
+			return nil
+		}
+		return &modality.Candidate{ProviderID: m.Provider, ModelID: m.Model, Model: model}
+	}
+	bp.ForcedDescribeCandidate = resolveForced(cfg.Bridges.Describe, modality.Vision)
+	bp.ForcedTranscribeCandidate = resolveForced(cfg.Bridges.Transcribe, modality.Audio)
+	return bp
 }

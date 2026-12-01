@@ -390,30 +390,41 @@ func (e *Engine) chainForDispatch(model string, ordered []string) []Attempt {
 
 // maybeBridgeModality implements the modality bridges (B3-24):
 // a media-bearing request whose chain head is CONFIRMED
-// incapable of a required modality is rerouted to the first pool
-// model confirmed capable of it, rebuilding the chain for it
-// (same ordered / effort treatment as the original chain, so auto
-// resolutions and intent efforts survive the reroute). The target
-// model for the capability check is the chain head — the concrete
-// (provider, model) the request would actually dial — and its
-// capability comes from the live ModalityCapability hook (full
+// incapable of a required modality is either rerouted to the
+// first pool model confirmed capable of it (rebuilding the chain
+// for it, same ordered / effort treatment as the original chain,
+// so auto resolutions and intent efforts survive the reroute) or,
+// when operator config enables media-to-text bridging, converted
+// to text first (describe for vision/video, transcribe for audio)
+// and served by the original target. The target model for the
+// capability check is the chain head — the concrete (provider,
+// model) the request would actually dial — and its capability
+// comes from the live ModalityCapability hook (full
 // Vision/Audio/Video record), never from a guessed model id.
-// Callers that wire only the vision-only VisionCapability /
-// VisionPool hooks get the legacy vision-only decision (same
-// target and pool as before). Every fail-open applies: no media
-// in the request, an empty chain, no pool hook of either kind, an
-// unknown capability, or no capable alternative all return the
-// chain and request untouched (the upstream then refuses honestly,
-// exactly as before the bridge existed). A rebuilt chain that
-// comes back empty (the alternative's provider has no client)
-// also falls back to the original chain.
-func (e *Engine) maybeBridgeModality(chain []Attempt, req provider.ChatRequest, ordered []string, intentEffort string) ([]Attempt, provider.ChatRequest) {
+//
+// The returned bridge trace is nil unless the bridge ran. The
+// caller must record it (Engine.recordRouting) so the bridge
+// response header and the routing record reflect it.
+//
+// Every fail-open applies: no media in the request, an empty
+// chain, no pool hook of either kind, an unknown capability, or
+// no capable alternative all return the chain and request
+// untouched (the upstream then refuses honestly, exactly as
+// before the bridge existed). Media-to-text bridging is
+// fail-closed: a media part is never sent to a model without a
+// confirmed capability declaration, a describer error refuses the
+// request rather than sending half-described or raw media, and a
+// partially bridgeable request stays unbridged rather than
+// leaking some media raw. A rebuilt chain that comes back empty
+// (the alternative's provider has no client) falls back to the
+// original chain.
+func (e *Engine) maybeBridgeModality(ctx context.Context, chain []Attempt, req provider.ChatRequest, ordered []string, intentEffort string) ([]Attempt, provider.ChatRequest, *BridgeTrace, error) {
 	if len(chain) == 0 {
-		return chain, req
+		return chain, req, nil, nil
 	}
 	required := modality.Detect(req.Messages)
 	if len(required) == 0 {
-		return chain, req
+		return chain, req, nil, nil
 	}
 	first := chain[0]
 	// The decision needs the target as a provider.Model; the
@@ -429,17 +440,85 @@ func (e *Engine) maybeBridgeModality(chain []Attempt, req provider.ChatRequest, 
 		target = provider.Model{ID: first.Model, Vision: capable, VisionKnown: known}
 		pool = e.cfg.VisionPool()
 	} else {
-		return chain, req
+		return chain, req, nil, nil
 	}
 	target.ID = first.Model
-	decision, alt := modality.Decide(target, required, pool)
-	if decision != modality.Reroute {
-		return chain, req
+
+	// Scope gate: a key without the required bridge scope gets
+	// the legacy reroute/unbridged path instead of a silent
+	// media-to-text transform.
+	policy := e.bridgePolicyFor(req)
+	if policy == nil {
+		policy = &modality.BridgePolicy{}
 	}
-	newChain := withResolvedEffort(e.chainForDispatch(alt.ModelID, ordered), intentEffort)
-	if len(newChain) == 0 {
-		return chain, req
+
+	decision, alt, _ := modality.Bridge(target, required, pool, *policy)
+	if e.cfg.ModalityStats != nil {
+		e.cfg.ModalityStats.RecordDecision(decision)
 	}
-	req.Model = alt.ModelID
-	return newChain, req
+
+	switch decision {
+	case modality.Direct:
+		return chain, req, nil, nil
+	case modality.Reroute:
+		newChain := withResolvedEffort(e.chainForDispatch(alt.ModelID, ordered), intentEffort)
+		if len(newChain) == 0 {
+			return chain, req, nil, nil
+		}
+		req.Model = alt.ModelID
+		bt := &BridgeTrace{Decision: "reroute", Provider: alt.ProviderID, Model: alt.ModelID}
+		return newChain, req, bt, nil
+	case modality.Describe, modality.Transcribe:
+		mod := modality.Vision
+		if decision == modality.Transcribe {
+			mod = modality.Audio
+		}
+		msgs, n, err := modality.DescribeMedia(ctx, e.Describer(), e.cfg.ModalityCache, e.cfg.ModalityStats, alt, mod, req.Messages)
+		if err != nil {
+			// Fail closed: never send raw media to a model that
+			// cannot take it. Refuse the request honestly.
+			return chain, req, nil, err
+		}
+		req.Messages = msgs
+		bt := &BridgeTrace{Decision: bridgeDecisionName(decision), Provider: alt.ProviderID, Model: alt.ModelID, Parts: n}
+		return chain, req, bt, nil
+	default:
+		return chain, req, nil, nil
+	}
+}
+
+// bridgePolicyFor returns the effective bridge policy for this
+// request: a nil operator policy stays nil (media-to-text
+// bridging off, legacy reroute/unbridged behaviour only). When
+// the operator requires a gateway-key scope for the bridge, a
+// caller whose key lacks it gets media-to-text bridging disabled
+// for this request — the key is never silently bridged.
+func (e *Engine) bridgePolicyFor(req provider.ChatRequest) *modality.BridgePolicy {
+	p := e.cfg.BridgePolicy
+	if p == nil || p.Scope == "" {
+		return p
+	}
+	for _, s := range req.KeyScopes {
+		if s == p.Scope || s == "admin" {
+			return p
+		}
+	}
+	return &modality.BridgePolicy{}
+}
+
+// bridgeDecisionName names one media-to-text decision for the
+// bridge trace and response header.
+func bridgeDecisionName(d modality.Decision) string {
+	switch d {
+	case modality.Reroute:
+		return "reroute"
+	case modality.Describe:
+		return "describe"
+	case modality.Transcribe:
+		return "transcribe"
+	case modality.Unbridged:
+		return "unbridged"
+	default:
+		return "direct"
+	}
 }

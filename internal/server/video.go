@@ -1,0 +1,163 @@
+// Package server implements the HTTP gateway.
+package server
+
+import (
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/raunakiitp/codvian-router/internal/modality"
+)
+
+// videoMaxUploadBytes caps one video upload staged for extraction at
+// 1 GiB. Extracts are streamed to a temp file so a large upload does
+// not live in handler memory; ffmpeg then reads the file directly.
+const videoMaxUploadBytes = 1 << 30
+
+// videoBridgeTTL is how long a drilldown handle survives after
+// extraction.
+const videoBridgeTTL = 10 * time.Minute
+
+// handleVideoExtract serves POST /v1/modality/video/extract: an
+// uploaded video is probed for its duration (ffprobe) and a frame
+// timeline is reported at the requested interval, plus a contact
+// sheet layout and a TTL'd drilldown handle. ffmpeg must be
+// installed on the host: when it is not, the extractor answers
+// ErrFFmpegMissing and this handler answers 503 naming it — no
+// frames are ever faked. Per-principal caps (frames per video,
+// cumulative bytes) are enforced before and after extraction.
+func (s *Server) handleVideoExtract(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
+		writeError(w, http.StatusBadRequest, "video extract request must be multipart/form-data")
+		return
+	}
+	interval := 10 * time.Second
+	if v := r.FormValue("interval"); v != "" {
+		if d, err := strconv.Atoi(v); err == nil && d > 0 {
+			interval = time.Duration(d) * time.Second
+		}
+	}
+	mr := multipart.NewReader(r.Body, params["boundary"])
+	var tmp *os.File
+	var size int64
+	var fileName string
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "video extract request multipart body is malformed")
+			return
+		}
+		if part.FormName() != "file" {
+			io.Copy(io.Discard, part)
+			continue
+		}
+		fileName = part.FileName()
+		tmp, err = os.CreateTemp("", "codvian-video-*.part")
+		if err != nil {
+			writeServerError(w, http.StatusInternalServerError, "video extract could not stage upload")
+			return
+		}
+		defer os.Remove(tmp.Name())
+		defer tmp.Close()
+		written, err := io.CopyN(tmp, part, videoMaxUploadBytes+1)
+		size = written
+		if err == nil {
+			writeError(w, http.StatusRequestEntityTooLarge, "video upload too large")
+			return
+		}
+		break
+	}
+	if tmp == nil {
+		writeError(w, http.StatusBadRequest, "video extract request file is required")
+		return
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		writeServerError(w, http.StatusInternalServerError, "video extract could not re-stage upload")
+		return
+	}
+	principal := s.callerKeyID(r)
+	store := s.VideoStore
+	if store == nil {
+		store = modality.NewStore(time.Now)
+	}
+	ext := s.VideoExtractor
+	if ext == nil {
+		ext = modality.FFmpegExtractor{}
+	}
+	if !store.AllowExtraction(principal, 0, size) {
+		writeError(w, http.StatusPaymentRequired, "video extract exceeds the principal's byte cap")
+		return
+	}
+	tl, err := ext.Extract(r.Context(), tmp.Name(), modality.ExtractOpts{Interval: interval})
+	if err != nil {
+		if errors.Is(err, modality.ErrFFmpegMissing) {
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, "video extract failed: "+err.Error())
+		return
+	}
+	if !store.AllowExtraction(principal, len(tl.Frames), size) {
+		writeError(w, http.StatusPaymentRequired, "video extract exceeds the principal's frame cap")
+		return
+	}
+	store.RecordExtraction(principal, len(tl.Frames), size)
+	var cs *modality.ContactSheet
+	cs, _ = modality.ContactSheetLayout(len(tl.Frames), 1280, 720, 160, 90)
+	handle, expires := store.CreateHandle(principal, fileName, tl, videoBridgeTTL)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"handle":        handle,
+		"expires_at":    expires,
+		"timeline":      tl,
+		"contact_sheet": cs,
+	})
+}
+
+// handleVideoFrame serves GET
+// /v1/modality/video/handles/{id}/frames/{n}: drilldown metadata for
+// one extracted frame — its offset in the source video, resolved from
+// the TTL'd handle. Unknown or expired handles answer 404.
+func (s *Server) handleVideoFrame(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := r.PathValue("id")
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 0 {
+		writeError(w, http.StatusBadRequest, "invalid frame index")
+		return
+	}
+	store := s.VideoStore
+	if store == nil {
+		store = modality.NewStore(time.Now)
+	}
+	video, tl, ok := store.GetHandle(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "video handle unknown or expired")
+		return
+	}
+	if tl == nil || n >= len(tl.Frames) {
+		writeError(w, http.StatusNotFound, "video frame unknown")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"handle":    id,
+		"frame":     n,
+		"video":     video,
+		"offset_ms": tl.Frames[n].Offset.Milliseconds(),
+	})
+}

@@ -403,7 +403,7 @@ func (e *Engine) singleAttempt(
 		}
 		return attemptResult{}, trace, projErr
 	}
-	e.recordRouting(strategy, bookReq.Model)
+	e.recordRouting(strategy, bookReq.Model, nil)
 	bctx, cancel := e.withDeadline(ctx)
 	defer cancel()
 	parentCtx := ctx

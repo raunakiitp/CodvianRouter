@@ -847,6 +847,11 @@ type ChatRequest struct {
 	// the field; it is never logged.
 	ClientVertexOverride *VertexOverride `json:"-"`
 	CallerID             string          `json:"-"`
+	// KeyScopes names the gateway-key scopes the authenticated
+	// caller holds (modality bridge scope, etc.). Router-internal
+	// (json:"-"): never forwarded to a provider, never part of the
+	// coalescing key. Populated by the server after auth.
+	KeyScopes []string `json:"-"`
 	// BudgetUSD is the client-supplied per-request spend cap in
 	// USD, from the X-Codvian-Budget header (CHECKLIST 155):
 	// nil means "no per-request budget". BudgetStrict is the

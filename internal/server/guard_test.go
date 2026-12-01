@@ -178,6 +178,9 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/providers/{id}/capabilities",
 		// P1.9 Scheduled Evaluation Dashboard.
 		"GET /api/eval/schedules/{id}/trends",
+		"GET /api/modality/stats",
+		"POST /v1/modality/video/extract",
+		"GET /v1/modality/video/handles/{id}/frames/{n}",
 		// A8.4 personal-data settings (M10 Wave 3).
 		"GET /api/settings/pii", "PUT /api/settings/pii", "POST /api/settings/pii/preview",
 	}
@@ -245,8 +248,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 11 || counts[TierAlwaysProtected] != 60 || counts[TierManagement] != 293 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 11/60/290, the extra always-protected routes being the admin file-reclaim pair added for AUD-SEC-010, /readyz added for AUD-CFG-004, the A4 webhook test-send route, and the six A3 W1 provider OAuth connect routes as MANAGEMENT)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 60 || counts[TierManagement] != 295 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/60/295: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
@@ -1074,8 +1077,8 @@ func TestExemptRoutesAreReadOnlyGet(t *testing.T) {
 	// guard.go:223 — plus POST /oauth/token and POST /oauth/revoke
 	// in B3-07: public by design, client auth is the code_verifier
 	// / client secret, not a gateway key).
-	if exempt != 63 {
-		t.Errorf("exempt routes = %d, want 63 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004 + GET /api/mcp/tools and GET /api/mcp/audit/stats in A5-C6)", exempt)
+	if exempt != 65 {
+		t.Errorf("exempt routes = %d, want 65 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004 + GET /api/mcp/tools and GET /api/mcp/audit/stats in A5-C6)", exempt)
 	}
 }
 

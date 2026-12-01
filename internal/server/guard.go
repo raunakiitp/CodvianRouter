@@ -595,6 +595,11 @@ var guardRouteTable = []GuardRoute{
 	// P3-C Cost Estimation & Reconciliation
 	{Method: "POST", Path: "/api/cost/estimate", Tier: TierManagement, Description: "Pre-dispatch cost estimate (P1.7): local token count (wire-framed calibrated tiktoken when a wire is given, tools and multimodal parts included), provider- or model-level pricing with cached-input/cache-write rates, explicit unknown-price handling, requested-output-token estimation and an optional read-only budget check. Never calls a provider — an estimate is not an invoice. Gateway-key auth required.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/api/cost/reconcile", Tier: TierManagement, Description: "Reconcile an estimate against provider-reported usage (P1.7): actual cost from the price book including cached-input and cache-write legs, with status usage_missing / actual_unknown / estimate_unknown / reconciled and a variance only when both sides are known. Never calls a provider. Gateway-key auth required.", Scopes: []string{"admin"}},
+	// M8.3 modality bridges: describe/transcribe stats, video
+	// extraction (spawns ffmpeg — Tier 1 + admin) and drilldown.
+	{Method: "GET", Path: "/api/modality/stats", Tier: TierManagement, Description: "Modality bridge stats: describe/transcribe attempts, cache hits and misses, reroute/describe/transcribe/unbridged decision counts — counts only, no keys, no message content.", AuthExempt: true},
+	{Method: "POST", Path: "/v1/modality/video/extract", Tier: TierLocalOnly, SpawnCapable: true, Description: "Extracts frames from an uploaded video with ffmpeg: refuses with a named error when ffmpeg is not installed, never fakes frames. Localhost only; admin gateway key required.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/v1/modality/video/handles/{id}/frames/{n}", Tier: TierManagement, Description: "Drilldown for one extracted video frame: the frame's offset in the source video, from a TTL'd bridge handle.", AuthExempt: true},
 	// A8.4 personal-data settings (M10 Wave 3): GET/PUT the PII type
 	// selection plus the active personal-data template, and a preview of
 	// what a sample text would redact. Admin scope; management tier.
@@ -713,6 +718,7 @@ var spawnCapablePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`^/admin/tunnel(/.*)?$`),
 	regexp.MustCompile(`^/admin/provider/login(/.*)?$`),
 	regexp.MustCompile(`^/admin/bootstrap$`),
+	regexp.MustCompile(`^/v1/modality/video/extract$`),
 }
 
 // SpawnCapablePatterns returns the spawn-capable path patterns as

@@ -589,6 +589,21 @@ type Config struct {
 	// candidate never wins an audio-blocked request. If nil,
 	// the bridge falls back to the vision-only pool.
 	ModalityPool func() []modality.Candidate
+	// ModalityCache is the bridge's describe/transcribe result
+	// cache. Nil disables caching. Safe for concurrent use;
+	// nil-safe.
+	ModalityCache *modality.Cache
+	// ModalityStats tallies bridge outcomes for the dashboard.
+	// Nil disables recording. Safe for concurrent use; nil-safe.
+	ModalityStats *modality.Stats
+	// BridgePolicy is the operator's media-to-text bridge
+	// configuration: which describe/transcribe/video
+	// transformations are allowed, which models are forced for
+	// them, and which gateway-key scope a caller must hold to
+	// use the bridge. Nil means media-to-text bridging is
+	// disabled — the legacy reroute/unbridged behaviour still
+	// runs.
+	BridgePolicy *modality.BridgePolicy
 	// CapabilityLookup reports one model's unified capability record
 	// (P1.5). ok is false when the provider/model pair is unknown,
 	// which the filter treats as "no capability is verified" — never
@@ -1296,7 +1311,31 @@ type RoutingInfo struct {
 	// target served — no failover step to name. The decision
 	// header carries it as region_step, and only when non-empty.
 	RegionStep string
-	At         time.Time
+	// Bridge records the modality bridge outcome for this
+	// request (B3-24 modality bridges): the decision that was
+	// applied, the model/provider it used, and how many media
+	// parts were transformed. Nil when the bridge did not run or
+	// transformed nothing. The bridge response header carries it,
+	// only when non-empty.
+	Bridge *BridgeTrace `json:"bridge,omitempty"`
+	At     time.Time
+}
+
+// BridgeTrace is the modality bridge outcome for one request
+// (B3-24 modality bridges): whether media was rerouted at a
+// capable model, converted to text and served by the original
+// target (describe/transcribe), or left unbridged.
+type BridgeTrace struct {
+	// Decision is "direct", "reroute", "describe", "transcribe"
+	// or "unbridged".
+	Decision string `json:"decision"`
+	// Provider is the provider the bridge used (the reroute
+	// target or the describe/transcribe model).
+	Provider string `json:"provider,omitempty"`
+	// Model is the model the bridge used.
+	Model string `json:"model,omitempty"`
+	// Parts is the number of media parts replaced by text.
+	Parts int `json:"parts,omitempty"`
 }
 
 // ProviderStats is the engine's live per-provider attempt record:
@@ -2447,11 +2486,17 @@ func (e *Engine) LastRouting() (RoutingInfo, bool) {
 
 // recordRouting stores the routing record for a request that just
 // started (provider "" until a provider serves it).
-func (e *Engine) recordRouting(strategy, model string) {
+func (e *Engine) recordRouting(strategy, model string, bridge *BridgeTrace) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.lastRouting = RoutingInfo{Strategy: strategy, Model: model, At: time.Now()}
+	e.lastRouting = RoutingInfo{Strategy: strategy, Model: model, Bridge: bridge, At: time.Now()}
 	e.lastRoutingOK = true
+}
+
+// ModalityStats returns the engine's bridge stats sink, or nil
+// when the bridge was not configured with one.
+func (e *Engine) ModalityStats() *modality.Stats {
+	return e.cfg.ModalityStats
 }
 
 // recordRoutingProvider fills in the serving provider of the most
@@ -5233,8 +5278,8 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 	// replayed — no hedge, exactly one attempt. Decided once per
 	// request, from req.
 	exempt := ReplayExemption(req)
-	e.recordRouting(strategy, req.Model)
-	// The per-combo deadline budget bounds the whole chain: every
+	e.recordRouting(strategy, req.Model, nil)
+	// The per-combo deadline budget bounds the whole chain:
 	// attempt, backoff and hedge runs under bctx, so the budget
 	// cannot be outrun by retrying. The caller's own ctx is kept
 	// as parent, so a caller cancellation still reports the
@@ -6345,7 +6390,6 @@ func (e *Engine) chatStreamWithChainStrategy(ctx context.Context, chain []Attemp
 		e.publishTrace(ctx, &routetrace.RouteTrace{Contract: contract, Endpoint: traceEndpointFor(req), Compression: traceCompression(req.Compressed)})
 		return nil, projErr
 	}
-	e.recordRouting(strategy, req.Model)
 	// A13 Stream A (gap H1): the streaming path consults the same cache
 	// layers with the same gates as Chat, so a bare Engine caches streams
 	// too. A hit is served as a single-delta stream ending in Done — the
@@ -6746,6 +6790,7 @@ func (e *Engine) runStream(parentCtx, ctx context.Context, chain []Attempt, req 
 	// replayed — no preread buffer, no hedge, exactly one attempt.
 	// The exemption is decided once per request, from req.
 	exempt := ReplayExemption(req)
+	e.recordRouting(strategy, req.Model, nil)
 
 	// An explicit contract order is final (CHECKLIST 157): no
 	// scoring may re-rank it — same rule as the non-streaming path.
@@ -7933,8 +7978,12 @@ func (e *Engine) Chat(ctx context.Context, req provider.ChatRequest) (*provider.
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
 	// stamps the chain, so the policy sees the bridged chain.
-	chain, req = e.maybeBridgeModality(chain, req, autoDisp.Ordered, intentEffort)
+	chain, req, bridge, err := e.maybeBridgeModality(ctx, chain, req, autoDisp.Ordered, intentEffort)
+	if err != nil {
+		return nil, err
+	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	e.recordRouting(reqStrategy, req.Model, bridge)
 	if !coalescing.Coalescable(req) {
 		resp, _, err := e.chatWithChainStrategy(ctx, chain, req, reqStrategy, autoDisp.OrderedExplicit)
 		return resp, err
@@ -7987,8 +8036,12 @@ func (e *Engine) ChatStream(ctx context.Context, req provider.ChatRequest, onDel
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
 	// stamps the chain, so the policy sees the bridged chain.
-	chain, req = e.maybeBridgeModality(chain, req, autoDisp.Ordered, intentEffort)
+	chain, req, bridge, err := e.maybeBridgeModality(ctx, chain, req, autoDisp.Ordered, intentEffort)
+	if err != nil {
+		return nil, err
+	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	e.recordRouting(reqStrategy, req.Model, bridge)
 	return e.chatStreamDrain(ctx, chain, req, 0, onDelta, reqStrategy, autoDisp.OrderedExplicit)
 }
 
@@ -8014,8 +8067,12 @@ func (e *Engine) ChatStreamFrom(ctx context.Context, req provider.ChatRequest, s
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
 	// stamps the chain, so the policy sees the bridged chain.
-	chain, req = e.maybeBridgeModality(chain, req, autoDisp.Ordered, intentEffort)
+	chain, req, bridge, err := e.maybeBridgeModality(ctx, chain, req, autoDisp.Ordered, intentEffort)
+	if err != nil {
+		return nil, err
+	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	e.recordRouting(reqStrategy, req.Model, bridge)
 	return e.chatStreamDrain(ctx, chain, req, skipChars, onDelta, reqStrategy, autoDisp.OrderedExplicit)
 }
 
@@ -8039,8 +8096,12 @@ func (e *Engine) ChatStreamChunks(ctx context.Context, req provider.ChatRequest,
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
 	// stamps the chain, so the policy sees the bridged chain.
-	chain, req = e.maybeBridgeModality(chain, req, autoDisp.Ordered, intentEffort)
+	chain, req, bridge, err := e.maybeBridgeModality(ctx, chain, req, autoDisp.Ordered, intentEffort)
+	if err != nil {
+		return nil, err
+	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	e.recordRouting(reqStrategy, req.Model, bridge)
 	return e.chatStreamDrainChunks(ctx, chain, req, 0, onChunk, reqStrategy, autoDisp.OrderedExplicit)
 }
 
@@ -8062,8 +8123,12 @@ func (e *Engine) ChatStreamFromChunks(ctx context.Context, req provider.ChatRequ
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
 	// stamps the chain, so the policy sees the bridged chain.
-	chain, req = e.maybeBridgeModality(chain, req, autoDisp.Ordered, intentEffort)
+	chain, req, bridge, err := e.maybeBridgeModality(ctx, chain, req, autoDisp.Ordered, intentEffort)
+	if err != nil {
+		return nil, err
+	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	e.recordRouting(reqStrategy, req.Model, bridge)
 	return e.chatStreamDrainChunks(ctx, chain, req, skipChars, onChunk, reqStrategy, autoDisp.OrderedExplicit)
 }
 
