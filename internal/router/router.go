@@ -1720,6 +1720,26 @@ func (e *Engine) SetReversibleVault(v *guardrails.Vault) {
 	e.cfg.ReversibleVault = v
 }
 
+// CompressionPoolSubmitted returns how many headroom jobs the worker
+// pool has accepted since the engine was built: an observable counter
+// proving the pool is exercised on the production path (the pool is
+// handed to ApplyWithOptions at router.go and used when a request
+// carries more than one message).
+func (e *Engine) CompressionPoolSubmitted() uint64 {
+	if e.compressionPool == nil {
+		return 0
+	}
+	return e.compressionPool.Submitted()
+}
+
+// CompressionPool returns the engine's headroom worker pool, so a
+// server that runs compression before the engine's maybeCompress (which
+// then short-circuits on the stamp) can still hand the pool into
+// ApplyWithOptions and keep headroom work off the request goroutine.
+func (e *Engine) CompressionPool() *compress.CompressionPool {
+	return e.compressionPool
+}
+
 func limiterFor(cfg Config) *adaptive.Limiter {
 	if cfg.DisableAdaptiveLimiter {
 		return nil

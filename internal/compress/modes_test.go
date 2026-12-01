@@ -65,8 +65,8 @@ func TestResolveModeTable(t *testing.T) {
 		{ModeOff, nil, true, false, nil},
 		{ModeLite, lossless, true, false, nil},
 		{ModeStandard, append(append([]string{}, lossless...), EngineHeadroom, EngineCaveman), true, false, nil},
-		{ModeAggressive, append(append(append([]string{}, lossless...), lossy...), EngineHeadroom, EngineMessageAging, EngineSummarization), false, true, []string{EngineSummarization}},
-		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineHeadroom, EngineHeuristicPrune, EngineSLMTier), false, true, []string{EngineSLMTier}},
+		{ModeAggressive, append(append(append([]string{}, lossless...), lossy...), EngineHeadroom, EngineMessageAging, EngineSummarization), true, true, nil},
+		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineHeadroom, EngineHeuristicPrune), true, true, nil},
 		{ModeRTK, []string{EngineRTK}, true, true, nil},
 		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineRTK, EngineCaveman), true, true, nil},
 	}
@@ -378,11 +378,18 @@ func TestDialCheapestFitting(t *testing.T) {
 	if res.StrongestAvailable != ModeStacked {
 		t.Errorf("StrongestAvailable = %q, want stacked", res.StrongestAvailable)
 	}
-	// Nothing available fits: budget 4000, prompt 10000. Lite
-	// 9020 no, standard 7000 no, stacked 5950 no; aggressive
-	// and ultra are unavailable and must be NAMED in
-	// SkippedUnavailable, not silently skipped.
-	res, err = PickCheapestFitting(10000, 4000, avail)
+	// Nothing available fits: budget 2000, prompt 10000. With the
+	// full default availability every mode from lite up is live, so
+	// use a LIMITED availability (aggressive + ultra engines off) to
+	// keep the skip-recording intent: lite 9020 no, standard 7000 no,
+	// stacked 5950 no — aggressive and ultra are unavailable and must
+	// be NAMED in SkippedUnavailable, not silently skipped.
+	limited := avail
+	limited.Summarization = false
+	limited.MessageAging = false
+	limited.SLMTier = false
+	limited.HeuristicPruning = false
+	res, err = PickCheapestFitting(10000, 4000, limited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,8 +491,15 @@ func TestEscalateFrom(t *testing.T) {
 	}
 	// Start mode unavailable: recorded as a skip, escalation begins
 	// from the next stronger available mode (stacked, which fits)
-	// with the fallback recorded.
-	res, err = EscalateFrom(ModeUltra, 10000, 8000, avail)
+	// with the fallback recorded. Uses the limited availability
+	// (ultra's engines off) — in the full default build ultra is live
+	// and this fallback never fires.
+	limited2 := avail
+	limited2.Summarization = false
+	limited2.MessageAging = false
+	limited2.SLMTier = false
+	limited2.HeuristicPruning = false
+	res, err = EscalateFrom(ModeUltra, 10000, 8000, limited2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,9 +519,10 @@ func TestEscalateFrom(t *testing.T) {
 		t.Errorf("escalations = %+v, want exactly one fallback record", res.Escalations)
 	}
 	// Already fits at an unavailable start mode: honest answer is
-	// off (fits, available), with the start recorded as skipped.
-	// Aggressive is the unavailable start now (standard is live).
-	res, err = EscalateFrom(ModeAggressive, 5000, 8000, avail)
+	// off (fits, available), with the start recorded as skipped. Uses
+	// the limited availability so aggressive is unavailable — in the
+	// full default build it is live and this fallback never fires.
+	res, err = EscalateFrom(ModeAggressive, 5000, 8000, limited2)
 	if err != nil {
 		t.Fatal(err)
 	}
