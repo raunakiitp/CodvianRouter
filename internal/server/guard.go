@@ -600,6 +600,12 @@ var guardRouteTable = []GuardRoute{
 	{Method: "GET", Path: "/api/modality/stats", Tier: TierManagement, Description: "Modality bridge stats: describe/transcribe attempts, cache hits and misses, reroute/describe/transcribe/unbridged decision counts — counts only, no keys, no message content.", AuthExempt: true},
 	{Method: "POST", Path: "/v1/modality/video/extract", Tier: TierLocalOnly, SpawnCapable: true, Description: "Extracts frames from an uploaded video with ffmpeg: refuses with a named error when ffmpeg is not installed, never fakes frames. Localhost only; admin gateway key required.", Scopes: []string{"admin"}},
 	{Method: "GET", Path: "/v1/modality/video/handles/{id}/frames/{n}", Tier: TierManagement, Description: "Drilldown for one extracted video frame: the frame's offset in the source video, from a TTL'd bridge handle.", AuthExempt: true},
+	// A8.4 personal-data settings (M10 Wave 3): GET/PUT the PII type
+	// selection plus the active personal-data template, and a preview of
+	// what a sample text would redact. Admin scope; management tier.
+	{Method: "GET", Path: "/api/settings/pii", Tier: TierManagement, Description: "Personal-data settings: the enabled/disabled state of every built-in PII type plus the active personal-data template name. Management auth (admin scope) required.", Scopes: []string{"admin"}},
+	{Method: "PUT", Path: "/api/settings/pii", Tier: TierManagement, Description: "Personal-data settings: replaces the PII type selection (per-type enabled flags) and/or activates a personal-data template preset. Management auth (admin scope) required; an unknown type or template answers 400.", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/api/settings/pii/preview", Tier: TierManagement, Description: "PII preview: for a sample text, reports which findings would be redacted (pattern labels and counts only, never the raw matched value). Optionally activates a template first via the template field. Management auth (admin scope) required.", Scopes: []string{"admin"}},
 }
 
 // RouteTable returns a copy of the guard classification table: every
@@ -772,7 +778,10 @@ func (s *Server) register(mux *http.ServeMux, method, path string, handler http.
 	// policy, then the handler — so a scope refusal is never
 	// masked by a policy refusal, and every authenticated route
 	// (spend and bare read alike) is policy-checked.
-	scoped := s.requireScope(s.requireKeyPolicy(h), route.Scopes)
+	// The A8.4 agent guard wraps the handler inside scope as well:
+	// auth, then scope, then agent identity, then the handler — an
+	// off or nil guard is a no-op and reads no headers.
+	scoped := s.requireAgentGuard(s.requireScope(s.requireKeyPolicy(h), route.Scopes))
 	// B3-04 dashboard auth endpoints (POST /dashboard/auth/*):
 	// the login surface authenticates by password / session, not
 	// by gateway key, so the tier wrappers below cannot guard

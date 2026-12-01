@@ -7,6 +7,8 @@ package server
 
 import (
 	"net/http"
+
+	"github.com/raunakiitp/codvian-router/internal/guardrails"
 )
 
 // keyGuardrailScope returns the guardrail scope for the caller's
@@ -24,10 +26,16 @@ func (s *Server) keyGuardrailScope(r *http.Request) []string {
 		return nil
 	}
 	key, ok := s.cfg.FindGatewayKey(keyID)
-	if !ok || len(key.Guardrails) == 0 {
+	if !ok {
 		return nil
 	}
-	return append([]string(nil), key.Guardrails...)
+	// operatorAllowlist is key.Guardrails (nil = the global set).
+	// Subtract the caller's disable channels — the key's own
+	// DisabledGuardrails plus both request headers — to get the
+	// effective scope. A nil operator list still means the global
+	// set minus the caller disables. Injection always survives:
+	// ApplyDisables never removes it.
+	return guardrails.ApplyDisables(key.Guardrails, append(key.DisabledGuardrails, headerDisableList(r)...))
 }
 
 // keyScopeRow is one scoped key in the guardrails feed: the key's

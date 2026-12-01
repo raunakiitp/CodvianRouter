@@ -4346,6 +4346,42 @@ const ROUTES = [
     "auth_exempt": true,
     "scopes": [],
     "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/settings/pii",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Personal-data settings: the enabled/disabled state of every built-in PII type plus the active personal-data template name. Management auth (admin scope) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/settings/pii",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Personal-data settings: replaces the PII type selection (per-type enabled flags) and/or activates a personal-data template preset. Management auth (admin scope) required; an unknown type or template answers 400.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/settings/pii/preview",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "PII preview: for a sample text, reports which findings would be redacted (pattern labels and counts only, never the raw matched value). Optionally activates a template first via the template field. Management auth (admin scope) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
   }
 ];
 // END TRYIT-ROUTES-JSON

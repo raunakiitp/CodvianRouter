@@ -772,6 +772,13 @@ type Server struct {
 	// WithResponseSanitization; the mode itself is the store's,
 	// set by WithResponseGuardMode.
 	responseSanitization bool
+	// agentGuard (A8.4): detects third-party AI coding tools by user-agent
+	// and app header, in monitor or block mode. Nil = off; nothing is
+	// checked and no header is read. Wiring only — the operator supplies
+	// the pattern list and mode via WithAgentGuard; no default patterns
+	// are ever shipped, so no competing product name or trademark is
+	// baked in.
+	agentGuard *guardrails.AgentGuard
 	// plugins is the in-process plugin registry (CHECKLIST 201):
 	// pre-request hooks run after the built-in guardrails,
 	// post-response hooks run on delivered responses. Nil = no
@@ -1399,6 +1406,32 @@ func WithResponseSanitization(enabled bool) Option {
 	return func(s *Server) { s.responseSanitization = enabled }
 }
 
+// WithAgentGuard wires the A8.4 agent guard: the operator supplies the
+// mode and pattern list; no defaults are shipped. Nil guard = off.
+func WithAgentGuard(g *guardrails.AgentGuard) Option {
+	return func(s *Server) { s.agentGuard = g }
+}
+
+// requireAgentGuard is the A8.4 agent-identity middleware: when an agent
+// guard is wired, it inspects the User-Agent and app header against the
+// operator's pattern list. Monitor mode records and allows; block mode
+// refuses with HTTP 403 and the stable policy-refusal code. An off or nil
+// guard is a no-op, so no header is read and no request is affected.
+func (s *Server) requireAgentGuard(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.agentGuard == nil {
+			next(w, r)
+			return
+		}
+		blocked, _ := s.agentGuard.Check(r.Header.Get("User-Agent"), r.Header.Get("X-Codvian-App"))
+		if blocked {
+			writePolicyRefusal(w, "agent-guard", "request")
+			return
+		}
+		next(w, r)
+	}
+}
+
 // WithResponseGuardMode sets the response-sanitization mode on the
 // server's guardrail store (redact, warn or block; default redact).
 // An invalid mode is ignored and the store keeps its current mode.
@@ -1924,6 +1957,11 @@ func New(engine Engine, opts ...Option) *Server {
 	s.registerEvalRoutes(mux)
 	s.registerOrgRoutes(mux)
 	s.registerCostRoutes(mux)
+	// A8.4 personal-data settings (M10 Wave 3): PII type selection,
+	// active template, and preview.
+	s.register(mux, "GET", "/api/settings/pii", s.handlePIISettings)
+	s.register(mux, "PUT", "/api/settings/pii", s.handlePIISettings)
+	s.register(mux, "POST", "/api/settings/pii/preview", s.handlePIISettingsPreview)
 	s.register(mux, "GET", "/api/usage/om-usage", s.handleOmUsage)
 	s.register(mux, "GET", "/api/cache/stats", s.handleCacheStats)
 	s.register(mux, "GET", "/api/telemetry/model-latency-stats", s.handleModelLatencyStats)
@@ -2122,8 +2160,73 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/v1/modality/video/extract", s.handleVideoExtract)
 	s.register(mux, "GET", "/v1/modality/video/handles/{id}/frames/{n}", s.handleVideoFrame)
 
-	s.handler = s.withLogging(s.withIPControl(s.withAudit(mux)))
+	s.handler = s.withLogging(s.withIPControl(s.withAudit(injectionMiddleware(mux))))
 	return s
+}
+
+// injectionBodyCap bounds how much of a POST/PUT/PATCH body the
+// injection middleware reads into memory (1 MiB). The verdict itself
+// is scored over only the first InjectionScanLimit (16 KiB) bytes.
+const injectionBodyCap = 1 << 20
+
+// injectionBlockBody is the 403 JSON envelope for a request rejected
+// by the mandatory injection scan.
+type injectionBlockBody struct {
+	Error injectionBlockError `json:"error"`
+}
+
+type injectionBlockError struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Code    string `json:"code"`
+}
+
+// injectionMiddleware wraps the mux so every POST, PUT and PATCH body
+// is scanned with guardrails.ScoreInjection before the handler runs.
+//
+// It is the NON-DISABLEABLE boundary: it ignores every disable channel
+// — the key's DisabledGuardrails, the request body's
+// disabledGuardrails, the request metadata's disabledGuardrails, and
+// both X-Codvian-Disabled-Guardrails / X-Codvian-Disable-Guardrails
+// headers. None of them can weaken it. A block-level verdict answers
+// 403 and the handler never runs. The body is restored so downstream
+// handlers can read and parse it.
+func injectionMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Read the body up to the cap. io.LimitReader returns EOF
+		// after cap bytes, so r.Body is left positioned at the end of
+		// what we read (EOF for small bodies, mid-stream for large
+		// ones); we stitch it back below so the handler sees the
+		// complete body in order.
+		body, err := io.ReadAll(io.LimitReader(r.Body, injectionBodyCap))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, injectionBlockBody{Error: injectionBlockError{
+				Message: "could not read request body",
+				Type:    "invalid_request_error",
+				Code:    "injection_attack_blocked",
+			}})
+			return
+		}
+		// ScoreInjection scans only the first InjectionScanLimit bytes
+		// (16 KiB) for the verdict, as documented. The full body (up
+		// to the cap) is still read so nothing is lost for the handler.
+		if v := guardrails.ScoreInjection(string(body)); v.Level == guardrails.InjectionLevelBlock {
+			writeJSON(w, http.StatusForbidden, injectionBlockBody{Error: injectionBlockError{
+				Message: "injection attack blocked",
+				Type:    "invalid_request_error",
+				Code:    "injection_attack_blocked",
+			}})
+			return
+		}
+		// Restore the body (what we read, followed by anything the
+		// cap left in the stream) so the handler can parse it.
+		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+		next.ServeHTTP(w, r)
+	})
 }
 
 // handleCacheFlush serves POST /admin/cache/flush (M1.5, Tier 2):
@@ -5920,7 +6023,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// handleChatStream when response sanitization is on (B3-22),
 	// with tool-call arguments accumulated per call and checked
 	// once complete.
-	if blocked := s.applyResponseGuardrails(w, resp, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyResponseGuardrails(w, resp, &req, s.keyGuardrailScope(r)); blocked {
 		s.recordMetrics(ctx, req, resp, errGuardrailResponseBlocked, start)
 		// As above: withheld (403), no headers — record it
 		// server-side as a policy refusal.
@@ -6546,6 +6649,9 @@ func (s *Server) applyGuardrails(ctx context.Context, w http.ResponseWriter, req
 	if allowed != nil {
 		s.scopedGuardrailEvals.Add(1)
 	}
+	// Merge the caller's body + metadata disable channels into the
+	// effective scope so they apply to this (request) phase too.
+	allowed = guardrails.ApplyDisables(allowed, requestDisableList(req))
 	res := s.guardrails.CheckScoped(requestText(req), guardrails.PhaseRequest, allowed)
 	if len(res.Findings) == 0 {
 		if s.recorder != nil {
@@ -6742,7 +6848,8 @@ func restoreVaultTokens(resp *provider.ChatResponse, v *guardrails.Vault) int {
 // ResponseStreamRedactor in handleChatStream when sanitization is
 // on (see B3-22); with sanitization off, the request-side check
 // still applies to every stream.
-func (s *Server) applyResponseGuardrails(w http.ResponseWriter, resp *provider.ChatResponse, allowed []string) (blocked bool) {
+func (s *Server) applyResponseGuardrails(w http.ResponseWriter, resp *provider.ChatResponse, req *provider.ChatRequest, allowed []string) (blocked bool) {
+	allowed = guardrails.ApplyDisables(allowed, requestDisableList(req))
 	res := s.guardrails.CheckScoped(responseText(resp), guardrails.PhaseResponse, allowed)
 	if len(res.Findings) == 0 {
 		if s.recorder != nil {
@@ -6947,6 +7054,150 @@ func (s *Server) handleGuardrailsUpdate(w http.ResponseWriter, r *http.Request) 
 	s.guardrails.SetConfig(cfg)
 	s.logger.Printf("guardrails: blocking config updated (block_pii=%v block_secrets=%v block_injection=%v external=%d; log redaction always on)", cfg.BlockPII, cfg.BlockSecrets, cfg.BlockInjection, len(cfg.External))
 	writeJSON(w, http.StatusOK, s.guardrails.Stats())
+}
+
+// ---------------------------------------------------------------------------
+// A8.4 personal-data settings (M10 Wave 3): PII type selection, active
+// template, and preview. Admin scope, management tier.
+
+// piiSettingsType is one built-in PII type with its enabled state, as
+// exposed by the settings API.
+type piiSettingsType struct {
+	Pattern string `json:"pattern"`
+	Kind    string `json:"kind"`
+	Enabled bool   `json:"enabled"`
+}
+
+// piiSettingsRequest is the PUT /api/settings/pii body: either an explicit
+// per-type selection (types) and/or a personal-data template to activate
+// (template).
+type piiSettingsRequest struct {
+	Template string            `json:"template,omitempty"`
+	Types    []piiSettingsType `json:"types,omitempty"`
+}
+
+// piiSettingsResponse is the GET/PUT /api/settings/pii body: the full type
+// selection plus the active personal-data template name.
+type piiSettingsResponse struct {
+	Types          []piiSettingsType `json:"types"`
+	ActiveTemplate string            `json:"active_template"`
+}
+
+// handlePIISettings serves GET and PUT /api/settings/pii.
+// GET returns the enabled/disabled state of every built-in PII type plus
+// the active personal-data template name. PUT replaces the selection and/or
+// activates a template; an unknown type or template answers 400.
+func (s *Server) handlePIISettings(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.handlePIISettingsGet(w, r)
+		return
+	case http.MethodPut:
+		s.handlePIISettingsPut(w, r)
+		return
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+}
+
+func (s *Server) handlePIISettingsGet(w http.ResponseWriter, r *http.Request) {
+	types := s.guardrails.ListTypes()
+	out := make([]piiSettingsType, 0, len(types))
+	for _, t := range types {
+		out = append(out, piiSettingsType{Pattern: t.Pattern, Kind: t.Kind, Enabled: t.Enabled})
+	}
+	writeJSON(w, http.StatusOK, piiSettingsResponse{
+		Types:          out,
+		ActiveTemplate: s.guardrails.ActiveTemplate(),
+	})
+}
+
+func (s *Server) handlePIISettingsPut(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req piiSettingsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid personal-data settings: expected JSON {\"template\": name, \"types\": [{\"pattern\": name, \"enabled\": bool}]}")
+		return
+	}
+	if req.Template != "" {
+		// Activating a template is the authoritative operation: validate
+		// the preset (loud 400 on unknown), enable each member, remember it.
+		if err := s.guardrails.ApplyTemplate(req.Template); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	// Explicit per-type selection, applied after any template so it can
+	// override individual types. Each named type must be a known built-in.
+	for _, t := range req.Types {
+		if t.Pattern == "" {
+			continue
+		}
+		if err := s.guardrails.SetTypeEnabled(t.Pattern, t.Enabled); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		// An explicit type selection clears the active template: the
+		// state is no longer exactly any one preset.
+		s.guardrails.SetActiveTemplate("")
+	}
+	// Rebuild the current selection and active template for the response.
+	types := s.guardrails.ListTypes()
+	out := make([]piiSettingsType, 0, len(types))
+	for _, t := range types {
+		out = append(out, piiSettingsType{Pattern: t.Pattern, Kind: t.Kind, Enabled: t.Enabled})
+	}
+	writeJSON(w, http.StatusOK, piiSettingsResponse{
+		Types:          out,
+		ActiveTemplate: s.guardrails.ActiveTemplate(),
+	})
+}
+
+// handlePIISettingsPreview serves POST /api/settings/pii/preview: for a
+// sample text, reports which findings would be redacted (labels and counts
+// only, never the raw matched value). Optionally activates a template first.
+func (s *Server) handlePIISettingsPreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		Text     string `json:"text"`
+		Template string `json:"template,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid preview request: expected {\"text\": string, \"template\": name}")
+		return
+	}
+	if req.Template != "" {
+		if err := s.guardrails.ApplyTemplate(req.Template); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	// Scan on a throwaway store so the preview never mutates live counters
+	// or toggles, but honours the currently active type selection.
+	preview := guardrails.NewStoreWith(s.guardrails.Config())
+	res := preview.Check(req.Text, guardrails.PhaseRequest)
+	findings := res.Findings
+	out := make([]struct {
+		Pattern string `json:"pattern"`
+		Kind    string `json:"kind"`
+		Count   int    `json:"count"`
+	}, 0, len(findings))
+	for _, f := range findings {
+		out = append(out, struct {
+			Pattern string `json:"pattern"`
+			Kind    string `json:"kind"`
+			Count   int    `json:"count"`
+		}{Pattern: f.Pattern, Kind: f.Kind, Count: f.Count})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"findings":        out,
+		"active_template": preview.ActiveTemplate(),
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -8182,9 +8433,14 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 	// and decision-header handling, so a stream whose entire
 	// content was withheld still opens with a proper chunk.
 	emitTail := func() {
+		// Redaction pass on the held tail.
 		tail := redactor.Flush()
 		if tail != "" {
+			// Restore vault tokens first, then re-redact so a restored
+			// PII value is caught by the final redaction pass
+			// (restore-then-redact, never redact-then-restore).
 			tail = vaultRestorer.WriteChunk(tail)
+			tail = guardrails.Redact(tail)
 		}
 		tail += vaultRestorer.Flush()
 		if tail == "" {
@@ -8221,8 +8477,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 			s.setStreamDecisionHeader(w, req.Model)
 			s.setBridgeHeader(w)
 		}
-		content := redactor.WriteChunk(chunk.Content)
-		content = vaultRestorer.WriteChunk(content)
+		content := vaultRestorer.WriteChunk(chunk.Content) // restore first
+		content = redactor.WriteChunk(content)             // then redact: restore-then-redact
 		// Response sanitization cut (B3-22, block mode): the
 		// redactor withheld the first line carrying a finding,
 		// so nothing further may be emitted. Returning the

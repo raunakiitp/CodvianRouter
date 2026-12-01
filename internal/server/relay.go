@@ -1630,8 +1630,8 @@ func (s *Server) forwardVerbatim(w http.ResponseWriter, ctx context.Context, raw
 		for {
 			n, err := resp.Body.Read(buf)
 			if n > 0 {
-				safe := redactor.WriteChunk(string(buf[:n]))
-				safe = vaultRestorer.WriteChunk(safe)
+				safe := vaultRestorer.WriteChunk(string(buf[:n])) // restore first
+				safe = redactor.WriteChunk(safe)                  // then redact
 				// Response sanitization cut (B3-22, block
 				// mode): the redactor withheld the first line
 				// carrying a finding, so nothing further may
@@ -1682,7 +1682,10 @@ func (s *Server) forwardVerbatim(w http.ResponseWriter, ctx context.Context, raw
 		// upstream's own message_stop.
 		tail := redactor.Flush()
 		if tail != "" {
+			// Restore vault tokens first, then re-redact so a restored PII
+			// value is caught by the final redaction pass (restore-then-redact).
 			tail = vaultRestorer.WriteChunk(tail)
+			tail = guardrails.Redact(tail)
 		}
 		tail += vaultRestorer.Flush()
 		if tail != "" {
@@ -1724,8 +1727,8 @@ func (s *Server) forwardVerbatim(w http.ResponseWriter, ctx context.Context, raw
 	for {
 		n, err := resp.Body.Read(buf)
 		if n > 0 {
-			safe := redactor.WriteChunk(string(buf[:n]))
-			safe = vaultRestorer.WriteChunk(safe)
+			safe := vaultRestorer.WriteChunk(string(buf[:n])) // restore first
+			safe = redactor.WriteChunk(safe)                  // then redact
 			if respRedactor != nil && respRedactor.Blocked() {
 				redactionCut = true
 				break
@@ -1753,7 +1756,10 @@ func (s *Server) forwardVerbatim(w http.ResponseWriter, ctx context.Context, raw
 	}
 	tail := redactor.Flush()
 	if tail != "" {
+		// Restore vault tokens first, then re-redact so a restored PII
+		// value is caught by the final redaction pass (restore-then-redact).
 		tail = vaultRestorer.WriteChunk(tail)
+		tail = guardrails.Redact(tail)
 	}
 	tail += vaultRestorer.Flush()
 	if tail != "" {
@@ -1874,7 +1880,7 @@ func (s *Server) handleMessagesTranslated(w http.ResponseWriter, ctx context.Con
 	// ResponseStreamRedactor in handleMessagesStream when
 	// sanitization is on.
 	if err == nil && resp != nil {
-		if blocked := s.applyResponseGuardrails(w, resp, allowed); blocked {
+		if blocked := s.applyResponseGuardrails(w, resp, &req, allowed); blocked {
 			s.recordMetrics(ctx, req, resp, errGuardrailResponseBlocked, start)
 			s.recordTelemetry(ctx, s.responseMeta(ctx, req, resp, start), http.StatusForbidden)
 			return
@@ -2063,8 +2069,8 @@ func (s *Server) handleMessagesStream(w http.ResponseWriter, ctx context.Context
 	if ce, ok := s.engine.(chunkEngine); ok {
 		resp, err = ce.ChatStreamChunks(streamCtx, req, func(chunk provider.StreamChunk) error {
 			if chunk.Content != "" {
-				safe := redactor.WriteChunk(chunk.Content)
-				safe = vaultRestorer.WriteChunk(safe)
+				safe := vaultRestorer.WriteChunk(chunk.Content) // restore first
+				safe = redactor.WriteChunk(safe)                // then redact
 				if safe != "" {
 					if err := em.TextDelta(safe); err != nil {
 						return err
@@ -2088,8 +2094,8 @@ func (s *Server) handleMessagesStream(w http.ResponseWriter, ctx context.Context
 		})
 	} else {
 		resp, err = s.engine.ChatStream(streamCtx, req, func(delta string) error {
-			safe := redactor.WriteChunk(delta)
-			safe = vaultRestorer.WriteChunk(safe)
+			safe := vaultRestorer.WriteChunk(delta) // restore first
+			safe = redactor.WriteChunk(safe)        // then redact
 			if safe != "" {
 				if err := em.TextDelta(safe); err != nil {
 					return err
@@ -2156,7 +2162,10 @@ func (s *Server) handleMessagesStream(w http.ResponseWriter, ctx context.Context
 		// sent unredacted, so this cannot leak.
 		tail := redactor.Flush()
 		if tail != "" {
+			// Restore vault tokens first, then re-redact so a restored PII
+			// value is caught by the final redaction pass (restore-then-redact).
 			tail = vaultRestorer.WriteChunk(tail)
+			tail = guardrails.Redact(tail)
 		}
 		tail += vaultRestorer.Flush()
 		if tail != "" {
@@ -2206,7 +2215,10 @@ func (s *Server) handleMessagesStream(w http.ResponseWriter, ctx context.Context
 	// text delta before the tool-use blocks and message_delta.
 	tail := redactor.Flush()
 	if tail != "" {
+		// Restore vault tokens first, then re-redact so a restored PII
+		// value is caught by the final redaction pass (restore-then-redact).
 		tail = vaultRestorer.WriteChunk(tail)
+		tail = guardrails.Redact(tail)
 	}
 	tail += vaultRestorer.Flush()
 	if tail != "" {
