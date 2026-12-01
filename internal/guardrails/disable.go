@@ -94,6 +94,36 @@ func ApplyDisables(allowed []string, disables []string) []string {
 	return keep
 }
 
+// DisabledBridges returns the set of bridge names the caller has
+// disabled via their disable channels (vision, audio, video, or the
+// "bridges" umbrella). A caller-disabled bridge must be skipped by the
+// modality bridge path (A8.1) — the bridge decision reads the operator
+// config, but the caller's disable list is the second, independent
+// gate. Normalisation handles case/underscore/space forms, and unknown
+// names never appear here (NormalizeDisableNames ignores them).
+func DisabledBridges(disables []string) map[string]bool {
+	norm := NormalizeDisableNames(disables)
+	out := map[string]bool{}
+	for _, n := range norm {
+		targets, ok := disableAliases[n]
+		if !ok {
+			// A bare bridge name is its own target.
+			switch n {
+			case "vision", "audio", "video":
+				out[n] = true
+			}
+			continue
+		}
+		for _, t := range targets {
+			switch t {
+			case "vision", "audio", "video":
+				out[t] = true
+			}
+		}
+	}
+	return out
+}
+
 func strIn(ss []string, want string) bool {
 	for _, s := range ss {
 		if s == want {
