@@ -2656,7 +2656,7 @@ func (x *serverMCPSource) CompressionStats() mcp.CompressionStatsEntry {
 		return stats
 	}
 	ctx := x.reqCtx()
-	rows, err := x.srv.ledger.CompressionByProvider(ctx, time.Now().Add(-24*time.Hour), time.Now())
+	rows, err := x.srv.ledger.CompressionByProviderInclusive(ctx, time.Now().Add(-24*time.Hour), time.Now())
 	if err != nil {
 		return stats
 	}

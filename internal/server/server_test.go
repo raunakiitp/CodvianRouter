@@ -20,6 +20,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/adaptive"
 	"github.com/raunakiitp/codvian-router/internal/autorouter"
 	"github.com/raunakiitp/codvian-router/internal/coalescing"
+	"github.com/raunakiitp/codvian-router/internal/compress"
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/health"
 	"github.com/raunakiitp/codvian-router/internal/metrics"
@@ -2293,5 +2294,150 @@ func TestChatCompletionsRetryAfterAbandonTrace(t *testing.T) {
 	}
 	if traceBody.Attempts[1].RetryAfter != nil {
 		t.Fatalf("attempt 1 retry_after = %+v, want nil (the healthy target carried no hint)", traceBody.Attempts[1].RetryAfter)
+	}
+}
+
+// noFreezeEngine satisfies prefixFreezeEngine with no-ops: no
+// observer installed, so applyCompression runs with zero options.
+type noFreezeEngine struct{}
+
+func (noFreezeEngine) ObservePrefix([]provider.Message) {}
+func (noFreezeEngine) PrefixFreezeChecker() func([]provider.Message) bool {
+	return nil
+}
+func (noFreezeEngine) AnyCachingProvider() bool { return false }
+
+func containsStep2(steps []string, step string) bool {
+	for _, s := range steps {
+		if s == step {
+			return true
+		}
+	}
+	return false
+}
+
+func TestValidateChatRequestModes(t *testing.T) {
+	newReq := func(compression *provider.CompressionRequest) *provider.ChatRequest {
+		return &provider.ChatRequest{
+			Model:       "m",
+			Messages:    []provider.Message{{Role: "user", Content: "hello"}},
+			Compression: compression,
+		}
+	}
+
+	// off, lite, standard, rtk, stacked all resolve with available
+	// engines under DefaultAvailability.
+	for _, mode := range []string{"off", "lite", "standard", "rtk", "stacked"} {
+		msg := validateChatRequest(newReq(&provider.CompressionRequest{Mode: mode}))
+		if msg != "" {
+			t.Errorf("mode %q should be available, got: %s", mode, msg)
+		}
+	}
+
+	// aggressive (summarisation) and ultra (SLM tier) name engines
+	// this build does not run: the HTTP surface must refuse with the
+	// honest reason, never silently drop them.
+	for _, mode := range []string{"aggressive", "ultra"} {
+		msg := validateChatRequest(newReq(&provider.CompressionRequest{Mode: mode}))
+		if msg == "" {
+			t.Errorf("mode %q should be unavailable", mode)
+			continue
+		}
+		if !strings.Contains(msg, "unavailable") {
+			t.Errorf("mode %q should report unavailability, got: %s", mode, msg)
+		}
+	}
+
+	// Unknown mode: a decode error.
+	msg := validateChatRequest(newReq(&provider.CompressionRequest{Mode: "nope"}))
+	if msg == "" {
+		t.Errorf("unknown mode should be rejected")
+	}
+
+	// output_style needs the lossy opt-in.
+	msg = validateChatRequest(newReq(&provider.CompressionRequest{OutputStyle: compress.EngineStyleTerse}))
+	if msg == "" || !strings.Contains(msg, "lossy_max_prompt_tokens > 0") {
+		t.Errorf("output_style without budget should be rejected, got: %s", msg)
+	}
+
+	// Unknown style.
+	msg = validateChatRequest(newReq(&provider.CompressionRequest{OutputStyle: "nope"}))
+	if msg == "" || !strings.Contains(msg, "must be one of") {
+		t.Errorf("unknown output_style should be rejected, got: %s", msg)
+	}
+
+	// Known style plus the lossy budget is fine.
+	msg = validateChatRequest(newReq(&provider.CompressionRequest{
+		OutputStyle:          compress.EngineStyleTerse,
+		LossyMaxPromptTokens: 50,
+	}))
+	if msg != "" {
+		t.Errorf("known style with budget should be valid, got: %s", msg)
+	}
+}
+
+func TestApplyCompressionModes(t *testing.T) {
+	s := &Server{}
+	table := `[{"id":1,"name":"a","v":"one"},{"id":2,"name":"b","v":"two"}]`
+	for _, tc := range []struct {
+		mode string
+		want string // res.Mode
+	}{
+		{"off", ""},
+		{"lite", "lite"},
+		{"standard", "standard"},
+		{"rtk", "rtk"},
+		{"stacked", "stacked"},
+	} {
+		req := &provider.ChatRequest{
+			Model:       "m",
+			Messages:    []provider.Message{{Role: "user", Content: table}},
+			Compression: &provider.CompressionRequest{Mode: tc.mode},
+		}
+		s.applyCompression(req)
+		if req.Compressed == nil {
+			t.Fatalf("mode %q: no compression result", tc.mode)
+		}
+		if req.Compressed.Mode != tc.want {
+			t.Errorf("mode %q: res.Mode = %q, want %q", tc.mode, req.Compressed.Mode, tc.want)
+		}
+	}
+
+	// standard runs the lossless headroom table crusher on the table.
+	req := &provider.ChatRequest{
+		Model:       "m",
+		Messages:    []provider.Message{{Role: "user", Content: table}},
+		Compression: &provider.CompressionRequest{Mode: "standard"},
+	}
+	s.applyCompression(req)
+	if !containsStep2(req.Compressed.Steps, compress.StepInflationGuardRefused) {
+		t.Errorf("standard did not exercise the headroom crusher: %v", req.Compressed.Steps)
+	}
+}
+
+func TestApplyCompressionOutputStyle(t *testing.T) {
+	s := &Server{}
+	req := &provider.ChatRequest{
+		Model:    "m",
+		Messages: []provider.Message{{Role: "user", Content: "One sentence here. Two follows now. Three is last indeed."}},
+		Compression: &provider.CompressionRequest{
+			Mode:                 "standard",
+			OutputStyle:          compress.EngineStylePonytail,
+			LossyMaxPromptTokens: 50,
+		},
+	}
+	s.applyCompression(req)
+	if req.Compressed == nil || !req.Compressed.Applied {
+		t.Fatalf("expected compression to apply")
+	}
+	if !containsStep2(req.Compressed.Steps, compress.StepStylePonytail) {
+		t.Errorf("expected style_ponytail step, got %v", req.Compressed.Steps)
+	}
+	out := req.Messages[0].Content
+	if !strings.Contains(out, "One sentence here.") || !strings.Contains(out, "Three is last indeed.") {
+		t.Errorf("ponytail lost first/last sentence: %s", out)
+	}
+	if strings.Contains(out, "Two follows now.") {
+		t.Errorf("middle sentence was not dropped: %s", out)
 	}
 }

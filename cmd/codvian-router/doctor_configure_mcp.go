@@ -2343,7 +2343,7 @@ func (s *registryMCPSource) CompressionStats() mcp.CompressionStatsEntry {
 	if s.led == nil {
 		return stats
 	}
-	rows, err := s.led.CompressionByProvider(context.Background(), time.Now().Add(-24*time.Hour), time.Now())
+	rows, err := s.led.CompressionByProviderInclusive(context.Background(), time.Now().Add(-24*time.Hour), time.Now())
 	if err != nil {
 		return stats
 	}
