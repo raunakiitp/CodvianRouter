@@ -66,6 +66,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -211,6 +212,13 @@ type audioSpeechWire struct {
 // they differ only in the canonical operation (aliases already
 // mapped by the callers above) and in the request shape.
 func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request, op router.AudioOperation) {
+
+	// A8.2 per-request PII vault scope (mirrors handleChatCompletions).
+	scope := (*guardrails.RequestScope)(nil)
+	if s.reversibleVault != nil {
+		scope = s.reversibleVault.BeginRequest()
+		defer scope.Clear()
+	}
 	handlerStart := time.Now()
 	endpoint, ok := audioEndpointKind(op)
 	if !ok {
@@ -364,7 +372,7 @@ func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request, op router.A
 	// request makes zero provider calls. For audio uploads
 	// without a prompt field there is no text to scan (see
 	// the package doc).
-	if blocked := s.applyGuardrails(ctx, w, &bookReq, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyGuardrails(ctx, w, &bookReq, s.keyGuardrailScope(r), scope); blocked {
 		return
 	}
 	// Plugin pre-request hooks: the same pipeline as chat

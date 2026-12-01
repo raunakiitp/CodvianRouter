@@ -1077,6 +1077,13 @@ func (s *Server) handleGeminiModelAction(w http.ResponseWriter, r *http.Request)
 // well; and ReplayExemption in internal/router/preread.go gives
 // this surface no exemption, as for chat.)
 func (s *Server) geminiGenerate(w http.ResponseWriter, r *http.Request, model string, stream bool) {
+
+	// A8.2 per-request PII vault scope (mirrors handleChatCompletions).
+	scope := (*guardrails.RequestScope)(nil)
+	if s.reversibleVault != nil {
+		scope = s.reversibleVault.BeginRequest()
+		defer scope.Clear()
+	}
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), s.timeout)
 	defer cancel()
@@ -1167,7 +1174,7 @@ func (s *Server) geminiGenerate(w http.ResponseWriter, r *http.Request, model st
 	req.CacheControls = parseCacheControls(r)
 	req.Stream = stream
 	req.Endpoint = provider.EndpointGeminiGenerateContent
-	if blocked := s.applyGuardrails(ctx, w, &req, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyGuardrails(ctx, w, &req, s.keyGuardrailScope(r), scope); blocked {
 		return
 	}
 	// P2-MONEY-001: this surface used to rely on the advisory

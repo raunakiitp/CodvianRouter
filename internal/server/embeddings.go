@@ -46,6 +46,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"io"
 	"net/http"
 	"time"
@@ -79,6 +80,13 @@ func (s *Server) handleRerank(w http.ResponseWriter, r *http.Request) {
 // they differ only in the request/response shapes and the
 // endpoint name the engine, ledger and trace carry.
 func (s *Server) handleEmbedRerank(w http.ResponseWriter, r *http.Request, endpoint provider.EndpointKind) {
+
+	// A8.2 per-request PII vault scope (mirrors handleChatCompletions).
+	scope := (*guardrails.RequestScope)(nil)
+	if s.reversibleVault != nil {
+		scope = s.reversibleVault.BeginRequest()
+		defer scope.Clear()
+	}
 	handlerStart := time.Now()
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -229,7 +237,7 @@ func (s *Server) handleEmbedRerank(w http.ResponseWriter, r *http.Request, endpo
 	// Guardrails run on the input text BEFORE any provider is
 	// dialled, exactly as on chat completions. A blocked request
 	// makes zero provider calls.
-	if blocked := s.applyGuardrails(ctx, w, &bookReq, s.keyGuardrailScope(r)); blocked {
+	if blocked := s.applyGuardrails(ctx, w, &bookReq, s.keyGuardrailScope(r), scope); blocked {
 		return
 	}
 	// Plugin pre-request hooks (CHECKLIST 219-220): the same

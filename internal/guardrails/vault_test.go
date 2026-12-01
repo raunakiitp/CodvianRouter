@@ -77,7 +77,10 @@ func TestVaultMintRestoreRoundTrip(t *testing.T) {
 	}
 }
 
-func TestVaultMintDedupsSameValue(t *testing.T) {
+func TestVaultMintNonceFreshTokenPerRequest(t *testing.T) {
+	// A8.2: Mint mints a fresh random-nonce token every time, so the
+	// same value does not map to the same token across requests. A
+	// token is not a stable per-value id; it is a per-mint handle.
 	v := NewVault(newTestSealer(), "")
 	a, err := v.Mint("email", "alice@example.com")
 	if err != nil {
@@ -87,11 +90,17 @@ func TestVaultMintDedupsSameValue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Mint 2: %v", err)
 	}
-	if a != b {
-		t.Fatalf("same value minted two tokens: %q vs %q", a, b)
+	if a == b {
+		t.Fatalf("same value minted the same token twice (%q) — A8.2 requires a fresh nonce per request", a)
 	}
-	if got := v.Count(); got != 1 {
-		t.Fatalf("Count = %d, want 1", got)
+	if got := v.Count(); got != 2 {
+		t.Fatalf("Count = %d, want 2 (two distinct nonce entries)", got)
+	}
+	// Both restore to the same original value.
+	r1, n1 := v.Restore("x " + a)
+	r2, n2 := v.Restore("y " + b)
+	if n1 != 1 || r1 != "x alice@example.com" || n2 != 1 || r2 != "y alice@example.com" {
+		t.Fatalf("restores = (%q,%d) (%q,%d), want alice twice", r1, n1, r2, n2)
 	}
 }
 
@@ -435,5 +444,88 @@ func TestStreamRestorerMultipleTokens(t *testing.T) {
 	}
 	if got := r.Restored(); got != 2 {
 		t.Fatalf("Restored = %d, want 2", got)
+	}
+}
+
+func TestVaultCapsRefuseHonestly(t *testing.T) {
+	// A8.2: a minted token is never silently dropped. A mint that
+	// would push the vault past a cap returns an error; the caller
+	// falls back to the dead placeholderholaker, never a leak.
+	v := NewVault(newTestSealer(), "")
+	v.SetCaps(2, 16, 0) // 2 entries, 16-char values, no total-byte cap
+	if _, err := v.Mint("email", "a@b.com"); err != nil {
+		t.Fatalf("first mint: %v", err)
+	}
+	if _, err := v.Mint("email", "c@d.com"); err != nil {
+		t.Fatalf("second mint: %v", err)
+	}
+	if _, err := v.Mint("email", "e@f.com"); err == nil {
+		t.Fatal("mint past the entry cap: want a refusal error, got nil")
+	}
+
+	// Value-length cap.
+	v2 := NewVault(newTestSealer(), "")
+	v2.SetCaps(0, 8, 0) // only a value-length cap
+	if _, err := v2.Mint("email", "a@b.com"); err != nil {
+		t.Fatalf("short value mint: %v", err)
+	}
+	if _, err := v2.Mint("email", "longer-than-8"); err == nil {
+		t.Fatal("mint past the value-length cap: want a refusal error, got nil")
+	}
+}
+
+func TestVaultCapsTotalBytesRefuse(t *testing.T) {
+	// A8.2 total-byte cap: sealed values sum toward a bound.
+	v := NewVault(newTestSealer(), "")
+	// The sealed value carries GCM overhead (nonce + tag + prefix), so
+	// a single 2-char value seals to tens of bytes. Cap exactly at the
+	// first sealed size: the second mint must refuse.
+	first, err := v.Mint("email", "ab")
+	if err != nil {
+		t.Fatalf("first mint: %v", err)
+	}
+	v.mu.Lock()
+	sealed := totalVaultBytes(v.entries)
+	v.mu.Unlock()
+	v.SetCaps(0, 0, sealed) // only a total-byte cap, exactly one entry fits
+	_ = first
+	if _, err := v.Mint("email", "cd"); err == nil {
+		t.Fatal("mint past the total-byte cap: want a refusal error, got nil")
+	}
+}
+
+func TestVaultRequestScopeClearsOwnTokens(t *testing.T) {
+	// A8.2 per-request clearing: a RequestScope clears exactly the
+	// tokens it minted, never another request's, and dedups within
+	// the request (the same value mints one token both occurrences
+	// share).
+	v := NewVault(newTestSealer(), "")
+	// A separate request mints its own token.
+	other, err := v.Mint("email", "other@example.com")
+	if err != nil {
+		t.Fatalf("other mint: %v", err)
+	}
+	scope := v.BeginRequest()
+	a, err := scope.Mint("email", "alice@example.com")
+	if err != nil {
+		t.Fatalf("scope mint a: %v", err)
+	}
+	b, err := scope.Mint("email", "alice@example.com")
+	if err != nil {
+		t.Fatalf("scope mint b: %v", err)
+	}
+	if a != b {
+		t.Fatalf("same value in one request minted two tokens: %q vs %q", a, b)
+	}
+	if got := v.Count(); got != 2 {
+		t.Fatalf("Count before clear = %d, want 2", got)
+	}
+	scope.Clear()
+	if got := v.Count(); got != 1 {
+		t.Fatalf("Count after scope clear = %d, want 1 (only the other request's token)", got)
+	}
+	// The other request's token still restores.
+	if restored, n := v.Restore("x " + other); n != 1 || restored != "x other@example.com" {
+		t.Fatalf("other restore = (%q,%d), want other value, 1", restored, n)
 	}
 }
