@@ -515,7 +515,7 @@ Browse what the catalog offers with `./codvian-router catalog`.
 
 ## Testing and CI
 
-- **55 packages with tests** (of 57 packages), **5,039 test functions**,
+- **62 packages with tests** (of 63 packages), **5,586 test functions**,
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

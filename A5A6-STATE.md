@@ -7,7 +7,7 @@ from source on main, not from a prior summary. Base at run start: 731c1e5.
 
 2e9e64a - Merge PR #203 (state and README correction). Last code merge: 328ee85, PR #201, A5-R3 mcp:connect transport gate.
 Remainder-run PRs #188 through #203 merged (state/doc PRs included); #199 closed unmerged, superseded by #203.
-Required CI checks all green: ci, client-smoke, bench-smoke, sbom-and-vuln, playwright (plus fuzz, windows, redis, secret-scan, real-bench).
+Required CI checks all green: ci, client-smoke, bench-smoke, sbom-and-vuln, playwright (plus fuzz, windows, redis, secret-scan, real-bench) — CI 6/6 on the run head.
 
 ## What shipped, and where
 
@@ -31,12 +31,12 @@ in Raunak name.
 
 | Item | PR | Evidence |
 |---|---|---|
-| R1 all six depth functions on the live path | #198 | depth_wiring.go applyRequestDepth is called from translateRequest (hub.go:80) for every canonical OpenAI request: HoistDeferredTools, CoerceSchema per target dialect, NormalizeToolCalls, StrictSystemHoist ordering, ReasoningReplayForFormat guard, and MarshalToolsXML for the text-only Cursor target. Nine fail-when-removed tests in depth_wiring_test.go; stubbing the pipeline fails 8 of 9. |
+| R1 all six depth functions on the live path | #198 | depth_wiring.go applyRequestDepth is called from translateRequest (hub.go:80) for every canonical OpenAI request: HoistDeferredTools, CoerceSchema per target dialect, NormalizeToolCalls, StrictSystemHoist ordering, ReasoningReplayForFormat guard, and MarshalToolsXML for the text-only Cursor target. Eight fail-when-removed tests in depth_wiring_test.go; stubbing the pipeline fails 7 of 8. |
 | R2 web-tool shim on the live path | #198 (with R1) | Cursor is text-only: client tools are serialized into the leading system prompt by webtool.SerializeTools (via MarshalToolsXML) and a tool-call emission in the reply is parsed back by webtool.ParseToolCalls (via ParseXMLToolCalls) into canonical tool_calls with finish_reason tool_calls, tested through translateRequest and translateResponse. R1 and R2 share hub.go and translateRequest, so they shipped as one PR to avoid a guaranteed conflict; this is the one deviation from one-PR-per-piece. |
 | R3 request-path error mapping plus antigravity pair | #189 | translateRequest routes pair Request and final StripTarget errors through mapRequestError; refusals keep their classification. Antigravity now registers MapAntigravityToOpenAI (9 of 9 pairs). request_error_test.go drives every pair. |
 | R4 thread gate reads the real target format | #194 | server.GateThreadWire resolves the target wire from relayResolver.ResolveRelayTarget and is the single implementation; the hardcoded FormatOpenAI check is gone. 400 thread_unsupported_request on an unsupported target; unthreaded passes. Tests TestThreadGateReadsTargetFormatNotHardcodedOpenAI and TestThreadGateUsesOneGateImplementation. |
 
-## Verification on 328ee85 (fresh clone)
+## Verification on 2e9e64a (fresh clone)
 
 - go build -buildvcs=false ./... : clean.
 - go vet -buildvcs=false ./... : clean.
