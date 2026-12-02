@@ -65,6 +65,9 @@ func (s *Server) ensureEvalStore() (*eval.Store, error) {
 		return nil, err
 	}
 	st.store = store
+	// Cost on a run record is priced from this server's price book and
+	// ledger prices; unpriced models stay nil (unknown), never 0.
+	store.SetPriceFn(s.evalPriceFn())
 	return st.store, nil
 }
 
@@ -146,6 +149,7 @@ func (s *Server) stopEvalScheduler() {
 type evalScheduleView struct {
 	ID                    string    `json:"id"`
 	Suite                 string    `json:"suite"`
+	Model                 string    `json:"model,omitempty"`
 	Every                 string    `json:"every"`
 	Enabled               bool      `json:"enabled"`
 	TimeZone              string    `json:"time_zone,omitempty"`
@@ -159,6 +163,7 @@ func (s *Server) evalScheduleViewOf(sch *eval.Schedule) evalScheduleView {
 	v := evalScheduleView{
 		ID:                    sch.ID,
 		Suite:                 sch.Suite,
+		Model:                 sch.Model,
 		Every:                 sch.Every.String(),
 		Enabled:               sch.Enabled,
 		TimeZone:              sch.TimeZone,
@@ -188,6 +193,7 @@ func (s *Server) handleEvalSchedules(w http.ResponseWriter, r *http.Request) {
 type evalScheduleInput struct {
 	ID                    string   `json:"id"`
 	Suite                 string   `json:"suite"`
+	Model                 string   `json:"model,omitempty"`
 	Every                 string   `json:"every"` // Go duration string
 	Enabled               *bool    `json:"enabled"`
 	TimeZone              string   `json:"time_zone,omitempty"`
@@ -220,7 +226,7 @@ func (s *Server) handleEvalScheduleCreate(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid or missing 'every' duration (e.g. 1h30m)")
 		return
 	}
-	sch := &eval.Schedule{ID: in.ID, Suite: in.Suite, Every: every, TimeZone: in.TimeZone}
+	sch := &eval.Schedule{ID: in.ID, Suite: in.Suite, Model: in.Model, Every: every, TimeZone: in.TimeZone}
 	if in.Enabled != nil {
 		sch.Enabled = *in.Enabled
 	} else {
@@ -275,6 +281,12 @@ func (s *Server) handleEvalScheduleByID(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 			return
 		}
+		if in.Suite != "" {
+			sch.Suite = in.Suite
+		}
+		if in.Model != "" {
+			sch.Model = in.Model
+		}
 		if in.Every != "" {
 			every, err := time.ParseDuration(in.Every)
 			if err != nil || every <= 0 {
@@ -327,38 +339,50 @@ func (s *Server) handleEvalScheduleDelete(w http.ResponseWriter, r *http.Request
 
 // evalRunView is the history projection.
 type evalRunView struct {
-	ID           string             `json:"id"`
-	ScheduleID   string             `json:"schedule_id"`
-	Suite        string             `json:"suite"`
-	StartedAt    time.Time          `json:"started_at"`
-	FinishedAt   time.Time          `json:"finished_at"`
-	Status       string             `json:"status"`
-	PassRate     float64            `json:"pass_rate"`
-	Total        int                `json:"total"`
-	Passed       int                `json:"passed"`
-	FailedCases  []string           `json:"failed_cases,omitempty"`
-	Failures     []eval.CaseFailure `json:"failures,omitempty"`
-	LatencyMs    int64              `json:"latency_ms"`
-	Error        string             `json:"error,omitempty"`
-	IsRegression bool               `json:"is_regression"`
+	ID               string             `json:"id"`
+	ScheduleID       string             `json:"schedule_id"`
+	ComparisonID     string             `json:"comparison_id,omitempty"`
+	Suite            string             `json:"suite"`
+	Model            string             `json:"model,omitempty"`
+	StartedAt        time.Time          `json:"started_at"`
+	FinishedAt       time.Time          `json:"finished_at"`
+	Status           string             `json:"status"`
+	PassRate         float64            `json:"pass_rate"`
+	Total            int                `json:"total"`
+	Passed           int                `json:"passed"`
+	FailedCases      []string           `json:"failed_cases,omitempty"`
+	Failures         []eval.CaseFailure `json:"failures,omitempty"`
+	CaseResults      []eval.CaseResult  `json:"case_results,omitempty"`
+	LatencyMs        int64              `json:"latency_ms"`
+	PromptTokens     int                `json:"prompt_tokens,omitempty"`
+	CompletionTokens int                `json:"completion_tokens,omitempty"`
+	CostUSD          *float64           `json:"cost_usd"`
+	Error            string             `json:"error,omitempty"`
+	IsRegression     bool               `json:"is_regression"`
 }
 
 func (s *Server) evalRunViewOf(run eval.Run) evalRunView {
 	return evalRunView{
-		ID:           run.ID,
-		ScheduleID:   run.ScheduleID,
-		Suite:        run.Suite,
-		StartedAt:    run.StartedAt,
-		FinishedAt:   run.FinishedAt,
-		Status:       run.Status,
-		PassRate:     run.PassRate,
-		Total:        run.Total,
-		Passed:       run.Passed,
-		FailedCases:  run.FailedCases,
-		Failures:     run.Failures,
-		LatencyMs:    run.LatencyMs,
-		Error:        run.Error,
-		IsRegression: run.IsRegression,
+		ID:               run.ID,
+		ScheduleID:       run.ScheduleID,
+		ComparisonID:     run.ComparisonID,
+		Suite:            run.Suite,
+		Model:            run.Model,
+		StartedAt:        run.StartedAt,
+		FinishedAt:       run.FinishedAt,
+		Status:           run.Status,
+		PassRate:         run.PassRate,
+		Total:            run.Total,
+		Passed:           run.Passed,
+		FailedCases:      run.FailedCases,
+		Failures:         run.Failures,
+		CaseResults:      run.CaseResults,
+		LatencyMs:        run.LatencyMs,
+		PromptTokens:     run.PromptTokens,
+		CompletionTokens: run.CompletionTokens,
+		CostUSD:          run.CostUSD,
+		Error:            run.Error,
+		IsRegression:     run.IsRegression,
 	}
 }
 
@@ -418,4 +442,20 @@ func (s *Server) registerEvalRoutes(mux *http.ServeMux) {
 	s.register(mux, "DELETE", "/api/eval/schedules/{id}", s.handleEvalScheduleDelete)
 	s.register(mux, "GET", "/api/eval/schedules/{id}/history", s.handleEvalScheduleHistory)
 	s.register(mux, "GET", "/api/eval/schedules/{id}/trends", s.handleEvalScheduleTrends)
+
+	// A12-S3: named suites, model comparison/scorecards, per-model and
+	// cost trends. Reads are MANAGEMENT; anything that rewrites a suite,
+	// spends provider credits or creates a comparison is admin-scoped.
+	s.register(mux, "GET", "/api/eval/suites", s.handleEvalSuites)
+	s.register(mux, "POST", "/api/eval/suites/{id}", s.handleEvalSuiteCreate)
+	s.register(mux, "GET", "/api/eval/suites/{id}", s.handleEvalSuiteByID)
+	s.register(mux, "PATCH", "/api/eval/suites/{id}", s.handleEvalSuiteByID)
+	s.register(mux, "DELETE", "/api/eval/suites/{id}", s.handleEvalSuiteByID)
+	s.register(mux, "GET", "/api/eval/comparisons", s.handleEvalComparisons)
+	s.register(mux, "POST", "/api/eval/comparisons", s.handleEvalComparisonCreate)
+	s.register(mux, "GET", "/api/eval/comparisons/{id}", s.handleEvalComparisonByID)
+	s.register(mux, "GET", "/api/eval/scorecard", s.handleEvalScorecard)
+	s.register(mux, "GET", "/api/eval/trends/models", s.handleEvalModelTrends)
+	s.register(mux, "GET", "/api/eval/trends/cost", s.handleEvalCostTrend)
+	s.register(mux, "POST", "/api/eval/schedules/{id}/run", s.handleEvalScheduleRun)
 }

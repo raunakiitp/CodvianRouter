@@ -3833,6 +3833,53 @@ resp = client.chat.completions.create(
                   <div id="evalRunsEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No runs yet — schedules will populate history as they execute.</div>
                 </div>
               </div>
+
+              <!-- A12-S3 named suites + scoring strategies -->
+              <div class="card" style="margin-top:14px">
+                <div class="card-head"><h3>Suites</h3><div class="right"><span class="sub" id="evalSuitesMeta">Loading live data…</span></div></div>
+                <div class="card-body">
+                  <p style="margin-top:0; color:var(--text-2); font-size:13px">A suite is a named, persisted set of cases. Each case names the scoring strategy that scores it — <span class="mono">contains</span>, <span class="mono">exact</span> or <span class="mono">regex</span> — so a pass rate is that strategy's verdict on a fixed prompt, never a quality score.</p>
+                  <table>
+                    <thead><tr><th>Suite</th><th>Name</th><th class="num">Cases</th><th>Built-in</th><th>Used by</th></tr></thead>
+                    <tbody id="evalSuitesBody"></tbody>
+                  </table>
+                  <div id="evalSuitesEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No suites reported.</div>
+                  <div id="evalSuiteCases" style="display:none; margin-top:12px; font-size:12.5px"></div>
+                </div>
+              </div>
+
+              <!-- A12-S3 model comparison + scorecard -->
+              <div class="card" style="margin-top:14px">
+                <div class="card-head"><h3>Model comparison</h3><div class="right"><span class="sub" id="evalCompareMeta">Loading live data…</span></div></div>
+                <div class="card-body">
+                  <p style="margin-top:0; color:var(--text-2); font-size:13px">One suite run against two or more models. Every row is built from the real runs of that comparison; a comparison with no runs reads as empty, never as zeros.</p>
+                  <div id="evalCompareList" style="font-size:13px"></div>
+                  <div id="evalCompareEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No comparisons yet — create one via POST /api/eval/comparisons.</div>
+                </div>
+              </div>
+
+              <!-- A12-S3 per-model + cost trends -->
+              <div class="card" style="margin-top:14px">
+                <div class="card-head"><h3>Per-model pass rate trend</h3><div class="right"><span class="sub" id="evalModelTrendMeta">Loading live data…</span></div></div>
+                <div class="card-body">
+                  <table>
+                    <thead><tr><th>Model</th><th class="num">Scored runs</th><th>Latest</th><th>Baseline</th><th>Direction</th></tr></thead>
+                    <tbody id="evalModelTrendBody"></tbody>
+                  </table>
+                  <div id="evalModelTrendEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No model has a scored run yet — nothing measured, so nothing is shown.</div>
+                </div>
+              </div>
+
+              <div class="card" style="margin-top:14px">
+                <div class="card-head"><h3>Cost over time</h3><div class="right"><span class="sub" id="evalCostTrendMeta">Loading live data…</span></div></div>
+                <div class="card-body">
+                  <table>
+                    <thead><tr><th>Run</th><th>Model</th><th>Suite</th><th class="num">Prompt</th><th class="num">Completion</th><th class="num">Cost</th></tr></thead>
+                    <tbody id="evalCostTrendBody"></tbody>
+                  </table>
+                  <div id="evalCostTrendEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No priced run yet — an unpriced model is unknown, never $0.</div>
+                </div>
+              </div>
             </section>
 
             <!-- P3-D Guardrails (dedicated view) -->
@@ -4415,6 +4462,9 @@ function go(view){
     if(view === "batch"){ m10_16LoadBatch(m10_16BatchKeyed); }
     /* Same for Responses: identifiers + chains, refreshed on open. */
     if(view === "responses"){ m10_16LoadResponses(); }
+    /* Same for Eval Schedules: suites, comparisons/scorecard, and the
+       per-model + cost trends, all live from the eval API. */
+    if(view === "eval-schedules"){ a12EvalLoad(false); }
     /* Same for Audit: the live audit feed, refreshed on open. */
     if(view === "audit"){ m10_9LoadAudit(m10_9Keyed); }
     /* Nav, breadcrumb and mobile sidebar respond instantly so the click
@@ -12971,6 +13021,249 @@ function go(view){
     if(ky && ky.classList.contains("on")) loadRouterKeys();
   }, 5000);
 
+
+  /* ---------- A12-S3 evaluation suites, comparison, scorecard, trends ----------
+     Every number below is rendered from a real feed: GET /api/eval/suites,
+     /api/eval/comparisons, /api/eval/trends/models and
+     /api/eval/trends/cost. Honesty rules encoded here, not just in the
+     copy:
+       - an absent measurement renders "—", never 0;
+       - an empty list renders its empty state, never a zero-filled row;
+       - a cost is "$unknown" when the run was unpriced, "—" when absent. */
+  /* A12-S3-PURE-START */
+  function a12FmtPct(v){
+    if(v === null || v === undefined || isNaN(Number(v))) return "—";
+    return (Number(v) * 100).toFixed(1) + "%";
+  }
+  function a12FmtUSD(v){
+    if(v === null || v === undefined || isNaN(Number(v))) return "—";
+    var n = Number(v);
+    if(n === 0) return "$0";
+    return "$" + n.toFixed(n < 0.01 ? 6 : 4);
+  }
+  function a12FmtMs(v){
+    if(v === null || v === undefined) return "—";
+    return fmtNum(v) + "ms";
+  }
+  function a12FmtWhen(v){
+    if(!v) return "—";
+    var d = new Date(v);
+    if(isNaN(d.getTime())) return "—";
+    return d.toISOString().replace("T", " ").replace(/\.\d+Z$/, "Z");
+  }
+  function a12Pill(text, kind){
+    return '<span class="pill ' + escHtml(kind) + '">' + escHtml(text) + '</span>';
+  }
+  function a12DirectionPill(dir){
+    if(dir === "up") return a12Pill("up", "up");
+    if(dir === "down") return a12Pill("down", "down");
+    if(dir === "flat") return a12Pill("flat", "flat");
+    return a12Pill("unknown — one run is a measurement", "flat");
+  }
+  function a12SetState(keyCard, errCard, errText, message){
+    if(keyCard) keyCard.style.display = (message === "needs-key") ? "block" : "none";
+    if(errCard){
+      if(message && message !== "needs-key" && message !== "ok"){
+        errCard.style.display = "block";
+        if(errText) errText.textContent = message;
+      } else {
+        errCard.style.display = "none";
+      }
+    }
+  }
+  function a12RenderSuites(payload){
+    var body = $("#evalSuitesBody");
+    var empty = $("#evalSuitesEmpty");
+    var meta = $("#evalSuitesMeta");
+    var suites = (payload && payload.suites) || [];
+    if(body){
+      body.innerHTML = "";
+      suites.forEach(function(su){
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td class="mono" style="font-size:12.5px">' + escHtml(su.id) + '</td>' +
+          '<td>' + escHtml(su.name || "") + '</td>' +
+          '<td class="num mono">' + fmtNum(su.case_count || 0) + '</td>' +
+          '<td>' + (su.builtin ? "yes" : "no") + '</td>' +
+          '<td class="mono" style="font-size:12px">' + ((su.used_by_schedules || []).map(escHtml).join(", ") || "—") + '</td>';
+        body.appendChild(tr);
+      });
+    }
+    if(empty) empty.style.display = suites.length === 0 ? "block" : "none";
+    if(meta) meta.textContent = suites.length === 0 ? "No suites" : fmtNum(suites.length) + " suites · " + ((payload && payload.strategies) || []).join(" / ");
+    /* Cases of the first suite, so the scoring strategies are visible. */
+    var detail = $("#evalSuiteCases");
+    if(detail){
+      var first = suites[0];
+      if(!first || !first.cases || first.cases.length === 0){
+        detail.style.display = "none";
+        detail.innerHTML = "";
+      } else {
+        detail.style.display = "block";
+        detail.innerHTML = '<div style="color:var(--text-2); margin-bottom:6px">Cases of <span class="mono">' + escHtml(first.id) + '</span></div>' +
+          first.cases.map(function(c){
+            var expectation = c.strategy === "exact" ? (c.expect_exact || "") :
+              (c.strategy === "regex" ? (c.expect_regex || "") : (c.expect_contains || []).join(" + "));
+            return '<div style="display:flex; gap:10px; padding:5px 0; border-bottom:1px solid var(--ring)">' +
+              '<span class="mono" style="flex:1 1 40%">' + escHtml(c.id) + '</span>' +
+              '<span style="flex:0 0 90px" class="mono">' + escHtml(c.strategy || "contains") + '</span>' +
+              '<span style="flex:1 1 40%; color:var(--text-2)" class="mono">' + escHtml(expectation) + '</span>' +
+              '<span class="mono" style="flex:0 0 80px; text-align:right">' + fmtNum(c.max_latency_ms || 0) + 'ms</span>' +
+              '</div>';
+          }).join("");
+      }
+    }
+  }
+  function a12RenderCompare(list){
+    var host = $("#evalCompareList");
+    var empty = $("#evalCompareEmpty");
+    var meta = $("#evalCompareMeta");
+    var items = Array.isArray(list) ? list : [];
+    if(host){
+      host.innerHTML = "";
+      items.forEach(function(cmp){
+        var card = cmp.scorecard || {};
+        var models = card.models || [];
+        var div = document.createElement("div");
+        div.style.cssText = "padding:10px 0; border-bottom:1px solid var(--ring)";
+        var head = '<div style="display:flex; gap:10px; align-items:center; margin-bottom:6px">' +
+          '<span class="mono">' + escHtml(cmp.id) + '</span>' +
+          '<span>' + escHtml(cmp.name || "comparison") + '</span>' +
+          a12Pill(cmp.status, cmp.status === "completed" ? "up" : (cmp.status === "failed" ? "down" : "flat")) +
+          '<span class="sub mono">suite ' + escHtml(cmp.suite) + ' · ' + fmtNum(card.runs || 0) + ' run(s)</span>' +
+          '</div>';
+        if(models.length === 0){
+          div.innerHTML = head + '<div style="color:var(--text-2); font-size:13px">No runs yet — this comparison is empty, not zero-scored.</div>';
+          host.appendChild(div);
+          return;
+        }
+        var rows = models.map(function(ms){
+          return '<tr>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(ms.model) + '</td>' +
+            '<td class="num mono">' + fmtNum(ms.runs) + '</td>' +
+            '<td class="num mono">' + fmtNum(ms.completed_runs) + '</td>' +
+            '<td class="num mono">' + a12FmtPct(ms.pass_rate) + '</td>' +
+            '<td class="num mono">' + a12FmtMs(ms.avg_latency_ms) + '</td>' +
+            '<td class="num mono">' + (ms.cost_usd === null ? "unknown" : a12FmtUSD(ms.cost_usd)) + '</td>' +
+            '<td class="num mono">' + fmtNum(ms.unpriced_runs || 0) + '</td>' +
+            '</tr>';
+        }).join("");
+        var cases = cmp.scorecard && cmp.scorecard.case_table ? cmp.scorecard.case_table : [];
+        var caseRows = "";
+        cases.forEach(function(tbl){
+          (tbl.cases || []).forEach(function(cs){
+            caseRows += '<tr>' +
+              '<td class="mono" style="font-size:12px">' + escHtml(tbl.model) + '</td>' +
+              '<td class="mono" style="font-size:12px">' + escHtml(cs.case_id) + '</td>' +
+              '<td class="mono" style="font-size:12px">' + escHtml(cs.strategy || "") + '</td>' +
+              '<td class="num mono">' + fmtNum(cs.passes) + '</td>' +
+              '<td class="num mono">' + fmtNum(cs.failures) + '</td>' +
+              '<td class="num mono">' + a12FmtMs(cs.avg_latency_ms) + '</td>' +
+              '</tr>';
+          });
+        });
+        div.innerHTML = head +
+          '<table><thead><tr><th>Model</th><th class="num">Runs</th><th class="num">Scored</th><th class="num">Pass rate</th><th class="num">Avg latency</th><th class="num">Cost</th><th class="num">Unpriced</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+          (caseRows ? '<table style="margin-top:10px"><thead><tr><th>Model</th><th>Case</th><th>Strategy</th><th class="num">Passes</th><th class="num">Failures</th><th class="num">Avg</th></tr></thead><tbody>' + caseRows + '</tbody></table>' : '');
+        host.appendChild(div);
+      });
+    }
+    if(empty) empty.style.display = items.length === 0 ? "block" : "none";
+    if(meta) meta.textContent = items.length === 0 ? "No comparisons" : fmtNum(items.length) + " comparison(s)";
+  }
+  function a12RenderModelTrends(trends){
+    var body = $("#evalModelTrendBody");
+    var empty = $("#evalModelTrendEmpty");
+    var meta = $("#evalModelTrendMeta");
+    var items = Array.isArray(trends) ? trends : [];
+    if(body){
+      body.innerHTML = "";
+      items.forEach(function(mt){
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td class="mono" style="font-size:12.5px">' + escHtml(mt.model) + '</td>' +
+          '<td class="num mono">' + fmtNum(mt.completed_runs || 0) + '</td>' +
+          '<td class="num mono">' + a12FmtPct(mt.latest_pass_rate) + '</td>' +
+          '<td class="num mono">' + a12FmtPct(mt.baseline_pass_rate) + '</td>' +
+          '<td>' + a12DirectionPill(mt.direction) + '</td>';
+        body.appendChild(tr);
+      });
+    }
+    if(empty) empty.style.display = items.length === 0 ? "block" : "none";
+    if(meta) meta.textContent = items.length === 0 ? "No scored runs" : fmtNum(items.length) + " model(s)";
+  }
+  function a12RenderCostTrend(ct){
+    var body = $("#evalCostTrendBody");
+    var empty = $("#evalCostTrendEmpty");
+    var meta = $("#evalCostTrendMeta");
+    var points = (ct && ct.points) || [];
+    if(body){
+      body.innerHTML = "";
+      points.forEach(function(pt){
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td class="mono" style="font-size:12px">' + escHtml(pt.run_id) + '</td>' +
+          '<td class="mono" style="font-size:12px">' + escHtml(pt.model || "—") + '</td>' +
+          '<td class="mono" style="font-size:12px">' + escHtml(pt.suite || "—") + '</td>' +
+          '<td class="num mono">' + fmtNum(pt.prompt_tokens || 0) + '</td>' +
+          '<td class="num mono">' + fmtNum(pt.completion_tokens || 0) + '</td>' +
+          '<td class="num mono">' + a12FmtUSD(pt.cost_usd) + '</td>';
+        body.appendChild(tr);
+      });
+    }
+    if(empty) empty.style.display = points.length === 0 ? "block" : "none";
+    if(meta){
+      var parts = [fmtNum(points.length) + " priced run(s)"];
+      if(ct && ct.unpriced_runs) parts.push(fmtNum(ct.unpriced_runs) + " unpriced (cost unknown)");
+      if(ct && ct.total_cost_usd !== null && ct.total_cost_usd !== undefined) parts.push("total " + a12FmtUSD(ct.total_cost_usd));
+      if(ct && ct.cost_per_run_usd !== null && ct.cost_per_run_usd !== undefined) parts.push("per run " + a12FmtUSD(ct.cost_per_run_usd));
+      meta.textContent = parts.join(" · ");
+    }
+  }
+  /* A12-S3-PURE-END */
+  function a12EvalLoad(useKey){
+    var headers = null;
+    if(useKey){
+      headers = adminHeaders();
+      if(!headers) return;
+    }
+    var opts = headers ? {headers: headers} : undefined;
+    var keyCard = $("#evalSchedKeyCard");
+    var errCard = $("#evalSchedErrorCard");
+    var errText = $("#evalSchedError");
+    var failed = [];
+    function loadJSON(path, render){
+      return fetch(path, opts).then(function(r){
+        if(r.status === 401 || r.status === 403){
+          a12SetState(keyCard, errCard, errText, "needs-key");
+          throw new Error("auth");
+        }
+        if(!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      }).then(render).catch(function(e){
+        if(e && e.message === "auth") return;
+        failed.push(path);
+        throw e;
+      });
+    }
+    a12SetState(keyCard, errCard, errText, "ok");
+    return Promise.all([
+      loadJSON("/api/eval/suites", a12RenderSuites),
+      loadJSON("/api/eval/comparisons?limit=20", a12RenderCompare),
+      loadJSON("/api/eval/trends/models?limit=20", a12RenderModelTrends),
+      loadJSON("/api/eval/trends/cost?limit=50", a12RenderCostTrend)
+    ]).catch(function(){
+      if(failed.length > 0){
+        a12SetState(keyCard, errCard, errText, "Could not load " + failed.join(", ") + " — the feed did not answer. Nothing above is measured.");
+      }
+    });
+  }
+  (function(){
+    var btn = $("#evalSchedRefreshBtn");
+    if(btn) btn.addEventListener("click", function(){ a12EvalLoad(false); a12EvalLoad(true); });
+    var loadBtn = $("#evalSchedLoadBtn");
+    if(loadBtn) loadBtn.addEventListener("click", function(){ a12EvalLoad(true); });
+  })();
   /* ---------- Guardrails ---------- */
   /* Last per-type toggle state from the feed (B3-17): the
      click handler computes the POSTed disabled_types list

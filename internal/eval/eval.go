@@ -1,18 +1,22 @@
 // Package eval is a small, honest evaluation harness for Codvian Router.
 //
 // It runs a list of Cases against an Engine and reports, per case,
-// whether the response contained every expected substring within the
-// latency budget. That is ALL it checks.
+// whether the response satisfied that case's NAMED scoring strategy
+// within the latency budget. Three strategies exist (see strategy.go):
+// "contains" (every expected substring appears, case-insensitive),
+// "exact" (the trimmed response equals the expected string exactly,
+// case-sensitive) and "regex" (the response matches the case's regular
+// expression). A case names its strategy; Result.Strategy and the
+// persisted run record name the strategy that actually scored it.
 //
-// Scoring honesty: a "pass" means only that every string in
-// Case.ExpectContains appeared in the response (case-insensitively) and,
-// when Case.MaxLatencyMs > 0, that the call finished within that budget.
-// The harness does NOT judge answer quality, correctness, relevance,
-// factual accuracy, tone, or completeness beyond those substrings. A
-// response can pass while being wrong, misleading, or mostly nonsense,
-// as long as it happens to contain the expected strings; conversely a
-// correct answer phrased differently fails. Treat PassRate as a
-// substring-and-latency smoke signal, never as a quality score.
+// Scoring honesty: a "pass" means only that the case's named strategy
+// returned true and, when Case.MaxLatencyMs > 0, that the call finished
+// within that budget. The harness does NOT judge answer quality,
+// correctness beyond the stated expectation, relevance, tone, or
+// completeness. A response can pass a "contains" case while being wrong
+// or mostly nonsense, as long as the expected strings appear; conversely
+// a correct answer phrased differently fails an "exact" case. Treat a
+// pass rate as the strategy's own verdict, never as a quality score.
 //
 // The harness never panics because an engine misbehaves: engine errors,
 // nil responses, and engine panics are recorded as case failures
@@ -22,7 +26,6 @@ package eval
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
@@ -31,23 +34,38 @@ import (
 // DefaultTimeout is the per-case timeout used when Harness.Timeout is 0.
 const DefaultTimeout = 30 * time.Second
 
-// Case is one evaluation case: a prompt sent to a model, plus the
-// (substring-only) expectations the response must satisfy.
+// Case is one evaluation case: a prompt sent to a model, the strategy
+// that scores the response, and that strategy's expectation.
 type Case struct {
 	// ID identifies the case in reports. It should be unique within a run.
-	ID string
+	ID string `json:"id"`
 	// Prompt is the user message sent to the engine. It may be empty;
 	// see SmokeCases for how the empty-prompt edge case is treated.
-	Prompt string
-	// Model is the model name passed through to the engine.
-	Model string
+	Prompt string `json:"prompt"`
+	// Model is the model name passed through to the engine. A suite run
+	// overrides it with the model under test.
+	Model string `json:"model,omitempty"`
 	// ExpectContains lists substrings that must ALL appear in the
-	// response, compared case-insensitively. An empty list means "any
-	// successful response passes" (subject to the latency check).
-	ExpectContains []string
+	// response, compared case-insensitively. It is the expectation of
+	// the "contains" strategy (the default when Strategy is empty).
+	ExpectContains []string `json:"expect_contains,omitempty"`
+	// ExpectExact is the exact expected response for the "exact"
+	// strategy: the response must equal it after trimming surrounding
+	// whitespace, case-sensitively.
+	ExpectExact string `json:"expect_exact,omitempty"`
+	// ExpectRegex is the RE2 pattern for the "regex" strategy: the
+	// response must match it. An invalid pattern is a case-level error
+	// (and Suite.Validate refuses to store one), never a silent pass.
+	ExpectRegex string `json:"expect_regex,omitempty"`
+	// Strategy names the scoring strategy: "contains", "exact",
+	// "regex", or "none". Empty means "contains". "none" means the case
+	// has no expectation at all and any successful response passes —
+	// it is only legitimate for harness-wiring cases, never for a
+	// named suite case (Suite.Validate refuses one).
+	Strategy string `json:"strategy"`
 	// MaxLatencyMs is the latency budget in milliseconds. 0 means no
 	// latency check is applied (the per-case timeout still applies).
-	MaxLatencyMs int
+	MaxLatencyMs int `json:"max_latency_ms,omitempty"`
 }
 
 // Result is the outcome of running one Case.
@@ -55,23 +73,32 @@ type Result struct {
 	// CaseID is the ID of the case this result belongs to.
 	CaseID string
 	// OK is true only when the engine returned a response (no error, no
-	// timeout) containing every expected substring within the latency
-	// budget. See the package doc: OK is a substring-and-latency signal
-	// only, not a judgement of answer quality.
+	// timeout) satisfying the case's Strategy within the latency budget.
+	// See the package doc: OK is that strategy's verdict only, not a
+	// judgement of answer quality.
 	OK bool
+	// Strategy is the scoring strategy that produced OK: "contains",
+	// "exact", "regex" or "none". Empty only when the case failed
+	// before scoring (engine error, timeout, nil response).
+	Strategy string
 	// LatencyMs is the wall-clock time of the engine call in milliseconds.
 	LatencyMs int64
-	// Missing lists the expected substrings that did not appear in the
-	// response (case-insensitive comparison). Empty on a pass, and empty
-	// when the case failed before a response was available (see Error).
+	// PromptTokens and CompletionTokens are the provider-reported usage
+	// for this call, when the engine reported any (0 otherwise — a
+	// missing report is 0 tokens, never an estimate).
+	PromptTokens     int
+	CompletionTokens int
+	// Missing lists the expectation(s) that the strategy found absent:
+	// the absent substrings for "contains", the expected string for
+	// "exact", the pattern for "regex". Empty on a pass.
 	Missing []string
 	// Response is the engine's raw response content, verbatim. Empty when
 	// the engine errored, timed out, or returned no response.
 	Response string
 	// Error records why a case failed before or during scoring: an engine
-	// error, a timeout, a nil response, or a latency-budget breach. Empty
-	// on a pass; on a missing-substring failure it is empty and Missing
-	// explains the failure instead.
+	// error, a timeout, a nil response, an invalid regex, or a
+	// latency-budget breach. Empty on a pass; on a strategy mismatch it is
+	// empty and Missing explains the failure instead.
 	Error string
 }
 
@@ -89,9 +116,14 @@ type Report struct {
 	StartedAt  time.Time
 	FinishedAt time.Time
 	// PassRate is Passed / Total as a fraction in [0, 1]. It is 0 when
-	// Total is 0 (an empty run), not NaN. It measures substring-and-
-	// latency passes only — see the package doc.
+	// Total is 0 (an empty run), not NaN. It measures passes under each
+	// case's own scoring strategy — see the package doc.
 	PassRate float64
+	// PromptTokens and CompletionTokens are the sums of the per-case
+	// provider-reported usage in Results. 0 when the engine reported
+	// nothing; never an estimate.
+	PromptTokens     int
+	CompletionTokens int
 }
 
 // Engine is the minimal interface the harness needs from a chat backend:
@@ -141,11 +173,13 @@ func (h *Harness) Run(ctx context.Context, cases []Case) Report {
 	for _, c := range cases {
 		results = append(results, h.runOne(ctx, c))
 	}
-	passed := 0
+	passed, promptTok, completionTok := 0, 0, 0
 	for _, r := range results {
 		if r.OK {
 			passed++
 		}
+		promptTok += r.PromptTokens
+		completionTok += r.CompletionTokens
 	}
 	total := len(results)
 	passRate := 0.0
@@ -153,13 +187,15 @@ func (h *Harness) Run(ctx context.Context, cases []Case) Report {
 		passRate = float64(passed) / float64(total)
 	}
 	return Report{
-		Total:      total,
-		Passed:     passed,
-		Failed:     total - passed,
-		Results:    results,
-		StartedAt:  started,
-		FinishedAt: time.Now(),
-		PassRate:   passRate,
+		Total:            total,
+		Passed:           passed,
+		Failed:           total - passed,
+		Results:          results,
+		StartedAt:        started,
+		FinishedAt:       time.Now(),
+		PassRate:         passRate,
+		PromptTokens:     promptTok,
+		CompletionTokens: completionTok,
 	}
 }
 
@@ -217,19 +253,20 @@ func (h *Harness) runOne(ctx context.Context, c Case) (res Result) {
 		return res
 	}
 	res.Response = resp.Content
+	res.PromptTokens = resp.Usage.PromptTokens
+	res.CompletionTokens = resp.Usage.CompletionTokens
 
-	// Substring check only (case-insensitive). This is deliberately not
-	// a quality judgement — see the package doc.
-	lower := strings.ToLower(resp.Content)
-	for _, want := range c.ExpectContains {
-		if want == "" {
-			continue
-		}
-		if !strings.Contains(lower, strings.ToLower(want)) {
-			res.Missing = append(res.Missing, want)
-		}
+	// Named strategy. The case names it; the result records which one
+	// actually ran, so a run record can never be ambiguous about how a
+	// pass was earned. See strategy.go for what each strategy checks.
+	strategy, missing, sErr := scoreCase(c, resp.Content)
+	res.Strategy = strategy
+	if sErr != "" {
+		res.Error = sErr
+		return res
 	}
-	if len(res.Missing) > 0 {
+	if len(missing) > 0 {
+		res.Missing = missing
 		return res
 	}
 

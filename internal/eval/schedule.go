@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,8 +31,13 @@ type Schedule struct {
 	// ID is the stable schedule identifier.
 	ID string `json:"id"`
 	// Suite is the evaluation suite ID to run ("" = the harness's
-	// permanent regression set).
+	// permanent regression set). A schedule NAMES the suite it runs;
+	// an id no suite resolves to is recorded as a failed run, never as
+	// an empty pass.
 	Suite string `json:"suite"`
+	// Model, when set, is the model every case in the suite runs
+	// against (the case's own Model is used when this is empty).
+	Model string `json:"model,omitempty"`
 	// Every is the run interval.
 	Every time.Duration `json:"every_ns"`
 	// Enabled toggles the schedule (paused = not enabled).
@@ -95,22 +101,53 @@ type CaseFailure struct {
 	LatencyMs int64    `json:"latency_ms,omitempty"`
 }
 
+// CaseResult is one case's outcome inside a persisted run. Strategy names
+// the scoring strategy that ACTUALLY scored the case, so a run record is
+// never ambiguous about how a pass was earned.
+type CaseResult struct {
+	CaseID    string   `json:"case_id"`
+	Strategy  string   `json:"strategy"`
+	OK        bool     `json:"ok"`
+	LatencyMs int64    `json:"latency_ms"`
+	Missing   []string `json:"missing,omitempty"`
+	Error     string   `json:"error,omitempty"`
+}
+
 // Run is one persisted evaluation run.
 type Run struct {
-	ID           string        `json:"id"`
-	ScheduleID   string        `json:"schedule_id"`
-	Suite        string        `json:"suite"`
-	StartedAt    time.Time     `json:"started_at"`
-	FinishedAt   time.Time     `json:"finished_at"`
-	Status       string        `json:"status"` // running|completed|failed
-	PassRate     float64       `json:"pass_rate"`
-	Total        int           `json:"total"`
-	Passed       int           `json:"passed"`
-	FailedCases  []string      `json:"failed_cases,omitempty"`
-	Failures     []CaseFailure `json:"failures,omitempty"`
-	LatencyMs    int64         `json:"latency_ms"`
-	Error        string        `json:"error,omitempty"`
-	IsRegression bool          `json:"is_regression"`
+	ID         string `json:"id"`
+	ScheduleID string `json:"schedule_id"`
+	// ComparisonID is set when this run is one leg of a model
+	// comparison; "" for ordinary scheduled runs.
+	ComparisonID string `json:"comparison_id,omitempty"`
+	Suite        string `json:"suite"`
+	// Model is the model this run evaluated ("" when the suite's cases
+	// each carried their own model).
+	Model       string        `json:"model,omitempty"`
+	StartedAt   time.Time     `json:"started_at"`
+	FinishedAt  time.Time     `json:"finished_at"`
+	Status      string        `json:"status"` // running|completed|failed
+	PassRate    float64       `json:"pass_rate"`
+	Total       int           `json:"total"`
+	Passed      int           `json:"passed"`
+	FailedCases []string      `json:"failed_cases,omitempty"`
+	Failures    []CaseFailure `json:"failures,omitempty"`
+	CaseResults []CaseResult  `json:"case_results,omitempty"`
+	// Scored is true when at least one case received a strategy verdict
+	// (pass or fail). It separates "the suite ran and every case failed"
+	// (Scored, PassRate 0 — a real measurement) from "the run could not
+	// score anything" (not Scored: engine errors, no cases, unknown
+	// suite — never reported as a 0% quality score).
+	Scored           bool  `json:"scored"`
+	LatencyMs        int64 `json:"latency_ms"`
+	PromptTokens     int   `json:"prompt_tokens,omitempty"`
+	CompletionTokens int   `json:"completion_tokens,omitempty"`
+	// CostUSD is the priced cost of this run, or nil when the model's
+	// price is unknown. Unknown is nil, never 0 — a run is never
+	// reported as free because its price was missing.
+	CostUSD      *float64 `json:"cost_usd,omitempty"`
+	Error        string   `json:"error,omitempty"`
+	IsRegression bool     `json:"is_regression"`
 }
 
 // TrendPoint is one run's pass rate in a trend series.
@@ -141,20 +178,66 @@ type Trend struct {
 	CompletedRuns    int          `json:"completed_runs"`
 }
 
-// Store persists schedules and run history. The zero value is usable
-// in-memory only; Open adds JSON-file persistence.
+// PriceFn prices a model call in USD from its provider-reported token
+// usage. It returns (cost, true) when the model is priced and
+// (0, false) when it is not — an unpriced model is UNKNOWN, never 0, so a
+// scorecard can say "cost unknown" instead of inventing a free run.
+type PriceFn func(model string, promptTokens, completionTokens int) (float64, bool)
+
+// Store persists schedules, suites, comparisons and run history. The
+// zero value is usable in-memory only; Open adds JSON-file persistence.
 type Store struct {
-	mu        sync.Mutex
-	schedules map[string]*Schedule
-	runs      []Run
-	nextRun   uint64
-	path      string
+	mu          sync.Mutex
+	schedules   map[string]*Schedule
+	suites      map[string]*Suite
+	comparisons map[string]*Comparison
+	runs        []Run
+	nextRun     uint64
+	nextCompare uint64
+	path        string
+	// price, when set, prices a run's usage so history carries cost.
+	// Nil means every run's cost is unknown (CostUSD nil), never 0.
+	price PriceFn
+}
+
+// SetPriceFn installs the price function used to record per-run cost.
+// A nil fn means cost is always unknown.
+func (s *Store) SetPriceFn(fn PriceFn) {
+	s.mu.Lock()
+	s.price = fn
+	s.mu.Unlock()
+}
+
+// priceRun returns the priced cost of a run from its recorded usage, or
+// nil when no price is known. Cost is priced from REAL reported tokens
+// only; a run with no token report is unpriced, never free.
+func (s *Store) priceRun(model string, promptTokens, completionTokens int) *float64 {
+	s.mu.Lock()
+	fn := s.price
+	s.mu.Unlock()
+	if fn == nil || model == "" {
+		return nil
+	}
+	if promptTokens == 0 && completionTokens == 0 {
+		return nil
+	}
+	cost, ok := fn(model, promptTokens, completionTokens)
+	if !ok {
+		return nil
+	}
+	c := cost
+	return &c
 }
 
 // Open returns a Store persisted at path ("" = memory only). It loads
 // any existing schedules/runs so a restart resumes where it left off.
 func Open(path string) (*Store, error) {
-	s := &Store{schedules: map[string]*Schedule{}, path: path}
+	s := &Store{
+		schedules:   map[string]*Schedule{},
+		suites:      map[string]*Suite{},
+		comparisons: map[string]*Comparison{},
+		path:        path,
+	}
 	if path == "" {
 		return s, nil
 	}
@@ -166,8 +249,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	var snap struct {
-		Schedules map[string]*Schedule `json:"schedules"`
-		Runs      []Run                `json:"runs"`
+		Schedules   map[string]*Schedule   `json:"schedules"`
+		Suites      map[string]*Suite      `json:"suites"`
+		Comparisons map[string]*Comparison `json:"comparisons"`
+		Runs        []Run                  `json:"runs"`
 	}
 	if err := json.Unmarshal(b, &snap); err != nil {
 		return nil, fmt.Errorf("eval: decode schedule store: %w", err)
@@ -175,10 +260,44 @@ func Open(path string) (*Store, error) {
 	if snap.Schedules != nil {
 		s.schedules = snap.Schedules
 	}
+	if snap.Suites != nil {
+		s.suites = snap.Suites
+	}
+	if snap.Comparisons != nil {
+		s.comparisons = snap.Comparisons
+	}
 	if snap.Runs != nil {
 		s.runs = snap.Runs
 	}
+	// Run ids are sequential; resume the counter past the highest
+	// persisted id so a restart cannot mint a duplicate run id.
+	for _, r := range s.runs {
+		if n, ok := parseSeqID(r.ID, "run-"); ok && n > s.nextRun {
+			s.nextRun = n
+		}
+	}
+	for _, c := range s.comparisons {
+		if c == nil {
+			continue
+		}
+		if n, ok := parseSeqID(c.ID, "cmp-"); ok && n > s.nextCompare {
+			s.nextCompare = n
+		}
+	}
 	return s, nil
+}
+
+// parseSeqID parses the numeric suffix of "<prefix><n>", returning false
+// for anything else.
+func parseSeqID(id, prefix string) (uint64, bool) {
+	if !strings.HasPrefix(id, prefix) {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(id[len(prefix):], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 // persist writes the store snapshot to its JSON path (no-op in-memory).
@@ -187,7 +306,12 @@ func (s *Store) persist() error {
 		return nil
 	}
 	s.mu.Lock()
-	snap := map[string]any{"schedules": s.schedules, "runs": s.runs}
+	snap := map[string]any{
+		"schedules":   s.schedules,
+		"suites":      s.suites,
+		"comparisons": s.comparisons,
+		"runs":        s.runs,
+	}
 	s.mu.Unlock()
 	b, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
@@ -504,8 +628,15 @@ func (s *Scheduler) runScheduled(ctx context.Context, sch *Schedule) {
 	s.execute(ctx, sch)
 }
 
+// RunSchedule runs one schedule once, right now, outside the due clock
+// (the operator-initiated "run now" path). It records the same run
+// history a scheduled execution would, and returns the recorded run.
+func (s *Scheduler) RunSchedule(ctx context.Context, sch *Schedule) *Run {
+	return s.execute(ctx, sch)
+}
+
 // execute runs one evaluation and records its history + regression.
-func (s *Scheduler) execute(ctx context.Context, sch *Schedule) {
+func (s *Scheduler) execute(ctx context.Context, sch *Schedule) *Run {
 	defer func() {
 		s.mu.Lock()
 		if s.inFlight[sch.ID] > 0 {
@@ -513,67 +644,14 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule) {
 		}
 		s.mu.Unlock()
 	}()
-	run := &Run{
+	eng := s.engineFor(sch)
+	cases, known := s.Store.SuiteCases(sch.Suite)
+	run := buildRun(ctx, eng, cases, known, runSpec{
 		ScheduleID: sch.ID,
 		Suite:      sch.Suite,
-		StartedAt:  time.Now(),
-		Status:     "running",
-	}
-	var eng Engine
-	if sch.UseRealEngine {
-		// Operator explicitly opted in to real provider-backed eval.
-		// Requires NewEngine to be set (e.g., Server's routing engine).
-		if s.NewEngine != nil {
-			eng = s.NewEngine()
-		} else {
-			eng = localMockEngine{} // fallback, but logs a warning in real usage
-		}
-	} else if s.NewEngine != nil {
-		// Test or caller provided a custom engine (e.g., fakeSchedEngine).
-		eng = s.NewEngine()
-	} else {
-		// Default: use a local mock engine that never spends credits
-		eng = localMockEngine{}
-	}
-	h := &Harness{Engine: eng, Timeout: 60 * time.Second}
-	cases := PermanentRegressionCases()
-	if sch.Suite != "" {
-		// Custom suites can be supplied by the caller through
-		// a registry; the permanent set is the default.
-		cases = CasesForSuite(sch.Suite)
-	}
-	rep := h.Run(ctx, cases)
-	run.FinishedAt = time.Now()
-	run.Total = rep.Total
-	run.Passed = rep.Passed
-	run.LatencyMs = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
-	for _, r := range rep.Results {
-		if r.OK {
-			continue
-		}
-		run.FailedCases = append(run.FailedCases, r.CaseID)
-		// Carry WHY the case failed so history is triageable without a
-		// re-run. Reason is the case error when set; a pure
-		// missing-substring failure names the absent expectations.
-		f := CaseFailure{CaseID: r.CaseID, Reason: r.Error, LatencyMs: r.LatencyMs}
-		if len(r.Missing) > 0 {
-			f.Missing = append([]string(nil), r.Missing...)
-			if f.Reason == "" {
-				f.Reason = "missing expected substrings: " + strings.Join(r.Missing, ", ")
-			}
-		}
-		run.Failures = append(run.Failures, f)
-	}
-	if rep.Total == 0 {
-		run.Status = "failed"
-		run.Error = "eval: no cases in suite"
-	} else if rep.Passed == 0 {
-		run.Status = "failed"
-		run.Error = "eval: all cases failed"
-	} else {
-		run.Status = "completed"
-		run.PassRate = rep.PassRate
-	}
+		Model:      sch.Model,
+	})
+	run.CostUSD = s.Store.priceRun(run.Model, run.PromptTokens, run.CompletionTokens)
 	run.IsRegression = s.Store.DetectRegression(sch.ID, run, sch)
 	if _, err := s.Store.AddRun(run); err != nil && s.Logf != nil {
 		// A store write failure is a persistence problem, not a run
@@ -598,6 +676,132 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule) {
 			s.Notify(webhooks.EvalCompletedEvent, sch.ID, run.ID)
 		}
 	}
+	return run
+}
+
+// engineFor resolves the engine a schedule evaluates with (unchanged
+// policy: an explicit real-engine opt-in, else the caller's NewEngine,
+// else a local mock that never spends credits).
+func (s *Scheduler) engineFor(sch *Schedule) Engine {
+	if sch.UseRealEngine {
+		// Operator explicitly opted in to real provider-backed eval.
+		// Requires NewEngine to be set (e.g., Server's routing engine).
+		if s.NewEngine != nil {
+			return s.NewEngine()
+		}
+		return localMockEngine{} // fallback, but logs a warning in real usage
+	}
+	if s.NewEngine != nil {
+		// Test or caller provided a custom engine (e.g., fakeSchedEngine).
+		return s.NewEngine()
+	}
+	// Default: use a local mock engine that never spends credits
+	return localMockEngine{}
+}
+
+// runSpec is what buildRun needs from the caller to stamp a run record.
+type runSpec struct {
+	ScheduleID   string
+	ComparisonID string
+	Suite        string
+	Model        string
+}
+
+// buildRun runs one suite against one engine and returns the run record.
+// It is the SINGLE scoring path: a scheduled run and a model-comparison
+// leg both go through it, so a scorecard can never be built by a
+// different (or looser) scoring rule than a scheduled run.
+//
+// suiteKnown=false means the schedule named a suite that resolves to no
+// cases; that is recorded as a FAILED run with a named error, never as an
+// empty pass. A suite whose every case failed is likewise "failed": a
+// pass rate of 0 from real cases is still a measurement (PassRate 0,
+// Total > 0), but the run status says the suite did not pass.
+func buildRun(ctx context.Context, eng Engine, cases []Case, suiteKnown bool, spec runSpec) *Run {
+	run := &Run{
+		ScheduleID:   spec.ScheduleID,
+		ComparisonID: spec.ComparisonID,
+		Suite:        spec.Suite,
+		Model:        spec.Model,
+		StartedAt:    time.Now(),
+		Status:       "running",
+	}
+	if !suiteKnown {
+		run.FinishedAt = time.Now()
+		run.Status = "failed"
+		run.Error = "eval: unknown suite " + strconv.Quote(spec.Suite)
+		return run
+	}
+	// A run-level model overrides each case's own model, so the SAME
+	// suite can be run against two different models and compared.
+	runCases := cases
+	if spec.Model != "" {
+		runCases = make([]Case, len(cases))
+		for i, c := range cases {
+			c.Model = spec.Model
+			runCases[i] = c
+		}
+	}
+	h := &Harness{Engine: eng, Timeout: 60 * time.Second}
+	rep := h.Run(ctx, runCases)
+	run.FinishedAt = time.Now()
+	run.Total = rep.Total
+	run.Passed = rep.Passed
+	run.LatencyMs = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
+	run.PromptTokens = rep.PromptTokens
+	run.CompletionTokens = rep.CompletionTokens
+	// Per-case results (with the strategy that scored each) so a run
+	// record is a complete scorecard row set, not just pass counts.
+	for _, r := range rep.Results {
+		if r.Strategy != "" {
+			run.Scored = true
+		}
+		run.CaseResults = append(run.CaseResults, CaseResult{
+			CaseID:    r.CaseID,
+			Strategy:  r.Strategy,
+			OK:        r.OK,
+			LatencyMs: r.LatencyMs,
+			Missing:   r.Missing,
+			Error:     r.Error,
+		})
+	}
+	for _, r := range rep.Results {
+		if r.OK {
+			continue
+		}
+		run.FailedCases = append(run.FailedCases, r.CaseID)
+		// Carry WHY the case failed so history is triageable without a
+		// re-run. Reason is the case error when set; a pure expectation
+		// mismatch names what was expected and not found.
+		f := CaseFailure{CaseID: r.CaseID, Reason: r.Error, LatencyMs: r.LatencyMs}
+		if len(r.Missing) > 0 {
+			f.Missing = append([]string(nil), r.Missing...)
+			if f.Reason == "" {
+				f.Reason = "did not satisfy " + strategyLabel(r.Strategy) + " expectation: " + strings.Join(r.Missing, ", ")
+			}
+		}
+		run.Failures = append(run.Failures, f)
+	}
+	if rep.Total == 0 {
+		run.Status = "failed"
+		run.Error = "eval: no cases in suite"
+	} else if rep.Passed == 0 {
+		run.Status = "failed"
+		run.Error = "eval: all cases failed"
+	} else {
+		run.Status = "completed"
+		run.PassRate = rep.PassRate
+	}
+	return run
+}
+
+// strategyLabel renders a scoring strategy for a human-readable failure
+// reason; an empty strategy (failed before scoring) reads "scoring".
+func strategyLabel(strategy string) string {
+	if strategy == "" {
+		return "scoring"
+	}
+	return strategy
 }
 
 // localMockEngine is a mock Engine that never spends provider credits.
@@ -609,14 +813,50 @@ func (localMockEngine) Chat(ctx context.Context, req provider.ChatRequest) (*pro
 	return &provider.ChatResponse{Content: "mock response", Model: req.Model}, nil
 }
 
-// CasesForSuite returns the cases for a named suite. The permanent
-// regression set is the only built-in suite; unknown suites return empty
-// so an unsupported schedule is recorded as failed, never fabricated.
+// CasesForSuite returns the cases for a named suite, resolving the
+// permanent set, the shipped suites and any operator suite this process
+// knows about through the package-level registry below.
+//
+// DEPRECATED for new code: suites are stored objects, so a caller that
+// holds a *Store should use Store.SuiteCases (it sees operator suites).
+// This function stays for callers that only name a built-in suite; it
+// returns nil for an id it does not know, which the run path records as a
+// failed run, never as an empty pass.
 func CasesForSuite(suite string) []Case {
-	switch suite {
-	case "permanent", "":
-		return PermanentRegressionCases()
-	default:
+	if cases, ok := RegistrySuiteCases(suite); ok {
+		return cases
+	}
+	return nil
+}
+
+// packageRegistry is the process-wide suite registry used by the
+// deprecated CasesForSuite path. The Store is the real owner of operator
+// suites; this mirrors what built-ins resolve to so a legacy caller still
+// sees the shipped suites.
+func RegistrySuiteCases(suite string) ([]Case, bool) {
+	if suite == "" || suite == PermanentSuiteID {
+		return PermanentRegressionCases(), true
+	}
+	for _, su := range BuiltinSuites() {
+		if su.ID == suite {
+			out := make([]Case, len(su.Cases))
+			copy(out, su.Cases)
+			return out, true
+		}
+	}
+	return nil, false
+}
+
+// SuiteCaseIDs returns a suite's case ids in order, for a cheap contract
+// check without copying case bodies.
+func SuiteCaseIDs(suite string) []string {
+	cases, ok := RegistrySuiteCases(suite)
+	if !ok {
 		return nil
 	}
+	out := make([]string, 0, len(cases))
+	for _, c := range cases {
+		out = append(out, c.ID)
+	}
+	return out
 }
