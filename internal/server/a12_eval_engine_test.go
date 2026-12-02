@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,6 +70,22 @@ func TestA12DefaultScheduleIsSeededOnFreshStore(t *testing.T) {
 	}
 }
 
+// callsCounter is a goroutine-safe call counter: the scheduler runs its
+// engine factory on a background goroutine, so every test that counts
+// factory invocations must read the count under a lock (the -race run
+// caught the unguarded read).
+type callsCounter struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (c *callsCounter) bump() { c.mu.Lock(); c.calls++; c.mu.Unlock() }
+func (c *callsCounter) get() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
 // TestA12MockScheduleNeverTouchesRealEngine: the flag is honest — a
 // mock-backed schedule never consults the installed real engine factory.
 func TestA12MockScheduleNeverTouchesRealEngine(t *testing.T) {
@@ -82,10 +99,10 @@ func TestA12MockScheduleNeverTouchesRealEngine(t *testing.T) {
 	if err := st.Upsert(sch); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	realCalls := 0
+	calls := &callsCounter{}
 	sched := &eval.Scheduler{
 		Store:     st,
-		NewEngine: func() eval.Engine { realCalls++; return &a12CaseEngine{} },
+		NewEngine: func() eval.Engine { calls.bump(); return &a12CaseEngine{} },
 	}
 	runID, err := sched.RunNow("mock-proof")
 	if err != nil {
@@ -98,8 +115,8 @@ func TestA12MockScheduleNeverTouchesRealEngine(t *testing.T) {
 	for time.Now().Before(deadline) && len(st.History("mock-proof", 10)) == 0 {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if realCalls != 0 {
-		t.Fatalf("real engine factory called %d times for a mock-backed schedule; the UseRealEngine switch is being ignored", realCalls)
+	if n := calls.get(); n != 0 {
+		t.Fatalf("real engine factory called %d times for a mock-backed schedule; the UseRealEngine switch is being ignored", n)
 	}
 	if len(st.History("mock-proof", 10)) == 0 {
 		t.Fatal("the on-demand run was never recorded")
@@ -119,19 +136,19 @@ func TestA12OptInScheduleUsesRealEngine(t *testing.T) {
 	if err := st.Upsert(sch); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	realCalls := 0
+	calls := &callsCounter{}
 	sched := &eval.Scheduler{
 		Store:     st,
-		NewEngine: func() eval.Engine { realCalls++; return &a12CaseEngine{} },
+		NewEngine: func() eval.Engine { calls.bump(); return &a12CaseEngine{} },
 	}
 	if _, err := sched.RunNow("real-proof"); err != nil {
 		t.Fatalf("RunNow: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && realCalls == 0 {
+	for time.Now().Before(deadline) && calls.get() == 0 {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if realCalls == 0 {
+	if calls.get() == 0 {
 		t.Fatal("an opt-in schedule never reached the real engine factory")
 	}
 }
