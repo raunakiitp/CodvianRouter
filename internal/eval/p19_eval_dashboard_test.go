@@ -153,14 +153,17 @@ func TestP19RunRecordsFailureDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sch := &Schedule{ID: "s1", Every: time.Minute, Enabled: true}
+	// UseRealEngine opts this schedule into the injected engine on
+	// purpose: the point of the test is the failure detail recorded by a
+	// real engine, and a default schedule is mock-backed (A12 §3).
+	sch := &Schedule{ID: "s1", Every: time.Minute, Enabled: true, UseRealEngine: true}
 	if err := st.Upsert(sch); err != nil {
 		t.Fatal(err)
 	}
 	sched := &Scheduler{Store: st, NewEngine: func() Engine { return p19ErrEngine{} }}
 	// tick() launches execute() in a goroutine; call it directly so the
 	// assertion does not race the scheduler.
-	sched.execute(context.Background(), sch)
+	sched.execute(context.Background(), sch, "")
 
 	runs := st.History("s1", 10)
 	if len(runs) != 1 {

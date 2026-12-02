@@ -4064,6 +4064,18 @@
     "bootstrap": false
   },
   {
+    "method": "POST",
+    "path": "/api/eval/schedules/{id}/run",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Start one evaluation for a schedule immediately; returns the reserved run id (202) and refuses 409 when a run is already in flight, 404 for an unknown id. Gateway-key auth required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
     "method": "GET",
     "path": "/api/org",
     "tier": "MANAGEMENT",

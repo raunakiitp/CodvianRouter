@@ -36,6 +36,16 @@ import (
 // at the SQL layer without guessing.
 const evalGatewayKeyID = "eval"
 
+// RunNow's honest refusals, so a caller is never left believing work
+// was queued when it was not.
+var (
+	// ErrRunInFlight: the schedule already has its maximum number of
+	// runs in flight; RunNow refuses instead of stacking another.
+	ErrRunInFlight = errors.New("eval: a run for this schedule is already in flight")
+	// ErrScheduleNotFound: RunNow was given an unknown schedule id.
+	ErrScheduleNotFound = errors.New("eval: no such schedule")
+)
+
 // Schedule describes one recurring evaluation.
 type Schedule struct {
 	// ID is the stable schedule identifier.
@@ -43,6 +53,17 @@ type Schedule struct {
 	// Suite is the evaluation suite ID to run ("" = the harness's
 	// permanent regression set).
 	Suite string `json:"suite"`
+	// Model is the optional model this schedule evaluates. When set,
+	// every completed run of this schedule is attributed to that model
+	// in the per-model quality signal (Store.ModelSignal) that the
+	// router/scoring path reads. Empty means the run is recorded for
+	// history and regression but produces NO per-model routing signal —
+	// the model's quality is honestly "unknown" until a schedule names
+	// it. A schedule that spans many models (e.g. the permanent
+	// regression set) is deliberately left unattributed: an aggregate
+	// pass rate across many models must never be claimed as one model's
+	// quality.
+	Model string `json:"model,omitempty"`
 	// Every is the run interval.
 	Every time.Duration `json:"every_ns"`
 	// Enabled toggles the schedule (paused = not enabled).
@@ -60,10 +81,12 @@ type Schedule struct {
 	// MaxConcurrent bounds how many concurrent evaluations this
 	// schedule may start (0 = 1).
 	MaxConcurrent int `json:"max_concurrent,omitempty"`
-	// UseRealEngine indicates whether this schedule should use the
-	// Server's routing engine (real provider-backed evaluations).
-	// Default is false (uses a local mock engine that never spends
-	// provider credits). Set to true for explicit operator opt-in.
+	// UseRealEngine is the explicit operator opt-in for provider-backed
+	// evaluations. It is false by default: the schedule then runs the
+	// local mock engine, which never spends provider credits — even when
+	// a real routing engine is installed on the scheduler. Setting it
+	// true runs the real routing engine and DOES spend real credits, so
+	// opting in is a deliberate, per-schedule decision.
 	UseRealEngine bool `json:"use_real_engine,omitempty"`
 	// LastRun is when the schedule last started an evaluation.
 	LastRun time.Time `json:"last_run,omitempty"`
@@ -108,9 +131,16 @@ type CaseFailure struct {
 
 // Run is one persisted evaluation run.
 type Run struct {
-	ID          string        `json:"id"`
-	ScheduleID  string        `json:"schedule_id"`
-	Suite       string        `json:"suite"`
+	ID         string `json:"id"`
+	ScheduleID string `json:"schedule_id"`
+	Suite      string `json:"suite"`
+	// Model is the model the schedule attributed this run to at
+	// execute time (Schedule.Model). It is stamped onto the run so the
+	// attribution survives a later schedule deletion: the per-model
+	// signal (ModelSignal) reads run.Model directly and never depends on
+	// the schedule still existing. Empty means the run produced no
+	// per-model signal.
+	Model       string        `json:"model,omitempty"`
 	StartedAt   time.Time     `json:"started_at"`
 	FinishedAt  time.Time     `json:"finished_at"`
 	Status      string        `json:"status"` // running|completed|failed
@@ -321,14 +351,30 @@ func (s *Store) Delete(id string) error {
 }
 
 // AddRun appends a completed run and persists. It returns the run id.
+// A run carrying an id already reserved via ReserveRunID (an on-demand
+// RunNow that returned its id up front) keeps that id; a timer-triggered
+// run with an empty id is allocated the next sequence number here.
 func (s *Store) AddRun(run *Run) (string, error) {
 	s.mu.Lock()
-	s.nextRun++
-	run.ID = fmt.Sprintf("run-%d", s.nextRun)
+	if run.ID == "" {
+		s.nextRun++
+		run.ID = fmt.Sprintf("run-%d", s.nextRun)
+	}
 	s.runs = append(s.runs, *run)
 	id := run.ID
 	s.mu.Unlock()
 	return id, s.persist()
+}
+
+// ReserveRunID allocates the next run id without recording a run, so an
+// on-demand run can return its id to the caller immediately and still be
+// persisted under that same id when it completes. Allocation happens under
+// the store lock, so it can never collide with a timer-triggered run.
+func (s *Store) ReserveRunID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextRun++
+	return fmt.Sprintf("run-%d", s.nextRun)
 }
 
 // History returns runs for a schedule (newest first), bounded by limit.
@@ -448,13 +494,77 @@ func (s *Store) PassRateTrend(scheduleID string, limit int) Trend {
 	return tr
 }
 
+// ModelSignal is the per-model quality signal derived from scheduled
+// evaluation results: the mean pass rate and mean latency over the most
+// recent completed runs attributed to one model (Schedule.Model), with
+// the run IDs behind it. It is what the router/scoring path reads so a
+// completed eval run can change a routing decision honestly — and what
+// reports "unknown" (Known false) when no completed run exists for the
+// model, so a model is never presented a signal with no runs behind it.
+type ModelSignal struct {
+	Model     string   `json:"model"`
+	PassRate  float64  `json:"pass_rate"`
+	LatencyMs float64  `json:"latency_ms"`
+	RunIDs    []string `json:"run_ids"`
+	Runs      int      `json:"runs"`
+	Known     bool     `json:"known"`
+}
+
+// ModelSignal aggregates the most recent completed runs attributed to a
+// model into a single per-model quality signal. limit bounds how many
+// completed runs are included (0 = DefaultModelSignalRuns). Only
+// COMPLETED runs count: a failed run (no cases, or every case failed)
+// or a run that never finished is recorded in history but never
+// contributes — presenting a broken run as a measured pass rate would
+// be a lie. Known is false until at least one completed run exists, so
+// a caller can never mistake the zero value for a measured 0% pass
+// rate.
+//
+// DefaultModelSignalRuns is how many recent completed runs one model's
+// signal averages over. A single run is a measurement, not a trend; a
+// bounded window keeps a months-old run from still steering routing.
+const DefaultModelSignalRuns = 20
+
+func (s *Store) ModelSignal(model string, limit int) ModelSignal {
+	out := ModelSignal{Model: model}
+	if limit <= 0 {
+		limit = DefaultModelSignalRuns
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var sumRate, sumLat float64
+	for i := len(s.runs) - 1; i >= 0; i-- {
+		r := s.runs[i]
+		if r.Model != model || r.Status != "completed" {
+			continue
+		}
+		out.RunIDs = append(out.RunIDs, r.ID)
+		sumRate += r.PassRate
+		sumLat += float64(r.LatencyMs)
+		out.Runs++
+		if out.Runs >= limit {
+			break
+		}
+	}
+	if out.Runs == 0 {
+		return out
+	}
+	out.PassRate = sumRate / float64(out.Runs)
+	out.LatencyMs = sumLat / float64(out.Runs)
+	out.Known = true
+	return out
+}
+
 // Scheduler runs due schedules against a Harness engine in a bounded
 // loop. It is safe to start in a goroutine; Run blocks until ctx is done.
 type Scheduler struct {
 	Store *Store
-	// NewEngine returns the engine to evaluate with (nil -> default
-	// local harness with no engine, which records failures, never
-	// spends credits). Called per run so an operator can switch targets.
+	// NewEngine returns the real routing engine. It is used ONLY by a
+	// schedule whose UseRealEngine is true (the operator's explicit
+	// opt-in); every other schedule runs the local mock engine, which
+	// never spends provider credits. Called per run so an operator can
+	// switch targets. nil is safe: an opt-in schedule with no engine
+	// falls back to the mock rather than spending unexpectedly.
 	NewEngine func() Engine
 	// Notify is an optional callback for events (completed/failed/
 	// regression). No-op when nil.
@@ -478,7 +588,11 @@ type Scheduler struct {
 	EvalGatewayKeyID string
 	// Prices is the ledger price book eval spend is priced from. It
 	// is read to decide whether a case's model is priced (Run.CostKnown).
-	Prices   ledger.Prices
+	Prices ledger.Prices
+	// runCtx is the context the loop was started with; RunNow launches
+	// its goroutine under it so a shutdown cancels an on-demand run too.
+	// nil before Run starts (RunNow falls back to context.Background).
+	runCtx   context.Context
 	mu       sync.Mutex
 	inFlight map[string]int
 }
@@ -493,6 +607,9 @@ func (s *Scheduler) Run(ctx context.Context, tick time.Duration) {
 	if s.inFlight == nil {
 		s.inFlight = map[string]int{}
 	}
+	// Remember the loop context so an on-demand RunNow launch is
+	// cancelled by the same shutdown that stops the loop.
+	s.runCtx = ctx
 	s.mu.Unlock()
 	for {
 		select {
@@ -535,7 +652,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 		}
 		s.inFlight[sch.ID] = inflight + 1
 		s.mu.Unlock()
-		go s.runScheduled(ctx, sch)
+		go s.runScheduled(ctx, sch, "") // timer run: id allocated when it finishes
 	}
 }
 
@@ -544,7 +661,9 @@ func (s *Scheduler) tick(ctx context.Context) {
 // nil dereference while recording history) cannot take the whole
 // gateway process down. execute's own deferred in-flight decrement
 // still runs during the unwind, so the concurrency slot is released.
-func (s *Scheduler) runScheduled(ctx context.Context, sch *Schedule) {
+// preallocID is the run id already reserved for an on-demand run ("" for
+// a timer-triggered run, which allocates its id when it completes).
+func (s *Scheduler) runScheduled(ctx context.Context, sch *Schedule, preallocID string) {
 	defer func() {
 		if r := recover(); r != nil {
 			if s.Logf != nil {
@@ -552,11 +671,11 @@ func (s *Scheduler) runScheduled(ctx context.Context, sch *Schedule) {
 			}
 		}
 	}()
-	s.execute(ctx, sch)
+	s.execute(ctx, sch, preallocID)
 }
 
 // execute runs one evaluation and records its history + regression.
-func (s *Scheduler) execute(ctx context.Context, sch *Schedule) {
+func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID string) {
 	defer func() {
 		s.mu.Lock()
 		if s.inFlight[sch.ID] > 0 {
@@ -565,25 +684,25 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule) {
 		s.mu.Unlock()
 	}()
 	run := &Run{
+		ID:         preallocID,
 		ScheduleID: sch.ID,
 		Suite:      sch.Suite,
+		Model:      sch.Model,
 		StartedAt:  time.Now(),
 		Status:     "running",
 	}
+	// Engine selection is decided SOLELY by the schedule's explicit
+	// UseRealEngine opt-in, never by whether NewEngine happens to be set.
+	// A default schedule (UseRealEngine false) always runs the local mock
+	// engine and never spends provider credits, even when a real routing
+	// engine is installed; only an operator who set UseRealEngine true
+	// opts in to the real, credit-spending engine.
 	var eng Engine
-	if sch.UseRealEngine {
-		// Operator explicitly opted in to real provider-backed eval.
-		// Requires NewEngine to be set (e.g., Server's routing engine).
-		if s.NewEngine != nil {
-			eng = s.NewEngine()
-		} else {
-			eng = localMockEngine{} // fallback, but logs a warning in real usage
-		}
-	} else if s.NewEngine != nil {
-		// Test or caller provided a custom engine (e.g., fakeSchedEngine).
+	if sch.UseRealEngine && s.NewEngine != nil {
 		eng = s.NewEngine()
 	} else {
-		// Default: use a local mock engine that never spends credits
+		// No opt-in, or an opt-in with no real engine available: use the
+		// mock so a misconfigured schedule can never spend unexpectedly.
 		eng = localMockEngine{}
 	}
 	h := &Harness{Engine: eng, Timeout: 60 * time.Second}
@@ -688,6 +807,58 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule) {
 		default:
 			s.Notify(webhooks.EvalCompletedEvent, sch.ID, run.ID)
 		}
+	}
+}
+
+// RunNow starts one evaluation for a schedule immediately, bypassing the
+// timer, and returns the reserved run id as soon as the run is launched.
+// It refuses honestly: an unknown id returns ErrScheduleNotFound, and a
+// schedule already at its concurrency limit returns ErrRunInFlight (no run
+// is queued and no slot is taken). RunNow works whether or not the schedule
+// is Enabled — it is an explicit one-shot, not the timer.
+func (s *Scheduler) RunNow(scheduleID string) (string, error) {
+	sch, ok := s.Store.Get(scheduleID)
+	if !ok {
+		return "", ErrScheduleNotFound
+	}
+	s.mu.Lock()
+	if s.inFlight == nil {
+		s.inFlight = map[string]int{}
+	}
+	max := sch.MaxConcurrent
+	if max <= 0 {
+		max = 1
+	}
+	if s.inFlight[sch.ID] >= max {
+		s.mu.Unlock()
+		return "", ErrRunInFlight
+	}
+	id := s.Store.ReserveRunID()
+	s.inFlight[sch.ID]++
+	parent := s.runCtx
+	s.mu.Unlock()
+	if parent == nil {
+		parent = context.Background()
+	}
+	go s.runScheduled(parent, sch, id)
+	return id, nil
+}
+
+// DefaultSchedule is the schedule seeded on a fresh install so the feature
+// exists out of the box. It is DISABLED by default (Enabled false) and
+// runs the deterministic permanent regression suite; because UseRealEngine
+// is false it uses the local mock engine and never spends provider credits.
+// An operator enables it (and optionally opts into the real engine) once
+// they know what they want it to measure.
+func DefaultSchedule() *Schedule {
+	return &Schedule{
+		ID:                        "default-regression",
+		Suite:                     "permanent",
+		Every:                     24 * time.Hour,
+		Enabled:                   false,
+		UseRealEngine:             false,
+		MinRunsForBaseline:        5,
+		RegressionMaxPassRateDrop: 0.2,
 	}
 }
 

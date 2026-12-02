@@ -73,7 +73,7 @@ func TestPreSendBudgetEnforcement(t *testing.T) {
 	if rec.Code != http.StatusPaymentRequired {
 		t.Fatalf("status = %d, want 402 (body %q)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "estimated prompt cost") || !strings.Contains(rec.Body.String(), "before any provider was called") {
+	if !strings.Contains(rec.Body.String(), "estimated cost") || !strings.Contains(rec.Body.String(), "prompt tokens") || !strings.Contains(rec.Body.String(), "before any provider was called") {
 		t.Errorf("402 body = %q, want the estimate named as an estimate and the pre-send refusal", rec.Body.String())
 	}
 	if eng.chatCalls.Load() != 0 {
@@ -126,7 +126,7 @@ func TestPreSendBudgetEnforcementRollingKeyBudget(t *testing.T) {
 	if rec.Code != http.StatusPaymentRequired {
 		t.Fatalf("status = %d, want 402 (body %q)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "estimated prompt cost") {
+	if !strings.Contains(rec.Body.String(), "estimated cost") || !strings.Contains(rec.Body.String(), "prompt tokens") {
 		t.Errorf("402 body = %q, want the estimate named as an estimate", rec.Body.String())
 	}
 	if eng.chatCalls.Load() != 0 {

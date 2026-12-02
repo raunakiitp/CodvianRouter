@@ -178,6 +178,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/providers/{id}/capabilities",
 		// P1.9 Scheduled Evaluation Dashboard.
 		"GET /api/eval/schedules/{id}/trends",
+		"POST /api/eval/schedules/{id}/run",
 		"GET /api/modality/stats",
 		"POST /v1/modality/video/extract",
 		"GET /v1/modality/video/handles/{id}/frames/{n}",
@@ -248,8 +249,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 60 || counts[TierManagement] != 295 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/60/295: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 61 || counts[TierManagement] != 295 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/61/295: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 

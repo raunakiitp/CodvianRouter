@@ -37,6 +37,10 @@ func runSchedulerOnce(t *testing.T, sch *Schedule, eng func() Engine, baselinePa
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	s := &Scheduler{Store: &Store{schedules: map[string]*Schedule{}}}
+	// These tests inject a deliberate engine and assert on its outcome, so
+	// the schedule opts into the real-engine path on purpose; a default
+	// schedule is mock-backed (A12 §3) and would never reach it.
+	sch.UseRealEngine = true
 	if err := s.Store.Upsert(sch); err != nil {
 		t.Fatal(err)
 	}

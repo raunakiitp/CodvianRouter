@@ -1,0 +1,47 @@
+# Nightly evaluation run.
+#
+# Runs the built-in eval suites against the MOCK engine only — never
+# spends provider credits — and publishes the scorecard as a workflow
+# artifact, so the eval wiring's health is reviewable every day with no
+# provider cost. The scorecard is the honest output of running the
+# built-in suites against localMockEngine: per-case pass/fail with the
+# reason, never a claimed score.
+#
+# PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
+# full 40-char commit SHA of a tagged release, with the version in a
+# comment. Go is pinned to the exact patch release.yml pins (1.27.4); the
+# runner is pinned to ubuntu-24.04.
+name: nightly-eval
+
+on:
+  schedule:
+    - cron: "0 2 * * *" # 02:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  eval-scorecard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Run the built-in eval suites (mock engine) and write the scorecard
+        env:
+          CODVIAN_EVAL_SCORECARD: scorecard.json
+        run: go test -count=1 -run '^TestEvalMockScorecardArtifact$' -v ./internal/eval/
+
+      - name: Upload the eval scorecard artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: eval-scorecard
+          path: scorecard.json
+          if-no-files-found: error
