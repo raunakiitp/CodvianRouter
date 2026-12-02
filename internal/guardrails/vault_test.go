@@ -613,19 +613,23 @@ func TestVaultPrunePersistsToDisk(t *testing.T) {
 // save. Run under -race.
 func TestVaultClearConcurrentWithMint(t *testing.T) {
 	v := NewVault(newTestSealer(), "")
-	scope := v.BeginRequest()
-	for i := 0; i < 20; i++ {
-		if _, err := scope.Mint("email", fmt.Sprintf("u%d@example.com", i)); err != nil {
-			t.Fatalf("scope.Mint: %v", err)
-		}
-	}
+	// Each Clear goroutine operates on its OWN scope. A RequestScope is
+	// documented "not safe for concurrent use; create one per request and
+	// clear it exactly once" — sharing ONE scope across goroutines would race
+	// the scope's own bookkeeping (byKey/ids), which is not the contract. The
+	// vault's entries map + on-disk file IS what this test proves race-free
+	// under concurrent Clear and Mint.
 	var wg sync.WaitGroup
 	for i := 0; i < 10; i++ {
 		wg.Add(1)
-		go func() {
+		go func(i int) {
 			defer wg.Done()
-			scope.Clear()
-		}()
+			sc := v.BeginRequest()
+			for j := 0; j < 5; j++ {
+				_, _ = sc.Mint("email", fmt.Sprintf("own-%d-%d@example.com", i, j))
+			}
+			sc.Clear()
+		}(i)
 	}
 	for i := 0; i < 10; i++ {
 		wg.Add(1)
@@ -636,9 +640,11 @@ func TestVaultClearConcurrentWithMint(t *testing.T) {
 	}
 	wg.Wait()
 	// Whatever survived, the vault is internally consistent: Count matches
-	// the map length and a serial prune does not crash.
-	if n := v.Count(); n < 0 || n > 30 {
-		t.Fatalf("Count = %d, want between 0 and 30", n)
+	// the map length and a serial prune does not crash. After Wait every
+	// own-scope Clear has run, so at most the 10 direct vault.Mint tokens
+	// survive.
+	if n := v.Count(); n < 0 || n > 20 {
+		t.Fatalf("Count = %d, want between 0 and 20", n)
 	}
 	_ = v.Prune(time.Hour)
 }
