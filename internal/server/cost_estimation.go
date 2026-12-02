@@ -100,17 +100,26 @@ type BudgetCheck struct {
 	Note         string  `json:"note,omitempty"`
 }
 
-// estimateCompletionTokens derives the completion leg: the requested
-// output length, then max_tokens, then a documented heuristic. The
-// source is reported so a caller can see which applied.
-func estimateCompletionTokens(req *CostEstimateRequest) (int, string) {
-	if req.OutputTokens > 0 {
-		return req.OutputTokens, "requested"
+// completionTokensEstimate derives the completion leg: the requested
+// output length, then max_tokens, then a documented heuristic (500). The
+// source is reported so a caller can see which applied. It is the single
+// implementation both the cost-estimate endpoint and the pre-send budget
+// gate (enforcePromptBudget) use, so the gate reserves exactly the
+// completion estimate the endpoint reports.
+func completionTokensEstimate(outputTokens, maxTokens int) (int, string) {
+	if outputTokens > 0 {
+		return outputTokens, "requested"
 	}
-	if req.MaxTokens > 0 {
-		return req.MaxTokens, "max_tokens"
+	if maxTokens > 0 {
+		return maxTokens, "max_tokens"
 	}
 	return 500, "heuristic"
+}
+
+// estimateCompletionTokens derives the completion leg for a cost-estimate
+// request via completionTokensEstimate.
+func estimateCompletionTokens(req *CostEstimateRequest) (int, string) {
+	return completionTokensEstimate(req.OutputTokens, req.MaxTokens)
 }
 
 // chatRequestForCount builds the canonical request the token counter

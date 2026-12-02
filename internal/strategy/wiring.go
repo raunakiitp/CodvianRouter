@@ -423,7 +423,22 @@ func SixteenInputsFromSignals(s scoring.Signals) scoring.SixteenInputs {
 	if s.ContextWindow > 0 {
 		in.ModelContextTokens = float64(s.ContextWindow)
 	}
-	in.QualityScore = s.QualityScore
+	if s.Eval.Known {
+		// The measured eval pass rate (a real measurement with run IDs
+		// behind it) is the model's quality input for the auto-router's
+		// 16-factor tier ranking; unknown is never invented and never
+		// read as a measured zero.
+		rate := s.Eval.PassRate
+		if rate < 0 {
+			rate = 0
+		}
+		if rate > 1 {
+			rate = 1
+		}
+		in.QualityScore = rate
+	} else {
+		in.QualityScore = s.QualityScore
+	}
 	return in
 }
 

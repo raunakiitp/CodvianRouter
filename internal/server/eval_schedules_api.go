@@ -68,6 +68,21 @@ func (s *Server) ensureEvalStore() (*eval.Store, error) {
 	return st.store, nil
 }
 
+// EvalModelSignal returns the aggregated per-model eval quality signal
+// from completed scheduled runs attributed to one model (Schedule.Model).
+// ok is false when the eval store is unavailable or no completed run is
+// attributed to the model — callers must treat that as "unknown", never
+// as a measured zero. It is the read the router/scoring signal path uses
+// to carry a completed eval run into routing honestly.
+func (s *Server) EvalModelSignal(model string, limit int) (eval.ModelSignal, bool) {
+	store, err := s.ensureEvalStore()
+	if err != nil {
+		return eval.ModelSignal{}, false
+	}
+	sig := store.ModelSignal(model, limit)
+	return sig, sig.Known
+}
+
 // evalNotify forwards an eval scheduler event (eval.completed /
 // eval.run.failed / eval.regression) to the webhook dispatcher as
 // {schedule_id, run_id}. A nil dispatcher is a no-op. Named (not an
@@ -146,6 +161,7 @@ func (s *Server) stopEvalScheduler() {
 type evalScheduleView struct {
 	ID                    string    `json:"id"`
 	Suite                 string    `json:"suite"`
+	Model                 string    `json:"model,omitempty"`
 	Every                 string    `json:"every"`
 	Enabled               bool      `json:"enabled"`
 	TimeZone              string    `json:"time_zone,omitempty"`
@@ -159,6 +175,7 @@ func (s *Server) evalScheduleViewOf(sch *eval.Schedule) evalScheduleView {
 	v := evalScheduleView{
 		ID:                    sch.ID,
 		Suite:                 sch.Suite,
+		Model:                 sch.Model,
 		Every:                 sch.Every.String(),
 		Enabled:               sch.Enabled,
 		TimeZone:              sch.TimeZone,
@@ -188,6 +205,7 @@ func (s *Server) handleEvalSchedules(w http.ResponseWriter, r *http.Request) {
 type evalScheduleInput struct {
 	ID                    string   `json:"id"`
 	Suite                 string   `json:"suite"`
+	Model                 string   `json:"model,omitempty"`
 	Every                 string   `json:"every"` // Go duration string
 	Enabled               *bool    `json:"enabled"`
 	TimeZone              string   `json:"time_zone,omitempty"`
@@ -220,7 +238,7 @@ func (s *Server) handleEvalScheduleCreate(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid or missing 'every' duration (e.g. 1h30m)")
 		return
 	}
-	sch := &eval.Schedule{ID: in.ID, Suite: in.Suite, Every: every, TimeZone: in.TimeZone}
+	sch := &eval.Schedule{ID: in.ID, Suite: in.Suite, Model: in.Model, Every: every, TimeZone: in.TimeZone}
 	if in.Enabled != nil {
 		sch.Enabled = *in.Enabled
 	} else {
@@ -288,6 +306,9 @@ func (s *Server) handleEvalScheduleByID(w http.ResponseWriter, r *http.Request) 
 		}
 		if in.TimeZone != "" {
 			sch.TimeZone = in.TimeZone
+		}
+		if in.Model != "" {
+			sch.Model = in.Model
 		}
 		if in.MinRunsForBaseline != nil {
 			sch.MinRunsForBaseline = *in.MinRunsForBaseline
