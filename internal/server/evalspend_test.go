@@ -77,8 +77,11 @@ func TestScheduledEvalSpendLandsInLedgerAndAnalytics(t *testing.T) {
 	srv := newTestServer(t, &fakeEngine{}, WithConfig(cfg), WithLedger(led), WithPriceBook(book),
 		WithLedgerPrices(prices), WithEvalEngine(pricedEvalEngine{}))
 
-	// A due, enabled schedule on the permanent suite.
-	sch := &eval.Schedule{ID: "spend-check", Suite: "permanent", Every: time.Hour, Enabled: true}
+	// A due, enabled schedule on the permanent suite. UseRealEngine opts
+	// in on purpose: this test deliberately exercises a PRICED engine so
+	// real dollars land in the ledger. A default schedule is mock-backed
+	// (a12 §3) and never spends, so it would record zero tokens here.
+	sch := &eval.Schedule{ID: "spend-check", Suite: "permanent", Every: time.Hour, Enabled: true, UseRealEngine: true}
 	if err := srv.evalState.store.Upsert(sch); err != nil {
 		t.Fatalf("upsert schedule: %v", err)
 	}
