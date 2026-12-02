@@ -88,7 +88,7 @@ func TestSchedulerRunsAndRecordsHistory(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &Scheduler{Store: &Store{schedules: map[string]*Schedule{}}}
-	if err := s.Store.Upsert(&Schedule{ID: "s1", Every: time.Hour, Enabled: true, Suite: "permanent"}); err != nil {
+	if err := s.Store.Upsert(&Schedule{ID: "s1", Every: time.Hour, Enabled: true, Suite: "permanent", UseRealEngine: true}); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
@@ -229,7 +229,10 @@ func TestSchedulerRecoversPanicInBackground(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &Scheduler{Store: &Store{schedules: map[string]*Schedule{}}}
-	if err := s.Store.Upsert(&Schedule{ID: "boom", Every: time.Hour, Enabled: true, Suite: "permanent"}); err != nil {
+	// UseRealEngine opts in so the panicking NewEngine factory is actually
+	// consulted; a default schedule is mock-backed (A12 §3) and would never
+	// reach it.
+	if err := s.Store.Upsert(&Schedule{ID: "boom", Every: time.Hour, Enabled: true, Suite: "permanent", UseRealEngine: true}); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
