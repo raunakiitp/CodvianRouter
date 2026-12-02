@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/eval"
+	"github.com/raunakiitp/codvian-router/internal/ledger"
 )
 
 // evalState holds the lazily-opened P3-B eval store/scheduler on THIS
@@ -78,6 +79,9 @@ func (s *Server) ensureEvalStore() (*eval.Store, error) {
 		}
 	}
 	st.store = store
+	// Cost on a run record is priced from this server's price book and
+	// ledger prices; unpriced models stay nil (unknown), never 0.
+	store.SetPriceFn(s.evalPriceFn())
 	return st.store, nil
 }
 
@@ -143,6 +147,19 @@ func (s *Server) startEvalScheduler() {
 		Store:     st.store,
 		NewEngine: func() eval.Engine { return eng },
 		Notify:    s.evalNotify,
+		// Eval spend lands in the ledger, priced from the same price
+		// book every request is priced from. Each case's usage is
+		// recorded as eval spend (Kind = ledger.KindEval) under the
+		// eval gateway key, so it is visible in the analytics cost
+		// endpoints and separable from user traffic. Nil ledger is a
+		// no-op: no recording, no invented spend.
+		Prices: s.evalSchedulerPrices(),
+		RecordUsage: func(ctx context.Context, u ledger.Usage) (float64, error) {
+			if s.ledger == nil {
+				return 0, nil
+			}
+			return s.ledger.RecordUsage(ctx, u, s.evalSchedulerPrices())
+		},
 	}
 	sch := st.scheduler
 	st.mu.Unlock()
@@ -306,6 +323,12 @@ func (s *Server) handleEvalScheduleByID(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 			return
 		}
+		if in.Suite != "" {
+			sch.Suite = in.Suite
+		}
+		if in.Model != "" {
+			sch.Model = in.Model
+		}
 		if in.Every != "" {
 			every, err := time.ParseDuration(in.Every)
 			if err != nil || every <= 0 {
@@ -361,38 +384,40 @@ func (s *Server) handleEvalScheduleDelete(w http.ResponseWriter, r *http.Request
 
 // evalRunView is the history projection.
 type evalRunView struct {
-	ID           string             `json:"id"`
-	ScheduleID   string             `json:"schedule_id"`
-	Suite        string             `json:"suite"`
-	StartedAt    time.Time          `json:"started_at"`
-	FinishedAt   time.Time          `json:"finished_at"`
-	Status       string             `json:"status"`
-	PassRate     float64            `json:"pass_rate"`
-	Total        int                `json:"total"`
-	Passed       int                `json:"passed"`
-	FailedCases  []string           `json:"failed_cases,omitempty"`
-	Failures     []eval.CaseFailure `json:"failures,omitempty"`
-	LatencyMs    int64              `json:"latency_ms"`
-	Error        string             `json:"error,omitempty"`
-	IsRegression bool               `json:"is_regression"`
-	// PromptTokens / CompletionTokens are the run's real engine-reported
-	// token usage. CostUSD is the priced portion of that usage; it is
-	// null unless the operator has a price for every model the run
-	// touched — a run with any unpriced model is reported as unknown
-	// (UnpricedModels names them), never as $0 (the ledger's unpriced
-	// rule). CostNote explains the unknown case.
-	PromptTokens     int      `json:"prompt_tokens"`
-	CompletionTokens int      `json:"completion_tokens"`
-	CostUSD          *float64 `json:"cost_usd"`
-	UnpricedModels   []string `json:"unpriced_models,omitempty"`
-	CostNote         string   `json:"cost_note,omitempty"`
+	ID               string             `json:"id"`
+	ScheduleID       string             `json:"schedule_id"`
+	ComparisonID     string             `json:"comparison_id,omitempty"`
+	Suite            string             `json:"suite"`
+	Model            string             `json:"model,omitempty"`
+	StartedAt        time.Time          `json:"started_at"`
+	FinishedAt       time.Time          `json:"finished_at"`
+	Status           string             `json:"status"`
+	PassRate         float64            `json:"pass_rate"`
+	Total            int                `json:"total"`
+	Passed           int                `json:"passed"`
+	FailedCases      []string           `json:"failed_cases,omitempty"`
+	Failures         []eval.CaseFailure `json:"failures,omitempty"`
+	CaseResults      []eval.CaseResult  `json:"case_results,omitempty"`
+	LatencyMs        int64              `json:"latency_ms"`
+	PromptTokens     int                `json:"prompt_tokens,omitempty"`
+	CompletionTokens int                `json:"completion_tokens,omitempty"`
+	CostUSD          *float64           `json:"cost_usd"`
+	// UnpricedModels names every model the run touched that has no
+	// configured price; CostNote explains the unknown-cost case. A run
+	// with any unpriced model is reported as unknown, never as $0.
+	UnpricedModels []string `json:"unpriced_models,omitempty"`
+	CostNote       string   `json:"cost_note,omitempty"`
+	Error          string   `json:"error,omitempty"`
+	IsRegression   bool     `json:"is_regression"`
 }
 
 func (s *Server) evalRunViewOf(run eval.Run) evalRunView {
 	v := evalRunView{
 		ID:               run.ID,
 		ScheduleID:       run.ScheduleID,
+		ComparisonID:     run.ComparisonID,
 		Suite:            run.Suite,
+		Model:            run.Model,
 		StartedAt:        run.StartedAt,
 		FinishedAt:       run.FinishedAt,
 		Status:           run.Status,
@@ -401,11 +426,13 @@ func (s *Server) evalRunViewOf(run eval.Run) evalRunView {
 		Passed:           run.Passed,
 		FailedCases:      run.FailedCases,
 		Failures:         run.Failures,
+		CaseResults:      run.CaseResults,
 		LatencyMs:        run.LatencyMs,
-		Error:            run.Error,
-		IsRegression:     run.IsRegression,
 		PromptTokens:     run.PromptTokens,
 		CompletionTokens: run.CompletionTokens,
+		CostUSD:          run.CostUSD,
+		Error:            run.Error,
+		IsRegression:     run.IsRegression,
 	}
 	// Per-run cost: price each model the run touched with the operator's
 	// price book. Every model must have a price for the cost to be
@@ -597,5 +624,20 @@ func (s *Server) registerEvalRoutes(mux *http.ServeMux) {
 	s.register(mux, "GET", "/api/eval/schedules/{id}/history", s.handleEvalScheduleHistory)
 	s.register(mux, "GET", "/api/eval/schedules/{id}/trends", s.handleEvalScheduleTrends)
 	s.register(mux, "POST", "/api/eval/schedules/{id}/run-now", s.handleEvalScheduleRunNow)
+
+	// A12-S3: named suites, model comparison/scorecards, per-model and
+	// cost trends. Reads are MANAGEMENT; anything that rewrites a suite,
+	// spends provider credits or creates a comparison is admin-scoped.
+	s.register(mux, "GET", "/api/eval/suites", s.handleEvalSuites)
+	s.register(mux, "POST", "/api/eval/suites/{id}", s.handleEvalSuiteCreate)
+	s.register(mux, "GET", "/api/eval/suites/{id}", s.handleEvalSuiteByID)
+	s.register(mux, "PATCH", "/api/eval/suites/{id}", s.handleEvalSuiteByID)
+	s.register(mux, "DELETE", "/api/eval/suites/{id}", s.handleEvalSuiteByID)
+	s.register(mux, "GET", "/api/eval/comparisons", s.handleEvalComparisons)
+	s.register(mux, "POST", "/api/eval/comparisons", s.handleEvalComparisonCreate)
+	s.register(mux, "GET", "/api/eval/comparisons/{id}", s.handleEvalComparisonByID)
+	s.register(mux, "GET", "/api/eval/scorecard", s.handleEvalScorecard)
+	s.register(mux, "GET", "/api/eval/trends/models", s.handleEvalModelTrends)
+	s.register(mux, "GET", "/api/eval/trends/cost", s.handleEvalCostTrend)
 	s.register(mux, "POST", "/api/eval/schedules/{id}/run", s.handleEvalScheduleRun)
 }

@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 372
+# Routes: 383
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -371,6 +371,17 @@ DELETE /api/eval/schedules/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | D
 GET /api/eval/schedules/{id}/history | MANAGEMENT | scopes=admin | auth=key | Run history for one schedule, newest first (?limit=, default 100). Gateway-key auth required.
 GET /api/eval/schedules/{id}/trends | MANAGEMENT | scopes=admin | auth=key | Pass-rate trend series for one schedule (oldest first, ?limit= default 20) plus the baseline delta and direction (unknown until two completed runs). Gateway-key auth required.
 POST /api/eval/schedules/{id}/run-now | ALWAYS_PROTECTED | scopes=admin | auth=key | Runs one evaluation schedule once, immediately, recording a real run in its history (the same execution the loop performs) and returning that run. Management auth (admin scope) required.
+GET /api/eval/suites | MANAGEMENT | scopes=admin | auth=key | Lists evaluation suites (built-in and operator-created) with their cases and the scoring strategy each case names. Gateway-key auth required.
+POST /api/eval/suites/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Creates an operator evaluation suite from a full case list. Management auth (admin scope) required — it becomes a suite a schedule can run.
+GET /api/eval/suites/{id} | MANAGEMENT | scopes=admin | auth=key | One evaluation suite with its cases; unknown ids answer 404. Gateway-key auth required.
+PATCH /api/eval/suites/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Rewrites an operator suite's name, description, cases or per-case scoring strategies. Built-in suites are immutable (409). Management auth (admin scope) required.
+DELETE /api/eval/suites/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Deletes an operator suite. Refused (409) for a built-in suite or one a schedule still names. Management auth (admin scope) required.
+GET /api/eval/comparisons | MANAGEMENT | scopes=admin | auth=key | Lists model comparisons (newest first) each with the scorecard built from its real runs. Gateway-key auth required.
+POST /api/eval/comparisons | ALWAYS_PROTECTED | scopes=admin | auth=key | Creates a model comparison (one suite, two or more models), optionally running it immediately against the configured engine — that spends provider credits. Management auth (admin scope) required.
+GET /api/eval/comparisons/{id} | MANAGEMENT | scopes=admin | auth=key | One model comparison with its scorecard; unknown ids answer 404. Gateway-key auth required.
+GET /api/eval/scorecard | MANAGEMENT | scopes=admin | auth=key | Per-model, per-case scorecard for a suite (?suite=, ?comparison=) built from real run history. Empty when there are no runs — never zero-filled. Gateway-key auth required.
+GET /api/eval/trends/models | MANAGEMENT | scopes=admin | auth=key | Per-model pass-rate trend over real completed runs (?suite=, ?limit= default 20). Direction is unknown until two completed runs exist. Gateway-key auth required.
+GET /api/eval/trends/cost | MANAGEMENT | scopes=admin | auth=key | Cost-over-time series from real runs (?suite=, ?schedule=, ?limit= default 50). Unpriced runs are counted, never priced as zero. Gateway-key auth required.
 POST /api/eval/schedules/{id}/run | ALWAYS_PROTECTED | scopes=admin | auth=key | Start one evaluation for a schedule immediately; returns the reserved run id (202) and refuses 409 when a run is already in flight, 404 for an unknown id. Gateway-key auth required.
 GET /api/org | MANAGEMENT | scopes=admin | auth=key | Lists organizations and teams (id, name, budget, allowed models/strategies, roles). Gateway-key auth required.
 POST /api/org | ALWAYS_PROTECTED | scopes=admin | auth=key | Creates (bootstraps) an organization. Management auth (admin scope) required — it creates a tenant.

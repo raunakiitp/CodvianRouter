@@ -585,6 +585,22 @@ var guardRouteTable = []GuardRoute{
 	{Method: "GET", Path: "/api/eval/schedules/{id}/history", Tier: TierManagement, Description: "Run history for one schedule, newest first (?limit=, default 100). Gateway-key auth required.", Scopes: []string{"admin"}},
 	{Method: "GET", Path: "/api/eval/schedules/{id}/trends", Tier: TierManagement, Description: "Pass-rate trend series for one schedule (oldest first, ?limit= default 20) plus the baseline delta and direction (unknown until two completed runs). Gateway-key auth required.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/api/eval/schedules/{id}/run-now", Tier: TierAlwaysProtected, Description: "Runs one evaluation schedule once, immediately, recording a real run in its history (the same execution the loop performs) and returning that run. Management auth (admin scope) required.", Scopes: []string{"admin"}},
+	// A12-S3 named suites, comparisons/scorecards and per-model/cost
+	// trends (eval_suites_api.go). Reads are MANAGEMENT; creating or
+	// rewriting a suite, and creating (and so running) a comparison,
+	// change operator state or spend provider credits, so admin scope
+	// under TierAlwaysProtected.
+	{Method: "GET", Path: "/api/eval/suites", Tier: TierManagement, Description: "Lists evaluation suites (built-in and operator-created) with their cases and the scoring strategy each case names. Gateway-key auth required.", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/api/eval/suites/{id}", Tier: TierAlwaysProtected, Description: "Creates an operator evaluation suite from a full case list. Management auth (admin scope) required — it becomes a suite a schedule can run.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/api/eval/suites/{id}", Tier: TierManagement, Description: "One evaluation suite with its cases; unknown ids answer 404. Gateway-key auth required.", Scopes: []string{"admin"}},
+	{Method: "PATCH", Path: "/api/eval/suites/{id}", Tier: TierAlwaysProtected, Description: "Rewrites an operator suite's name, description, cases or per-case scoring strategies. Built-in suites are immutable (409). Management auth (admin scope) required.", Scopes: []string{"admin"}},
+	{Method: "DELETE", Path: "/api/eval/suites/{id}", Tier: TierAlwaysProtected, Description: "Deletes an operator suite. Refused (409) for a built-in suite or one a schedule still names. Management auth (admin scope) required.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/api/eval/comparisons", Tier: TierManagement, Description: "Lists model comparisons (newest first) each with the scorecard built from its real runs. Gateway-key auth required.", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/api/eval/comparisons", Tier: TierAlwaysProtected, Description: "Creates a model comparison (one suite, two or more models), optionally running it immediately against the configured engine — that spends provider credits. Management auth (admin scope) required.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/api/eval/comparisons/{id}", Tier: TierManagement, Description: "One model comparison with its scorecard; unknown ids answer 404. Gateway-key auth required.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/api/eval/scorecard", Tier: TierManagement, Description: "Per-model, per-case scorecard for a suite (?suite=, ?comparison=) built from real run history. Empty when there are no runs — never zero-filled. Gateway-key auth required.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/api/eval/trends/models", Tier: TierManagement, Description: "Per-model pass-rate trend over real completed runs (?suite=, ?limit= default 20). Direction is unknown until two completed runs exist. Gateway-key auth required.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/api/eval/trends/cost", Tier: TierManagement, Description: "Cost-over-time series from real runs (?suite=, ?schedule=, ?limit= default 50). Unpriced runs are counted, never priced as zero. Gateway-key auth required.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/api/eval/schedules/{id}/run", Tier: TierAlwaysProtected, Description: "Start one evaluation for a schedule immediately; returns the reserved run id (202) and refuses 409 when a run is already in flight, 404 for an unknown id. Gateway-key auth required.", Scopes: []string{"admin"}},
 	// P3-A org/team/RBAC (org_api.go): mutations rewrite tenant state,
 	// so admin scope; reads are MANAGEMENT.

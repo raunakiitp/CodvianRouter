@@ -17,13 +17,25 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/raunakiitp/codvian-router/internal/ledger"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/webhooks"
 )
+
+// evalGatewayKeyID is the sentinel gateway key eval spend is
+// attributed to when the scheduler records it into the ledger. It is
+// a reserved name that never collides with an operator-issued gateway
+// key (config.IssueKey IDs are "key_…"), so eval rows land under
+// their own key: visible in by-key and per-key views, and separable
+// from every user traffic row. Combined with Kind = ledger.KindEval
+// on each row, an operator can filter eval spend out of user totals
+// at the SQL layer without guessing.
+const evalGatewayKeyID = "eval"
 
 // RunNow's honest refusals, so a caller is never left believing work
 // was queued when it was not.
@@ -40,7 +52,9 @@ type Schedule struct {
 	// ID is the stable schedule identifier.
 	ID string `json:"id"`
 	// Suite is the evaluation suite ID to run ("" = the harness's
-	// permanent regression set).
+	// permanent regression set). A schedule NAMES the suite it runs;
+	// an id no suite resolves to is recorded as a failed run, never as
+	// an empty pass.
 	Suite string `json:"suite"`
 	// Model is the optional model this schedule evaluates. When set,
 	// every completed run of this schedule is attributed to that model
@@ -118,11 +132,36 @@ type CaseFailure struct {
 	LatencyMs int64    `json:"latency_ms,omitempty"`
 }
 
+// CaseResult is one case's outcome inside a persisted run. Strategy names
+// the scoring strategy that ACTUALLY scored the case, so a run record is
+// never ambiguous about how a pass was earned.
+type CaseResult struct {
+	CaseID    string   `json:"case_id"`
+	Strategy  string   `json:"strategy"`
+	OK        bool     `json:"ok"`
+	LatencyMs int64    `json:"latency_ms"`
+	Missing   []string `json:"missing,omitempty"`
+	Error     string   `json:"error,omitempty"`
+}
+
+// costOf dereferences a run's priced cost for the trend series; nil
+// (unknown) is reported as 0 in the point and the caller marks it via
+// CostKnown (unknown is never presented as a measured $0).
+func costOf(r Run) float64 {
+	if r.CostUSD == nil {
+		return 0
+	}
+	return *r.CostUSD
+}
+
 // Run is one persisted evaluation run.
 type Run struct {
 	ID         string `json:"id"`
 	ScheduleID string `json:"schedule_id"`
-	Suite      string `json:"suite"`
+	// ComparisonID is set when this run is one leg of a model
+	// comparison; "" for ordinary scheduled runs.
+	ComparisonID string `json:"comparison_id,omitempty"`
+	Suite        string `json:"suite"`
 	// Model is the model the schedule attributed this run to at
 	// execute time (Schedule.Model). It is stamped onto the run so the
 	// attribution survives a later schedule deletion: the per-model
@@ -141,17 +180,33 @@ type Run struct {
 	LatencyMs    int64         `json:"latency_ms"`
 	Error        string        `json:"error,omitempty"`
 	IsRegression bool          `json:"is_regression"`
-	// PromptTokens / CompletionTokens are the usage summed across the
-	// run's cases (real engine-reported tokens, 0 when none were
-	// reported). ModelUsage breaks the same counts down per model, so a
+	// PromptTokens / CompletionTokens / TotalTokens are the run's
+	// real token totals, summed from the cases' recorded usage. They
+	// are what history, trends and the dashboard surface per run.
+	// ModelUsage breaks the same counts down per model, so a
 	// multi-model suite's cost can be priced model-by-model at the API
 	// layer. These are raw counts, never a cost: the eval package has
 	// no price book, so per-run cost is a function of these counts and
 	// the operator's prices, computed at the API layer — never invented
 	// here.
-	PromptTokens     int                    `json:"prompt_tokens,omitempty"`
-	CompletionTokens int                    `json:"completion_tokens,omitempty"`
+	PromptTokens     int                    `json:"prompt_tokens"`
+	CompletionTokens int                    `json:"completion_tokens"`
+	TotalTokens      int                    `json:"total_tokens"`
 	ModelUsage       map[string]ModelTokens `json:"model_usage,omitempty"`
+	CaseResults      []CaseResult           `json:"case_results,omitempty"`
+	// Scored is true when at least one case received a strategy verdict
+	// (pass or fail). It separates "the suite ran and every case failed"
+	// (Scored, PassRate 0 - a real measurement) from "the run could not
+	// score anything" (not Scored: engine errors, no cases, unknown
+	// suite - never reported as a 0% quality score).
+	Scored bool `json:"scored"`
+	// CostUSD is the run's priced spend (sum of the recorded case
+	// costs), or nil when any case's model was unpriced or no price
+	// book was wired: unknown is nil, never a complete $0.
+	CostUSD *float64 `json:"cost_usd,omitempty"`
+	// CostKnown mirrors CostUSD != nil (the priced-total indicator the
+	// spend view reads).
+	CostKnown bool `json:"cost_known"`
 }
 
 // ModelTokens is one model's engine-reported token usage within a run.
@@ -169,6 +224,13 @@ type TrendPoint struct {
 	Passed       int       `json:"passed"`
 	Status       string    `json:"status"`
 	IsRegression bool      `json:"is_regression"`
+	// CostKnown / CostUSD: the run's priced spend and whether it is a
+	// complete total (false = some models unpriced, a lower bound).
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	TotalTokens      int     `json:"total_tokens"`
+	CostUSD          float64 `json:"cost_usd"`
+	CostKnown        bool    `json:"cost_known"`
 }
 
 // Trend is a schedule's pass-rate series plus a baseline comparison.
@@ -188,20 +250,66 @@ type Trend struct {
 	CompletedRuns    int          `json:"completed_runs"`
 }
 
-// Store persists schedules and run history. The zero value is usable
-// in-memory only; Open adds JSON-file persistence.
+// PriceFn prices a model call in USD from its provider-reported token
+// usage. It returns (cost, true) when the model is priced and
+// (0, false) when it is not — an unpriced model is UNKNOWN, never 0, so a
+// scorecard can say "cost unknown" instead of inventing a free run.
+type PriceFn func(model string, promptTokens, completionTokens int) (float64, bool)
+
+// Store persists schedules, suites, comparisons and run history. The
+// zero value is usable in-memory only; Open adds JSON-file persistence.
 type Store struct {
-	mu        sync.Mutex
-	schedules map[string]*Schedule
-	runs      []Run
-	nextRun   uint64
-	path      string
+	mu          sync.Mutex
+	schedules   map[string]*Schedule
+	suites      map[string]*Suite
+	comparisons map[string]*Comparison
+	runs        []Run
+	nextRun     uint64
+	nextCompare uint64
+	path        string
+	// price, when set, prices a run's usage so history carries cost.
+	// Nil means every run's cost is unknown (CostUSD nil), never 0.
+	price PriceFn
+}
+
+// SetPriceFn installs the price function used to record per-run cost.
+// A nil fn means cost is always unknown.
+func (s *Store) SetPriceFn(fn PriceFn) {
+	s.mu.Lock()
+	s.price = fn
+	s.mu.Unlock()
+}
+
+// priceRun returns the priced cost of a run from its recorded usage, or
+// nil when no price is known. Cost is priced from REAL reported tokens
+// only; a run with no token report is unpriced, never free.
+func (s *Store) priceRun(model string, promptTokens, completionTokens int) *float64 {
+	s.mu.Lock()
+	fn := s.price
+	s.mu.Unlock()
+	if fn == nil || model == "" {
+		return nil
+	}
+	if promptTokens == 0 && completionTokens == 0 {
+		return nil
+	}
+	cost, ok := fn(model, promptTokens, completionTokens)
+	if !ok {
+		return nil
+	}
+	c := cost
+	return &c
 }
 
 // Open returns a Store persisted at path ("" = memory only). It loads
 // any existing schedules/runs so a restart resumes where it left off.
 func Open(path string) (*Store, error) {
-	s := &Store{schedules: map[string]*Schedule{}, path: path}
+	s := &Store{
+		schedules:   map[string]*Schedule{},
+		suites:      map[string]*Suite{},
+		comparisons: map[string]*Comparison{},
+		path:        path,
+	}
 	if path == "" {
 		return s, nil
 	}
@@ -213,8 +321,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	var snap struct {
-		Schedules map[string]*Schedule `json:"schedules"`
-		Runs      []Run                `json:"runs"`
+		Schedules   map[string]*Schedule   `json:"schedules"`
+		Suites      map[string]*Suite      `json:"suites"`
+		Comparisons map[string]*Comparison `json:"comparisons"`
+		Runs        []Run                  `json:"runs"`
 	}
 	if err := json.Unmarshal(b, &snap); err != nil {
 		return nil, fmt.Errorf("eval: decode schedule store: %w", err)
@@ -222,10 +332,44 @@ func Open(path string) (*Store, error) {
 	if snap.Schedules != nil {
 		s.schedules = snap.Schedules
 	}
+	if snap.Suites != nil {
+		s.suites = snap.Suites
+	}
+	if snap.Comparisons != nil {
+		s.comparisons = snap.Comparisons
+	}
 	if snap.Runs != nil {
 		s.runs = snap.Runs
 	}
+	// Run ids are sequential; resume the counter past the highest
+	// persisted id so a restart cannot mint a duplicate run id.
+	for _, r := range s.runs {
+		if n, ok := parseSeqID(r.ID, "run-"); ok && n > s.nextRun {
+			s.nextRun = n
+		}
+	}
+	for _, c := range s.comparisons {
+		if c == nil {
+			continue
+		}
+		if n, ok := parseSeqID(c.ID, "cmp-"); ok && n > s.nextCompare {
+			s.nextCompare = n
+		}
+	}
 	return s, nil
+}
+
+// parseSeqID parses the numeric suffix of "<prefix><n>", returning false
+// for anything else.
+func parseSeqID(id, prefix string) (uint64, bool) {
+	if !strings.HasPrefix(id, prefix) {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(id[len(prefix):], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 // persist writes the store snapshot to its JSON path (no-op in-memory).
@@ -234,7 +378,12 @@ func (s *Store) persist() error {
 		return nil
 	}
 	s.mu.Lock()
-	snap := map[string]any{"schedules": s.schedules, "runs": s.runs}
+	snap := map[string]any{
+		"schedules":   s.schedules,
+		"suites":      s.suites,
+		"comparisons": s.comparisons,
+		"runs":        s.runs,
+	}
 	s.mu.Unlock()
 	b, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
@@ -434,13 +583,18 @@ func (s *Store) PassRateTrend(scheduleID string, limit int) Trend {
 	for i := len(newestFirst) - 1; i >= 0; i-- {
 		r := newestFirst[i]
 		points = append(points, TrendPoint{
-			RunID:        r.ID,
-			StartedAt:    r.StartedAt,
-			PassRate:     r.PassRate,
-			Total:        r.Total,
-			Passed:       r.Passed,
-			Status:       r.Status,
-			IsRegression: r.IsRegression,
+			RunID:            r.ID,
+			StartedAt:        r.StartedAt,
+			PassRate:         r.PassRate,
+			Total:            r.Total,
+			Passed:           r.Passed,
+			Status:           r.Status,
+			IsRegression:     r.IsRegression,
+			PromptTokens:     r.PromptTokens,
+			CompletionTokens: r.CompletionTokens,
+			TotalTokens:      r.TotalTokens,
+			CostUSD:          costOf(r),
+			CostKnown:        r.CostKnown,
 		})
 	}
 	tr := Trend{ScheduleID: scheduleID, Points: points, Direction: "unknown"}
@@ -555,6 +709,22 @@ type Scheduler struct {
 	// particular a panic recovered from a scheduled run goroutine.
 	// No-op when nil.
 	Logf func(format string, args ...any)
+	// RecordUsage, when non-nil, records one case's real usage into
+	// the ledger as eval spend (Kind = ledger.KindEval), priced from
+	// the ledger's price book by the caller (the server wires it to
+	// s.ledger.RecordUsage with s.getLedgerPrices()). It is called
+	// once per case. Nil means no recording — a mock engine never
+	// spends credits, so nothing is lost. It returns the recorded USD
+	// cost, which the run sums onto Run.CostUSD.
+	RecordUsage func(ctx context.Context, u ledger.Usage) (float64, error)
+	// EvalGatewayKeyID is the gateway key eval spend is attributed
+	// to. "" defaults to evalGatewayKeyID ("eval"), a sentinel that
+	// never collides with a user key, keeping eval rows separable
+	// from user traffic in by-key and per-key views.
+	EvalGatewayKeyID string
+	// Prices is the ledger price book eval spend is priced from. It
+	// is read to decide whether a case's model is priced (Run.CostKnown).
+	Prices ledger.Prices
 	// runCtx is the context the loop was started with; RunNow launches
 	// its goroutine under it so a shutdown cancels an on-demand run too.
 	// nil before Run starts (RunNow falls back to context.Background).
@@ -669,6 +839,23 @@ func (s *Scheduler) RunNowSync(ctx context.Context, id string) (*Run, bool) {
 	return &r, true
 }
 
+// RunSchedule runs one schedule once, right now, outside the due clock
+// (the operator-initiated "run now" path). It records the same run
+// history a scheduled execution would, and returns the recorded run.
+// The run id is reserved up front (Store.ReserveRunID) so the caller can
+// correlate it with RunNow's returned id.
+func (s *Scheduler) RunSchedule(ctx context.Context, sch *Schedule) *Run {
+	id := s.Store.ReserveRunID()
+	s.execute(ctx, sch, id)
+	for _, r := range s.Store.History(sch.ID, 5) {
+		if r.ID == id {
+			run := r
+			return &run
+		}
+	}
+	return nil
+}
+
 // execute runs one evaluation and records its history + regression.
 func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID string) {
 	defer func() {
@@ -701,17 +888,69 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		eng = localMockEngine{}
 	}
 	h := &Harness{Engine: eng, Timeout: 60 * time.Second}
-	cases := PermanentRegressionCases()
-	if sch.Suite != "" {
-		// Custom suites can be supplied by the caller through
-		// a registry; the permanent set is the default.
-		cases = CasesForSuite(sch.Suite)
+	// Named suites (a12 §5): a schedule names the suite it runs. The
+	// store resolves operator-created suites and the built-ins alike; an
+	// unknown suite is a failed run with a named error, never an empty
+	// pass.
+	cases, suiteKnown := s.Store.SuiteCases(sch.Suite)
+	if !suiteKnown {
+		run.Status = "failed"
+		run.Error = "eval: unknown suite: " + sch.Suite
+	}
+	// A schedule that names a Model runs every case of the suite against
+	// that model (a case's own model still wins when it sets one), so the
+	// schedule-level attribution is also the engine-level target.
+	for i := range cases {
+		if cases[i].Model == "" {
+			cases[i].Model = sch.Model
+		}
 	}
 	rep := h.Run(ctx, cases)
 	run.FinishedAt = time.Now()
 	run.Total = rep.Total
 	run.Passed = rep.Passed
 	run.LatencyMs = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
+	// Record every case's real usage into the ledger as eval spend
+	// and aggregate the run's token + cost totals. The recorder is
+	// wired by the server; nil means no recording (a mock engine
+	// never spends credits). Unpriced spend is reported as unknown
+	// (CostKnown false), never as $0 — CostUSD is the priced total.
+	costTotal := 0.0
+	run.CostKnown = true
+	for i, r := range rep.Results {
+		run.PromptTokens += r.PromptTokens
+		run.CompletionTokens += r.CompletionTokens
+		run.TotalTokens += r.TotalTokens
+		if !s.Prices.Known("", cases[i].Model) {
+			run.CostKnown = false
+		}
+		if s.RecordUsage == nil {
+			continue
+		}
+		keyID := s.EvalGatewayKeyID
+		if keyID == "" {
+			keyID = evalGatewayKeyID
+		}
+		u := ledger.Usage{
+			GatewayKeyID:     keyID,
+			Model:            cases[i].Model,
+			PromptTokens:     r.PromptTokens,
+			CompletionTokens: r.CompletionTokens,
+			TotalTokens:      r.TotalTokens,
+			SplitKnown:       r.SplitKnown,
+			OK:               r.OK,
+			LatencyMS:        r.LatencyMs,
+			Kind:             ledger.KindEval,
+		}
+		cost, err := s.RecordUsage(ctx, u)
+		if err != nil {
+			if s.Logf != nil {
+				s.Logf("eval: could not record case spend for schedule %q: %v", sch.ID, err)
+			}
+			continue
+		}
+		costTotal += cost
+	}
 	for _, r := range rep.Results {
 		if r.OK {
 			continue
@@ -747,7 +986,9 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 			run.ModelUsage[m] = mt
 		}
 	}
-	if rep.Total == 0 {
+	if !suiteKnown {
+		// Already recorded as failed above; keep the named error.
+	} else if rep.Total == 0 {
 		run.Status = "failed"
 		run.Error = "eval: no cases in suite"
 	} else if rep.Passed == 0 {
@@ -757,7 +998,25 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		run.Status = "completed"
 		run.PassRate = rep.PassRate
 	}
+	// Per-case verdicts (a12 §5 scoring): every case carries the
+	// strategy that scored it, and Scored separates "ran and failed"
+	// from "could not score anything".
+	for _, r := range rep.Results {
+		run.CaseResults = append(run.CaseResults, CaseResult{
+			CaseID:    r.CaseID,
+			Strategy:  r.Strategy,
+			OK:        r.OK,
+			LatencyMs: r.LatencyMs,
+			Missing:   r.Missing,
+			Error:     r.Error,
+		})
+	}
+	run.Scored = len(rep.Results) > 0
 	run.IsRegression = s.Store.DetectRegression(sch.ID, run, sch)
+	if run.CostKnown {
+		c := costTotal
+		run.CostUSD = &c
+	}
 	if _, err := s.Store.AddRun(run); err != nil && s.Logf != nil {
 		// A store write failure is a persistence problem, not a run
 		// outcome: it is logged, never reported as a failed eval run
@@ -781,6 +1040,111 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 			s.Notify(webhooks.EvalCompletedEvent, sch.ID, run.ID)
 		}
 	}
+}
+
+// runSpec is what buildRun needs from the caller to stamp a run record.
+type runSpec struct {
+	ScheduleID   string
+	ComparisonID string
+	Suite        string
+	Model        string
+}
+
+// buildRun runs one suite against one engine and returns the run record.
+// It is the SINGLE scoring path: a scheduled run and a model-comparison
+// leg both go through it, so a scorecard can never be built by a
+// different (or looser) scoring rule than a scheduled run.
+//
+// suiteKnown=false means the schedule named a suite that resolves to no
+// cases; that is recorded as a FAILED run with a named error, never as an
+// empty pass. A suite whose every case failed is likewise "failed": a
+// pass rate of 0 from real cases is still a measurement (PassRate 0,
+// Total > 0), but the run status says the suite did not pass.
+func buildRun(ctx context.Context, eng Engine, cases []Case, suiteKnown bool, spec runSpec) *Run {
+	run := &Run{
+		ScheduleID:   spec.ScheduleID,
+		ComparisonID: spec.ComparisonID,
+		Suite:        spec.Suite,
+		Model:        spec.Model,
+		StartedAt:    time.Now(),
+		Status:       "running",
+	}
+	if !suiteKnown {
+		run.FinishedAt = time.Now()
+		run.Status = "failed"
+		run.Error = "eval: unknown suite " + strconv.Quote(spec.Suite)
+		return run
+	}
+	// A run-level model overrides each case's own model, so the SAME
+	// suite can be run against two different models and compared.
+	runCases := cases
+	if spec.Model != "" {
+		runCases = make([]Case, len(cases))
+		for i, c := range cases {
+			c.Model = spec.Model
+			runCases[i] = c
+		}
+	}
+	h := &Harness{Engine: eng, Timeout: 60 * time.Second}
+	rep := h.Run(ctx, runCases)
+	run.FinishedAt = time.Now()
+	run.Total = rep.Total
+	run.Passed = rep.Passed
+	run.LatencyMs = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
+	run.PromptTokens = rep.PromptTokens
+	run.CompletionTokens = rep.CompletionTokens
+	// Per-case results (with the strategy that scored each) so a run
+	// record is a complete scorecard row set, not just pass counts.
+	for _, r := range rep.Results {
+		if r.Strategy != "" {
+			run.Scored = true
+		}
+		run.CaseResults = append(run.CaseResults, CaseResult{
+			CaseID:    r.CaseID,
+			Strategy:  r.Strategy,
+			OK:        r.OK,
+			LatencyMs: r.LatencyMs,
+			Missing:   r.Missing,
+			Error:     r.Error,
+		})
+	}
+	for _, r := range rep.Results {
+		if r.OK {
+			continue
+		}
+		run.FailedCases = append(run.FailedCases, r.CaseID)
+		// Carry WHY the case failed so history is triageable without a
+		// re-run. Reason is the case error when set; a pure expectation
+		// mismatch names what was expected and not found.
+		f := CaseFailure{CaseID: r.CaseID, Reason: r.Error, LatencyMs: r.LatencyMs}
+		if len(r.Missing) > 0 {
+			f.Missing = append([]string(nil), r.Missing...)
+			if f.Reason == "" {
+				f.Reason = "did not satisfy " + strategyLabel(r.Strategy) + " expectation: " + strings.Join(r.Missing, ", ")
+			}
+		}
+		run.Failures = append(run.Failures, f)
+	}
+	if rep.Total == 0 {
+		run.Status = "failed"
+		run.Error = "eval: no cases in suite"
+	} else if rep.Passed == 0 {
+		run.Status = "failed"
+		run.Error = "eval: all cases failed"
+	} else {
+		run.Status = "completed"
+		run.PassRate = rep.PassRate
+	}
+	return run
+}
+
+// strategyLabel renders a scoring strategy for a human-readable failure
+// reason; an empty strategy (failed before scoring) reads "scoring".
+func strategyLabel(strategy string) string {
+	if strategy == "" {
+		return "scoring"
+	}
+	return strategy
 }
 
 // RunNow starts one evaluation for a schedule immediately, bypassing the
@@ -844,14 +1208,50 @@ func (localMockEngine) Chat(ctx context.Context, req provider.ChatRequest) (*pro
 	return &provider.ChatResponse{Content: "mock response", Model: req.Model}, nil
 }
 
-// CasesForSuite returns the cases for a named suite. The permanent
-// regression set is the only built-in suite; unknown suites return empty
-// so an unsupported schedule is recorded as failed, never fabricated.
+// CasesForSuite returns the cases for a named suite, resolving the
+// permanent set, the shipped suites and any operator suite this process
+// knows about through the package-level registry below.
+//
+// DEPRECATED for new code: suites are stored objects, so a caller that
+// holds a *Store should use Store.SuiteCases (it sees operator suites).
+// This function stays for callers that only name a built-in suite; it
+// returns nil for an id it does not know, which the run path records as a
+// failed run, never as an empty pass.
 func CasesForSuite(suite string) []Case {
-	switch suite {
-	case "permanent", "":
-		return PermanentRegressionCases()
-	default:
+	if cases, ok := RegistrySuiteCases(suite); ok {
+		return cases
+	}
+	return nil
+}
+
+// packageRegistry is the process-wide suite registry used by the
+// deprecated CasesForSuite path. The Store is the real owner of operator
+// suites; this mirrors what built-ins resolve to so a legacy caller still
+// sees the shipped suites.
+func RegistrySuiteCases(suite string) ([]Case, bool) {
+	if suite == "" || suite == PermanentSuiteID {
+		return PermanentRegressionCases(), true
+	}
+	for _, su := range BuiltinSuites() {
+		if su.ID == suite {
+			out := make([]Case, len(su.Cases))
+			copy(out, su.Cases)
+			return out, true
+		}
+	}
+	return nil, false
+}
+
+// SuiteCaseIDs returns a suite's case ids in order, for a cheap contract
+// check without copying case bodies.
+func SuiteCaseIDs(suite string) []string {
+	cases, ok := RegistrySuiteCases(suite)
+	if !ok {
 		return nil
 	}
+	out := make([]string, 0, len(cases))
+	for _, c := range cases {
+		out = append(out, c.ID)
+	}
+	return out
 }

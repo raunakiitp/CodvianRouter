@@ -184,6 +184,13 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /v1/modality/video/handles/{id}/frames/{n}",
 		// A8.4 personal-data settings (M10 Wave 3).
 		"GET /api/settings/pii", "PUT /api/settings/pii", "POST /api/settings/pii/preview",
+		// A12-S3 named suites, comparisons/scorecards, per-model + cost
+		// trends, and the operator "run now" path.
+		"GET /api/eval/suites", "POST /api/eval/suites/{id}", "GET /api/eval/suites/{id}",
+		"PATCH /api/eval/suites/{id}", "DELETE /api/eval/suites/{id}",
+		"GET /api/eval/comparisons", "POST /api/eval/comparisons", "GET /api/eval/comparisons/{id}",
+		"GET /api/eval/scorecard",
+		"GET /api/eval/trends/models", "GET /api/eval/trends/cost",
 	}
 	if len(expected) != len(table) {
 		t.Errorf("route table has %d entries, expected %d (a route was added without updating the table, or vice versa)", len(table), len(expected))
@@ -249,8 +256,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 64 || counts[TierManagement] != 296 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/64/296: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable; +3 ALWAYS_PROTECTED for budget-template PATCH/DELETE and eval run-now; +1 MANAGEMENT for GET /api/eval/runs)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 68 || counts[TierManagement] != 303 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/68/303: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable; the A12 eval suite/comparison/trends mutations, the budget-template mutations, and eval run-now/run are ALWAYS_PROTECTED, and their reads plus GET /api/eval/runs are MANAGEMENT)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 

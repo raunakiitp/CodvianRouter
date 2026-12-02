@@ -536,7 +536,23 @@ type analyticsCostsResponse struct {
 	Requests int               `json:"requests"`
 	ByKey    []analyticsKeyRow `json:"by_key"`
 	analyticsCostFields
-	Note string `json:"note,omitempty"`
+	// EvalRequests / EvalCostUSD / EvalTokens are the window's
+	// EVALUATION spend (ledger rows with kind = "eval") — the real
+	// provider credits the eval harness spent. Reported separately so
+	// an operator can read exactly what evals cost and subtract it
+	// from the user-traffic figures, instead of eval spend being
+	// dressed up as user traffic. EvalRequests counts every eval row
+	// in the window; EvalCostUSD is the priced portion (unpriced eval
+	// spend is unknown, never $0) and the token fields the eval
+	// totals. The main priced_cost_usd / requests figures above
+	// INCLUDE eval spend; subtracting EvalCostUSD / EvalRequests
+	// yields the user-traffic-only totals.
+	EvalRequests         int     `json:"eval_requests"`
+	EvalPromptTokens     int     `json:"eval_prompt_tokens"`
+	EvalCompletionTokens int     `json:"eval_completion_tokens"`
+	EvalTotalTokens      int     `json:"eval_total_tokens"`
+	EvalCostUSD          float64 `json:"eval_cost_usd"`
+	Note                 string  `json:"note,omitempty"`
 }
 
 // analyticsKeyRow is one gateway key's window roll-up: the
@@ -598,13 +614,32 @@ func (s *Server) handleAnalyticsCosts(w http.ResponseWriter, r *http.Request) {
 			UnpricedRequests: k.UnpricedRequests, UnpricedRequestsKnown: true,
 		})
 	}
+	// Eval spend, read from the ledger's kind = "eval" rows: reported
+	// separately so eval dollars are visible and separable from user
+	// traffic. A read failure is logged, never fatal — the
+	// user-traffic figures still stand.
+	var evalCost ledger.EvalSpendSummary
+	if evalCostS, err := s.ledger.EvalSpend(r.Context(), win.Start, win.End); err != nil {
+		s.logger.Printf("analytics/costs: eval spend read failed: %v", guardrails.RedactLogLine(err.Error()))
+	} else {
+		evalCost = evalCostS
+	}
+	evalNote := ""
+	if evalCost.Requests > 0 {
+		evalNote = "priced_cost_usd and requests include eval spend (kind=\"eval\"); eval_cost_usd / eval_requests are that portion"
+	}
 	out := analyticsCostsResponse{
-		analyticsWindow:     win,
-		HasData:             sum.Requests > 0,
-		Requests:            sum.Requests,
-		ByKey:               keys,
-		analyticsCostFields: cost,
-		Note:                joinNotes(analyticsNote(sum.Requests > 0, cost.CostStatus), analyticsReconciliationNote(cost.PricedCostUSD, sum.ReportedCostUSD, sum.ReportedCostRows)),
+		analyticsWindow:      win,
+		HasData:              sum.Requests > 0,
+		Requests:             sum.Requests,
+		ByKey:                keys,
+		analyticsCostFields:  cost,
+		EvalRequests:         evalCost.Requests,
+		EvalPromptTokens:     evalCost.PromptTokens,
+		EvalCompletionTokens: evalCost.CompletionTokens,
+		EvalTotalTokens:      evalCost.TotalTokens,
+		EvalCostUSD:          evalCost.CostUSD,
+		Note:                 joinNotes(joinNotes(analyticsNote(sum.Requests > 0, cost.CostStatus), analyticsReconciliationNote(cost.PricedCostUSD, sum.ReportedCostUSD, sum.ReportedCostRows)), evalNote),
 	}
 	writeJSON(w, http.StatusOK, out)
 }
