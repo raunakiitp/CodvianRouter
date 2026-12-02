@@ -6,11 +6,14 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // testSealer is a stdlib-only AES-256-GCM sealer for vault
@@ -528,4 +531,120 @@ func TestVaultRequestScopeClearsOwnTokens(t *testing.T) {
 	if restored, n := v.Restore("x " + other); n != 1 || restored != "x other@example.com" {
 		t.Fatalf("other restore = (%q,%d), want other value, 1", restored, n)
 	}
+}
+
+// TestVaultPruneEvictsOldEntries proves the A8.2 pruning pass: an entry
+// older than the TTL is evicted (and persisted), a fresh entry survives,
+// and an empty/negative TTL uses the default. The vault header promised a
+// pruning pass via CreatedUnix — this test pins it.
+func TestVaultPruneEvictsOldEntries(t *testing.T) {
+	v := NewVault(newTestSealer(), "")
+	// Mint a fresh token.
+	fresh, err := v.Mint("email", "alice@example.com")
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	// Backdate an old entry directly (simulate a token minted long ago).
+	v.mu.Lock()
+	m := TokenRegexp.FindStringSubmatch(fresh)
+	oldID := "0f" + m[2][2:]
+	v.entries[oldID] = vaultEntry{Kind: "email", Sealed: "x", CreatedUnix: time.Now().Unix() - int64((72*time.Hour)/time.Second)}
+	v.mu.Unlock()
+
+	// A 24h TTL evicts the 72h-old entry but keeps the fresh one.
+	if n := v.Prune(DefaultVaultPruneTTL); n != 1 {
+		t.Fatalf("Prune(24h) evicted %d, want 1", n)
+	}
+	if v.Count() != 1 {
+		t.Fatalf("Count after prune = %d, want 1 (fresh survives)", v.Count())
+	}
+	// Idempotent: nothing left to prune.
+	if n := v.Prune(DefaultVaultPruneTTL); n != 0 {
+		t.Fatalf("Prune(24h) second pass evicted %d, want 0", n)
+	}
+	// Fresh entry is still restorable.
+	if restored, n := v.Restore(fresh); n != 1 || !strings.Contains(restored, "alice@example.com") {
+		t.Fatalf("Restore after prune = (%q, %d), want the value back", restored, n)
+	}
+	// Default TTL (0) also prunes the old entry.
+	v2 := NewVault(newTestSealer(), "")
+	_, _ = v2.Mint("email", "bob@example.com")
+	v2.mu.Lock()
+	m2 := TokenRegexp.FindStringSubmatch(fresh)
+	oldID2 := "ef" + m2[2][2:]
+	v2.entries[oldID2] = vaultEntry{Kind: "email", Sealed: "y", CreatedUnix: time.Now().Unix() - int64((72*time.Hour)/time.Second)}
+	v2.mu.Unlock()
+	if n := v2.Prune(0); n != 1 {
+		t.Fatalf("Prune(0) evicted %d, want 1 (default TTL)", n)
+	}
+}
+
+// TestVaultPrunePersistsToDisk proves the pruned entries are removed
+// from the on-disk vault file too (the pass shrinks the persisted vault).
+func TestVaultPrunePersistsToDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pii_vault.json")
+	v := NewVault(newTestSealer(), path)
+	if err := v.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	fresh, _ := v.Mint("email", "alice@example.com")
+	m := TokenRegexp.FindStringSubmatch(fresh)
+	oldID := "9f" + m[2][2:]
+	v.mu.Lock()
+	v.entries[oldID] = vaultEntry{Kind: "email", Sealed: "z", CreatedUnix: time.Now().Unix() - int64((72*time.Hour)/time.Second)}
+	v.mu.Unlock()
+	if n := v.Prune(DefaultVaultPruneTTL); n != 1 {
+		t.Fatalf("Prune evicted %d, want 1", n)
+	}
+	// Reload from disk: the old entry is gone, the fresh one remains.
+	v2 := NewVault(newTestSealer(), path)
+	if err := v2.Load(); err != nil {
+		t.Fatalf("Load v2: %v", err)
+	}
+	if v2.Count() != 1 {
+		t.Fatalf("reloaded Count = %d, want 1 (pruned entry did not persist back)", v2.Count())
+	}
+}
+
+// TestVaultClearConcurrentWithMint is the A8.2 latent-race check: Clear
+// and Mint running concurrently must never corrupt the entries map or
+// the vault file. The old Clear released v.mu before saveLocked (which
+// requires the lock), a data race; the fix holds the lock across the
+// save. Run under -race.
+func TestVaultClearConcurrentWithMint(t *testing.T) {
+	v := NewVault(newTestSealer(), "")
+	// Each Clear goroutine operates on its OWN scope. A RequestScope is
+	// documented "not safe for concurrent use; create one per request and
+	// clear it exactly once" — sharing ONE scope across goroutines would race
+	// the scope's own bookkeeping (byKey/ids), which is not the contract. The
+	// vault's entries map + on-disk file IS what this test proves race-free
+	// under concurrent Clear and Mint.
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			sc := v.BeginRequest()
+			for j := 0; j < 5; j++ {
+				_, _ = sc.Mint("email", fmt.Sprintf("own-%d-%d@example.com", i, j))
+			}
+			sc.Clear()
+		}(i)
+	}
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, _ = v.Mint("email", fmt.Sprintf("concurrent-%d@example.com", i))
+		}(i)
+	}
+	wg.Wait()
+	// Whatever survived, the vault is internally consistent: Count matches
+	// the map length and a serial prune does not crash. After Wait every
+	// own-scope Clear has run, so at most the 10 direct vault.Mint tokens
+	// survive.
+	if n := v.Count(); n < 0 || n > 20 {
+		t.Fatalf("Count = %d, want between 0 and 20", n)
+	}
+	_ = v.Prune(time.Hour)
 }

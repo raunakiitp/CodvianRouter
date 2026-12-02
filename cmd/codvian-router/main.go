@@ -2126,6 +2126,13 @@ func reversiblePIIVault(cfg *config.Config, cv *crypto.Vault) (*guardrails.Vault
 	if err := v.Load(); err != nil {
 		return nil, err
 	}
+	// A8.2 pruning: run a scheduled TTL pass so tokens (and their sealed
+	// values) older than the retention are evicted from the on-disk vault.
+	// 0 uses the defaults (24h retention, 1h interval).
+	ttl := time.Duration(cfg.Guardrails.VaultPruneTTLSeconds) * time.Second
+	interval := time.Duration(cfg.Guardrails.VaultPruneIntervalSeconds) * time.Second
+	_, stopPrune := v.StartPruning(ttl, interval, nil)
+	_ = stopPrune
 	return v, nil
 }
 
