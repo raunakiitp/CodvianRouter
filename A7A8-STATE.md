@@ -39,9 +39,10 @@ count (2 → 32). Every number recomputed from live code.
 - Ultra re-gated heuristic-only (decision `docs/decisions/a7-3-ultra-slm.md`).
 
 ### S3 — A7.2 measure ratios per mode (#222, merged)
-Measured compression factors on the committed corpus (RTK 0.68, standard
-0.631, stacked 0.677, lite 0.902, aggressive 0.55, ultra no-fit), replaced
-the published-planning ratios. Decision `docs/decisions/a7-2-measured-factors.md`.
+Measured compression factors on the committed corpus, pinned by
+`TestMeasureModeTotalsPinned` (evalharness): lite 0.902, standard 0.631,
+aggressive 0.599, ultra 0.690, rtk 0.680, stacked 0.677. These replaced the
+old published-planning ratios. Decision `docs/decisions/a7-2-measured-factors.md`.
 
 ### S4 — A7.3 build-or-decide missing engines (#223, merged)
 Recorded honest decisions for engines not built (vision-image compressor,
@@ -105,8 +106,8 @@ the chat path; async scope merges caller disables. Both removal-proven.
   `IsKnownTemplate` + `knownBuiltinType` and copy `Pattern`.
 - The PII settings HTTP API is BUILT (not built by this run): routes at
   internal/server/server.go:1962-1964 (GET/PUT `/api/settings/pii`,
-  POST `/api/settings/pii/preview`), handlers `handlePIISettings` (:7118) and
-  `handlePIISettingsPreview` (:7189), five tests in
+  POST `/api/settings/pii/preview`), handlers `handlePIISettings` (:7122) and
+  `handlePIISettingsPreview` (:7192), five tests in
   internal/server/pii_settings_test.go. This run only corrected the audit-doc
   section-8 line refs to those verified locations.
 

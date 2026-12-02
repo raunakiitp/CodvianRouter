@@ -42,7 +42,7 @@
 //     implemented; ultra ships re-gated to heuristic-only).
 //   - Estimates are labelled by source. Every mode factor is MEASURED
 //     on the fixed A7.2 corpus (internal/compress/evalharness/corpus.go,
-//     14 cases, real tokencount BPE counts), not a published planning
+//     13 cases, real tokencount BPE counts), not a published planning
 //     number: off 1.0, lite 0.902, standard 0.631, aggressive 0.599,
 //     ultra 0.690, rtk 0.680, stacked 0.677. Per-prompt savings vary
 //     widely, so a factor is a planning estimate, never a per-request
@@ -545,7 +545,7 @@ const (
 
 // estimatedFactor returns the planning factor (output/input token
 // ratio) for a mode and the source label for that factor. Every
-// factor is MEASURED on the fixed A7.2 corpus (14 cases in
+// factor is MEASURED on the fixed A7.2 corpus (13 cases in
 // internal/compress/evalharness/corpus.go) with real tokencount BPE
 // counts — never a published planning number (the reference ladder
 // values were deleted because each one was replaceable by a
