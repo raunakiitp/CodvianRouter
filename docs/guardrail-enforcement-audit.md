@@ -61,8 +61,8 @@ Previously (redact-then-restore) the `[VAULT:...]` token — not itself a PII ma
 ## 8. PII settings API (BUILT — M10 Wave 3)
 
 The personal-data settings surface is live on the server mux. Routes at
-internal/server/server.go:1962-1964; handlers `handlePIISettings` at :7118 (GET/PUT)
-and `handlePIISettingsPreview` at :7189 (POST). Five tests pass in
+internal/server/server.go:1962-1964; handlers `handlePIISettings` at :7122 (GET/PUT)
+and `handlePIISettingsPreview` at :7192 (POST). Five tests pass in
 internal/server/pii_settings_test.go.
 
 | Call site | file:line | What it serves | Covering test |
