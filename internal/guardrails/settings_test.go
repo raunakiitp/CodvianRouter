@@ -1,6 +1,7 @@
 package guardrails
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -73,5 +74,5 @@ func TestSettingsCorruptFileFailsLoad(t *testing.T) {
 }
 
 func writeAll(path string, b []byte) error {
-	return _writeFile(path, b, 0o600)
+	return os.WriteFile(path, b, 0o600)
 }

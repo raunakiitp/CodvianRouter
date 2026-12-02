@@ -53,15 +53,16 @@ func (s *SettingsStore) Load() error {
 		return err
 	}
 	// Validate what we loaded: an unknown template or category must not be
-	// silently accepted.
+	// silently accepted. Templates are validated against the preset registry;
+	// categories against the real built-in PII type labels (knownBuiltinType).
 	if d.Template != "" {
-		if _, ok := TemplateByName(d.Template); !ok {
+		if !IsKnownTemplate(d.Template) {
 			return &settingsErr{"saved template " + d.Template + " is not a known preset"}
 		}
 	}
 	for _, c := range d.Categories {
-		if !IsKnownCategory(c) {
-			return &settingsErr{"saved category " + c + " is not known"}
+		if !knownBuiltinType(c) {
+			return &settingsErr{"saved category " + c + " is not a built-in PII type"}
 		}
 	}
 	s.data = d
@@ -95,7 +96,7 @@ func (s *SettingsStore) ApplyTemplate(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.data.Template = t.Name
-	s.data.Categories = append([]string(nil), t.Categories...)
+	s.data.Categories = append([]string(nil), t.Pattern...)
 	return s.persistLocked()
 }
 
@@ -105,7 +106,7 @@ func (s *SettingsStore) SetCategories(cats []string) error {
 	seen := map[string]bool{}
 	var clean []string
 	for _, c := range cats {
-		if !IsKnownCategory(c) {
+		if !knownBuiltinType(c) {
 			return &settingsErr{"unknown category " + c}
 		}
 		if seen[c] {

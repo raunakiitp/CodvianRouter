@@ -52,7 +52,7 @@ var personalDataTemplates = []Template{
 		Pattern: []string{"ssn", "phone", "email"},
 	},
 	{
-		Name:    "credit GDPR",
+		Name:    "GDPR",
 		Label:   "Credit-card and EU identifiers under the GDPR",
 		Pattern: []string{"card", "iban", "eu-vat"},
 	},
