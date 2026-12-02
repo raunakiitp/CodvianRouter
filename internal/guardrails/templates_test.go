@@ -107,7 +107,7 @@ func TestTemplateNamesStable(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"Brazilian", "Full", "Minimal", "POPIA", "Standard", "USA", "credit GDPR"}
+	want := []string{"Brazilian", "Full", "GDPR", "Minimal", "POPIA", "Standard", "USA"}
 	if len(want) != 7 {
 		t.Fatal("bad test want list")
 	}

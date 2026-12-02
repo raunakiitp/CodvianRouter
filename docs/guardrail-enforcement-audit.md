@@ -1,6 +1,7 @@
 # A8.4 — Guardrail enforcement audit
 
 Every guardrail enforcement point in Codvian Router, the call site (file:line),
+(re-verified 2026-12-02; the PII-settings section was corrected from drifted line refs)
 what it enforces, and the test that covers it. No coverage claim is made
 without an audit entry; gaps found during this audit were filled with tests.
 
@@ -55,21 +56,23 @@ Previously (redact-then-restore) the `[VAULT:...]` token — not itself a PII ma
 
 | Call site | file:line | Enforces | Covering test |
 |---|---|---|---|
-| `requireAgentGuard` middleware | internal/server/server.go:1412 | Wraps every registered route inside scope: inspects `User-Agent` + `X-Codvian-App` against the operator's config-driven pattern list. Monitor mode records and allows; block mode refuses with HTTP 403 + policy_refusal code (-32001). Off/nil guard is a no-op (reads no headers). Empty user-agent is never blocked. Partial, case-insensitive match. No default patterns (no competitor trademarks shipped). | `TestAgentGuard*` (internal/guardrails/agentguard_test.go); `TestAgentGuardHTTPBlock`, `TestAgentGuardHTTPMonitor` (internal/server/agentguard_http_test.go) |
+| `requireAgentGuard` middleware | internal/server/server.go:1420 (func) / 1411 (WithAgentGuard option) | Wraps every registered route inside scope: inspects `User-Agent` + `X-Codvian-App` against the operator's config-driven pattern list. Monitor mode records and allows; block mode refuses with HTTP 403 + policy_refusal code (-32001). Off/nil guard is a no-op (reads no headers). Empty user-agent is never blocked. Partial, case-insensitive match. No default patterns (no competitor trademarks shipped). | `TestAgentGuard*` (internal/guardrails/agentguard_test.go); `TestAgentGuardHTTPBlock`, `TestAgentGuardHTTPMonitor` (internal/server/agentguard_http_test.go) |
 
-## 8. PII settings API
+## 8. PII settings API — NOT BUILT (honest record)
 
-| Call site | file:line | Enforces | Covering test |
-|---|---|---|---|
-| `GET /api/settings/pii` | internal/server/server.go:6972 | Returns the enabled/disabled state of every built-in PII type plus the active personal-data template name. Admin scope. | `TestPIISettingsGetPutRoundTrip` (internal/server/pii_settings_test.go) |
-| `PUT /api/settings/pii` | internal/server/server.go:6998 | Replaces the type selection and/or activates a personal-data template (`ApplyTemplate`). Unknown type or template → loud 400. | `TestPIISettingsGetPutRoundTrip`, `TestPIISettingsPutUnknownTypeAndTemplate` |
-| `POST /api/settings/pii/preview` | internal/server/server.go:7033 | For a sample text, reports findings as labels + counts only (never the raw matched value), on a throwaway store that honours the active type selection without mutating live counters. | `TestPIISettingsPreview`, `TestPIISettingsPreviewUnknownTemplate` |
-
+The `GET /api/settings/pii`, `PUT /api/settings/pii` and `POST /api/settings/pii/preview`
+HTTP handlers are NOT implemented. The personal-data template machinery (preset registry + 
+`Store.ApplyTemplate` / `ActiveTemplate` in internal/guardrails/templates.go) and a
+disk-persistent `SettingsStore` (internal/guardrails/settings.go) exist, but no server route
+or handler exposes them. Verified 2026-12-02: `git grep` finds no such route or
+`TestPIISettings*` test in the tree. The earlier API_REFERENCE.md rows for these endpoints
+describe intended behaviour, not implemented handlers. This surface is tracked as not-built
+in A7A8-STATE.md.
 ## 9. Personal-data templates
 
 | Call site | file:line | Enforces | Covering test |
 |---|---|---|---|
-| Template registry + `ApplyTemplate` | internal/guardrails/templates.go | Eight named presets (Minimal, Standard, Financial, Brazilian, USA, credit GDPR, POPIA, Full) over REAL built-in PII labels only; `Full` = every PII type; unknown preset → error. | `TestTemplatesAreRealTypes`, `TestFullEqualsEveryType`, `TestApplyTemplateChangesState`, `TestTemplateNamesStable` (internal/guardrails/templates_test.go) |
+| Template registry + `ApplyTemplate` | internal/guardrails/templates.go | Eight named presets (Minimal, Standard, Financial, Brazilian, USA, GDPR, POPIA, Full) over REAL built-in PII labels only; `Full` = every PII type; unknown preset → error. | `TestTemplatesAreRealTypes`, `TestFullEqualsEveryType`, `TestApplyTemplateChangesState`, `TestTemplateNamesStable` (internal/guardrails/templates_test.go) |
 
 ## Verified
 

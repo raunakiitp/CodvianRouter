@@ -821,6 +821,26 @@ func TestConfigGuardrailsExternalValidation(t *testing.T) {
 		t.Fatalf("Clone shared the external slice: original now %q", c.Guardrails.External[0].Name)
 	}
 }
+func TestConfigAgentGuardValidation(t *testing.T) {
+	base := func() *Config { return DefaultConfig(t.TempDir()) }
+	// Valid modes: off (default), monitor, block.
+	for _, m := range []string{"", "off", "monitor", "block"} {
+		c := base()
+		c.Guardrails = &GuardrailsConfig{AgentGuard: AgentGuardConfig{Mode: m, Patterns: []string{"a-tool"}}}
+		if err := c.Validate(); err != nil {
+			t.Fatalf("mode %q must Validate: %v", m, err)
+		}
+	}
+	// Invalid mode fails, naming the field.
+	c := base()
+	c.Guardrails = &GuardrailsConfig{AgentGuard: AgentGuardConfig{Mode: "explode"}}
+	if err := c.Validate(); err == nil {
+		t.Fatalf("invalid agent_guard.mode must fail Validate")
+	} else if !strings.Contains(err.Error(), "agent_guard.mode") {
+		t.Fatalf("error should name agent_guard.mode, got: %v", err)
+	}
+}
+
 func TestConfigRoutingValidation(t *testing.T) {
 	base := func() *Config { return DefaultConfig(t.TempDir()) }
 	if err := base().Validate(); err != nil {
