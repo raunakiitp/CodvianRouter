@@ -4330,7 +4330,7 @@ const ROUTES = [
     "path": "/v1/modality/video/extract",
     "tier": "LOCAL_ONLY",
     "spawn_capable": true,
-    "description": "Extracts frames from an uploaded video with ffmpeg: refuses with a named error when ffmpeg is not installed, never fakes frames. Localhost only; admin gateway key required.",
+    "description": "Probes an uploaded video's duration with ffmpeg and reports a frame timeline at the requested interval plus a TTL'd drilldown handle; refuses with a named error when ffmpeg is not installed. Duration-only: no pixels are extracted (recorded decision a8-4-video-extract-duration-only). Localhost only; admin gateway key required.",
     "auth_exempt": false,
     "scopes": [
       "admin"

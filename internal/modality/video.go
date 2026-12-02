@@ -34,12 +34,16 @@
 // ContentPart carries a payload only for image_url parts
 // (ImageURL.URL). input_audio and video_url/video parts decode
 // but carry no data payload, so a chat-path transcribe/describe of
-// audio or video input has no media bytes to send upstream — the
-// chat-path Transcribe decision and executor seam exist and are
-// fail-closed gated, but real audio/video transcription is served
-// by the self-loop POST /v1/audio/transcriptions endpoint, which
-// forwards the raw upload through the same executor seam
-// (router.AudioPassthrough) to a confirmed audio-capable model.
+// audio or video input has no media bytes to send upstream. The
+// router's maybeBridgeModality REFUSES such a transform with a
+// clear error before it ever reaches the describer (the A8.3 gate,
+// pinned by TestEngineChatAudioVideoRefuseHonestly): a chat
+// request never claims a "describe"/"transcribe" it did not do and
+// never forwards raw audio/video to a confirmed-incapable model.
+// Real audio transcription is served by the self-loop
+// POST /v1/audio/transcriptions endpoint, which forwards the raw
+// upload through router.AudioPassthrough to a confirmed
+// audio-capable model.
 // No capability is ever invented: a model without a confirmed
 // capability declaration (known && capable) is never used for a
 // bridge, and a partially bridgeable request stays unbridged

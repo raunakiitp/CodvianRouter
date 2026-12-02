@@ -1088,6 +1088,24 @@ type GuardrailsConfig struct {
 	// VaultPruneIntervalSeconds is how often the scheduled prune pass
 	// runs. 0 means the default (1h).
 	VaultPruneIntervalSeconds int `json:"vault_prune_interval_seconds,omitempty"`
+	// AgentGuardConfig tunes the A8.4 agent-identity guard (detects
+	// third-party AI coding tools by User-Agent and X-Codvian-App).
+	// Mode is "off" (default), "monitor" or "block". Patterns are the
+	// operator-supplied substring list (case-insensitive); NO default
+	// patterns ship — a default set would bake in product names and
+	// the repo's naming gate forbids them. An empty pattern list means
+	// the guard is off even in block mode.
+	AgentGuard AgentGuardConfig `json:"agent_guard,omitempty"`
+}
+
+// AgentGuardConfig is the persisted shape of the A8.4 agent guard.
+type AgentGuardConfig struct {
+	// Mode is "off" (default), "monitor" or "block". Anything else
+	// is rejected at config load.
+	Mode string `json:"mode,omitempty"`
+	// Patterns is the operator-supplied case-insensitive substring
+	// list matched against User-Agent and X-Codvian-App.
+	Patterns []string `json:"patterns,omitempty"`
 }
 
 // CustomPatternConfig is the persisted shape of one operator
@@ -2447,7 +2465,7 @@ func (c *Config) Validate() error {
 	// unknown kind, a duplicate id or an unknown mode fails at
 	// load, naming the field, instead of failing at startup or
 	// silently doing nothing.
-	if c.Guardrails != nil && (len(c.Guardrails.External) > 0 || len(c.Guardrails.DisabledTypes) > 0 || len(c.Guardrails.CustomPatterns) > 0 || c.Guardrails.ResponseGuardMode != "") {
+	if c.Guardrails != nil && (len(c.Guardrails.External) > 0 || len(c.Guardrails.DisabledTypes) > 0 || len(c.Guardrails.CustomPatterns) > 0 || c.Guardrails.ResponseGuardMode != "" || c.Guardrails.AgentGuard.Mode != "" || len(c.Guardrails.AgentGuard.Patterns) > 0) {
 		gc := guardrails.Config{}
 		gc.DisabledTypes = append([]string(nil), c.Guardrails.DisabledTypes...)
 		for _, e := range c.Guardrails.External {
@@ -2463,6 +2481,12 @@ func (c *Config) Validate() error {
 		case "", "redact", "warn", "block":
 		default:
 			return fmt.Errorf("config: guardrails.response_guard_mode must be \"redact\", \"warn\" or \"block\" (got %q)", c.Guardrails.ResponseGuardMode)
+		}
+		// A8.4 agent guard mode: off (default) / monitor / block.
+		switch c.Guardrails.AgentGuard.Mode {
+		case "", "off", "monitor", "block":
+		default:
+			return fmt.Errorf("config: guardrails.agent_guard.mode must be \"off\", \"monitor\" or \"block\" (got %q)", c.Guardrails.AgentGuard.Mode)
 		}
 		seenIDs := map[string]bool{}
 		for i, p := range c.Guardrails.CustomPatterns {

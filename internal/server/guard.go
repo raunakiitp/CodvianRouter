@@ -598,7 +598,7 @@ var guardRouteTable = []GuardRoute{
 	// M8.3 modality bridges: describe/transcribe stats, video
 	// extraction (spawns ffmpeg — Tier 1 + admin) and drilldown.
 	{Method: "GET", Path: "/api/modality/stats", Tier: TierManagement, Description: "Modality bridge stats: describe/transcribe attempts, cache hits and misses, reroute/describe/transcribe/unbridged decision counts — counts only, no keys, no message content.", AuthExempt: true},
-	{Method: "POST", Path: "/v1/modality/video/extract", Tier: TierLocalOnly, SpawnCapable: true, Description: "Extracts frames from an uploaded video with ffmpeg: refuses with a named error when ffmpeg is not installed, never fakes frames. Localhost only; admin gateway key required.", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/v1/modality/video/extract", Tier: TierLocalOnly, SpawnCapable: true, Description: "Probes an uploaded video's duration with ffmpeg and reports a frame timeline at the requested interval plus a TTL'd drilldown handle; refuses with a named error when ffmpeg is not installed. Duration-only: no pixels are extracted (recorded decision a8-4-video-extract-duration-only). Localhost only; admin gateway key required.", Scopes: []string{"admin"}},
 	{Method: "GET", Path: "/v1/modality/video/handles/{id}/frames/{n}", Tier: TierManagement, Description: "Drilldown for one extracted video frame: the frame's offset in the source video, from a TTL'd bridge handle.", AuthExempt: true},
 	// A8.4 personal-data settings (M10 Wave 3): GET/PUT the PII type
 	// selection plus the active personal-data template, and a preview of
