@@ -5383,6 +5383,13 @@ func runServe(opts options) int {
 		server.WithAuditStore(filepath.Join(st.cfg.DataDir, "audit.db")),
 		server.WithModelsDevStatus(modelsDevStatusFunc(st.modelsDev)),
 		server.WithLedgerPrices(st.ledgerPrices),
+		// Modality video bridge (A8.3): a persistent per-principal store and
+		// the ffmpeg extractor, so drilldown handles survive across requests
+		// and the byte/frame caps are enforced per principal over time (not
+		// reset every request). ffmpeg must be installed on the host; when it
+		// is not, extraction refuses honestly (ErrFFmpegMissing, 503) — it
+		// never fakes frames.
+		server.WithVideoBridge(modality.FFmpegExtractor{}, modality.NewStore(time.Now)),
 		server.WithGuardrails(st.guardrails),
 		// Guardrail request/response options (B3-20/21/22,
 		// Stage 1): wired from the config file's guardrails

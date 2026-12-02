@@ -484,9 +484,38 @@ func (e *Engine) maybeBridgeModality(ctx context.Context, chain []Attempt, req p
 		bt := &BridgeTrace{Decision: "reroute", Provider: alt.ProviderID, Model: alt.ModelID}
 		return newChain, req, bt, nil
 	case modality.Describe, modality.Transcribe:
+		// The bridge decision is per blocked modality, but the chat path
+		// can only transform ONE modality at a time and only when the part
+		// carries a payload the describer can actually send upstream. The
+		// wire ContentPart carries a payload only for image_url parts
+		// (ImageURL.URL); input_audio and video_url/video parts decode with
+		// no data payload. Describing or transcribing such a part would send
+		// the capable model an instruction with no media bytes — the reply
+		// would be invented, not a real description or transcript. So this
+		// path REFUSES honestly whenever the transformed modality is Audio or
+		// Video: a chat request cannot genuinely bridge media the wire does
+		// not carry. Real audio transcription is served by the dedicated
+		// POST /v1/audio/transcriptions endpoint (raw upload through
+		// provider.AudioPoster); real video extraction is served by
+		// POST /v1/modality/video/extract (ffmpeg frames). Vision describe
+		// runs here because an image part carries a real URL the capable
+		// model can fetch.
 		mod := modality.Vision
 		if decision == modality.Transcribe {
 			mod = modality.Audio
+		}
+		// Detect the modalities actually present. A Describe decision can
+		// cover Vision (image_url) or Video (video_url/video); Transcribe
+		// covers Audio (input_audio). Of these only image parts carry a
+		// payload the describer can genuinely send. If the request also
+		// requires Audio or Video, refuse with a clear error rather than
+		// silently passing the media through to a confirmed-incapable
+		// target. (Vision describe is the only chat-path transform whose
+		// parts carry a payload.)
+		for _, m := range required {
+			if m == modality.Audio || m == modality.Video {
+				return chain, req, nil, fmt.Errorf("router: %s requires a media payload the chat wire does not carry; use the dedicated audio/video endpoint", m)
+			}
 		}
 		msgs, n, err := modality.DescribeMedia(ctx, e.Describer(), e.cfg.ModalityCache, e.cfg.ModalityStats, alt, mod, req.Messages)
 		if err != nil {

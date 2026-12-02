@@ -421,33 +421,6 @@ func BuildDescribeRequest(modelID string, parts []provider.ContentPart, mod Moda
 	}
 }
 
-// DescribeCandidate returns a pool model confirmed capable of
-// every modality that blocked the target — the model a
-// describe/transcribe call should use when the request cannot be
-// rerouted (Decide says Unbridged) but the media can still be
-// turned into text. The selection is the reroute's own predicate
-// (servesAll + incapableOfNone): a describer that cannot serve
-// the blocking modality is no describer at all. False when the
-// target is not blocked, or when no pool model qualifies.
-func DescribeCandidate(target provider.Model, required []Modality, pool []Candidate) (Candidate, bool) {
-	var blocked []Modality
-	for _, mod := range required {
-		ok, known := Supports(target, mod)
-		if known && !ok {
-			blocked = append(blocked, mod)
-		}
-	}
-	if len(blocked) == 0 {
-		return Candidate{}, false
-	}
-	for _, c := range pool {
-		if servesAll(c.Model, blocked) && incapableOfNone(c.Model, required) {
-			return c, true
-		}
-	}
-	return Candidate{}, false
-}
-
 // Description is one media part's text replacement: the part at
 // (MsgIdx, PartIdx) becomes a text part carrying Text.
 type Description struct {
