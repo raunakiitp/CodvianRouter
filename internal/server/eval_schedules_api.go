@@ -11,6 +11,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -63,6 +64,16 @@ func (s *Server) ensureEvalStore() (*eval.Store, error) {
 	if err != nil {
 		st.storeErr = err
 		return nil, err
+	}
+	// Seed the default schedule on a fresh install so scheduled evaluation
+	// exists out of the box instead of only after a hand-made API call.
+	// DefaultSchedule is disabled and mock-backed, so seeding it can never
+	// spend provider credits. A store that already has schedules is left
+	// untouched (an operator may have deleted the default deliberately).
+	if len(store.List()) == 0 {
+		if err := store.Upsert(eval.DefaultSchedule()); err != nil {
+			s.logger.Printf("eval scheduler: could not seed the default schedule: %v", err)
+		}
 	}
 	st.store = store
 	return st.store, nil
@@ -408,6 +419,40 @@ func (s *Server) handleEvalScheduleTrends(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, st.PassRateTrend(id, limit))
 }
 
+// handleEvalScheduleRun starts one evaluation for a schedule immediately
+// (POST /api/eval/schedules/{id}/run) and returns the run id. It refuses
+// honestly with 409 when a run for that schedule is already in flight and
+// 404 for an unknown id — an operator is never told work was queued when
+// it was not.
+func (s *Server) handleEvalScheduleRun(w http.ResponseWriter, r *http.Request) {
+	st := s.evalStateInit()
+	st.mu.Lock()
+	sch := st.scheduler
+	st.mu.Unlock()
+	if sch == nil {
+		writeError(w, http.StatusServiceUnavailable, "eval scheduler is not running")
+		return
+	}
+	id := r.PathValue("id")
+	runID, err := sch.RunNow(id)
+	switch {
+	case errors.Is(err, eval.ErrScheduleNotFound):
+		writeError(w, http.StatusNotFound, "no such schedule")
+		return
+	case errors.Is(err, eval.ErrRunInFlight):
+		writeError(w, http.StatusConflict, "a run for this schedule is already in flight")
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"schedule_id": id,
+		"run_id":      runID,
+		"status":      "started",
+	})
+}
+
 // registerEvalRoutes wires the P3-B evaluation API. guard rows already
 // exist, so register() will not panic on a missing classification.
 func (s *Server) registerEvalRoutes(mux *http.ServeMux) {
@@ -418,4 +463,5 @@ func (s *Server) registerEvalRoutes(mux *http.ServeMux) {
 	s.register(mux, "DELETE", "/api/eval/schedules/{id}", s.handleEvalScheduleDelete)
 	s.register(mux, "GET", "/api/eval/schedules/{id}/history", s.handleEvalScheduleHistory)
 	s.register(mux, "GET", "/api/eval/schedules/{id}/trends", s.handleEvalScheduleTrends)
+	s.register(mux, "POST", "/api/eval/schedules/{id}/run", s.handleEvalScheduleRun)
 }
