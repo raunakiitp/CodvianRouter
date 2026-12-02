@@ -2078,6 +2078,29 @@ func buildGuardrailStore(cfg *config.Config) (*guardrails.Store, error) {
 // mode in force (B3-21/B3-22): the config file's
 // guardrails.response_guard_mode, or "redact" when unset.
 // An invalid mode was already rejected at config load.
+// agentGuard builds the A8.4 agent-identity guard from the config file.
+// A nil Guardrails block, mode "off", or an empty pattern list yields a
+// nil guard (the middleware is then a no-op). Mode "monitor" records
+// matches and allows; "block" refuses with 403. Patterns are the
+// operator-supplied case-insensitive substring list; no defaults ship.
+func agentGuard(cfg *config.Config) *guardrails.AgentGuard {
+	if cfg == nil || cfg.Guardrails == nil {
+		return nil
+	}
+	ag := cfg.Guardrails.AgentGuard
+	mode := guardrails.AgentGuardOff
+	switch ag.Mode {
+	case "monitor":
+		mode = guardrails.AgentGuardMonitor
+	case "block":
+		mode = guardrails.AgentGuardBlock
+	}
+	if mode == guardrails.AgentGuardOff || len(ag.Patterns) == 0 {
+		return nil
+	}
+	return guardrails.NewAgentGuard(mode, append([]string(nil), ag.Patterns...))
+}
+
 func guardrailResponseMode(cfg *config.Config) string {
 	if cfg != nil && cfg.Guardrails != nil && cfg.Guardrails.ResponseGuardMode != "" {
 		return cfg.Guardrails.ResponseGuardMode
@@ -5383,6 +5406,13 @@ func runServe(opts options) int {
 		server.WithAuditStore(filepath.Join(st.cfg.DataDir, "audit.db")),
 		server.WithModelsDevStatus(modelsDevStatusFunc(st.modelsDev)),
 		server.WithLedgerPrices(st.ledgerPrices),
+		// A8.4 agent-identity guard: detects third-party AI coding tools by
+		// User-Agent and X-Codvian-App in monitor or block mode. Wired from
+		// the config file's guardrails.agent_guard block; nil (mode off or no
+		// patterns) is a no-op. NO default patterns ship — a default set would
+		// bake in product names, which the repo's naming gate forbids; the
+		// operator supplies the pattern list.
+		server.WithAgentGuard(agentGuard(st.cfg)),
 		server.WithGuardrails(st.guardrails),
 		// Guardrail request/response options (B3-20/21/22,
 		// Stage 1): wired from the config file's guardrails
