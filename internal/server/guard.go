@@ -585,6 +585,7 @@ var guardRouteTable = []GuardRoute{
 	{Method: "GET", Path: "/api/eval/schedules/{id}/history", Tier: TierManagement, Description: "Run history for one schedule, newest first (?limit=, default 100). Gateway-key auth required.", Scopes: []string{"admin"}},
 	{Method: "GET", Path: "/api/eval/schedules/{id}/trends", Tier: TierManagement, Description: "Pass-rate trend series for one schedule (oldest first, ?limit= default 20) plus the baseline delta and direction (unknown until two completed runs). Gateway-key auth required.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/api/eval/schedules/{id}/run-now", Tier: TierAlwaysProtected, Description: "Runs one evaluation schedule once, immediately, recording a real run in its history (the same execution the loop performs) and returning that run. Management auth (admin scope) required.", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/api/eval/schedules/{id}/run", Tier: TierAlwaysProtected, Description: "Start one evaluation for a schedule immediately; returns the reserved run id (202) and refuses 409 when a run is already in flight, 404 for an unknown id. Gateway-key auth required.", Scopes: []string{"admin"}},
 	// P3-A org/team/RBAC (org_api.go): mutations rewrite tenant state,
 	// so admin scope; reads are MANAGEMENT.
 	{Method: "GET", Path: "/api/org", Tier: TierManagement, Description: "Lists organizations and teams (id, name, budget, allowed models/strategies, roles). Gateway-key auth required.", Scopes: []string{"admin"}},

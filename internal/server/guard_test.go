@@ -178,6 +178,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/providers/{id}/capabilities",
 		// P1.9 Scheduled Evaluation Dashboard.
 		"GET /api/eval/schedules/{id}/trends", "POST /api/eval/schedules/{id}/run-now",
+		"POST /api/eval/schedules/{id}/run",
 		"GET /api/modality/stats",
 		"POST /v1/modality/video/extract",
 		"GET /v1/modality/video/handles/{id}/frames/{n}",
@@ -248,8 +249,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 63 || counts[TierManagement] != 296 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/63/295: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable; +3 ALWAYS_PROTECTED for budget-template PATCH/DELETE and eval run-now; +1 MANAGEMENT for GET /api/eval/runs)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 64 || counts[TierManagement] != 296 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/64/296: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable; +3 ALWAYS_PROTECTED for budget-template PATCH/DELETE and eval run-now; +1 MANAGEMENT for GET /api/eval/runs)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 

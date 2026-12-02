@@ -6134,12 +6134,17 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 //     local count failed: the estimate cannot be trusted, so this
 //     degrades to CheckBudgetOrError — refuse only when the budget
 //     is already exhausted, never on a guessed cost.
-//   - FailClosed on and spent + estimated prompt cost > cap:
+//   - FailClosed on and spent + (prompt + completion) estimate > cap:
 //     402, before any provider is dialled — no spend can happen
-//     for a request that was never sent. The message names the
-//     estimate as an estimate (prompt tokens only — the completion
-//     is not in it, so the check is a lower bound on the true
-//     cost) and the remaining budget, never the prompt text.
+//     for a request that was never sent. The estimate covers BOTH
+//     legs: the prompt (CountPromptFull) and the completion (the
+//     same requested/max_tokens/heuristic figure
+//     cost_estimation.go computes), so a fail-closed budget cannot
+//     be overspent by completion tokens. When the pair has no
+//     output price the completion leg cannot be priced and the
+//     check stays a prompt-only lower bound, and the message says
+//     so. The message names the estimate and the remaining budget,
+//     never the prompt text.
 //   - FailClosed off: the request proceeds; when spent + estimate
 //     reaches 80% of the cap the response carries
 //     X-Codvian-Budget-Warning: near-limit so the caller can see
@@ -6186,15 +6191,35 @@ func (s *Server) enforcePromptBudget(w http.ResponseWriter, r *http.Request, req
 		}
 		return false
 	}
-	estimatedCost := float64(count.Tokens) * (*price.InputUSDPer1M / 1e6)
+	// Reserve for the completion leg too (GAP-budget-completion): a
+	// prompt-only lower bound lets a request pass the gate and then
+	// overspend on its completion, so a fail-closed budget must reserve
+	// for BOTH legs before anything is dialled. The completion estimate is
+	// the SAME requested/max_tokens/heuristic value cost_estimation.go
+	// computes (ChatRequest carries no explicit requested-output field, so
+	// max_tokens is the requested figure, else the documented heuristic).
+	// When the pair has no OUTPUT price the completion leg cannot be
+	// priced: the estimate stays the prompt-only lower bound (the previous
+	// behaviour) rather than inventing a cost, and the message says so.
+	completionTokens, completionSource := completionTokensEstimate(0, req.MaxTokens)
+	promptCost := float64(count.Tokens) * (*price.InputUSDPer1M / 1e6)
+	estimatedCost := promptCost
+	completionPriced := price.OutputUSDPer1M != nil
+	if completionPriced {
+		estimatedCost += float64(completionTokens) * (*price.OutputUSDPer1M / 1e6)
+	}
 	remaining, warn, err := s.ledger.CheckBudgetForEstimate(ctx, keyID, estimatedCost)
 	if err != nil {
 		if ledger.IsBudgetExceeded(err) {
 			var be *ledger.BudgetExceededError
 			_ = errors.As(err, &be)
-			msg := fmt.Sprintf("budget exceeded: estimated prompt cost $%.6f for ~%d prompt tokens (local estimate, prompt only — completion not included) exceeds remaining budget $%.4f; request refused before any provider was called", estimatedCost, count.Tokens, remaining)
+			legs := fmt.Sprintf("~%d prompt tokens + ~%d estimated completion tokens (source %s; local estimate, prompt+completion)", count.Tokens, completionTokens, completionSource)
+			if !completionPriced {
+				legs = fmt.Sprintf("~%d prompt tokens (local estimate, prompt only — the model has no output price, so the completion leg is unpriced)", count.Tokens)
+			}
+			msg := fmt.Sprintf("budget exceeded: estimated cost $%.6f for %s exceeds remaining budget $%.4f; request refused before any provider was called", estimatedCost, legs, remaining)
 			if be != nil {
-				msg = fmt.Sprintf("budget exceeded: estimated prompt cost $%.6f for ~%d prompt tokens (local estimate, prompt only — completion not included) exceeds remaining budget $%.4f of $%.4f cap (spent $%.4f); request refused before any provider was called", estimatedCost, count.Tokens, be.RemainingUSD, be.CapUSD, be.SpentUSD)
+				msg = fmt.Sprintf("budget exceeded: estimated cost $%.6f for %s exceeds remaining budget $%.4f of $%.4f cap (spent $%.4f); request refused before any provider was called", estimatedCost, legs, be.RemainingUSD, be.CapUSD, be.SpentUSD)
 			}
 			writeError(w, http.StatusPaymentRequired, msg)
 			return true

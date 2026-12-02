@@ -122,7 +122,7 @@ func TestA12EvalViewLoadsRealData(t *testing.T) {
 	// Create a schedule through the mux (the page's POST), then list it
 	// (the page's GET /api/eval/schedules).
 	rec := doReq(t, srv, http.MethodPost, "/api/eval/schedules",
-		`{"id":"nightly","suite":"permanent","every":"24h","enabled":true,"min_runs_for_baseline":1}`, adminRaw)
+		`{"id":"nightly","suite":"permanent","every":"24h","enabled":true,"min_runs_for_baseline":1,"use_real_engine":true}`, adminRaw)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -134,8 +134,21 @@ func TestA12EvalViewLoadsRealData(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].ID != "nightly" {
-		t.Fatalf("list = %+v, want exactly the created schedule (real data, not empty)", list)
+	// The list is real data: the fresh-store seed (a12 §3) plus the
+	// schedule this test created through the API.
+	byID := map[string]evalScheduleView{}
+	for _, sc := range list {
+		byID[sc.ID] = sc
+	}
+	if _, ok := byID["default-regression"]; !ok {
+		t.Fatalf("list = %+v, want the fresh-store seed present", list)
+	}
+	nightly, ok := byID["nightly"]
+	if !ok || len(list) != 2 {
+		t.Fatalf("list = %+v, want the seed plus the created schedule", list)
+	}
+	if nightly.Suite != "permanent" || !nightly.Enabled {
+		t.Fatalf("nightly = %+v, want the created schedule as sent", nightly)
 	}
 
 	// Run-now (the page's POST .../run-now) records a REAL run. The

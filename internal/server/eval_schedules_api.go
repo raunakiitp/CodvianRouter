@@ -11,6 +11,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -66,8 +67,33 @@ func (s *Server) ensureEvalStore() (*eval.Store, error) {
 		st.storeErr = err
 		return nil, err
 	}
+	// Seed the default schedule on a fresh install so scheduled evaluation
+	// exists out of the box instead of only after a hand-made API call.
+	// DefaultSchedule is disabled and mock-backed, so seeding it can never
+	// spend provider credits. A store that already has schedules is left
+	// untouched (an operator may have deleted the default deliberately).
+	if len(store.List()) == 0 {
+		if err := store.Upsert(eval.DefaultSchedule()); err != nil {
+			s.logger.Printf("eval scheduler: could not seed the default schedule: %v", err)
+		}
+	}
 	st.store = store
 	return st.store, nil
+}
+
+// EvalModelSignal returns the aggregated per-model eval quality signal
+// from completed scheduled runs attributed to one model (Schedule.Model).
+// ok is false when the eval store is unavailable or no completed run is
+// attributed to the model — callers must treat that as "unknown", never
+// as a measured zero. It is the read the router/scoring signal path uses
+// to carry a completed eval run into routing honestly.
+func (s *Server) EvalModelSignal(model string, limit int) (eval.ModelSignal, bool) {
+	store, err := s.ensureEvalStore()
+	if err != nil {
+		return eval.ModelSignal{}, false
+	}
+	sig := store.ModelSignal(model, limit)
+	return sig, sig.Known
 }
 
 // evalNotify forwards an eval scheduler event (eval.completed /
@@ -148,6 +174,7 @@ func (s *Server) stopEvalScheduler() {
 type evalScheduleView struct {
 	ID                    string    `json:"id"`
 	Suite                 string    `json:"suite"`
+	Model                 string    `json:"model,omitempty"`
 	Every                 string    `json:"every"`
 	Enabled               bool      `json:"enabled"`
 	TimeZone              string    `json:"time_zone,omitempty"`
@@ -161,6 +188,7 @@ func (s *Server) evalScheduleViewOf(sch *eval.Schedule) evalScheduleView {
 	v := evalScheduleView{
 		ID:                    sch.ID,
 		Suite:                 sch.Suite,
+		Model:                 sch.Model,
 		Every:                 sch.Every.String(),
 		Enabled:               sch.Enabled,
 		TimeZone:              sch.TimeZone,
@@ -190,6 +218,7 @@ func (s *Server) handleEvalSchedules(w http.ResponseWriter, r *http.Request) {
 type evalScheduleInput struct {
 	ID                    string   `json:"id"`
 	Suite                 string   `json:"suite"`
+	Model                 string   `json:"model,omitempty"`
 	Every                 string   `json:"every"` // Go duration string
 	Enabled               *bool    `json:"enabled"`
 	TimeZone              string   `json:"time_zone,omitempty"`
@@ -222,7 +251,7 @@ func (s *Server) handleEvalScheduleCreate(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid or missing 'every' duration (e.g. 1h30m)")
 		return
 	}
-	sch := &eval.Schedule{ID: in.ID, Suite: in.Suite, Every: every, TimeZone: in.TimeZone}
+	sch := &eval.Schedule{ID: in.ID, Suite: in.Suite, Model: in.Model, Every: every, TimeZone: in.TimeZone}
 	if in.Enabled != nil {
 		sch.Enabled = *in.Enabled
 	} else {
@@ -290,6 +319,9 @@ func (s *Server) handleEvalScheduleByID(w http.ResponseWriter, r *http.Request) 
 		}
 		if in.TimeZone != "" {
 			sch.TimeZone = in.TimeZone
+		}
+		if in.Model != "" {
+			sch.Model = in.Model
 		}
 		if in.MinRunsForBaseline != nil {
 			sch.MinRunsForBaseline = *in.MinRunsForBaseline
@@ -511,12 +543,46 @@ func (s *Server) handleEvalScheduleRunNow(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusServiceUnavailable, "eval scheduler unavailable")
 		return
 	}
-	run, ok := sched.RunNow(r.Context(), r.PathValue("id"))
+	run, ok := sched.RunNowSync(r.Context(), r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "no such schedule")
 		return
 	}
 	writeJSON(w, http.StatusOK, s.evalRunViewOf(*run))
+}
+
+// handleEvalScheduleRun starts one evaluation for a schedule immediately
+// (POST /api/eval/schedules/{id}/run) and returns the run id. It refuses
+// honestly with 409 when a run for that schedule is already in flight and
+// 404 for an unknown id — an operator is never told work was queued when
+// it was not.
+func (s *Server) handleEvalScheduleRun(w http.ResponseWriter, r *http.Request) {
+	st := s.evalStateInit()
+	st.mu.Lock()
+	sch := st.scheduler
+	st.mu.Unlock()
+	if sch == nil {
+		writeError(w, http.StatusServiceUnavailable, "eval scheduler is not running")
+		return
+	}
+	id := r.PathValue("id")
+	runID, err := sch.RunNow(id)
+	switch {
+	case errors.Is(err, eval.ErrScheduleNotFound):
+		writeError(w, http.StatusNotFound, "no such schedule")
+		return
+	case errors.Is(err, eval.ErrRunInFlight):
+		writeError(w, http.StatusConflict, "a run for this schedule is already in flight")
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"schedule_id": id,
+		"run_id":      runID,
+		"status":      "started",
+	})
 }
 
 // registerEvalRoutes wires the P3-B evaluation API. guard rows already
@@ -531,4 +597,5 @@ func (s *Server) registerEvalRoutes(mux *http.ServeMux) {
 	s.register(mux, "GET", "/api/eval/schedules/{id}/history", s.handleEvalScheduleHistory)
 	s.register(mux, "GET", "/api/eval/schedules/{id}/trends", s.handleEvalScheduleTrends)
 	s.register(mux, "POST", "/api/eval/schedules/{id}/run-now", s.handleEvalScheduleRunNow)
+	s.register(mux, "POST", "/api/eval/schedules/{id}/run", s.handleEvalScheduleRun)
 }
