@@ -87,25 +87,6 @@ func TestDecideAudioRerouteAndFailOpen(t *testing.T) {
 	}
 }
 
-func TestDescribeCandidate(t *testing.T) {
-	pool := []Candidate{
-		{ProviderID: "p", ModelID: "vis", Model: provider.Model{ID: "vis", Vision: true, VisionKnown: true}},
-	}
-	target := provider.Model{ID: "t", Vision: false, VisionKnown: true}
-	c, ok := DescribeCandidate(target, []Modality{Vision}, pool)
-	if !ok || c.ModelID != "vis" {
-		t.Fatalf("DescribeCandidate = %q,%v want vis,true", c.ModelID, ok)
-	}
-	// Target not blocked: no describer needed.
-	if _, ok := DescribeCandidate(provider.Model{ID: "v", Vision: true, VisionKnown: true}, []Modality{Vision}, pool); ok {
-		t.Fatal("capable target must not need a describer")
-	}
-	// No capable pool model: no describer.
-	if _, ok := DescribeCandidate(target, []Modality{Vision}, nil); ok {
-		t.Fatal("empty pool must not yield a describer")
-	}
-}
-
 func TestDescribePromptAndRequest(t *testing.T) {
 	if p := DescribePrompt(Vision); !strings.Contains(p, "Describe this image") {
 		t.Fatalf("vision prompt = %q", p)

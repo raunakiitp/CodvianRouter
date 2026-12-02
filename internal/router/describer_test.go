@@ -9,6 +9,7 @@ import (
 
 	"github.com/raunakiitp/codvian-router/internal/modality"
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/wire"
 )
 
 // ---------------------------------------------------------------------------
@@ -370,4 +371,92 @@ func TestMaybeBridgeModalityCallerDisables(t *testing.T) {
 			t.Fatalf("control: model %q, want audio-model (bridge still on)", rq.Model)
 		}
 	})
+}
+
+// TestEngineChatDescribeVision proves the A8.3 chat-path vision describe
+// genuinely executes through Chat when the bridge is enabled: the image
+// part is described by a confirmed vision-capable model and replaced with
+// text before the request reaches the text-only target.
+func TestEngineChatDescribeVision(t *testing.T) {
+	hook, pool := testModalityHooks()
+	vision := &fakeClient{chatFn: func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+		return &provider.ChatResponse{Content: "a red apple on a table"}, nil
+	}}
+	text := okClient("served")
+	cfg := testConfig()
+	cfg.ModalityCapability = hook
+	cfg.ModalityPool = pool
+	cfg.BridgePolicy = &modality.BridgePolicy{Describe: true}
+	cfg.ChainFor = func(model string) []Attempt {
+		return []Attempt{{ProviderID: strings.TrimSuffix(model, "-model"), Model: model}}
+	}
+	eng := NewEngine(map[string]provider.Client{"text": text, "vision": vision}, nil, cfg)
+	req := mediaReq("text-model", provider.ContentPart{Type: "image_url", ImageURL: &wire.ImageURLPart{URL: "https://example.com/apple.png"}})
+	resp, err := eng.Chat(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if resp.Content != "served" {
+		t.Fatalf("content = %q, want served", resp.Content)
+	}
+	if n := vision.chatCalls(); n != 1 {
+		t.Fatalf("vision describe calls = %d, want 1", n)
+	}
+	if n := text.chatCalls(); n != 1 {
+		t.Fatalf("text target calls = %d, want 1", n)
+	}
+	got, ok := text.lastChatReq()
+	if !ok {
+		t.Fatalf("text target saw no request")
+	}
+	found := false
+	for _, m := range got.Messages {
+		for _, pp := range m.Parts {
+			if strings.Contains(pp.Text, "[Image description: a red apple on a table]") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("text target messages do not contain the described text; got %+v", got.Messages)
+	}
+}
+
+// TestEngineChatAudioVideoRefuseHonestly proves the A8.3 honest gate: a
+// chat-path transcribe (audio) or describe (video) REFUSES with a clear
+// error because the wire ContentPart carries no audio/video payload the
+// describer could genuinely send — it never silently passes the media
+// through to the confirmed-incapable target while claiming a transform.
+func TestEngineChatAudioVideoRefuseHonestly(t *testing.T) {
+	hook, pool := testModalityHooks()
+	text := okClient("served")
+	cfg := testConfig()
+	cfg.ModalityCapability = hook
+	cfg.ModalityPool = pool
+	cfg.BridgePolicy = &modality.BridgePolicy{Describe: true, Transcribe: true, Video: true}
+	cfg.ChainFor = func(model string) []Attempt {
+		return []Attempt{{ProviderID: strings.TrimSuffix(model, "-model"), Model: model}}
+	}
+	eng := NewEngine(map[string]provider.Client{"text": text, "video": okClient("no")}, nil, cfg)
+
+	for _, c := range []struct {
+		name string
+		part provider.ContentPart
+	}{
+		{"audio-transcribe", provider.ContentPart{Type: "input_audio"}},
+		{"video-describe", provider.ContentPart{Type: "video_url"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := eng.Chat(context.Background(), mediaReq("text-model", c.part))
+			if err == nil {
+				t.Fatalf("%s: Chat succeeded, want an honest refusal", c.name)
+			}
+			if !strings.Contains(err.Error(), "use the dedicated audio/video endpoint") {
+				t.Fatalf("%s: error = %v, want the dedicated-endpoint guidance", c.name, err)
+			}
+			if n := text.chatCalls(); n != 0 {
+				t.Fatalf("%s: text target calls = %d, want 0 (must never dial the incapable head)", c.name, n)
+			}
+		})
+	}
 }
