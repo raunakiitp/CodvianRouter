@@ -73,6 +73,16 @@ type Result struct {
 	// on a pass; on a missing-substring failure it is empty and Missing
 	// explains the failure instead.
 	Error string
+	// Usage captured from the engine response: the real token split
+	// the upstream reported for this case. They are 0 when the engine
+	// returned no response or no usage. SplitKnown is true when the
+	// engine reported a prompt/completion split; when it reported only
+	// a bare total, SplitKnown is false and the case's cost is honestly
+	// unpriced (no split means no price, see the ledger's split rules).
+	PromptTokens     int
+	CompletionTokens int
+	TotalTokens      int
+	SplitKnown       bool
 }
 
 // Report summarises one Harness.Run call over a list of cases.
@@ -209,6 +219,18 @@ func (h *Harness) runOne(ctx context.Context, c Case) (res Result) {
 	if resp == nil {
 		res.Error = "eval: engine returned a nil response with a nil error"
 		return res
+	}
+	// Capture the real usage the upstream reported, so the scheduler
+	// can price and record eval spend from the same numbers the ledger
+	// uses. A split is "known" when the engine reported prompt or
+	// completion counts; a bare total (no split) is unknown split.
+	if resp.Usage.PromptTokens != 0 || resp.Usage.CompletionTokens != 0 {
+		res.PromptTokens = resp.Usage.PromptTokens
+		res.CompletionTokens = resp.Usage.CompletionTokens
+		res.TotalTokens = resp.Usage.TotalTokens
+		res.SplitKnown = true
+	} else if resp.Usage.TotalTokens != 0 {
+		res.TotalTokens = resp.Usage.TotalTokens
 	}
 	// An engine that ignores its context may return a successful response
 	// after the deadline; that is still a timeout failure, not a pass.

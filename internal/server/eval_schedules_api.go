@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/eval"
+	"github.com/raunakiitp/codvian-router/internal/ledger"
 )
 
 // evalState holds the lazily-opened P3-B eval store/scheduler on THIS
@@ -115,6 +116,19 @@ func (s *Server) startEvalScheduler() {
 		Store:     st.store,
 		NewEngine: func() eval.Engine { return eng },
 		Notify:    s.evalNotify,
+		// Eval spend lands in the ledger, priced from the same price
+		// book every request is priced from. Each case's usage is
+		// recorded as eval spend (Kind = ledger.KindEval) under the
+		// eval gateway key, so it is visible in the analytics cost
+		// endpoints and separable from user traffic. Nil ledger is a
+		// no-op: no recording, no invented spend.
+		Prices: s.getLedgerPrices(),
+		RecordUsage: func(ctx context.Context, u ledger.Usage) (float64, error) {
+			if s.ledger == nil {
+				return 0, nil
+			}
+			return s.ledger.RecordUsage(ctx, u, s.getLedgerPrices())
+		},
 	}
 	sch := st.scheduler
 	st.mu.Unlock()
