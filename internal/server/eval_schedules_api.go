@@ -13,7 +13,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -341,25 +343,103 @@ type evalRunView struct {
 	LatencyMs    int64              `json:"latency_ms"`
 	Error        string             `json:"error,omitempty"`
 	IsRegression bool               `json:"is_regression"`
+	// PromptTokens / CompletionTokens are the run's real engine-reported
+	// token usage. CostUSD is the priced portion of that usage; it is
+	// null unless the operator has a price for every model the run
+	// touched — a run with any unpriced model is reported as unknown
+	// (UnpricedModels names them), never as $0 (the ledger's unpriced
+	// rule). CostNote explains the unknown case.
+	PromptTokens     int      `json:"prompt_tokens"`
+	CompletionTokens int      `json:"completion_tokens"`
+	CostUSD          *float64 `json:"cost_usd"`
+	UnpricedModels   []string `json:"unpriced_models,omitempty"`
+	CostNote         string   `json:"cost_note,omitempty"`
 }
 
 func (s *Server) evalRunViewOf(run eval.Run) evalRunView {
-	return evalRunView{
-		ID:           run.ID,
-		ScheduleID:   run.ScheduleID,
-		Suite:        run.Suite,
-		StartedAt:    run.StartedAt,
-		FinishedAt:   run.FinishedAt,
-		Status:       run.Status,
-		PassRate:     run.PassRate,
-		Total:        run.Total,
-		Passed:       run.Passed,
-		FailedCases:  run.FailedCases,
-		Failures:     run.Failures,
-		LatencyMs:    run.LatencyMs,
-		Error:        run.Error,
-		IsRegression: run.IsRegression,
+	v := evalRunView{
+		ID:               run.ID,
+		ScheduleID:       run.ScheduleID,
+		Suite:            run.Suite,
+		StartedAt:        run.StartedAt,
+		FinishedAt:       run.FinishedAt,
+		Status:           run.Status,
+		PassRate:         run.PassRate,
+		Total:            run.Total,
+		Passed:           run.Passed,
+		FailedCases:      run.FailedCases,
+		Failures:         run.Failures,
+		LatencyMs:        run.LatencyMs,
+		Error:            run.Error,
+		IsRegression:     run.IsRegression,
+		PromptTokens:     run.PromptTokens,
+		CompletionTokens: run.CompletionTokens,
 	}
+	// Per-run cost: price each model the run touched with the operator's
+	// price book. Every model must have a price for the cost to be
+	// known; any unpriced model makes the total unknown (CostUSD nil)
+	// and is named, so a partially-priced run is never reported as a $0
+	// or a guess (the ledger's unpriced rule). A run with no usage at
+	// all (0 tokens) prices to $0 — that is a real zero, not unknown.
+	total := 0.0
+	allPriced := true
+	for model, mt := range run.ModelUsage {
+		priced := false
+		if s.priceBook != nil {
+			if price, ok := s.priceBook.Entries[model]; ok && price.InputUSDPer1M != nil && price.OutputUSDPer1M != nil {
+				total += float64(mt.PromptTokens)*(*price.InputUSDPer1M)/1e6 +
+					float64(mt.CompletionTokens)*(*price.OutputUSDPer1M)/1e6
+				priced = true
+			}
+		}
+		if !priced {
+			allPriced = false
+			v.UnpricedModels = append(v.UnpricedModels, model)
+		}
+	}
+	sort.Strings(v.UnpricedModels)
+	switch {
+	case len(run.ModelUsage) == 0:
+		// No usage recorded (a failed run, or an engine that reported
+		// none): a real $0, not an unknown price.
+		zero := 0.0
+		v.CostUSD = &zero
+		v.CostNote = "no token usage recorded for this run"
+	case allPriced:
+		v.CostUSD = &total
+	default:
+		v.CostNote = "cost unknown: no configured price for " + strings.Join(v.UnpricedModels, ", ")
+	}
+	return v
+}
+
+// handleEvalRuns serves GET /api/eval/runs: every recorded run across
+// all schedules, newest first (?limit=, default 100). The dashboard's
+// Run History card reads this global feed; a per-schedule view uses the
+// /{id}/history endpoint. A deleted schedule's history is preserved and
+// still appears here.
+func (s *Server) handleEvalRuns(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	st, err := s.ensureEvalStore()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "eval store unavailable: "+err.Error())
+		return
+	}
+	limit := 100
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	runs := st.History("", limit)
+	views := make([]evalRunView, 0, len(runs))
+	for _, rn := range runs {
+		views = append(views, s.evalRunViewOf(rn))
+	}
+	writeJSON(w, http.StatusOK, views)
 }
 
 // handleEvalScheduleHistory (GET /api/eval/schedules/{id}/history) lists
@@ -408,14 +488,47 @@ func (s *Server) handleEvalScheduleTrends(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, st.PassRateTrend(id, limit))
 }
 
+// handleEvalScheduleRunNow serves POST /api/eval/schedules/{id}/run-now:
+// execute one schedule once, immediately, through the Server's
+// scheduler and return the recorded run. This is a REAL evaluation run
+// (the same the loop performs) — it writes history and can flag a
+// regression — not a dry run. A missing schedule answers 404; a server
+// with no running scheduler answers 503 rather than pretending it ran.
+func (s *Server) handleEvalScheduleRunNow(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if _, err := s.ensureEvalStore(); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "eval store unavailable: "+err.Error())
+		return
+	}
+	st := s.evalStateInit()
+	st.mu.Lock()
+	sched := st.scheduler
+	st.mu.Unlock()
+	if sched == nil {
+		writeError(w, http.StatusServiceUnavailable, "eval scheduler unavailable")
+		return
+	}
+	run, ok := sched.RunNow(r.Context(), r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such schedule")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.evalRunViewOf(*run))
+}
+
 // registerEvalRoutes wires the P3-B evaluation API. guard rows already
 // exist, so register() will not panic on a missing classification.
 func (s *Server) registerEvalRoutes(mux *http.ServeMux) {
 	s.register(mux, "GET", "/api/eval/schedules", s.handleEvalSchedules)
+	s.register(mux, "GET", "/api/eval/runs", s.handleEvalRuns)
 	s.register(mux, "POST", "/api/eval/schedules", s.handleEvalScheduleCreate)
 	s.register(mux, "GET", "/api/eval/schedules/{id}", s.handleEvalScheduleByID)
 	s.register(mux, "PATCH", "/api/eval/schedules/{id}", s.handleEvalScheduleByID)
 	s.register(mux, "DELETE", "/api/eval/schedules/{id}", s.handleEvalScheduleDelete)
 	s.register(mux, "GET", "/api/eval/schedules/{id}/history", s.handleEvalScheduleHistory)
 	s.register(mux, "GET", "/api/eval/schedules/{id}/trends", s.handleEvalScheduleTrends)
+	s.register(mux, "POST", "/api/eval/schedules/{id}/run-now", s.handleEvalScheduleRunNow)
 }

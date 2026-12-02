@@ -68,6 +68,12 @@ type Result struct {
 	// Response is the engine's raw response content, verbatim. Empty when
 	// the engine errored, timed out, or returned no response.
 	Response string
+	// PromptTokens / CompletionTokens are the usage the engine reported
+	// for this case (0 when the engine reported none). They are raw
+	// token counts, never a cost: eval has no price book, so it cannot
+	// price a run — per-run cost is computed by the caller from these.
+	PromptTokens     int
+	CompletionTokens int
 	// Error records why a case failed before or during scoring: an engine
 	// error, a timeout, a nil response, or a latency-budget breach. Empty
 	// on a pass; on a missing-substring failure it is empty and Missing
@@ -217,6 +223,8 @@ func (h *Harness) runOne(ctx context.Context, c Case) (res Result) {
 		return res
 	}
 	res.Response = resp.Content
+	res.PromptTokens = resp.Usage.PromptTokens
+	res.CompletionTokens = resp.Usage.CompletionTokens
 
 	// Substring check only (case-insensitive). This is deliberately not
 	// a quality judgement — see the package doc.

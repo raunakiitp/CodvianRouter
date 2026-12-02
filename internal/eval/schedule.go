@@ -111,6 +111,23 @@ type Run struct {
 	LatencyMs    int64         `json:"latency_ms"`
 	Error        string        `json:"error,omitempty"`
 	IsRegression bool          `json:"is_regression"`
+	// PromptTokens / CompletionTokens are the usage summed across the
+	// run's cases (real engine-reported tokens, 0 when none were
+	// reported). ModelUsage breaks the same counts down per model, so a
+	// multi-model suite's cost can be priced model-by-model at the API
+	// layer. These are raw counts, never a cost: the eval package has
+	// no price book, so per-run cost is a function of these counts and
+	// the operator's prices, computed at the API layer — never invented
+	// here.
+	PromptTokens     int                    `json:"prompt_tokens,omitempty"`
+	CompletionTokens int                    `json:"completion_tokens,omitempty"`
+	ModelUsage       map[string]ModelTokens `json:"model_usage,omitempty"`
+}
+
+// ModelTokens is one model's engine-reported token usage within a run.
+type ModelTokens struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
 }
 
 // TrendPoint is one run's pass rate in a trend series.
@@ -504,6 +521,33 @@ func (s *Scheduler) runScheduled(ctx context.Context, sch *Schedule) {
 	s.execute(ctx, sch)
 }
 
+// RunNow executes one schedule once, immediately, recording a real run
+// in its history exactly like the loop does, and returns the recorded
+// run (the newest run for the schedule after execution). It is the
+// engine behind POST /api/eval/schedules/{id}/run-now: a manual trigger
+// of the same evaluation the scheduler performs, not a dry run. A nil
+// Store or an unknown id returns ok=false; the run's own evaluation
+// outcome (a failed evaluation) is recorded, not reported as an error.
+func (s *Scheduler) RunNow(ctx context.Context, id string) (*Run, bool) {
+	if s.Store == nil {
+		return nil, false
+	}
+	sch, ok := s.Store.Get(id)
+	if !ok {
+		return nil, false
+	}
+	// Copy so a concurrent edit cannot change the schedule mid-run;
+	// execute reads fields only.
+	cp := *sch
+	s.execute(ctx, &cp)
+	runs := s.Store.History(id, 1)
+	if len(runs) == 0 {
+		return nil, false
+	}
+	r := runs[0]
+	return &r, true
+}
+
 // execute runs one evaluation and records its history + regression.
 func (s *Scheduler) execute(ctx context.Context, sch *Schedule) {
 	defer func() {
@@ -563,6 +607,24 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule) {
 			}
 		}
 		run.Failures = append(run.Failures, f)
+	}
+	// Sum engine-reported token usage across every case (pass or fail),
+	// aggregate and per model: this is real usage, never a cost — see
+	// Run's field doc. rep.Results preserves cases order, so case i
+	// supplies the model for result i.
+	for i, r := range rep.Results {
+		run.PromptTokens += r.PromptTokens
+		run.CompletionTokens += r.CompletionTokens
+		if i < len(cases) {
+			m := cases[i].Model
+			mt := run.ModelUsage[m]
+			mt.PromptTokens += r.PromptTokens
+			mt.CompletionTokens += r.CompletionTokens
+			if run.ModelUsage == nil {
+				run.ModelUsage = map[string]ModelTokens{}
+			}
+			run.ModelUsage[m] = mt
+		}
 	}
 	if rep.Total == 0 {
 		run.Status = "failed"

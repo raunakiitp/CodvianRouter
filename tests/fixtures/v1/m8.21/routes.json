@@ -3372,7 +3372,7 @@
     "path": "/admin/budget-templates",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (budget templates are not implemented). Use instead: POST /api/usage/budget (calendar budgets) or POST /dashboard/key-budgets (rolling 5-hour budget); both are enforced.",
+    "description": "Lists named, reusable per-key budget templates. A template names a set of budget limits; applying one writes a real, enforced key-budgets row. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3384,7 +3384,31 @@
     "path": "/admin/budget-templates",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (budget templates are not implemented). Use instead: POST /api/usage/budget (calendar budgets) or POST /dashboard/key-budgets (rolling 5-hour budget); both are enforced.",
+    "description": "Creates (or replaces) a named per-key budget template. Applying it writes a real enforced key budget \u2014 a key over the cap is refused at 402. Management auth (admin scope) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/admin/budget-templates/{id}",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Partially updates a named budget template. Management auth (admin scope) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/admin/budget-templates/{id}",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Deletes a named budget template; keys it was applied to keep their copied, enforced budget. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3396,7 +3420,7 @@
     "path": "/admin/budget-templates/{id}/apply",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (budget templates are not implemented). Use instead: POST /api/usage/budget (calendar budgets) or POST /dashboard/key-budgets (rolling 5-hour budget); both are enforced.",
+    "description": "Applies a template to a gateway key: writes a real enforced key_budgets row through SetKeyBudgetConfig (a capped key is refused at 402 before any provider call). Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3992,6 +4016,18 @@
     "bootstrap": false
   },
   {
+    "method": "GET",
+    "path": "/api/eval/runs",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Lists recorded evaluation runs across all schedules, newest first (?limit=, default 100), with pass rate, per-run token usage/cost, and regression flags. Gateway-key auth required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
     "method": "POST",
     "path": "/api/eval/schedules",
     "tier": "ALWAYS_PROTECTED",
@@ -4057,6 +4093,18 @@
     "tier": "MANAGEMENT",
     "spawn_capable": false,
     "description": "Pass-rate trend series for one schedule (oldest first, ?limit= default 20) plus the baseline delta and direction (unknown until two completed runs). Gateway-key auth required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/eval/schedules/{id}/run-now",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Runs one evaluation schedule once, immediately, recording a real run in its history (the same execution the loop performs) and returning that run. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
