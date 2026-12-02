@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/modality"
@@ -41,12 +42,12 @@ func (s *Server) handleVideoExtract(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "video extract request must be multipart/form-data")
 		return
 	}
+	// Read the interval and the uploaded file from the STREAMING multipart
+	// reader — never r.FormValue, which would parse the whole multipart
+	// body into memory and drain r.Body, leaving this reader with nothing
+	// (the previous code drained the body and then saw an empty stream,
+	// so every request answered "multipart body is malformed").
 	interval := 10 * time.Second
-	if v := r.FormValue("interval"); v != "" {
-		if d, err := strconv.Atoi(v); err == nil && d > 0 {
-			interval = time.Duration(d) * time.Second
-		}
-	}
 	mr := multipart.NewReader(r.Body, params["boundary"])
 	var tmp *os.File
 	var size int64
@@ -60,7 +61,16 @@ func (s *Server) handleVideoExtract(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "video extract request multipart body is malformed")
 			return
 		}
-		if part.FormName() != "file" {
+		switch part.FormName() {
+		case "interval":
+			b, _ := io.ReadAll(io.LimitReader(part, 64))
+			if d, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && d > 0 {
+				interval = time.Duration(d) * time.Second
+			}
+			continue
+		case "file":
+			// fall through to the file staging below
+		default:
 			io.Copy(io.Discard, part)
 			continue
 		}

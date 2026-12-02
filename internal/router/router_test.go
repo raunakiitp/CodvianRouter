@@ -120,6 +120,15 @@ func (f *fakeClient) streamCalls() int {
 	return f.streams
 }
 
+func (f *fakeClient) lastChatReq() (provider.ChatRequest, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reqs) == 0 {
+		return provider.ChatRequest{}, false
+	}
+	return f.reqs[len(f.reqs)-1], true
+}
+
 func (f *fakeClient) lastStreamReq() (provider.ChatRequest, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

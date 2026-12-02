@@ -1492,7 +1492,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required, AND loopback-only (checked before auth)
 - **Spawn-capable:** yes
-- **Description:** Extracts frames from an uploaded video with ffmpeg: refuses with a named error when ffmpeg is not installed, never fakes frames. Localhost only; admin gateway key required.
+- **Description:** Probes an uploaded video's duration with ffmpeg and reports a frame timeline at the requested interval plus a TTL'd drilldown handle; refuses with a named error when ffmpeg is not installed. Duration-only: no pixels are extracted (recorded decision a8-4-video-extract-duration-only). Localhost only; admin gateway key required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
