@@ -34,7 +34,7 @@ func join(lines ...string) string {
 	return strings.Join(lines, "\n")
 }
 
-// Corpus returns the fixed measured-savings corpus: 13 cases
+// Corpus returns the fixed measured-savings corpus: 14 cases
 // covering code (Go + Python, with fences), JSON (nested +
 // tabular), prose (short + long), tool output (JSON tool results +
 // ANSI/progress text), system-prompt-heavy, and mixed/history
