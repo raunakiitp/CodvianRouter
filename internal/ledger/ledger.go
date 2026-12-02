@@ -58,6 +58,17 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// KindEval marks a usage row recorded by the evaluation harness
+// (scheduled evals and eval CLI runs), so eval spend is separable
+// from user traffic: a row with kind = "eval" is a REAL provider
+// call that cost real credits, priced exactly like any other row,
+// but attributable to evaluation rather than to a user request.
+// A row with kind = "" is ordinary user traffic. The ledger stores
+// the kind verbatim in the kind column; it never derives it, and
+// the eval scheduler records it so an operator can split eval
+// spend out of the user-traffic totals at the SQL layer.
+const KindEval = "eval"
+
 // PriceKey identifies one priced (provider, model) pair: the key
 // every price in Prices is stored under. A PriceKey with an empty
 // Provider is a MODEL-LEVEL price: it applies to every provider
@@ -618,6 +629,14 @@ type Usage struct {
 	// (no request field carries a branch today), so it stays
 	// empty until a slice wires a carrier through.
 	GitBranch string
+	// Kind marks the row's origin ("" = user traffic, KindEval =
+	// evaluation spend). It is what makes eval spend separable from
+	// user traffic: the eval harness records every case with
+	// Kind = KindEval, so a "user traffic only" total is a filter
+	// on the kind column, never a guess. The ledger stores it
+	// verbatim and never prices on it — eval rows cost exactly like
+	// any other row, from the same price book.
+	Kind string
 }
 
 // CostDeltaUSD returns the reconciliation delta for this usage:
@@ -845,7 +864,11 @@ CREATE TABLE IF NOT EXISTS usage_events (
   -- was not auto-routed, or the variant was never recorded.
   -- It is what the /api/analytics/auto-routing breakdown
   -- groups by.
-  auto_variant      TEXT NOT NULL DEFAULT ''
+  auto_variant      TEXT NOT NULL DEFAULT '',
+  -- kind (eval-spend marking): "" = user traffic, "eval" =
+  -- evaluation spend. The eval harness records every case with
+  -- kind = "eval", so eval spend is separable from user traffic.
+  kind              TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_usage_key_ts
   ON usage_events(gateway_key_id, ts);
@@ -1261,6 +1284,10 @@ func ensureUsageColumns(db *sql.DB) error {
 		// so they are honestly "not auto-routed / unknown",
 		// never retroactively assigned to a variant.
 		"auto_variant": `ALTER TABLE usage_events ADD COLUMN auto_variant TEXT NOT NULL DEFAULT ''`,
+		// kind defaults to '' for pre-existing rows: they are user
+		// traffic (no eval rows predate this column), so the honest
+		// value is the empty marker, never "eval".
+		"kind": `ALTER TABLE usage_events ADD COLUMN kind TEXT NOT NULL DEFAULT ''`,
 	}
 	for col, stmt := range add {
 		if present[col] {
@@ -1542,6 +1569,9 @@ type normalizedRow struct {
 	// usage_events table has no branch column). "" means the
 	// request carried no branch.
 	gitBranch string
+	// kind is the row's origin marker ("" = user traffic, KindEval
+	// = evaluation spend), stored verbatim from Usage.Kind.
+	kind      string
 	ok        int
 	latencyMs int64
 	shared    int
@@ -1581,6 +1611,7 @@ func normalizeUsage(u Usage, prices Prices, flatRateAsZero bool) normalizedRow {
 	r.projectID = u.ProjectID
 	r.clientID = u.ClientID
 	r.gitBranch = u.GitBranch
+	r.kind = guardrails.SanitizeSpendString(u.Kind)
 	if u.Cancelled {
 		r.cancelled = 1
 	}
@@ -1866,8 +1897,8 @@ func (l *Ledger) RecordUsage(ctx context.Context, u Usage, prices Prices) (float
 		   tokens_split_known, price_known,
 		   cost_usd, ok, latency_ms, shared, team_id,
 		   reported_cost_usd, reported_cost_known, cost_delta_usd,
-		   service_tier, cancelled, session_id, project_id, client_id, auto_variant)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   service_tier, cancelled, session_id, project_id, client_id, auto_variant, kind)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		time.Now().UnixMilli(), r.gatewayKeyID, r.providerKeyID, r.provider, r.model, r.endpoint,
 		r.promptTokens, r.completionTokens, r.totalTokens, r.cachedTokens,
 		r.reasoningTokens, r.cacheWriteTokens,
@@ -1876,7 +1907,7 @@ func (l *Ledger) RecordUsage(ctx context.Context, u Usage, prices Prices) (float
 		r.priceKnown,
 		r.cost, r.ok, r.latencyMs, r.shared, teamID,
 		r.reportedCost, r.reportedKnown, r.costDelta,
-		r.serviceTier, r.cancelled, r.sessionID, r.projectID, r.clientID, r.autoVariant); err != nil {
+		r.serviceTier, r.cancelled, r.sessionID, r.projectID, r.clientID, r.autoVariant, r.kind); err != nil {
 		return 0, fmt.Errorf("ledger: insert usage event: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -2042,9 +2073,12 @@ type UsageEvent struct {
 	// AutoVariant is the auto-routing variant that served this
 	// attempt ("" = not auto-routed, or variant never recorded).
 	AutoVariant string `json:"auto_variant,omitempty"`
-	OK          bool   `json:"ok"`
-	LatencyMS   int64  `json:"latency_ms"`
-	Shared      bool   `json:"shared"`
+	// Kind is the row's origin marker ("" = user traffic, "eval" =
+	// evaluation spend).
+	Kind      string `json:"kind,omitempty"`
+	OK        bool   `json:"ok"`
+	LatencyMS int64  `json:"latency_ms"`
+	Shared    bool   `json:"shared"`
 }
 
 // LogFilter selects which rows RecentEvents returns: "all" (every
@@ -2094,7 +2128,7 @@ func (l *Ledger) RecentEvents(ctx context.Context, limit int, filter LogFilter) 
 		       tokens_split_known,
 		       cost_usd, ok, latency_ms, shared,
 		       reported_cost_usd, reported_cost_known, cost_delta_usd,
-		       service_tier, cancelled, session_id, project_id, client_id, auto_variant
+		       service_tier, cancelled, session_id, project_id, client_id, auto_variant, kind
 		FROM usage_events `+where+`
 		ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
@@ -2116,7 +2150,7 @@ func (l *Ledger) RecentEvents(ctx context.Context, limit int, filter LogFilter) 
 			&localEstimate, &e.LocalEstimatePromptTokens, &splitKnown,
 			&e.CostUSD, &ok, &e.LatencyMS, &shared,
 			&reportedCost, &reportedKnown, &e.CostDeltaUSD,
-			&e.ServiceTier, &cancelled, &e.SessionID, &e.ProjectID, &e.ClientID, &e.AutoVariant); err != nil {
+			&e.ServiceTier, &cancelled, &e.SessionID, &e.ProjectID, &e.ClientID, &e.AutoVariant, &e.Kind); err != nil {
 			return nil, fmt.Errorf("ledger: recent events: %w", err)
 		}
 		e.TS = time.UnixMilli(tsMs).UTC()
@@ -2186,7 +2220,7 @@ func (l *Ledger) RecentEventsByAttribution(ctx context.Context, f AttributionFil
 		       tokens_split_known,
 		       cost_usd, ok, latency_ms, shared,
 		       reported_cost_usd, reported_cost_known, cost_delta_usd,
-		       service_tier, cancelled, session_id, project_id, client_id, auto_variant
+		       service_tier, cancelled, session_id, project_id, client_id, auto_variant, kind
 		FROM usage_events `+where+`
 		ORDER BY id DESC LIMIT ?`, args...)
 	if err != nil {
@@ -2208,7 +2242,7 @@ func (l *Ledger) RecentEventsByAttribution(ctx context.Context, f AttributionFil
 			&localEstimate, &e.LocalEstimatePromptTokens, &splitKnown,
 			&e.CostUSD, &ok, &e.LatencyMS, &shared,
 			&reportedCost, &reportedKnown, &e.CostDeltaUSD,
-			&e.ServiceTier, &cancelled, &e.SessionID, &e.ProjectID, &e.ClientID, &e.AutoVariant); err != nil {
+			&e.ServiceTier, &cancelled, &e.SessionID, &e.ProjectID, &e.ClientID, &e.AutoVariant, &e.Kind); err != nil {
 			return nil, fmt.Errorf("ledger: recent events by attribution: %w", err)
 		}
 		e.TS = time.UnixMilli(tsMs).UTC()
@@ -3267,4 +3301,47 @@ func ensureQuotaPoolColumns(db *sql.DB) error {
 		return fmt.Errorf("ledger: add column account_count: %w", err)
 	}
 	return nil
+}
+
+// EvalSpendSummary is the window roll-up of EVALUATION spend only
+// (usage_events rows with kind = "eval"): the real provider credits
+// the eval harness spent in [since, until). Requests, token totals
+// and CostUSD mirror UsageSummary's semantics for that subset, so an
+// operator can read exactly what scheduled/CLI evals cost and separate
+// it from user traffic without touching the SQL layer. CostUSD is the
+// PRICED spend only (a row with no metered price records cost 0);
+// Requests counts every eval row in the window, priced or not.
+type EvalSpendSummary struct {
+	Requests         int     `json:"requests"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	TotalTokens      int     `json:"total_tokens"`
+	CostUSD          float64 `json:"cost_usd"`
+}
+
+// EvalSpend sums the eval rows (kind = "eval") in [since, until).
+// until zero means "now". An empty window returns a zero summary (no
+// rows is no spend), never invented data.
+func (l *Ledger) EvalSpend(ctx context.Context, since, until time.Time) (EvalSpendSummary, error) {
+	var s EvalSpendSummary
+	sinceMs := since.UnixMilli()
+	untilMs := until.UnixMilli()
+	untilClause := ""
+	args := []any{sinceMs, KindEval}
+	if !until.IsZero() {
+		untilClause = " AND ts < ?"
+		args = append(args, untilMs)
+	}
+	row := l.rdb.QueryRowContext(ctx, `
+		SELECT COUNT(*),
+		       COALESCE(SUM(prompt_tokens), 0),
+		       COALESCE(SUM(completion_tokens), 0),
+		       COALESCE(SUM(total_tokens), 0),
+		       COALESCE(SUM(cost_usd), 0)
+		FROM usage_events
+		WHERE ts >= ? AND kind = ?`+untilClause, args...)
+	if err := row.Scan(&s.Requests, &s.PromptTokens, &s.CompletionTokens, &s.TotalTokens, &s.CostUSD); err != nil {
+		return s, fmt.Errorf("ledger: eval spend: %w", err)
+	}
+	return s, nil
 }

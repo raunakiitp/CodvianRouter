@@ -518,14 +518,14 @@ func insertChunk(ctx context.Context, tx *sql.Tx, now int64, chunk []normalizedR
 	   tokens_split_known, price_known,
 	   cost_usd, ok, latency_ms, shared,
 	   reported_cost_usd, reported_cost_known, cost_delta_usd,
-	   service_tier, cancelled, session_id, project_id, client_id, auto_variant)
+	   service_tier, cancelled, session_id, project_id, client_id, auto_variant, kind)
 	VALUES `)
-	args := make([]any, 0, len(chunk)*34)
+	args := make([]any, 0, len(chunk)*35)
 	for i, r := range chunk {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		b.WriteString(`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		b.WriteString(`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		args = append(args, now, r.gatewayKeyID, r.providerKeyID, r.provider, r.model, r.endpoint,
 			r.promptTokens, r.completionTokens, r.totalTokens, r.cachedTokens,
 			r.reasoningTokens, r.cacheWriteTokens,
@@ -534,7 +534,7 @@ func insertChunk(ctx context.Context, tx *sql.Tx, now int64, chunk []normalizedR
 			r.priceKnown,
 			r.cost, r.ok, r.latencyMs, r.shared,
 			r.reportedCost, r.reportedKnown, r.costDelta,
-			r.serviceTier, r.cancelled, r.sessionID, r.projectID, r.clientID, r.autoVariant)
+			r.serviceTier, r.cancelled, r.sessionID, r.projectID, r.clientID, r.autoVariant, r.kind)
 	}
 	_, err := tx.ExecContext(ctx, b.String(), args...)
 	return err

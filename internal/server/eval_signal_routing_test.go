@@ -60,7 +60,9 @@ func TestCompletedEvalRunChangesSignalAndRouting(t *testing.T) {
 
 	// Schedule a quality eval attributed to gpt-4o and run it with a mock
 	// engine (never spends provider credits).
-	if err := store.Upsert(&eval.Schedule{ID: "quality", Model: "gpt-4o", Enabled: true, Every: time.Hour}); err != nil {
+	// UseRealEngine opts in so the injected pass-everything engine is the
+	// one that runs (a default schedule is mock-backed, a12 §3).
+	if err := store.Upsert(&eval.Schedule{ID: "quality", Model: "gpt-4o", Enabled: true, Every: time.Hour, UseRealEngine: true}); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
 	sched := &eval.Scheduler{Store: store, NewEngine: func() eval.Engine { return evalPassEngine{} }}

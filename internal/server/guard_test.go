@@ -191,7 +191,6 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/eval/comparisons", "POST /api/eval/comparisons", "GET /api/eval/comparisons/{id}",
 		"GET /api/eval/scorecard",
 		"GET /api/eval/trends/models", "GET /api/eval/trends/cost",
-		"POST /api/eval/schedules/{id}/run",
 	}
 	if len(expected) != len(table) {
 		t.Errorf("route table has %d entries, expected %d (a route was added without updating the table, or vice versa)", len(table), len(expected))
@@ -259,8 +258,6 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	}
 	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 65 || counts[TierManagement] != 302 {
 		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/65/302: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable; the A12-S3 eval suite/comparison mutations are ALWAYS_PROTECTED and their reads plus the trends/scorecard routes are MANAGEMENT)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 61 || counts[TierManagement] != 295 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/61/295: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 

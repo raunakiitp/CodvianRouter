@@ -22,9 +22,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/raunakiitp/codvian-router/internal/ledger"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/webhooks"
 )
+
+// evalGatewayKeyID is the sentinel gateway key eval spend is
+// attributed to when the scheduler records it into the ledger. It is
+// a reserved name that never collides with an operator-issued gateway
+// key (config.IssueKey IDs are "key_…"), so eval rows land under
+// their own key: visible in by-key and per-key views, and separable
+// from every user traffic row. Combined with Kind = ledger.KindEval
+// on each row, an operator can filter eval spend out of user totals
+// at the SQL layer without guessing.
+const evalGatewayKeyID = "eval"
 
 // RunNow's honest refusals, so a caller is never left believing work
 // was queued when it was not.
@@ -133,6 +144,16 @@ type CaseResult struct {
 	Error     string   `json:"error,omitempty"`
 }
 
+// costOf dereferences a run's priced cost for the trend series; nil
+// (unknown) is reported as 0 in the point and the caller marks it via
+// CostKnown (unknown is never presented as a measured $0).
+func costOf(r Run) float64 {
+	if r.CostUSD == nil {
+		return 0
+	}
+	return *r.CostUSD
+}
+
 // Run is one persisted evaluation run.
 type Run struct {
 	ID         string `json:"id"`
@@ -190,6 +211,13 @@ type TrendPoint struct {
 	Passed       int       `json:"passed"`
 	Status       string    `json:"status"`
 	IsRegression bool      `json:"is_regression"`
+	// CostKnown / CostUSD: the run's priced spend and whether it is a
+	// complete total (false = some models unpriced, a lower bound).
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	TotalTokens      int     `json:"total_tokens"`
+	CostUSD          float64 `json:"cost_usd"`
+	CostKnown        bool    `json:"cost_known"`
 }
 
 // Trend is a schedule's pass-rate series plus a baseline comparison.
@@ -542,13 +570,18 @@ func (s *Store) PassRateTrend(scheduleID string, limit int) Trend {
 	for i := len(newestFirst) - 1; i >= 0; i-- {
 		r := newestFirst[i]
 		points = append(points, TrendPoint{
-			RunID:        r.ID,
-			StartedAt:    r.StartedAt,
-			PassRate:     r.PassRate,
-			Total:        r.Total,
-			Passed:       r.Passed,
-			Status:       r.Status,
-			IsRegression: r.IsRegression,
+			RunID:            r.ID,
+			StartedAt:        r.StartedAt,
+			PassRate:         r.PassRate,
+			Total:            r.Total,
+			Passed:           r.Passed,
+			Status:           r.Status,
+			IsRegression:     r.IsRegression,
+			PromptTokens:     r.PromptTokens,
+			CompletionTokens: r.CompletionTokens,
+			TotalTokens:      r.TotalTokens,
+			CostUSD:          costOf(r),
+			CostKnown:        r.CostKnown,
 		})
 	}
 	tr := Trend{ScheduleID: scheduleID, Points: points, Direction: "unknown"}
@@ -663,6 +696,22 @@ type Scheduler struct {
 	// particular a panic recovered from a scheduled run goroutine.
 	// No-op when nil.
 	Logf func(format string, args ...any)
+	// RecordUsage, when non-nil, records one case's real usage into
+	// the ledger as eval spend (Kind = ledger.KindEval), priced from
+	// the ledger's price book by the caller (the server wires it to
+	// s.ledger.RecordUsage with s.getLedgerPrices()). It is called
+	// once per case. Nil means no recording — a mock engine never
+	// spends credits, so nothing is lost. It returns the recorded USD
+	// cost, which the run sums onto Run.CostUSD.
+	RecordUsage func(ctx context.Context, u ledger.Usage) (float64, error)
+	// EvalGatewayKeyID is the gateway key eval spend is attributed
+	// to. "" defaults to evalGatewayKeyID ("eval"), a sentinel that
+	// never collides with a user key, keeping eval rows separable
+	// from user traffic in by-key and per-key views.
+	EvalGatewayKeyID string
+	// Prices is the ledger price book eval spend is priced from. It
+	// is read to decide whether a case's model is priced (Run.CostKnown).
+	Prices ledger.Prices
 	// runCtx is the context the loop was started with; RunNow launches
 	// its goroutine under it so a shutdown cancels an on-demand run too.
 	// nil before Run starts (RunNow falls back to context.Background).
@@ -751,8 +800,18 @@ func (s *Scheduler) runScheduled(ctx context.Context, sch *Schedule, preallocID 
 // RunSchedule runs one schedule once, right now, outside the due clock
 // (the operator-initiated "run now" path). It records the same run
 // history a scheduled execution would, and returns the recorded run.
+// The run id is reserved up front (Store.ReserveRunID) so the caller can
+// correlate it with RunNow's returned id.
 func (s *Scheduler) RunSchedule(ctx context.Context, sch *Schedule) *Run {
-	return s.execute(ctx, sch)
+	id := s.Store.ReserveRunID()
+	s.execute(ctx, sch, id)
+	for _, r := range s.Store.History(sch.ID, 5) {
+		if r.ID == id {
+			run := r
+			return &run
+		}
+	}
+	return nil
 }
 
 // execute runs one evaluation and records its history + regression.
@@ -796,11 +855,60 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		run.Status = "failed"
 		run.Error = "eval: unknown suite: " + sch.Suite
 	}
+	// A schedule that names a Model runs every case of the suite against
+	// that model (a case's own model still wins when it sets one), so the
+	// schedule-level attribution is also the engine-level target.
+	for i := range cases {
+		if cases[i].Model == "" {
+			cases[i].Model = sch.Model
+		}
+	}
 	rep := h.Run(ctx, cases)
 	run.FinishedAt = time.Now()
 	run.Total = rep.Total
 	run.Passed = rep.Passed
 	run.LatencyMs = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
+	// Record every case's real usage into the ledger as eval spend
+	// and aggregate the run's token + cost totals. The recorder is
+	// wired by the server; nil means no recording (a mock engine
+	// never spends credits). Unpriced spend is reported as unknown
+	// (CostKnown false), never as $0 — CostUSD is the priced total.
+	costTotal := 0.0
+	run.CostKnown = true
+	for i, r := range rep.Results {
+		run.PromptTokens += r.PromptTokens
+		run.CompletionTokens += r.CompletionTokens
+		run.TotalTokens += r.TotalTokens
+		if !s.Prices.Known("", cases[i].Model) {
+			run.CostKnown = false
+		}
+		if s.RecordUsage == nil {
+			continue
+		}
+		keyID := s.EvalGatewayKeyID
+		if keyID == "" {
+			keyID = evalGatewayKeyID
+		}
+		u := ledger.Usage{
+			GatewayKeyID:     keyID,
+			Model:            cases[i].Model,
+			PromptTokens:     r.PromptTokens,
+			CompletionTokens: r.CompletionTokens,
+			TotalTokens:      r.TotalTokens,
+			SplitKnown:       r.SplitKnown,
+			OK:               r.OK,
+			LatencyMS:        r.LatencyMs,
+			Kind:             ledger.KindEval,
+		}
+		cost, err := s.RecordUsage(ctx, u)
+		if err != nil {
+			if s.Logf != nil {
+				s.Logf("eval: could not record case spend for schedule %q: %v", sch.ID, err)
+			}
+			continue
+		}
+		costTotal += cost
+	}
 	for _, r := range rep.Results {
 		if r.OK {
 			continue

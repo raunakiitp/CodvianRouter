@@ -9,13 +9,41 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/raunakiitp/codvian-router/internal/eval"
+	"github.com/raunakiitp/codvian-router/internal/ledger"
 )
+
+// evalSchedulerPrices is the price view the eval schedulers price eval
+// spend from: the SAME source every request is priced from — the operator
+// price book first, then the ledger price map (operator config + synced
+// prices) — so a model priced in either place is priced for eval spend
+// too, and a model priced in neither is honestly unknown (never $0).
+func (s *Server) evalSchedulerPrices() ledger.Prices {
+	out := ledger.Prices{}
+	for k, v := range s.getLedgerPrices() {
+		out[k] = v
+	}
+	if s.priceBook != nil {
+		for _, model := range s.priceBook.SortedModels() {
+			k := ledger.PriceKey{Model: model}
+			if _, ok := out[k]; !ok {
+				if mp, ok := s.priceBook.LookupModel(model); ok && mp.InputUSDPer1M != nil && mp.OutputUSDPer1M != nil {
+					out[k] = ledger.ModelPrice{
+						PromptPerToken:     *mp.InputUSDPer1M / 1e6,
+						CompletionPerToken: *mp.OutputUSDPer1M / 1e6,
+					}
+				}
+			}
+		}
+	}
+	return out
+}
 
 // evalPriceFn prices a model from its provider-reported token usage using
 // this server's configured price book, then the ledger price map. It
@@ -399,6 +427,16 @@ func (s *Server) evalSchedulerForStore(st *eval.Store) *eval.Scheduler {
 		NewEngine: func() eval.Engine { return eng },
 		Notify:    s.evalNotify,
 		Logf:      func(format string, args ...any) { s.logger.Printf(format, args...) },
+		// Same spend wiring as the loop scheduler (a12 §4): a run-now
+		// spends exactly like a scheduled run and its dollars land in
+		// the ledger the same way.
+		Prices: s.evalSchedulerPrices(),
+		RecordUsage: func(ctx context.Context, u ledger.Usage) (float64, error) {
+			if s.ledger == nil {
+				return 0, nil
+			}
+			return s.ledger.RecordUsage(ctx, u, s.evalSchedulerPrices())
+		},
 	}
 }
 
@@ -411,18 +449,3 @@ func (s *Server) ensureEvalPricing(st *eval.Store) {
 // schedule immediately — the operator-initiated path that makes a
 // scorecard or comparison fillable without waiting for the interval. It
 // records the same real run a due tick would.
-func (s *Server) handleEvalScheduleRun(w http.ResponseWriter, r *http.Request) {
-	st, err := s.ensureEvalStore()
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "eval store unavailable: "+err.Error())
-		return
-	}
-	sch, ok := st.Get(r.PathValue("id"))
-	if !ok {
-		writeError(w, http.StatusNotFound, "no such schedule")
-		return
-	}
-	sched := s.evalSchedulerForStore(st)
-	run := sched.RunSchedule(r.Context(), sch)
-	writeJSON(w, http.StatusOK, s.evalRunViewOf(*run))
-}

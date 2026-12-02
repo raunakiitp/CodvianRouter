@@ -6,6 +6,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -111,6 +112,10 @@ func a12Call(t *testing.T, srv *Server, method, path, body string) *httptest.Res
 		srv.handleEvalCostTrend(rec, req)
 	case strings.HasSuffix(clean, "/run"):
 		srv.handleEvalScheduleRun(rec, req)
+	case strings.HasSuffix(clean, "/history"):
+		srv.handleEvalScheduleHistory(rec, req)
+	case strings.HasSuffix(clean, "/trends"):
+		srv.handleEvalScheduleTrends(rec, req)
 	case method == http.MethodDelete && strings.HasPrefix(clean, "/api/eval/schedules/"):
 		srv.handleEvalScheduleDelete(rec, req)
 	case strings.HasPrefix(clean, "/api/eval/schedules/"):
@@ -355,21 +360,55 @@ func TestA12TrendEndpointsFromRealRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Real runs through the scheduler: one suite, one model, twice.
-	if err := st.Upsert(&eval.Schedule{ID: "t1", Suite: "general-quality", Model: "model-a", Every: time.Hour, Enabled: true}); err != nil {
+	// UseRealEngine opts in so the injected a12ModelEngine is the one that
+	// runs; a default schedule is mock-backed (a12 §3).
+	if err := st.Upsert(&eval.Schedule{ID: "t1", Suite: "general-quality", Model: "model-a", Every: time.Hour, Enabled: true, UseRealEngine: true}); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
+		// Run-now is asynchronous by contract (a12 §3): 202 with the
+		// reserved run id, 409 while a run is already in flight. The run
+		// lands in history under that id, so poll for it.
 		rec := a12Call(t, srv, http.MethodPost, "/api/eval/schedules/t1/run", "")
-		if rec.Code != http.StatusOK {
+		if rec.Code != http.StatusAccepted && rec.Code != http.StatusOK {
 			t.Fatalf("run-now status = %d: %s", rec.Code, rec.Body.String())
 		}
-		var run evalRunView
-		decodeEval(t, rec, &run)
-		if run.Status == "" || run.Total != 6 {
-			t.Fatalf("run-now = %+v, want a real 6-case run", run)
+		var started struct {
+			RunID string `json:"run_id"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&started); err != nil {
+			t.Fatalf("decode run-now: %v", err)
+		}
+		if started.RunID == "" {
+			t.Fatalf("run-now returned no run id: %s", rec.Body.String())
+		}
+		var run *evalRunView
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, r := range evalRunHistory(t, srv, "t1") {
+				if r.ID == started.RunID && r.Status == "completed" {
+					cp := r
+					run = &cp
+				}
+			}
+			if run != nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if run == nil {
+			for _, r := range evalRunHistory(t, srv, "t1") {
+				if r.ID == started.RunID {
+					t.Fatalf("run %s ended %q (error %q), want completed", started.RunID, r.Status, r.Error)
+				}
+			}
+			t.Fatalf("run %s never completed (never recorded)", started.RunID)
+		}
+		if run.Total != 6 {
+			t.Fatalf("run = %+v, want a real 6-case run", run)
 		}
 		if run.Model != "model-a" || len(run.CaseResults) != 6 {
-			t.Fatalf("run-now = %+v, want model-a and per-case results", run)
+			t.Fatalf("run = %+v, want model-a and per-case results", run)
 		}
 		if run.CostUSD != nil && *run.CostUSD <= 0 {
 			t.Fatalf("run cost = %v", *run.CostUSD)
@@ -435,4 +474,18 @@ func TestA12ScheduleNamesTheSuiteItRuns(t *testing.T) {
 	if sch.Suite != "general-quality" {
 		t.Fatalf("suite after patch = %q, want general-quality", sch.Suite)
 	}
+}
+
+// evalRunHistory reads a schedule's run history through the real API.
+func evalRunHistory(t *testing.T, srv *Server, id string) []evalRunView {
+	t.Helper()
+	rec := a12Call(t, srv, http.MethodGet, "/api/eval/schedules/"+id+"/history", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("history status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var runs []evalRunView
+	if err := json.NewDecoder(rec.Body).Decode(&runs); err != nil {
+		t.Fatalf("decode history: %v (body: %s)", err, rec.Body.String())
+	}
+	return runs
 }

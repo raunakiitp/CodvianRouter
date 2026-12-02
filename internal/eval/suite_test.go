@@ -323,7 +323,7 @@ func TestUnknownSuiteIsAFailedRunNeverAnEmptyPass(t *testing.T) {
 	}
 	sched := &Scheduler{Store: st, NewEngine: func() Engine { return canned("anything") }}
 	sch, _ := st.Get("typo")
-	sched.execute(context.Background(), sch)
+	sched.RunSchedule(context.Background(), sch)
 	runs := st.History("typo", 5)
 	if len(runs) != 1 {
 		t.Fatalf("runs = %d, want 1", len(runs))
@@ -340,13 +340,15 @@ func TestUnknownSuiteIsAFailedRunNeverAnEmptyPass(t *testing.T) {
 // that runs, and its per-case results land in the run record.
 func TestScheduleRunsTheNamedSuite(t *testing.T) {
 	st, _ := Open("")
-	if err := st.Upsert(&Schedule{ID: "coded", Suite: "coding", Every: time.Minute, Enabled: true}); err != nil {
+	// UseRealEngine opts in so the injected answer engine is the one that
+	// runs; a default schedule is mock-backed (a12 §3).
+	if err := st.Upsert(&Schedule{ID: "coded", Suite: "coding", Every: time.Minute, Enabled: true, UseRealEngine: true}); err != nil {
 		t.Fatal(err)
 	}
 	eng := engineForAnswers(BuiltinSuites(), correctAnswer)
 	sched := &Scheduler{Store: st, NewEngine: func() Engine { return eng }}
 	sch, _ := st.Get("coded")
-	sched.execute(context.Background(), sch)
+	sched.RunSchedule(context.Background(), sch)
 	runs := st.History("coded", 1)
 	if len(runs) != 1 {
 		t.Fatalf("runs = %d, want 1", len(runs))
