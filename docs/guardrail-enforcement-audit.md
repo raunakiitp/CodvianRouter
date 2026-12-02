@@ -58,16 +58,18 @@ Previously (redact-then-restore) the `[VAULT:...]` token — not itself a PII ma
 |---|---|---|---|
 | `requireAgentGuard` middleware | internal/server/server.go:1420 (func) / 1411 (WithAgentGuard option) | Wraps every registered route inside scope: inspects `User-Agent` + `X-Codvian-App` against the operator's config-driven pattern list. Monitor mode records and allows; block mode refuses with HTTP 403 + policy_refusal code (-32001). Off/nil guard is a no-op (reads no headers). Empty user-agent is never blocked. Partial, case-insensitive match. No default patterns (no competitor trademarks shipped). | `TestAgentGuard*` (internal/guardrails/agentguard_test.go); `TestAgentGuardHTTPBlock`, `TestAgentGuardHTTPMonitor` (internal/server/agentguard_http_test.go) |
 
-## 8. PII settings API — NOT BUILT (honest record)
+## 8. PII settings API (BUILT — M10 Wave 3)
 
-The `GET /api/settings/pii`, `PUT /api/settings/pii` and `POST /api/settings/pii/preview`
-HTTP handlers are NOT implemented. The personal-data template machinery (preset registry + 
-`Store.ApplyTemplate` / `ActiveTemplate` in internal/guardrails/templates.go) and a
-disk-persistent `SettingsStore` (internal/guardrails/settings.go) exist, but no server route
-or handler exposes them. Verified 2026-12-02: `git grep` finds no such route or
-`TestPIISettings*` test in the tree. The earlier API_REFERENCE.md rows for these endpoints
-describe intended behaviour, not implemented handlers. This surface is tracked as not-built
-in A7A8-STATE.md.
+The personal-data settings surface is live on the server mux. Routes at
+internal/server/server.go:1962-1964; handlers `handlePIISettings` at :7118 (GET/PUT)
+and `handlePIISettingsPreview` at :7189 (POST). Five tests pass in
+internal/server/pii_settings_test.go.
+
+| Call site | file:line | What it serves | Covering test |
+|---|---|---|---|
+| `GET /api/settings/pii` | internal/server/server.go:1962 | Enabled/disabled state of every built-in PII type + the active personal-data template name. Admin scope. | `TestPIISettingsGetPutRoundTrip`, `TestPIISettingsAuthDenial` |
+| `PUT /api/settings/pii` | internal/server/server.go:1963 | Replaces the type selection and/or activates a personal-data template (`Store.ApplyTemplate`). Unknown type or template -> loud 400. | `TestPIISettingsGetPutRoundTrip`, `TestPIISettingsPutUnknownTypeAndTemplate` |
+| `POST /api/settings/pii/preview` | internal/server/server.go:1964 | For a sample text reports findings as labels + counts only (never the raw matched value), on a throwaway store honouring the active type selection without mutating live counters. | `TestPIISettingsPreview`, `TestPIISettingsPreviewUnknownTemplate` |
 ## 9. Personal-data templates
 
 | Call site | file:line | Enforces | Covering test |

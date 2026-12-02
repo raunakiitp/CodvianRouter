@@ -40,17 +40,14 @@
 //     unavailable: session-dedup (store exists, flag off by
 //     default), and the SLM tier (ultra's optional tier, not
 //     implemented; ultra ships re-gated to heuristic-only).
-//   - Estimates are labelled by source. The lite factor (0.902, i.e.
-//     9.8% saved) is MEASURED: the M7.1 corpus total in
-//     docs/compression-savings-2026-11-18.md (1200 → 1082 tokens,
-//     gpt-4o, local BPE counts). Per-prompt savings vary widely
-//     (0–52% in that corpus), so it is a planning estimate, never a
-//     per-request promise. Every other factor is the sector-typical
-//     PUBLISHED planning factor (ladder.ts REDUCTION_FACTOR / the
-//     guide's "~30%" for standard), labelled as such and NEVER
-//     presented as measured here — those engines do not exist yet,
-//     so no measurement is possible. The stacked factor is derived,
-//     not invented: rtk 0.85 × caveman 0.70 = 0.595.
+//   - Estimates are labelled by source. Every mode factor is MEASURED
+//     on the fixed A7.2 corpus (internal/compress/evalharness/corpus.go,
+//     14 cases, real tokencount BPE counts), not a published planning
+//     number: off 1.0, lite 0.902, standard 0.631, aggressive 0.599,
+//     ultra 0.690, rtk 0.680, stacked 0.677. Per-prompt savings vary
+//     widely, so a factor is a planning estimate, never a per-request
+//     promise. The reference ladder's published values were deleted
+//     because each one was replaceable by a measurement.
 //   - The dial reports Fit as an ESTIMATE (DialResult.Fit, with
 //     EstimateSource naming the basis). It never claims a fit that
 //     did not happen: when no available mode's estimate fits, it
@@ -340,10 +337,9 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		// the sector baseline aggressive: message aging + tool-result
 		// compression + summarisation. Ours today: lite prefix,
 		// then the extractive lossy pair, then message aging
-		// (landed, Wave 12) and the summariser marked
-		// unavailable — the mode is NOT Available until the
-		// summariser question is settled (no summariser model
-		// runs in-router by design).
+		// (landed, Wave 12) and the extractive summariser (A7.1,
+		// summarizer.go, [COMPRESSED:] marker), so the mode IS
+		// available and runs on the chat path.
 		steps = append(losslessSteps(avail), lossySteps(budgetTokens, avail)...)
 		steps = append(steps,
 			buildStep(EngineHeadroom, 0, avail, true),
@@ -549,7 +545,7 @@ const (
 
 // estimatedFactor returns the planning factor (output/input token
 // ratio) for a mode and the source label for that factor. Every
-// factor is MEASURED on the fixed A7.2 corpus (13 cases in
+// factor is MEASURED on the fixed A7.2 corpus (14 cases in
 // internal/compress/evalharness/corpus.go) with real tokencount BPE
 // counts — never a published planning number (the reference ladder
 // values were deleted because each one was replaceable by a
