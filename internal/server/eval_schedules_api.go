@@ -11,6 +11,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -64,11 +65,36 @@ func (s *Server) ensureEvalStore() (*eval.Store, error) {
 		st.storeErr = err
 		return nil, err
 	}
+	// Seed the default schedule on a fresh install so scheduled evaluation
+	// exists out of the box instead of only after a hand-made API call.
+	// DefaultSchedule is disabled and mock-backed, so seeding it can never
+	// spend provider credits. A store that already has schedules is left
+	// untouched (an operator may have deleted the default deliberately).
+	if len(store.List()) == 0 {
+		if err := store.Upsert(eval.DefaultSchedule()); err != nil {
+			s.logger.Printf("eval scheduler: could not seed the default schedule: %v", err)
+		}
+	}
 	st.store = store
 	// Cost on a run record is priced from this server's price book and
 	// ledger prices; unpriced models stay nil (unknown), never 0.
 	store.SetPriceFn(s.evalPriceFn())
 	return st.store, nil
+}
+
+// EvalModelSignal returns the aggregated per-model eval quality signal
+// from completed scheduled runs attributed to one model (Schedule.Model).
+// ok is false when the eval store is unavailable or no completed run is
+// attributed to the model — callers must treat that as "unknown", never
+// as a measured zero. It is the read the router/scoring signal path uses
+// to carry a completed eval run into routing honestly.
+func (s *Server) EvalModelSignal(model string, limit int) (eval.ModelSignal, bool) {
+	store, err := s.ensureEvalStore()
+	if err != nil {
+		return eval.ModelSignal{}, false
+	}
+	sig := store.ModelSignal(model, limit)
+	return sig, sig.Known
 }
 
 // evalNotify forwards an eval scheduler event (eval.completed /
@@ -301,6 +327,9 @@ func (s *Server) handleEvalScheduleByID(w http.ResponseWriter, r *http.Request) 
 		if in.TimeZone != "" {
 			sch.TimeZone = in.TimeZone
 		}
+		if in.Model != "" {
+			sch.Model = in.Model
+		}
 		if in.MinRunsForBaseline != nil {
 			sch.MinRunsForBaseline = *in.MinRunsForBaseline
 		}
@@ -430,6 +459,40 @@ func (s *Server) handleEvalScheduleTrends(w http.ResponseWriter, r *http.Request
 		}
 	}
 	writeJSON(w, http.StatusOK, st.PassRateTrend(id, limit))
+}
+
+// handleEvalScheduleRun starts one evaluation for a schedule immediately
+// (POST /api/eval/schedules/{id}/run) and returns the run id. It refuses
+// honestly with 409 when a run for that schedule is already in flight and
+// 404 for an unknown id — an operator is never told work was queued when
+// it was not.
+func (s *Server) handleEvalScheduleRun(w http.ResponseWriter, r *http.Request) {
+	st := s.evalStateInit()
+	st.mu.Lock()
+	sch := st.scheduler
+	st.mu.Unlock()
+	if sch == nil {
+		writeError(w, http.StatusServiceUnavailable, "eval scheduler is not running")
+		return
+	}
+	id := r.PathValue("id")
+	runID, err := sch.RunNow(id)
+	switch {
+	case errors.Is(err, eval.ErrScheduleNotFound):
+		writeError(w, http.StatusNotFound, "no such schedule")
+		return
+	case errors.Is(err, eval.ErrRunInFlight):
+		writeError(w, http.StatusConflict, "a run for this schedule is already in flight")
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"schedule_id": id,
+		"run_id":      runID,
+		"status":      "started",
+	})
 }
 
 // registerEvalRoutes wires the P3-B evaluation API. guard rows already

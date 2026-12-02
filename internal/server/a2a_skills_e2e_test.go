@@ -572,14 +572,24 @@ func TestA2ASkillsE2EInvokeEvalManagement(t *testing.T) {
 	}
 
 	res := e.invoke(t, "eval-management", `{}`)
-	if got := num(t, res, "count"); got != 1 {
-		t.Fatalf("count = %v, want 1 scheduled evaluation", got)
+	// A fresh store is seeded with default-regression, so the persisted
+	// set is the seed plus "nightly" — find the row the test created.
+	if got := num(t, res, "count"); got != 2 {
+		t.Fatalf("count = %v, want 2 schedules (seed + nightly)", got)
 	}
 	rows, ok := res["schedules"].([]any)
-	if !ok || len(rows) != 1 {
-		t.Fatalf("schedules = %#v, want one row", res["schedules"])
+	if !ok || len(rows) != 2 {
+		t.Fatalf("schedules = %#v, want two rows (seed + nightly)", res["schedules"])
 	}
-	row, _ := rows[0].(map[string]any)
+	var row map[string]any
+	for _, r := range rows {
+		if m, ok := r.(map[string]any); ok && m["id"] == "nightly" {
+			row = m
+		}
+	}
+	if row == nil {
+		t.Fatalf("nightly schedule missing from %#v", rows)
+	}
 	if row["id"] != "nightly" || row["suite"] != "permanent" || row["enabled"] != true {
 		t.Errorf("schedule row = %v, want nightly/permanent/enabled", row)
 	}

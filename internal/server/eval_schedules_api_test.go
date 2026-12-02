@@ -46,6 +46,8 @@ func callEvalScheduleHandler(t *testing.T, srv *Server, method, path, body strin
 		srv.handleEvalSchedules(rec, req)
 	case strings.HasSuffix(path, "/history"):
 		srv.handleEvalScheduleHistory(rec, req)
+	case strings.HasSuffix(path, "/run"):
+		srv.handleEvalScheduleRun(rec, req)
 	case method == http.MethodDelete:
 		srv.handleEvalScheduleDelete(rec, req)
 	default:
@@ -84,8 +86,21 @@ func TestP3BScheduledEvalAPICRUD(t *testing.T) {
 	}
 	var list []evalScheduleView
 	decodeEval(t, rec, &list)
-	if len(list) != 1 || list[0].ID != "nightly" {
-		t.Fatalf("list = %+v, want exactly nightly", list)
+	// A fresh store is seeded with the default (disabled, mock-backed)
+	// schedule, so the list is the seed plus whatever the operator added.
+	seen := map[string]evalScheduleView{}
+	for _, sc := range list {
+		seen[sc.ID] = sc
+	}
+	seed, ok := seen["default-regression"]
+	if !ok {
+		t.Fatalf("fresh store is not seeded with default-regression: %+v", list)
+	}
+	if seed.Enabled || seed.UseRealEngine {
+		t.Fatalf("seed schedule must be disabled and mock-backed, got %+v", seed)
+	}
+	if _, ok := seen["nightly"]; !ok || len(list) != 2 {
+		t.Fatalf("list = %+v, want the seed plus nightly", list)
 	}
 
 	// Pause (PATCH enabled:false).
@@ -135,6 +150,7 @@ func TestP3BEvalGuardClassification(t *testing.T) {
 		"PATCH /api/eval/schedules/{id}":       TierAlwaysProtected,
 		"DELETE /api/eval/schedules/{id}":      TierAlwaysProtected,
 		"GET /api/eval/schedules/{id}/history": TierManagement,
+		"POST /api/eval/schedules/{id}/run":    TierAlwaysProtected,
 	}
 	for _, r := range RouteTable() {
 		key := r.Method + " " + r.Path

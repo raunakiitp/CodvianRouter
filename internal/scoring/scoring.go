@@ -86,6 +86,21 @@ type Signals struct {
 	// failed) cannot be distinguished from "no signal" and is
 	// treated the same way.
 	QualityScore float64
+	// Eval is the per-model quality signal derived from scheduled
+	// evaluation results (internal/eval, Store.ModelSignal): the mean
+	// pass rate and latency over recent completed runs attributed to
+	// this candidate's model, with the run IDs behind it. It is a
+	// DISTINCT quality signal from QualityScore: QualityScore is the
+	// measured error-free completion rate over real routing attempts
+	// (per provider), while Eval is the substring-and-latency pass rate
+	// over scheduled eval runs (per model, named by the schedule). The
+	// caller supplies both; the scorer reads Eval when it is Known and
+	// falls back to QualityScore when it is not. A candidate with no
+	// completed eval run has Eval.Known false — its eval quality is
+	// honestly "unknown", never a measured zero. Eval is never read
+	// without provenance: RunIDs names the completed runs behind it, so
+	// a routing decision can always be traced to the runs that made it.
+	Eval EvalSignal
 	// QuotaHint is the remaining-quota hint (same scale as
 	// router.Config.QuotaHint: higher = more headroom, 0 = none).
 	QuotaHint int
@@ -194,6 +209,36 @@ type Signals struct {
 	// The 16-factor contextAffinity factor and the
 	// context-optimized hook read it.
 	ContextWindow int
+}
+
+// EvalSignal is the per-model quality signal the router/scoring path
+// reads from scheduled evaluation results. It is the scoring-side
+// projection of eval.ModelSignal (the producer lives in internal/eval);
+// the two must stay in step. Known is true only when at least one
+// COMPLETED eval run is attributed to the model — without a completed
+// run behind it a signal is never presented, and the zero value always
+// means "unknown", never a measured 0% pass rate.
+type EvalSignal struct {
+	// Model is the model the completed runs were attributed to.
+	Model string
+	// PassRate is the mean pass rate over the recent completed runs, in
+	// [0, 1]. Meaningful only when Known is true.
+	PassRate float64
+	// LatencyMs is the mean latency over the recent completed runs.
+	// Meaningful only when Known is true.
+	LatencyMs float64
+	// RunIDs names the completed eval runs behind this signal, so a
+	// routing decision that used it is traceable to the runs that made
+	// it. Empty when Known is false.
+	RunIDs []string
+	// Runs is how many completed eval runs produced this signal. 0 when
+	// Known is false.
+	Runs int
+	// Known is true only when at least one completed eval run produced
+	// this signal. False means "no eval signal exists" — the scoring
+	// path must treat it as unknown and fall back to the runtime
+	// QualityScore.
+	Known bool
 }
 
 // Scorer ranks one candidate against one set of signals. Higher scores
@@ -408,6 +453,23 @@ func qualityComponent(qualityScore float64) float64 {
 	return clamp01(qualityScore)
 }
 
+// evalQualityComponent is the quality component for a candidate that
+// carries a per-model eval signal. When the eval signal is Known (a
+// completed run produced it) it is the model's measured eval pass rate
+// — a real measurement with run IDs behind it, so it is never an
+// invented number and never a silent override (the run IDs are on the
+// signal). When the eval signal is NOT known, the component falls back
+// to the runtime QualityScore (the measured error-free completion rate
+// over real attempts); if that is also unknown the existing
+// UnknownQualityScore applies. A candidate is never presented an eval
+// signal with no runs behind it, because Known gates the read.
+func evalQualityComponent(eval EvalSignal, runtimeQuality float64) float64 {
+	if eval.Known {
+		return clamp01(eval.PassRate)
+	}
+	return qualityComponent(runtimeQuality)
+}
+
 // quotaComponent normalises a quota hint to [0, 1], higher = more
 // headroom. Hints above quotaRef saturate at 1; negative hints are 0.
 func quotaComponent(quotaHint int) float64 {
@@ -424,7 +486,7 @@ func quotaComponent(quotaHint int) float64 {
 // never mistaken for "instant and free".
 func (s Signals) isEmpty() bool {
 	return s.LatencyMs == 0 && s.SuccessRate == 0 && s.CostUSDPer1M == 0 &&
-		s.QualityScore == 0
+		s.QualityScore == 0 && !s.Eval.Known
 }
 
 // Score returns the weighted score for candidate c under signals s.
@@ -445,7 +507,7 @@ func (sc weightedScorer) Score(c Candidate, s Signals) float64 {
 	return sc.w.Latency*latencyComponent(s.LatencyMs) +
 		sc.w.Success*clamp01(s.SuccessRate) +
 		sc.w.Cost*costComponent(s.CostUSDPer1M) +
-		sc.w.Quality*qualityComponent(s.QualityScore) +
+		sc.w.Quality*evalQualityComponent(s.Eval, s.QualityScore) +
 		sc.w.Quota*quotaComponent(s.QuotaHint)
 }
 
@@ -878,7 +940,14 @@ func Inputs16FromSignals(s Signals) SixteenInputs {
 	if s.ContextWindow > 0 {
 		in.ModelContextTokens = float64(s.ContextWindow)
 	}
-	in.QualityScore = s.QualityScore
+	if s.Eval.Known {
+		// The measured eval pass rate (a real measurement with run
+		// IDs behind it) is the model's quality input; unknown is
+		// never invented and never read as a measured zero.
+		in.QualityScore = clamp01(s.Eval.PassRate)
+	} else {
+		in.QualityScore = s.QualityScore
+	}
 	return in
 }
 
