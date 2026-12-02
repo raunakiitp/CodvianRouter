@@ -1119,18 +1119,46 @@ func (a *ledgerAdapter) RecordShared(providerName, model string, ok bool, latenc
 
 // stack is the fully wired router: config, vault, ledger, registry,
 // clients, routing engine (raw and degrade-wrapped), health checker
+// evalSignalHolder carries the per-model eval quality signal source from
+// the routing signal path (built in openStack) to the Server (built
+// later in runServe). The Server owns the eval store the scheduler
+// writes; once it exists, runServe installs srv.EvalModelSignal here.
+// The holder is a pointer shared by both sides, so the closure reads a
+// live function instead of a nil captured at build time. A nil fn means
+// "no eval source yet" and the signal stays honestly unknown.
+type evalSignalHolder struct {
+	mu sync.RWMutex
+	fn func(model string, limit int) (eval.ModelSignal, bool)
+}
+
+func (h *evalSignalHolder) set(fn func(model string, limit int) (eval.ModelSignal, bool)) {
+	h.mu.Lock()
+	h.fn = fn
+	h.mu.Unlock()
+}
+
+func (h *evalSignalHolder) get() func(model string, limit int) (eval.ModelSignal, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.fn
+}
+
 // and metrics recorder. openStack builds it; runServe serves it,
 // runEval evaluates the raw engine against it.
 type stack struct {
-	cfg      *config.Config
-	path     string
-	listen   string // effective listen address (--listen wins, else config)
-	reg      *provider.Registry
-	clients  map[string]provider.Client
-	engine   *router.Engine // raw engine: failover, hedging, ledger
-	serving  server.Engine  // degrade-wrapped engine: what serve() serves
-	exact    cache.ExactStore
-	semantic cache.SemanticStore
+	cfg     *config.Config
+	path    string
+	listen  string // effective listen address (--listen wins, else config)
+	reg     *provider.Registry
+	clients map[string]provider.Client
+	engine  *router.Engine // raw engine: failover, hedging, ledger
+	// evalSignal is the per-model eval quality signal source: the
+	// routing signal path (signalsFn) reads it, runServe installs the
+	// Server's EvalModelSignal into it once the Server exists.
+	evalSignal *evalSignalHolder
+	serving    server.Engine // degrade-wrapped engine: what serve() serves
+	exact      cache.ExactStore
+	semantic   cache.SemanticStore
 	// persistExact / persistSemantic are the persistent wrappers
 	// behind exact / semantic when persistence is configured
 	// (nil = memory-only). Kept so the shutdown path can run a
@@ -2783,6 +2811,12 @@ func openStack(opts options) (*stack, error) {
 	// package-level forward declaration so the closure can be
 	// built before the engine exists. It is nil-safe: before the
 	// engine is assigned, the health-probe fallback applies.
+	// Per-model eval quality signal source (eval -> routing): the
+	// scheduled eval results feed signalsFn through this holder. runServe
+	// installs the Server's EvalModelSignal once the Server (which owns
+	// the eval store) exists; until then get() is nil and the eval signal
+	// stays honestly unknown.
+	evalSignal := &evalSignalHolder{}
 	var engine *router.Engine
 	quotaHint := router.QuotaHintFunc(reg)
 	// NOTE (slice 8, 2026-11-17): a parallel slice changed
@@ -2890,6 +2924,30 @@ func openStack(opts options) (*stack, error) {
 				}
 			}
 		}
+		// Per-model eval quality signal (eval -> routing): the measured
+		// substring-and-latency pass rate over recent completed scheduled
+		// eval runs attributed to THIS model, with the run IDs behind it.
+		// Read from the Server's eval store once the Server exists; before
+		// then (or when no completed run exists) the signal stays absent
+		// (Eval.Known false) — never a fabricated value, never a signal
+		// with no runs behind it. Applies on BOTH return paths below,
+		// exactly like applyLearnedQuota, so no path ships without it.
+		applyEvalSignal := func() {
+			fn := evalSignal.get()
+			if fn == nil {
+				return
+			}
+			if es, ok := fn(model, eval.DefaultModelSignalRuns); ok {
+				sig.Eval = scoring.EvalSignal{
+					Model:     es.Model,
+					PassRate:  es.PassRate,
+					LatencyMs: es.LatencyMs,
+					RunIDs:    es.RunIDs,
+					Runs:      es.Runs,
+					Known:     true,
+				}
+			}
+		}
 		// Real cost for THIS (provider, model) pair: the price
 		// book first (pair price, else the model-level
 		// fallback), then the model's legacy per-token prices
@@ -2987,6 +3045,7 @@ func openStack(opts options) (*stack, error) {
 				// Live attempt stats are authoritative: skip the
 				// probe fallback below entirely.
 				applyLearnedQuota()
+				applyEvalSignal()
 				return sig
 			}
 		}
@@ -3023,6 +3082,7 @@ func openStack(opts options) (*stack, error) {
 			break
 		}
 		applyLearnedQuota()
+		applyEvalSignal()
 		return sig
 	}
 	// Cost/latency/quality-aware auto-router tier ordering: the
@@ -4634,6 +4694,7 @@ func openStack(opts options) (*stack, error) {
 		cfg: cfg, path: path, listen: listen,
 		reg: reg, clients: clients,
 		engine: engine, serving: serving, exact: exact, semantic: semantic,
+		evalSignal:   evalSignal,
 		persistExact: persistExact, persistSemantic: persistSemantic, persistReasoning: persistReasoning,
 		autoRouter:   autoRouter,
 		priceBook:    priceBook,
@@ -5527,6 +5588,14 @@ func runServe(opts options) int {
 			return release.LatestTag(ctx, client, updateAPIBase(), release.DefaultRepo)
 		}),
 	)
+	// GAP-eval (eval -> routing): the Server, which owns the eval store
+	// the scheduler writes, now exists, so hand the routing signal path
+	// its per-model eval signal reader. Before this point the signal is
+	// honestly unknown; after it, a completed eval run can move a
+	// routing decision.
+	if st.evalSignal != nil {
+		st.evalSignal.set(srv.EvalModelSignal)
+	}
 	// Workstream A3 (W1): install the handler-based OAuth resolver
 	// (InstallOAuthProviderResolver). A catalog OAuth provider's
 	// requests now resolve through the per-provider OAuth handlers —
