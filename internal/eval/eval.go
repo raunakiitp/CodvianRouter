@@ -83,18 +83,22 @@ type Result struct {
 	Strategy string
 	// LatencyMs is the wall-clock time of the engine call in milliseconds.
 	LatencyMs int64
-	// PromptTokens and CompletionTokens are the provider-reported usage
-	// for this call, when the engine reported any (0 otherwise — a
-	// missing report is 0 tokens, never an estimate).
+	// PromptTokens / CompletionTokens are the provider-reported usage the
+	// engine reported for this case (0 when it reported none — a missing
+	// report is 0 tokens, never an estimate). They are raw token counts,
+	// never a cost: eval has no price book, so it cannot price a run —
+	// per-run cost is computed by the caller from these.
 	PromptTokens     int
 	CompletionTokens int
 	// Missing lists the expectation(s) that the strategy found absent:
 	// the absent substrings for "contains", the expected string for
 	// "exact", the pattern for "regex". Empty on a pass.
-	Missing []string
 	// Response is the engine's raw response content, verbatim. Empty when
 	// the engine errored, timed out, or returned no response.
 	Response string
+	Missing  []string
+	// Response is the engine's raw response content, verbatim. Empty when
+	// the engine errored, timed out, or returned no response.
 	// Error records why a case failed before or during scoring: an engine
 	// error, a timeout, a nil response, an invalid regex, or a
 	// latency-budget breach. Empty on a pass; on a strategy mismatch it is

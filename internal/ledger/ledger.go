@@ -943,6 +943,30 @@ CREATE TABLE IF NOT EXISTS key_budgets (
   reset_time TEXT NOT NULL DEFAULT '00:00'
 );
 
+-- budget_templates: named, reusable sets of per-key budget limits
+-- (A12). A template is NOT a budget by itself — it is a named
+-- configuration that, when applied to a key via POST
+-- /admin/budget-templates/{id}/apply, writes a REAL key_budgets row
+-- through SetKeyBudgetConfig (the same enforced store the
+-- /dashboard/key-budgets and /api/usage/budget setters write). So a
+-- template's limits are enforced exactly like a manually-set budget:
+-- a capped key's request is refused at 402. NULL calendar limits
+-- mean "unset" in the applied budget. See budgettemplates.go.
+CREATE TABLE IF NOT EXISTS budget_templates (
+  id               TEXT PRIMARY KEY,
+  name             TEXT NOT NULL DEFAULT '',
+  limit_usd        REAL NOT NULL DEFAULT 0,
+  unpriced_policy  TEXT NOT NULL DEFAULT 'fail_closed',
+  daily_limit_usd  REAL,
+  weekly_limit_usd REAL,
+  monthly_limit_usd REAL,
+  warning_threshold REAL NOT NULL DEFAULT 0.8,
+  reset_interval   TEXT NOT NULL DEFAULT 'daily',
+  reset_time       TEXT NOT NULL DEFAULT '00:00',
+  created_at_ms    INTEGER NOT NULL,
+  updated_at_ms    INTEGER NOT NULL
+);
+
 -- spend_reservations: committed (reserved, unsettled) spend
 -- (M5.8). One row per in-flight request: the estimated cost
 -- committed by ReserveSpend before sending, deleted by
@@ -1152,6 +1176,18 @@ func Open(path string) (*Ledger, error) {
 	// Migrate databases created before the M5.5 per-account
 	// pool column existed (same pattern, same idempotency).
 	if err := ensureQuotaPoolColumns(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Migrate databases created before budget templates existed
+	// (same idempotent CREATE TABLE IF NOT EXISTS pattern).
+	if err := ensureBudgetTemplateTable(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Migrate databases created before budget templates existed
+	// (same idempotent CREATE TABLE IF NOT EXISTS pattern).
+	if err := ensureBudgetTemplateTable(db); err != nil {
 		db.Close()
 		return nil, err
 	}

@@ -168,38 +168,51 @@ type Run struct {
 	// signal (ModelSignal) reads run.Model directly and never depends on
 	// the schedule still existing. Empty means the run produced no
 	// per-model signal.
-	Model       string        `json:"model,omitempty"`
-	StartedAt   time.Time     `json:"started_at"`
-	FinishedAt  time.Time     `json:"finished_at"`
-	Status      string        `json:"status"` // running|completed|failed
-	PassRate    float64       `json:"pass_rate"`
-	Total       int           `json:"total"`
-	Passed      int           `json:"passed"`
-	FailedCases []string      `json:"failed_cases,omitempty"`
-	Failures    []CaseFailure `json:"failures,omitempty"`
-	CaseResults []CaseResult  `json:"case_results,omitempty"`
+	Model        string        `json:"model,omitempty"`
+	StartedAt    time.Time     `json:"started_at"`
+	FinishedAt   time.Time     `json:"finished_at"`
+	Status       string        `json:"status"` // running|completed|failed
+	PassRate     float64       `json:"pass_rate"`
+	Total        int           `json:"total"`
+	Passed       int           `json:"passed"`
+	FailedCases  []string      `json:"failed_cases,omitempty"`
+	Failures     []CaseFailure `json:"failures,omitempty"`
+	LatencyMs    int64         `json:"latency_ms"`
+	Error        string        `json:"error,omitempty"`
+	IsRegression bool          `json:"is_regression"`
+	// PromptTokens / CompletionTokens / TotalTokens are the run's
+	// real token totals, summed from the cases' recorded usage. They
+	// are what history, trends and the dashboard surface per run.
+	// ModelUsage breaks the same counts down per model, so a
+	// multi-model suite's cost can be priced model-by-model at the API
+	// layer. These are raw counts, never a cost: the eval package has
+	// no price book, so per-run cost is a function of these counts and
+	// the operator's prices, computed at the API layer — never invented
+	// here.
+	PromptTokens     int                    `json:"prompt_tokens"`
+	CompletionTokens int                    `json:"completion_tokens"`
+	TotalTokens      int                    `json:"total_tokens"`
+	ModelUsage       map[string]ModelTokens `json:"model_usage,omitempty"`
+	CaseResults      []CaseResult           `json:"case_results,omitempty"`
 	// Scored is true when at least one case received a strategy verdict
 	// (pass or fail). It separates "the suite ran and every case failed"
 	// (Scored, PassRate 0 - a real measurement) from "the run could not
 	// score anything" (not Scored: engine errors, no cases, unknown
 	// suite - never reported as a 0% quality score).
-	Scored    bool  `json:"scored"`
-	LatencyMs int64 `json:"latency_ms"`
-	// PromptTokens / CompletionTokens / TotalTokens are the run's
-	// real token totals, summed from the cases' recorded usage. They
-	// are what history, trends and the dashboard surface per run.
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	Scored bool `json:"scored"`
 	// CostUSD is the run's priced spend (sum of the recorded case
 	// costs), or nil when any case's model was unpriced or no price
 	// book was wired: unknown is nil, never a complete $0.
 	CostUSD *float64 `json:"cost_usd,omitempty"`
 	// CostKnown mirrors CostUSD != nil (the priced-total indicator the
 	// spend view reads).
-	CostKnown    bool   `json:"cost_known"`
-	Error        string `json:"error,omitempty"`
-	IsRegression bool   `json:"is_regression"`
+	CostKnown bool `json:"cost_known"`
+}
+
+// ModelTokens is one model's engine-reported token usage within a run.
+type ModelTokens struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
 }
 
 // TrendPoint is one run's pass rate in a trend series.
@@ -797,6 +810,35 @@ func (s *Scheduler) runScheduled(ctx context.Context, sch *Schedule, preallocID 
 	s.execute(ctx, sch, preallocID)
 }
 
+// RunNowSync executes one schedule once, immediately, recording a real
+// run in its history exactly like the loop does, and returns the
+// recorded run (the newest run for the schedule after execution). It is
+// the synchronous twin of RunNow — the dashboard's run-now button uses
+// the async HTTP contract (a12 §3) and polls history; RunNowSync is for
+// callers that need the finished record in hand. A nil Store or an
+// unknown id returns ok=false; the run's own evaluation outcome (a
+// failed evaluation) is recorded, not reported as an error.
+func (s *Scheduler) RunNowSync(ctx context.Context, id string) (*Run, bool) {
+	if s.Store == nil {
+		return nil, false
+	}
+	sch, ok := s.Store.Get(id)
+	if !ok {
+		return nil, false
+	}
+	// Copy so a concurrent edit cannot change the schedule mid-run;
+	// execute reads fields only.
+	cp := *sch
+	runID := s.Store.ReserveRunID()
+	s.execute(ctx, &cp, runID)
+	runs := s.Store.History(id, 1)
+	if len(runs) == 0 {
+		return nil, false
+	}
+	r := runs[0]
+	return &r, true
+}
+
 // RunSchedule runs one schedule once, right now, outside the due clock
 // (the operator-initiated "run now" path). It records the same run
 // history a scheduled execution would, and returns the recorded run.
@@ -926,6 +968,24 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		}
 		run.Failures = append(run.Failures, f)
 	}
+	// Sum engine-reported token usage across every case (pass or fail),
+	// aggregate and per model: this is real usage, never a cost — see
+	// Run's field doc. rep.Results preserves cases order, so case i
+	// supplies the model for result i.
+	for i, r := range rep.Results {
+		run.PromptTokens += r.PromptTokens
+		run.CompletionTokens += r.CompletionTokens
+		if i < len(cases) {
+			m := cases[i].Model
+			mt := run.ModelUsage[m]
+			mt.PromptTokens += r.PromptTokens
+			mt.CompletionTokens += r.CompletionTokens
+			if run.ModelUsage == nil {
+				run.ModelUsage = map[string]ModelTokens{}
+			}
+			run.ModelUsage[m] = mt
+		}
+	}
 	if !suiteKnown {
 		// Already recorded as failed above; keep the named error.
 	} else if rep.Total == 0 {
@@ -981,13 +1041,6 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		}
 	}
 }
-
-// RunNow starts one evaluation for a schedule immediately, bypassing the
-// timer, and returns the reserved run id as soon as the run is launched.
-// It refuses honestly: an unknown id returns ErrScheduleNotFound, and a
-// schedule already at its concurrency limit returns ErrRunInFlight (no run
-// is queued and no slot is taken). RunNow works whether or not the schedule
-// is Enabled — it is an explicit one-shot, not the timer.
 
 // runSpec is what buildRun needs from the caller to stamp a run record.
 type runSpec struct {

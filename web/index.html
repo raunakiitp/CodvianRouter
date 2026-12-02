@@ -2312,6 +2312,68 @@ resp = client.chat.completions.create(
           <div class="card-body" id="driftEmpty" style="display:none; color:var(--text-2)">No compared requests yet — drift appears once both counts are known.</div>
           <div class="card-body" style="border-top:1px solid var(--line); color:var(--text-2); font-size:12.5px">Mean error: 100 × (local − reported) ÷ reported.</div>
         </div>
+        <div class="card" style="margin-top:14px" id="a12btCard">
+          <div class="card-head"><h3>Budget templates</h3><span class="sub" id="a12btMeta">Named, reusable limit sets — applying one sets a real, enforced key budget</span><div class="right"><button class="btn" id="a12btRefreshBtn" type="button" onclick="a12btLoad()">Refresh</button></div></div>
+          <div class="card-body">
+            <div id="a12btError" style="display:none; color:var(--red); font-weight:600; font-size:12.5px; margin-bottom:10px"></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Template</th><th class="num">5 h cap</th><th class="num">Daily</th><th class="num">Weekly</th><th class="num">Monthly</th><th class="num">Warn at</th><th>Window</th><th>Unpriced</th><th>Actions</th></tr></thead>
+                <tbody id="a12btBody"></tbody>
+              </table>
+            </div>
+            <div id="a12btEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:6px 0 0">No budget templates yet — create one below to reuse a set of limits across keys.</div>
+            <div style="border-top:1px solid var(--line); margin-top:14px; padding-top:14px">
+              <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end">
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Template ID
+                  <input id="a12btId" class="mono" type="text" autocomplete="off" placeholder="team-a" style="width:130px; height:38px" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Name
+                  <input id="a12btName" type="text" autocomplete="off" placeholder="Team A caps" style="width:150px; height:38px" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">5 h cap (USD)
+                  <input id="a12btLimit" type="number" min="0" step="0.01" placeholder="5.00" style="width:110px; height:38px" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Daily
+                  <input id="a12btDaily" type="number" min="0" step="0.01" placeholder="—" style="width:90px; height:38px" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Weekly
+                  <input id="a12btWeekly" type="number" min="0" step="0.01" placeholder="—" style="width:90px; height:38px" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Monthly
+                  <input id="a12btMonthly" type="number" min="0" step="0.01" placeholder="—" style="width:90px; height:38px" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Warn at (0–1)
+                  <input id="a12btWarn" type="number" min="0" max="1" step="0.05" placeholder="0.8" style="width:90px; height:38px" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Window
+                  <select id="a12btInterval" class="sel">
+                    <option value="daily">daily</option>
+                    <option value="weekly">weekly</option>
+                    <option value="monthly">monthly</option>
+                  </select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Unpriced usage
+                  <select id="a12btPolicy" class="sel">
+                    <option value="fail_closed">fail closed</option>
+                    <option value="count_as_zero">count as $0</option>
+                  </select>
+                </label>
+                <button class="btn primary" id="a12btSaveBtn" type="button" onclick="a12btSave()">Save template</button>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin-top:12px">
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Apply template to key
+                  <select id="a12btApplyKey" class="sel" style="min-width:200px"></select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2); text-transform:none; letter-spacing:normal">Template
+                  <select id="a12btApplyTemplate" class="sel" style="min-width:160px"></select>
+                </label>
+                <button class="btn primary" id="a12btApplyBtn" type="button" onclick="a12btApply()">Apply to key</button>
+              </div>
+              <p style="color:var(--text-2); margin:10px 0 0; font-size:12.5px">Applying a template writes the key's real budget — a key over the cap is refused at 402 before any provider is called. Editing an applied template does not change keys it was already applied to; re-apply to update them.</p>
+            </div>
+          </div>
+        </div>
         <div class="card" style="margin-top:14px">
           <div class="card-head"><h3>Per-key rolling budgets · 5 h</h3><span class="sub" id="keyBudgetNote">Rolling window — spend ages out, no calendar reset</span><div class="right"><button class="btn" id="keyBudgetRefreshBtn">Refresh</button></div></div>
           <div class="table-wrap">
@@ -3796,41 +3858,99 @@ resp = client.chat.completions.create(
               <div class="page-head">
                 <div>
                   <h1>Evaluation Schedules</h1>
-                  <p>Recurring evaluation schedules, run history, and regression detection — live from GET /api/eval/schedules.</p>
+                  <p>Recurring evaluation schedules, live run history, trends, and regression detection — live from GET /api/eval/schedules and GET /api/eval/runs.</p>
                 </div>
                 <div class="head-actions">
-                  <button class="btn" id="evalSchedRefreshBtn">
+                  <button class="btn" id="evalSchedRefreshBtn" type="button">
                     <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
                     Refresh
                   </button>
                 </div>
               </div>
               <div class="card" id="evalSchedKeyCard" style="display:none; margin-bottom:14px">
-                <div class="card-body" style="color:var(--text-2)">Evaluation schedules needs an admin-scoped gateway key. Type your key in the sidebar Operator key field, then press <button class="btn small" id="evalSchedLoadBtn">Load schedules</button></div>
+                <div class="card-body" style="color:var(--text-2)">Evaluation schedules need an admin-scoped gateway key. Type your key in the sidebar Operator key field, then press <button class="btn small" id="evalSchedLoadBtn" type="button">Load schedules</button></div>
               </div>
               <div class="card" id="evalSchedErrorCard" style="display:none; margin-bottom:14px">
                 <div class="card-body" style="color:var(--red); font-weight:600" id="evalSchedError"></div>
               </div>
 
+              <!-- Create a schedule -->
+              <div class="card" style="margin-bottom:14px">
+                <div class="card-head"><h3>New schedule</h3><div class="right"><span class="sub">Create a recurring evaluation. Applying needs an admin key.</span></div></div>
+                <div class="card-body">
+                  <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end">
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Schedule ID
+                      <input id="evalSchedNewId" class="mono" type="text" autocomplete="off" placeholder="nightly" style="height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Suite
+                      <input id="evalSchedNewSuite" class="mono" type="text" autocomplete="off" placeholder="permanent" style="height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Interval
+                      <input id="evalSchedNewEvery" class="mono" type="text" autocomplete="off" placeholder="24h" style="height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Min runs for baseline
+                      <input id="evalSchedNewMinRuns" type="number" min="0" step="1" placeholder="3" style="width:110px; "height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Max pass-rate drop
+                      <input id="evalSchedNewDrop" type="number" min="0" max="1" step="0.05" placeholder="0.2" style="width:110px; "height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                    <label style="display:flex; gap:6px; align-items:center; font-weight:500; font-size:12.5px; color:var(--text-2)"><input id="evalSchedNewReal" type="checkbox" /> <span>Use real engine</span></label>
+                    <button class="btn primary" id="evalSchedCreateBtn" type="button">Create schedule</button>
+                  </div>
+                  <div id="evalSchedFormError" style="display:none; color:var(--red); font-weight:600; margin-top:10px; font-size:12.5px"></div>
+                </div>
+              </div>
+
               <div class="card">
                 <div class="card-head"><h3>Schedules</h3><div class="right"><span class="sub" id="evalSchedMeta">Loading live data…</span></div></div>
                 <div class="card-body">
-                  <table>
-                    <thead><tr><th>Schedule</th><th>Suite</th><th>Interval</th><th>Enabled</th><th>Use Real Engine</th><th>Last Run</th><th>Status</th></tr></thead>
-                    <tbody id="evalSchedBody"></tbody>
-                  </table>
-                  <div id="evalSchedEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No evaluation schedules yet — create one to start recurring evaluations.</div>
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><th>Schedule</th><th>Suite</th><th>Interval</th><th>Enabled</th><th>Real engine</th><th>Last run</th><th>Actions</th></tr></thead>
+                      <tbody id="evalSchedBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="evalSchedEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No evaluation schedules yet — create one above to start recurring evaluations.</div>
+                </div>
+              </div>
+
+              <!-- Scorecard + trends for the selected schedule -->
+              <div class="kpis3" style="margin-top:14px">
+                <div class="card kpi">
+                  <div class="kpi-top"><span class="kpi-label">Latest pass rate</span></div>
+                  <div class="kpi-value" id="evalScorePassRate">—</div>
+                  <div class="kpi-note" id="evalScorePassRateNote">Select a schedule</div>
+                </div>
+                <div class="card kpi">
+                  <div class="kpi-top"><span class="kpi-label">Trend vs baseline</span></div>
+                  <div class="kpi-value" id="evalScoreTrend">—</div>
+                  <div class="kpi-note" id="evalScoreTrendNote">Direction unknown until two completed runs</div>
+                </div>
+                <div class="card kpi">
+                  <div class="kpi-top"><span class="kpi-label">Regression flags</span></div>
+                  <div class="kpi-value" id="evalScoreRegressions">0</div>
+                  <div class="kpi-note" id="evalScoreRegressionsNote">Across recorded runs</div>
+                </div>
+              </div>
+
+              <div class="card" style="margin-top:14px">
+                <div class="card-head"><h3>Trends</h3><div class="right"><span class="sub" id="evalTrendMeta">Select a schedule to load its pass-rate trend.</span></div></div>
+                <div class="card-body">
+                  <div id="evalTrendBars" style="display:flex; align-items:flex-end; gap:6px; min-height:90px; padding:6px 0"></div>
+                  <div id="evalTrendEmpty" style="display:none; color:var(--text-2); font-size:13.5px">No completed runs yet for the selected schedule.</div>
                 </div>
               </div>
 
               <div class="card" style="margin-top:14px">
                 <div class="card-head"><h3>Run History</h3><div class="right"><span class="sub" id="evalRunMeta">Loading live data…</span></div></div>
                 <div class="card-body">
-                  <table>
-                    <thead><tr><th>Run</th><th>Schedule</th><th>Started</th><th>Finished</th><th class="num">Total</th><th class="num">Passed</th><th>Pass Rate</th><th>Status</th><th>Regression</th></tr></thead>
-                    <tbody id="evalRunsBody"></tbody>
-                  </table>
-                  <div id="evalRunsEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No runs yet — schedules will populate history as they execute.</div>
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><th>Run</th><th>Schedule</th><th>Started</th><th class="num">Total</th><th class="num">Passed</th><th class="num">Pass rate</th><th class="num">Tokens</th><th class="num">Cost</th><th>Status</th><th>Regression</th><th>Failed cases</th></tr></thead>
+                      <tbody id="evalRunsBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="evalRunsEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No runs yet — schedules populate history as they execute, or use Run now on a schedule.</div>
                 </div>
               </div>
 
@@ -4429,7 +4549,7 @@ function go(view){
        refreshed on open. */
     if(view === "providers"){ loadProviders(); }
     if(view === "logs"){ loadLogs(); }
-    if(view === "costs"){ loadUsage(); }
+    if(view === "costs"){ loadUsage(); a12btLoad(); }
     if(view === "quota"){ loadQuotaIntelligence(); }
     if(view === "benchmark"){ loadBenchmark(); loadReleaseVerify(); loadMemstats(); loadStreaming(); }
     /* Same for verification status: the honest proven/unproven table. */
@@ -4467,6 +4587,9 @@ function go(view){
     if(view === "eval-schedules"){ a12EvalLoad(false); }
     /* Same for Audit: the live audit feed, refreshed on open. */
     if(view === "audit"){ m10_9LoadAudit(m10_9Keyed); }
+    /* Same for Evaluation Schedules: live schedules + global run feed,
+       refreshed on open (P3-B dashboard wiring). */
+    if(view === "eval-schedules"){ evalSchedLoadAll(evalSchedKeyed); }
     /* Nav, breadcrumb and mobile sidebar respond instantly so the click
        feels acknowledged; only the content cross-fades. Any section
        added later just needs a .view, a data-view item and a title. */
@@ -4499,6 +4622,466 @@ function go(view){
       window.scrollTo(0,0);
     }, 150);
   }
+    /* ---------- Evaluation Schedules (P3-B) ----------
+     Live schedule list from GET /api/eval/schedules; global run feed
+     from GET /api/eval/runs; per-schedule trends from
+     GET /api/eval/schedules/{id}/trends. Create/pause/resume/delete and
+     run-now are real mutations against the live API (admin key). Every
+     number shown is a value the server returned; an empty or unknown
+     figure renders as an honest dash, never a fabricated zero. */
+  var evalSchedKeyed = false;
+  var evalSchedCurrent = [];
+  var evalSchedSelected = null;
+  function evalSchedSetError(msg){
+    var card = $("#evalSchedErrorCard"), el = $("#evalSchedError");
+    if(!card || !el) return;
+    if(msg){ el.textContent = msg; card.style.display = "block"; }
+    else { el.textContent = ""; card.style.display = "none"; }
+  }
+  function evalSchedHeaders(){
+    var headers = adminHeaders();
+    if(!headers) return null;
+    return headers;
+  }
+  function evalSchedFetchJSON(path, opts){
+    return fetch(path, opts).then(function(r){
+      return r.json().then(function(j){ return {ok: r.ok, status: r.status, body: j}; })
+        .catch(function(){ return {ok: r.ok, status: r.status, body: null}; });
+    });
+  }
+  function evalSchedLoadAll(useKey){
+    /* Both feeds require the admin key when one is set, so a keyed load
+       reads the key ONCE (adminHeaders clears the field after each use)
+       and sends the same headers to both the schedule list and the run
+       feed. An unkeyed load sends none and lets the server decide. */
+    var headers = null;
+    if(useKey){ headers = evalSchedHeaders(); if(!headers) return; }
+    var opts = headers ? {headers: headers} : undefined;
+    evalSchedLoadRuns(opts);
+    evalSchedLoadSchedulesWith(headers);
+  }
+  function evalSchedLoadRuns(opts){
+    evalSchedFetchJSON("/api/eval/runs?limit=100", opts).then(function(res){
+      if(res.status === 401 || res.status === 403){
+        var kc = $("#evalSchedKeyCard"); if(kc) kc.style.display = "block";
+        return;
+      }
+      if(res.ok && Array.isArray(res.body)){
+        evalSchedRenderRuns(res.body);
+      } else if(res.ok){
+        evalSchedRenderRuns([]);
+      }
+    }).catch(function(){ evalSchedSetError("Could not load run history: the server did not answer."); });
+  }
+  function evalSchedLoadSchedules(useKey){
+    var headers = null;
+    if(useKey){ headers = evalSchedHeaders(); if(!headers) return; }
+    evalSchedLoadSchedulesWith(headers);
+  }
+  function evalSchedLoadSchedulesWith(headers){
+    var opts = headers ? {headers: headers} : undefined;
+    evalSchedFetchJSON("/api/eval/schedules", opts).then(function(res){
+      if(res.status === 401 || res.status === 403){
+        var kc = $("#evalSchedKeyCard"); if(kc) kc.style.display = "block";
+        evalSchedSetError("Evaluation schedules need an admin-scoped gateway key — type it in the sidebar Operator key field.");
+        return;
+      }
+      if(!res.ok){
+        var msg = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("Request failed (HTTP " + res.status + ")");
+        evalSchedSetError("Could not load schedules: " + msg);
+        return;
+      }
+      evalSchedKeyed = !!headers;
+      evalSchedSetError(null);
+      evalSchedRenderSchedules(Array.isArray(res.body) ? res.body : []);
+    }).catch(function(){ evalSchedSetError("Could not load schedules: the server did not answer."); });
+  }
+  function evalSchedFmtEvery(s){
+    return s ? escHtml(String(s)) : "—";
+  }
+  function evalSchedFmtTime(t){
+    if(!t) return "—";
+    var d = new Date(t);
+    if(isNaN(d.getTime())) return "—";
+    return escHtml(d.toLocaleString());
+  }
+  function evalSchedRenderSchedules(list){
+    evalSchedCurrent = Array.isArray(list) ? list : [];
+    var body = $("#evalSchedBody"), count = $("#evalSchedMeta"), empty = $("#evalSchedEmpty");
+    if(count) count.textContent = list.length + (list.length === 1 ? " schedule" : " schedules");
+    if(empty) empty.style.display = list.length === 0 ? "block" : "none";
+    if(!body) return;
+    body.innerHTML = "";
+    list.forEach(function(s){
+      var tr = document.createElement("tr");
+      var enabled = s.enabled ? '<span class="pill flat" style="color:var(--green)">Enabled</span>' : '<span class="pill flat" style="color:var(--text-3)">Paused</span>';
+      var toggleLabel = s.enabled ? "Pause" : "Resume";
+      tr.innerHTML =
+        '<td><button class="btn small" type="button" data-eval-select="' + escHtml(s.id || "") + '">' + escHtml(s.id || "") + '</button></td>' +
+        '<td class="mono" style="font-size:12.5px">' + escHtml(s.suite || "—") + '</td>' +
+        '<td class="mono" style="font-size:12.5px">' + evalSchedFmtEvery(s.every) + '</td>' +
+        '<td>' + enabled + '</td>' +
+        '<td>' + (s.use_real_engine ? "Yes" : '<span class="sub">No</span>') + '</td>' +
+        '<td class="mono" style="font-size:12.5px">' + evalSchedFmtTime(s.last_run) + '</td>' +
+        '<td>' +
+          '<button class="btn small" type="button" data-eval-run="' + escHtml(s.id || "") + '">Run now</button> ' +
+          '<button class="btn small" type="button" data-eval-toggle="' + escHtml(s.id || "") + '" data-eval-enabled="' + (s.enabled ? "1" : "0") + '">' + toggleLabel + '</button> ' +
+          '<button class="btn small danger" type="button" data-eval-delete="' + escHtml(s.id || "") + '">Delete</button>' +
+        '</td>';
+      body.appendChild(tr);
+    });
+  }
+  function evalSchedRenderRuns(list){
+    var body = $("#evalRunsBody"), meta = $("#evalRunMeta"), empty = $("#evalRunsEmpty");
+    var runs = Array.isArray(list) ? list : [];
+    var regressions = 0;
+    runs.forEach(function(r){ if(r.is_regression) regressions++; });
+    var regEl = $("#evalScoreRegressions"); if(regEl) regEl.textContent = String(regressions);
+    if(meta) meta.textContent = runs.length + (runs.length === 1 ? " run" : " runs");
+    if(empty) empty.style.display = runs.length === 0 ? "block" : "none";
+    if(!body) return;
+    body.innerHTML = "";
+    runs.forEach(function(r){
+      var tr = document.createElement("tr");
+      var pr = (typeof r.pass_rate === "number") ? (Math.round(r.pass_rate * 1000) / 10) + "%" : "—";
+      var tokens = (r.prompt_tokens || r.completion_tokens) ? fmtNum((r.prompt_tokens || 0) + (r.completion_tokens || 0)) : "—";
+      var cost;
+      if(typeof r.cost_usd === "number"){ cost = fmtCost(r.cost_usd); }
+      else { cost = '<span class="sub" style="font-size:11.5px" title="' + escHtml(r.cost_note || "cost unknown") + '">unknown</span>'; }
+      var failed = (Array.isArray(r.failed_cases) && r.failed_cases.length) ? escHtml(r.failed_cases.join(", ")) : "—";
+      var status = r.status === "completed" ? '<span class="pill flat" style="color:var(--green)">Completed</span>'
+        : (r.status === "failed" ? '<span class="pill flat" style="color:var(--red)">Failed</span>' : escHtml(r.status || "—"));
+      tr.innerHTML =
+        '<td class="mono" style="font-size:12px">' + escHtml(r.id || "") + '</td>' +
+        '<td class="mono" style="font-size:12px">' + escHtml(r.schedule_id || "") + '</td>' +
+        '<td class="mono" style="font-size:12px">' + evalSchedFmtTime(r.started_at) + '</td>' +
+        '<td class="num">' + fmtNum(r.total) + '</td>' +
+        '<td class="num">' + fmtNum(r.passed) + '</td>' +
+        '<td class="num">' + pr + '</td>' +
+        '<td class="num">' + tokens + '</td>' +
+        '<td class="num">' + cost + '</td>' +
+        '<td>' + status + '</td>' +
+        '<td>' + (r.is_regression ? '<span class="pill flat" style="color:var(--red)">Regression</span>' : '<span class="sub">—</span>') + '</td>' +
+        '<td class="mono" style="font-size:11.5px">' + failed + '</td>';
+      body.appendChild(tr);
+    });
+  }
+  function evalSchedSelect(id){
+    evalSchedSelected = id || null;
+    if(!evalSchedSelected){
+      var m = $("#evalTrendMeta"); if(m) m.textContent = "Select a schedule to load its pass-rate trend.";
+      var bars = $("#evalTrendBars"); if(bars) bars.innerHTML = "";
+      var te = $("#evalTrendEmpty"); if(te) te.style.display = "block";
+      return;
+    }
+    var headers = evalSchedHeaders();
+    if(!headers){ return; } /* adminHeaders already toasted */
+    evalSchedFetchJSON("/api/eval/schedules/" + encodeURIComponent(evalSchedSelected) + "/trends?limit=20", {headers: headers}).then(function(res){
+      if(!res.ok){
+        var te = $("#evalTrendEmpty");
+        if(te){ te.style.display = "block"; te.textContent = "Could not load the trend: " + ((res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("HTTP " + res.status)); }
+        return;
+      }
+      evalSchedRenderTrends(res.body || {});
+    }).catch(function(){
+      var te = $("#evalTrendEmpty"); if(te){ te.style.display = "block"; te.textContent = "Could not load the trend: the server did not answer."; }
+    });
+  }
+  function evalSchedRenderTrends(tr){
+    var bars = $("#evalTrendBars"), empty = $("#evalTrendEmpty"), meta = $("#evalTrendMeta");
+    var points = Array.isArray(tr.points) ? tr.points : [];
+    var prEl = $("#evalScorePassRate"), prNote = $("#evalScorePassRateNote");
+    if(typeof tr.latest_pass_rate === "number" && tr.completed_runs > 0){
+      if(prEl) prEl.textContent = (Math.round(tr.latest_pass_rate * 1000) / 10) + "%";
+      if(prNote) prNote.textContent = "Latest of " + tr.completed_runs + " completed run(s)";
+    } else {
+      if(prEl) prEl.textContent = "—";
+      if(prNote) prNote.textContent = "No completed runs yet";
+    }
+    var tv = $("#evalScoreTrend"), tn = $("#evalScoreTrendNote");
+    if(tr.direction === "up" || tr.direction === "down" || tr.direction === "flat"){
+      var sign = tr.delta > 0 ? "+" : "";
+      var arrow = tr.direction === "up" ? "▲ " : (tr.direction === "down" ? "▼ " : "■ ");
+      if(tv) tv.textContent = arrow + sign + (Math.round(tr.delta * 1000) / 10) + "%";
+      if(tn) tn.textContent = "vs baseline " + (Math.round(tr.baseline_pass_rate * 1000) / 10) + "%";
+    } else {
+      if(tv) tv.textContent = "—";
+      if(tn) tn.textContent = "Direction unknown until two completed runs";
+    }
+    if(meta) meta.textContent = points.length + (points.length === 1 ? " run in series" : " runs in series");
+    if(!bars) return;
+    bars.innerHTML = "";
+    if(points.length === 0){ if(empty) empty.style.display = "block"; return; }
+    if(empty) empty.style.display = "none";
+    points.forEach(function(pt){
+      var pct = (typeof pt.pass_rate === "number") ? Math.max(0, Math.min(1, pt.pass_rate)) : 0;
+      var h = Math.round(pct * 80) + 6;
+      var col = pt.is_regression ? "var(--red)" : "var(--green)";
+      var bar = document.createElement("div");
+      bar.title = (pt.run_id || "") + " · " + (Math.round(pct * 1000) / 10) + "%" + (pt.status ? " · " + pt.status : "");
+      bar.style.cssText = "width:14px; height:" + h + "px; border-radius:4px 4px 0 0; background:" + col + "; opacity:" + (pt.status === "completed" ? "1" : "0.4") + ";";
+      bars.appendChild(bar);
+    });
+  }
+  function evalSchedCreate(){
+    var errEl = $("#evalSchedFormError");
+    function fail(m){ if(errEl){ errEl.textContent = m; errEl.style.display = "block"; } }
+    if(errEl){ errEl.textContent = ""; errEl.style.display = "none"; }
+    var id = ($("#evalSchedNewId") ? $("#evalSchedNewId").value.trim() : "");
+    var every = ($("#evalSchedNewEvery") ? $("#evalSchedNewEvery").value.trim() : "");
+    if(!id){ fail("Schedule ID is required."); return; }
+    if(!every){ fail("Interval is required (e.g. 24h, 1h30m)."); return; }
+    var headers = evalSchedHeaders();
+    if(!headers) return;
+    var payload = {id: id, every: every};
+    var suite = ($("#evalSchedNewSuite") ? $("#evalSchedNewSuite").value.trim() : "");
+    if(suite) payload.suite = suite;
+    var minRuns = ($("#evalSchedNewMinRuns") ? $("#evalSchedNewMinRuns").value : "");
+    if(minRuns !== "") payload.min_runs_for_baseline = parseInt(minRuns, 10);
+    var drop = ($("#evalSchedNewDrop") ? $("#evalSchedNewDrop").value : "");
+    if(drop !== "") payload.regression_max_pass_rate_drop = parseFloat(drop);
+    if($("#evalSchedNewReal") && $("#evalSchedNewReal").checked) payload.use_real_engine = true;
+    payload.enabled = true;
+    evalSchedFetchJSON("/api/eval/schedules", {method: "POST", headers: headers, body: JSON.stringify(payload)}).then(function(res){
+      if(!res.ok){
+        var msg = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("Create failed (HTTP " + res.status + ")");
+        fail(msg);
+        return;
+      }
+      if($("#evalSchedNewId")) $("#evalSchedNewId").value = "";
+      toast("Schedule created.");
+      evalSchedLoadSchedules(evalSchedKeyed);
+    }).catch(function(){ fail("Create failed: the server did not answer."); });
+  }
+  function evalSchedToggle(id, enabled){
+    var headers = evalSchedHeaders(); if(!headers) return;
+    evalSchedFetchJSON("/api/eval/schedules/" + encodeURIComponent(id), {method: "PATCH", headers: headers, body: JSON.stringify({enabled: !enabled})}).then(function(res){
+      if(!res.ok){
+        var msg = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("Update failed (HTTP " + res.status + ")");
+        evalSchedSetError(msg); return;
+      }
+      toast(enabled ? "Schedule paused." : "Schedule resumed.");
+      evalSchedLoadSchedules(evalSchedKeyed);
+    }).catch(function(){ evalSchedSetError("Update failed: the server did not answer."); });
+  }
+  function evalSchedDelete(id){
+    if(!window.confirm("Delete schedule \"" + id + "\"?\n\nIts recorded run history is preserved; only the schedule stops running.")) return;
+    var headers = evalSchedHeaders(); if(!headers) return;
+    evalSchedFetchJSON("/api/eval/schedules/" + encodeURIComponent(id), {method: "DELETE", headers: headers}).then(function(res){
+      if(res.status !== 204 && !res.ok){
+        var msg = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("Delete failed (HTTP " + res.status + ")");
+        evalSchedSetError(msg); return;
+      }
+      toast("Schedule deleted.");
+      if(evalSchedSelected === id){ evalSchedSelect(null); }
+      evalSchedLoadSchedules(evalSchedKeyed);
+    }).catch(function(){ evalSchedSetError("Delete failed: the server did not answer."); });
+  }
+  function evalSchedRunNow(id){
+    var headers = evalSchedHeaders(); if(!headers) return;
+    toast("Running " + id + " now…");
+    evalSchedFetchJSON("/api/eval/schedules/" + encodeURIComponent(id) + "/run-now", {method: "POST", headers: headers}).then(function(res){
+      if(!res.ok){
+        var msg = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("Run failed (HTTP " + res.status + ")");
+        evalSchedSetError(msg); return;
+      }
+      var run = res.body || {};
+      toast("Run complete: " + (Math.round((run.pass_rate || 0) * 1000) / 10) + "% pass rate.");
+      evalSchedLoadAll(evalSchedKeyed);
+      evalSchedSelect(id);
+    }).catch(function(){ evalSchedSetError("Run failed: the server did not answer."); });
+  }
+  (function evalSchedWire(){
+    var refresh = $("#evalSchedRefreshBtn");
+    if(refresh) refresh.addEventListener("click", function(){ evalSchedLoadAll(evalSchedKeyed); });
+    var loadBtn = $("#evalSchedLoadBtn");
+    if(loadBtn) loadBtn.addEventListener("click", function(){ evalSchedLoadAll(true); });
+    var createBtn = $("#evalSchedCreateBtn");
+    if(createBtn) createBtn.addEventListener("click", evalSchedCreate);
+    var body = $("#evalSchedBody");
+    if(body) body.addEventListener("click", function(e){
+      var t = e.target;
+      if(t.matches("[data-eval-select]")){ evalSchedSelect(t.getAttribute("data-eval-select")); return; }
+      if(t.matches("[data-eval-run]")){ evalSchedRunNow(t.getAttribute("data-eval-run")); return; }
+      if(t.matches("[data-eval-toggle]")){ evalSchedToggle(t.getAttribute("data-eval-toggle"), t.getAttribute("data-eval-enabled") === "1"); return; }
+      if(t.matches("[data-eval-delete]")){ evalSchedDelete(t.getAttribute("data-eval-delete")); return; }
+    });
+  })();
+
+    /* ---------- Budget templates (A12) ----------
+     Named, reusable limit sets. GET/POST/PATCH/DELETE
+     /admin/budget-templates and POST /admin/budget-templates/{id}/apply
+     are the live API. Applying a template writes the key's REAL budget
+     (enforced at 402). Every admin mutate goes through adminHeaders(). */
+  var a12btCurrent = [];
+  var a12btEditing = null;
+  function a12btErr(msg){
+    var el = $("#a12btError"); if(!el) return;
+    if(msg){ el.textContent = msg; el.style.display = "block"; } else { el.textContent = ""; el.style.display = "none"; }
+  }
+  function a12btFetch(path, opts){
+    return fetch(path, opts).then(function(r){
+      return r.json().then(function(j){ return {ok: r.ok, status: r.status, body: j}; })
+        .catch(function(){ return {ok: r.ok, status: r.status, body: null}; });
+    });
+  }
+  function a12btUsd(v){
+    if(v == null) return '<span class="sub">—</span>';
+    return '<span class="mono">$' + Number(v).toFixed(2) + '</span>';
+  }
+  function a12btLoad(){
+    var meta = $("#a12btMeta");
+    a12btFetch("/admin/budget-templates", undefined).then(function(res){
+      if(res.status === 401 || res.status === 403){
+        a12btErr("Budget templates need an admin-scoped gateway key — type it in the sidebar Operator key field, then Refresh.");
+        return;
+      }
+      if(!res.ok){
+        var msg = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("HTTP " + res.status);
+        a12btErr("Could not load templates: " + msg);
+        return;
+      }
+      a12btErr(null);
+      a12btRender(Array.isArray(res.body) ? res.body : []);
+    }).catch(function(){ a12btErr("Could not load templates: the server did not answer."); });
+  }
+  function a12btRender(list){
+    a12btCurrent = Array.isArray(list) ? list : [];
+    var body = $("#a12btBody"), empty = $("#a12btEmpty"), meta = $("#a12btMeta");
+    if(meta) meta.textContent = a12btCurrent.length + (a12btCurrent.length === 1 ? " template" : " templates") + " — applying one sets a real, enforced key budget";
+    if(empty) empty.style.display = a12btCurrent.length ? "none" : "block";
+    if(!body) return;
+    body.innerHTML = "";
+    a12btCurrent.forEach(function(t){
+      var tr = document.createElement("tr");
+      tr.innerHTML =
+        '<td><span style="font-weight:500">' + escHtml(t.name || t.id) + '</span><br><span class="mono" style="font-size:11.5px; color:var(--text-2)">' + escHtml(t.id) + '</span></td>' +
+        '<td class="num">' + a12btUsd(t.limit_usd) + '</td>' +
+        '<td class="num">' + a12btUsd(t.daily_limit_usd) + '</td>' +
+        '<td class="num">' + a12btUsd(t.weekly_limit_usd) + '</td>' +
+        '<td class="num">' + a12btUsd(t.monthly_limit_usd) + '</td>' +
+        '<td class="num">' + (t.warning_threshold != null ? (Math.round(t.warning_threshold * 100) + '%') : '—') + '</td>' +
+        '<td class="mono" style="font-size:12px">' + escHtml(t.reset_interval || "daily") + ' · ' + escHtml(t.reset_time || "00:00") + '</td>' +
+        '<td class="mono" style="font-size:12px">' + escHtml(t.unpriced_policy || "fail_closed") + '</td>' +
+        '<td><button class="btn small" type="button" data-a12bt-edit="' + escHtml(t.id) + '">Edit</button> ' +
+        '<button class="btn small danger" type="button" data-a12bt-del="' + escHtml(t.id) + '">Delete</button></td>';
+      body.appendChild(tr);
+    });
+    // populate the apply-template select
+    var applySel = $("#a12btApplyTemplate");
+    if(applySel){
+      var cur = applySel.value;
+      applySel.innerHTML = "";
+      a12btCurrent.forEach(function(t){
+        var o = document.createElement("option"); o.value = t.id; o.textContent = (t.name ? t.name + " — " : "") + t.id; applySel.appendChild(o);
+      });
+      if(cur && a12btCurrent.some(function(t){ return t.id === cur; })) applySel.value = cur;
+    }
+    a12btLoadKeys();
+  }
+  function a12btLoadKeys(){
+    var sel = $("#a12btApplyKey"); if(!sel) return;
+    fetch("/dashboard/key-budgets").then(function(r){ return r.json(); }).then(function(d){
+      var rows = (d && d.budgets) || [];
+      var cur = sel.value; sel.innerHTML = "";
+      rows.forEach(function(b){
+        var o = document.createElement("option");
+        o.value = b.key_id; o.textContent = (b.name ? b.name + " — " : "") + b.key_id;
+        sel.appendChild(o);
+      });
+      if(cur && rows.some(function(b){ return b.key_id === cur; })) sel.value = cur;
+    }).catch(function(){ /* keep whatever options exist */ });
+  }
+  function a12btNum(id){
+    var el = $(id); if(!el) return null;
+    var v = el.value.trim(); if(v === "") return null;
+    var n = parseFloat(v); return isNaN(n) ? null : n;
+  }
+  function a12btSave(){
+    a12btErr(null);
+    var id = ($("#a12btId") ? $("#a12btId").value.trim() : "");
+    var name = ($("#a12btName") ? $("#a12btName").value.trim() : "");
+    if(!id){ a12btErr("Template ID is required."); return; }
+    if(!name){ a12btErr("Template name is required."); return; }
+    var payload = { id: id, name: name };
+    var limit = a12btNum("#a12btLimit"); payload.limit_usd = (limit == null ? 0 : limit);
+    var daily = a12btNum("#a12btDaily"); if(daily != null) payload.daily_limit_usd = daily;
+    var weekly = a12btNum("#a12btWeekly"); if(weekly != null) payload.weekly_limit_usd = weekly;
+    var monthly = a12btNum("#a12btMonthly"); if(monthly != null) payload.monthly_limit_usd = monthly;
+    var warn = a12btNum("#a12btWarn"); if(warn != null) payload.warning_threshold = warn;
+    var iv = ($("#a12btInterval") ? $("#a12btInterval").value : ""); if(iv) payload.reset_interval = iv;
+    var pol = ($("#a12btPolicy") ? $("#a12btPolicy").value : ""); if(pol) payload.unpriced_policy = pol;
+    var headers = adminHeaders(); if(!headers) return;
+    var editing = a12btEditing;
+    var path = editing ? ("/admin/budget-templates/" + encodeURIComponent(editing)) : "/admin/budget-templates";
+    var method = editing ? "PATCH" : "POST";
+    a12btFetch(path, {method: method, headers: headers, body: JSON.stringify(payload)}).then(function(res){
+      if(!res.ok){
+        var msg = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("Save failed (HTTP " + res.status + ")");
+        a12btErr(msg); return;
+      }
+      toast(editing ? "Template updated." : "Template created.");
+      a12btEditing = null;
+      if($("#a12btId")) $("#a12btId").value = "";
+      if($("#a12btName")) $("#a12btName").value = "";
+      a12btLoad();
+    }).catch(function(){ a12btErr("Save failed: the server did not answer."); });
+  }
+  function a12btEdit(id){
+    var t = null;
+    a12btCurrent.forEach(function(x){ if(x.id === id) t = x; });
+    if(!t) return;
+    a12btEditing = id;
+    if($("#a12btId")) $("#a12btId").value = t.id;
+    if($("#a12btName")) $("#a12btName").value = t.name || "";
+    if($("#a12btLimit")) $("#a12btLimit").value = (t.limit_usd != null ? t.limit_usd : "");
+    if($("#a12btDaily")) $("#a12btDaily").value = (t.daily_limit_usd != null ? t.daily_limit_usd : "");
+    if($("#a12btWeekly")) $("#a12btWeekly").value = (t.weekly_limit_usd != null ? t.weekly_limit_usd : "");
+    if($("#a12btMonthly")) $("#a12btMonthly").value = (t.monthly_limit_usd != null ? t.monthly_limit_usd : "");
+    if($("#a12btWarn")) $("#a12btWarn").value = (t.warning_threshold != null ? t.warning_threshold : "");
+    if($("#a12btInterval")) $("#a12btInterval").value = t.reset_interval || "daily";
+    if($("#a12btPolicy")) $("#a12btPolicy").value = t.unpriced_policy || "fail_closed";
+    toast("Editing " + id + " — change values and Save template.");
+  }
+  function a12btDelete(id){
+    if(!window.confirm("Delete template \"" + id + "\"?\n\nKeys it was already applied to keep their copied, enforced budget.")) return;
+    var headers = adminHeaders(); if(!headers) return;
+    a12btFetch("/admin/budget-templates/" + encodeURIComponent(id), {method: "DELETE", headers: headers}).then(function(res){
+      if(res.status !== 204 && !res.ok){
+        var msg = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("Delete failed (HTTP " + res.status + ")");
+        a12btErr(msg); return;
+      }
+      toast("Template deleted.");
+      if(a12btEditing === id) a12btEditing = null;
+      a12btLoad();
+    }).catch(function(){ a12btErr("Delete failed: the server did not answer."); });
+  }
+  function a12btApply(){
+    a12btErr(null);
+    var keySel = $("#a12btApplyKey"), tplSel = $("#a12btApplyTemplate");
+    var keyId = keySel ? keySel.value : "";
+    var tplId = tplSel ? tplSel.value : "";
+    if(!keyId){ a12btErr("Pick a key to apply the template to."); return; }
+    if(!tplId){ a12btErr("Pick a template to apply."); return; }
+    var headers = adminHeaders(); if(!headers) return;
+    a12btFetch("/admin/budget-templates/" + encodeURIComponent(tplId) + "/apply", {method: "POST", headers: headers, body: JSON.stringify({key_id: keyId})}).then(function(res){
+      if(!res.ok){
+        var msg = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("Apply failed (HTTP " + res.status + ")");
+        a12btErr(msg); return;
+      }
+      toast("Template applied to " + keyId + " — the budget is now enforced.");
+      if(typeof loadKeyBudgets === "function"){ loadKeyBudgets(); }
+    }).catch(function(){ a12btErr("Apply failed: the server did not answer."); });
+  }
+  (function a12btWire(){
+    var body = $("#a12btBody");
+    if(body) body.addEventListener("click", function(e){
+      var t = e.target;
+      if(t.matches("[data-a12bt-edit]")){ a12btEdit(t.getAttribute("data-a12bt-edit")); return; }
+      if(t.matches("[data-a12bt-del]")){ a12btDelete(t.getAttribute("data-a12bt-del")); return; }
+    });
+  })();
+
   $$("#mainNav .nav-item[data-view]").forEach(function(n){
     n.addEventListener("click", function(){ go(n.getAttribute("data-view")); });
   });

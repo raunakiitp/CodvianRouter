@@ -143,7 +143,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"DELETE /api/cache/{model}",
 		"POST /admin/keys/{id}/disable", "POST /admin/keys/{id}/enable", "POST /admin/keys/{id}/revoke",
 		"PATCH /admin/keys/{id}/budget", "PATCH /admin/keys/{id}/budget-warn", "PATCH /admin/keys/{id}/budget-reset",
-		"GET /admin/budget-templates", "POST /admin/budget-templates", "POST /admin/budget-templates/{id}/apply",
+		"GET /admin/budget-templates", "POST /admin/budget-templates", "PATCH /admin/budget-templates/{id}", "DELETE /admin/budget-templates/{id}", "POST /admin/budget-templates/{id}/apply",
 		"GET /api/keys/{id}/devices", "POST /admin/keys/{id}/lease",
 		"GET /admin/management-tokens", "POST /admin/management-tokens", "GET /admin/management-tokens/{id}", "DELETE /admin/management-tokens/{id}",
 		"GET /admin/key-pools", "POST /admin/key-pools", "GET /admin/key-pools/{id}", "PATCH /admin/key-pools/{id}", "DELETE /admin/key-pools/{id}",
@@ -161,7 +161,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/settings/scoring-modes", "GET /api/settings/account-fallback", "PATCH /api/settings/account-fallback",
 		"GET /api/combos/{id}/studio-cascade",
 		// P3-B scheduled evaluations.
-		"GET /api/eval/schedules", "POST /api/eval/schedules",
+		"GET /api/eval/schedules", "POST /api/eval/schedules", "GET /api/eval/runs",
 		"GET /api/eval/schedules/{id}", "PATCH /api/eval/schedules/{id}",
 		"DELETE /api/eval/schedules/{id}", "GET /api/eval/schedules/{id}/history",
 		// P3-A org/team/RBAC.
@@ -177,7 +177,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/capabilities", "POST /api/capabilities/refresh",
 		"GET /api/providers/{id}/capabilities",
 		// P1.9 Scheduled Evaluation Dashboard.
-		"GET /api/eval/schedules/{id}/trends",
+		"GET /api/eval/schedules/{id}/trends", "POST /api/eval/schedules/{id}/run-now",
 		"POST /api/eval/schedules/{id}/run",
 		"GET /api/modality/stats",
 		"POST /v1/modality/video/extract",
@@ -256,8 +256,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 65 || counts[TierManagement] != 302 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/65/302: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable; the A12-S3 eval suite/comparison mutations are ALWAYS_PROTECTED and their reads plus the trends/scorecard routes are MANAGEMENT)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 68 || counts[TierManagement] != 303 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/68/303: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable; the A12 eval suite/comparison/trends mutations, the budget-template mutations, and eval run-now/run are ALWAYS_PROTECTED, and their reads plus GET /api/eval/runs are MANAGEMENT)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
