@@ -66,6 +66,11 @@ EXCLUDE_PATTERNS=(
     "internal/release/verify\.go"
     "docs/POST_P1_FINDINGS_LEDGER\.md"
     "docs/POST_P1_REMEDIATION_REPORT\.md"
+    # The gate scripts and their Go mirror necessarily encode the banned
+    # names in their pattern tables (a disclosed, documented exception).
+    "scripts/check-naming\.py$"
+    "scripts/check-naming\.sh$"
+    "internal/catalog/repo_brand_gate_test\.go$"
 )
 
 # Search all tracked files (respects .gitignore and our excludes)
