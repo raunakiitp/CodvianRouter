@@ -121,6 +121,9 @@ type dashSession struct {
 	expiresAt time.Time
 	// selectedOrg is the operator's currently selected org (empty = none).
 	selectedOrg string
+	// operator is the operator account this session logged in as. Empty
+	// means an anonymous session from the shared dashboard password.
+	operator string
 }
 
 type dashAuthState struct {
@@ -210,8 +213,14 @@ func (st *dashAuthStore) VerifyPassword(pw string) bool {
 	return err == nil && ok
 }
 
-// NewSession mints one session token valid for dashSessionTTL.
+// NewSession mints one anonymous session token valid for dashSessionTTL.
 func (st *dashAuthStore) NewSession() (string, time.Time, error) {
+	return st.NewSessionFor("")
+}
+
+// NewSessionFor mints one session token bound to an operator account
+// (empty = anonymous shared-password session) valid for dashSessionTTL.
+func (st *dashAuthStore) NewSessionFor(operator string) (string, time.Time, error) {
 	b := make([]byte, dashSessionBytes)
 	if _, err := rand.Read(b); err != nil {
 		return "", time.Time{}, err
@@ -220,8 +229,39 @@ func (st *dashAuthStore) NewSession() (string, time.Time, error) {
 	exp := time.Now().Add(dashSessionTTL)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.sessions[tok] = dashSession{expiresAt: exp}
+	st.sessions[tok] = dashSession{expiresAt: exp, operator: operator}
 	return tok, exp, nil
+}
+
+// SessionOperator returns the operator account a live session is bound to
+// ("" for an anonymous session) and whether the token names a session.
+func (st *dashAuthStore) SessionOperator(tok string) (string, bool) {
+	if tok == "" {
+		return "", false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ses, ok := st.sessions[tok]
+	if !ok {
+		return "", false
+	}
+	return ses.operator, true
+}
+
+// InvalidateOperatorSessions drops every session bound to one operator,
+// so disabling the account or resetting its password ends its logins
+// immediately.
+func (st *dashAuthStore) InvalidateOperatorSessions(operator string) {
+	if operator == "" {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for tok, ses := range st.sessions {
+		if ses.operator == operator {
+			delete(st.sessions, tok)
+		}
+	}
 }
 
 // ValidSession reports whether tok is a live session (expired
@@ -418,19 +458,48 @@ func (s *Server) dashboardAuth() (*dashAuthStore, error) {
 	return st, nil
 }
 
+// dashSessionOperator returns the operator account bound to the request's
+// live dashboard session, and whether that session is usable. A session
+// bound to an operator that no longer exists or was disabled is treated as
+// dead and dropped, so disabling an account stops its sessions at once
+// even if an explicit invalidation was missed.
+func (s *Server) dashSessionOperator(r *http.Request) (string, bool) {
+	st, err := s.dashboardAuth()
+	if err != nil || st == nil {
+		return "", false
+	}
+	c, cerr := r.Cookie(dashSessionCookie)
+	if cerr != nil {
+		return "", false
+	}
+	if !st.ValidSession(c.Value) {
+		return "", false
+	}
+	name, ok := st.SessionOperator(c.Value)
+	if !ok {
+		return "", false
+	}
+	if name == "" {
+		return "", true // anonymous shared-password session
+	}
+	ost, oerr := s.ensureOperatorStore()
+	if oerr != nil || ost == nil {
+		return "", false
+	}
+	op, found := ost.Get(name)
+	if !found || op.Disabled {
+		st.InvalidateSession(c.Value)
+		return "", false
+	}
+	return name, true
+}
+
 // dashSessionValid reports whether the request carries a live
 // dashboard session cookie. A store error is not a session —
 // the feed gate 503s on store errors before calling this.
 func (s *Server) dashSessionValid(r *http.Request) bool {
-	st, err := s.dashboardAuth()
-	if err != nil || st == nil {
-		return false
-	}
-	c, err := r.Cookie(dashSessionCookie)
-	if err != nil {
-		return false
-	}
-	return st.ValidSession(c.Value)
+	_, ok := s.dashSessionOperator(r)
+	return ok
 }
 
 // requireDashboardSession is the B3-04 feed gate (wired in
@@ -594,6 +663,7 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req struct {
+		Operator string `json:"operator,omitempty"`
 		Password string `json:"password"`
 		TotpCode string `json:"totp_code,omitempty"`
 	}
@@ -601,7 +671,18 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid dashboard login: expected {\"password\": string, \"totp_code\": string}")
 		return
 	}
-	if req.Password == "" || !st.VerifyPassword(req.Password) {
+	// An operator name selects the per-account login (VerifyOperator); with
+	// no operator name the existing shared dashboard password is used, so
+	// both flows keep working.
+	operatorName := strings.TrimSpace(req.Operator)
+	if operatorName != "" {
+		ost, oerr := s.ensureOperatorStore()
+		if oerr != nil || ost == nil || !ost.VerifyOperator(operatorName, req.Password) {
+			st.RecordLoginFailure(peer)
+			writeError(w, http.StatusUnauthorized, "wrong operator name or password")
+			return
+		}
+	} else if req.Password == "" || !st.VerifyPassword(req.Password) {
 		st.RecordLoginFailure(peer)
 		writeError(w, http.StatusUnauthorized, "wrong dashboard password")
 		return
@@ -621,16 +702,20 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	st.RecordLoginSuccess(peer)
-	tok, exp, err := st.NewSession()
+	tok, exp, err := st.NewSessionFor(operatorName)
 	if err != nil {
 		writeServerError(w, http.StatusInternalServerError, "could not start dashboard session")
 		return
 	}
 	setDashSessionCookie(w, tok, exp)
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"logged_in":  true,
 		"expires_at": exp.UTC().Format(time.RFC3339),
-	})
+	}
+	if operatorName != "" {
+		resp["operator"] = operatorName
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleDashAuthLogout serves POST /dashboard/auth/logout:

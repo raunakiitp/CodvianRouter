@@ -194,6 +194,27 @@ func (s *Server) stopEvalScheduler() {
 	}
 }
 
+// auditScheduleTeam appends a schedule/team binding change to the shared
+// append-only audit log (the org store's), so binding a schedule to a team
+// is auditable alongside org/team/invite/operator mutations. A store error
+// is logged, never returned: the binding already succeeded.
+func (s *Server) auditScheduleTeam(r *http.Request, action, scheduleID, teamID string) {
+	ost, err := s.ensureOrgStore()
+	if err != nil || ost == nil {
+		return
+	}
+	actor := s.dashOperatorName(r)
+	if actor == "" {
+		actor = s.callerKeyID(r)
+	}
+	if actor == "" {
+		actor = "system"
+	}
+	if err := ost.RecordAudit(actor, action, scheduleID, "team_id="+teamID); err != nil {
+		s.logger.Printf("audit: could not record %s for schedule %s: %v", action, scheduleID, err)
+	}
+}
+
 // evalScheduleView is the API projection of a schedule (no internals).
 type evalScheduleView struct {
 	ID                    string    `json:"id"`
@@ -300,6 +321,9 @@ func (s *Server) handleEvalScheduleCreate(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid schedule: "+err.Error())
 		return
 	}
+	if sch.TeamID != "" {
+		s.auditScheduleTeam(r, "schedule.team.bind", sch.ID, sch.TeamID)
+	}
 	writeJSON(w, http.StatusCreated, s.evalScheduleViewOf(sch))
 }
 
@@ -368,12 +392,16 @@ func (s *Server) handleEvalScheduleByID(w http.ResponseWriter, r *http.Request) 
 		if in.UseRealEngine != nil {
 			sch.UseRealEngine = *in.UseRealEngine
 		}
+		bindChanged := in.TeamID != "" && in.TeamID != sch.TeamID
 		if in.TeamID != "" {
 			sch.TeamID = in.TeamID
 		}
 		if err := st.Upsert(sch); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid schedule: "+err.Error())
 			return
+		}
+		if bindChanged {
+			s.auditScheduleTeam(r, "schedule.team.bind", sch.ID, sch.TeamID)
 		}
 		writeJSON(w, http.StatusOK, s.evalScheduleViewOf(sch))
 	default:
