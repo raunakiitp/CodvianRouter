@@ -1,6 +1,6 @@
 # A11 — Org / RBAC — STATE (2026-12-03)
 
-One-shot run. Baseline main `b7bb636`. Final main: **<FINAL-SHA>** (verified on a fresh clone; post-merge CI green; zero open feature PRs — only the six Dependabot PRs were open at baseline and remain untouched). Every item below is BUILT and verified against live code on the final main, unless marked NOT BUILT.
+One-shot run. Baseline main `b7bb636`. Final main: **`1afc53e`** (PR #243 merged; post-merge CI green) (verified on a fresh clone; post-merge CI green; zero open feature PRs — only the six Dependabot PRs were open at baseline and remain untouched). Every item below is BUILT and verified against live code on the final main, unless marked NOT BUILT.
 
 ## How to read this
 Each item names the file(s), the test(s) that prove it, and the removal run that satisfies the fail-when-removed rule. "Removal run recorded" means the removal was actually executed, the guarding test failed, and the code was restored.
