@@ -385,6 +385,40 @@ func (s *Store) SetRole(teamID, member string, role Role, actor Role) error {
 	return s.persist()
 }
 
+// RemoveRole deletes a member's role on a team (teamID != "") or org
+// (teamID == ""). It is a no-op when the member has no explicit role.
+func (s *Store) RemoveRole(teamID, member string, actor Role) error {
+	if member == "" || !actor.CanManage() {
+		return errors.New("org: member and managing actor required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := false
+	if teamID == "" {
+		for _, o := range s.orgs {
+			if _, ok := o.Roles[member]; ok {
+				delete(o.Roles, member)
+				s.auditLocked(string(actor), "org.role.remove", o.ID, member)
+				removed = true
+			}
+		}
+	} else {
+		t, ok := s.teams[teamID]
+		if !ok {
+			return errors.New("org: unknown team")
+		}
+		if _, ok := t.Roles[member]; ok {
+			delete(t.Roles, member)
+			s.auditLocked(string(actor), "team.role.remove", teamID, member)
+			removed = true
+		}
+	}
+	if !removed {
+		return errors.New("org: member has no explicit role")
+	}
+	return s.persist()
+}
+
 // BindKey associates a gateway key with a team, giving it team isolation.
 func (s *Store) BindKey(keyID, teamID string, actor Role) error {
 	if keyID == "" || teamID == "" {
@@ -449,6 +483,26 @@ func (s *Store) RoleOf(teamID, member string) Role {
 		}
 	}
 	return RoleViewer
+}
+
+// ExplicitRoleOf returns a member's explicitly-assigned role on a team
+// (team-level wins; else org-level), and whether any role was assigned.
+// A member with no explicit role is NOT assignable a role by this method;
+// callers use the ok=false result to distinguish "no role" from "viewer".
+func (s *Store) ExplicitRoleOf(teamID, member string) (Role, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.teams[teamID]; ok {
+		if r, ok := t.Roles[member]; ok {
+			return r, true
+		}
+	}
+	for _, o := range s.orgs {
+		if r, ok := o.Roles[member]; ok {
+			return r, true
+		}
+	}
+	return RoleViewer, false
 }
 
 // AllowModel reports whether a team allows a model (empty allowlist = unrestricted).
