@@ -1019,6 +1019,19 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		c := costTotal
 		run.CostUSD = &c
 	}
+	// Release the concurrency slot BEFORE Store.AddRun appends the run
+	// to history (marking it completed/failed). The slow persist()
+	// inside AddRun no longer holds the slot, so the moment a run is
+	// visible as "completed" in history, the slot is already free — a
+	// run-now issued after observing completion is never refused with
+	// 409. A run genuinely still in flight (cases executing) still holds
+	// the slot and is refused with 409.
+	s.mu.Lock()
+	if s.inFlight[sch.ID] > 0 {
+		s.inFlight[sch.ID]--
+		released = true
+	}
+	s.mu.Unlock()
 	if _, err := s.Store.AddRun(run); err != nil && s.Logf != nil {
 		// A store write failure is a persistence problem, not a run
 		// outcome: it is logged, never reported as a failed eval run
@@ -1026,16 +1039,6 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		// store). The in-memory history still holds the run.
 		s.Logf("eval: could not persist run for schedule %q: %v", sch.ID, err)
 	}
-	// Release the concurrency slot now that the run is recorded
-	// (completed/failed) in history, so a run observed as "completed"
-	// can always be followed by RunNow - the slot is free before
-	// execute returns.
-	s.mu.Lock()
-	if s.inFlight[sch.ID] > 0 {
-		s.inFlight[sch.ID]--
-		released = true
-	}
-	s.mu.Unlock()
 
 	if s.Notify != nil {
 		// The event reflects the RUN outcome, independent of whether
