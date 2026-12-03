@@ -4376,6 +4376,54 @@
     "bootstrap": false
   },
   {
+    "method": "PATCH",
+    "path": "/api/org/{id}",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Rename an org and/or set its default budget. Management auth (admin scope) required; caller must be able to manage.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/org/{id}",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Delete an org. Refuses 400 while teams exist. Management auth (admin scope) required; caller must be able to manage.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/org/teams/{id}",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Update a team's name, budget, allowed models/strategies. Management auth (admin scope) required; caller must be able to manage.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/org/teams/{id}",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Delete a team: unbinds its keys and removes the ledger twin. Management auth (admin scope) required; caller must be able to manage.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
     "method": "DELETE",
     "path": "/api/org/teams/{id}/roles",
     "tier": "ALWAYS_PROTECTED",
@@ -4405,18 +4453,6 @@
     "tier": "MANAGEMENT",
     "spawn_capable": false,
     "description": "List roles on an org. Management auth (admin scope) required; caller must be able to manage.",
-    "auth_exempt": false,
-    "scopes": [
-      "admin"
-    ],
-    "bootstrap": false
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/org/{id}/roles",
-    "tier": "ALWAYS_PROTECTED",
-    "spawn_capable": false,
-    "description": "Remove a member's role on an org. Management auth (admin scope) required; caller must be able to manage.",
     "auth_exempt": false,
     "scopes": [
       "admin"

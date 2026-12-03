@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 394
+# Routes: 397
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -393,10 +393,13 @@ GET /api/org/analytics | MANAGEMENT | scopes=admin | auth=key | Organization-lev
 GET /api/org/teams/{id}/analytics | MANAGEMENT | scopes=admin | auth=key | Team-level usage analytics for a specific team (budget status, member breakdown). Gateway-key auth required.
 POST /api/org/teams/{id}/roles | ALWAYS_PROTECTED | scopes=admin | auth=key | Set a member's role on a team. Management auth (admin scope) required; caller must be able to manage.
 GET /api/org/teams/{id}/roles | MANAGEMENT | scopes=admin | auth=key | List roles on a team. Management auth (admin scope) required; caller must be able to manage.
+PATCH /api/org/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Rename an org and/or set its default budget. Management auth (admin scope) required; caller must be able to manage.
+DELETE /api/org/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Delete an org. Refuses 400 while teams exist. Management auth (admin scope) required; caller must be able to manage.
+PATCH /api/org/teams/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Update a team's name, budget, allowed models/strategies. Management auth (admin scope) required; caller must be able to manage.
+DELETE /api/org/teams/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Delete a team: unbinds its keys and removes the ledger twin. Management auth (admin scope) required; caller must be able to manage.
 DELETE /api/org/teams/{id}/roles | ALWAYS_PROTECTED | scopes=admin | auth=key | Remove a member's role on a team. Management auth (admin scope) required; caller must be able to manage.
 POST /api/org/{id}/roles | ALWAYS_PROTECTED | scopes=admin | auth=key | Set a member's role on an org. Management auth (admin scope) required; caller must be able to manage.
 GET /api/org/{id}/roles | MANAGEMENT | scopes=admin | auth=key | List roles on an org. Management auth (admin scope) required; caller must be able to manage.
-DELETE /api/org/{id}/roles | ALWAYS_PROTECTED | scopes=admin | auth=key | Remove a member's role on an org. Management auth (admin scope) required; caller must be able to manage.
 POST /api/operators | ALWAYS_PROTECTED | scopes=admin | auth=key | Create a dashboard operator account (first bootstraps as owner). Management auth (admin scope) required.
 GET /api/operators | MANAGEMENT | scopes=admin | auth=key | List dashboard operator accounts (names, roles, disabled flag; no password hashes). Management auth (admin scope) required.
 POST /api/operators/{name}/disable | ALWAYS_PROTECTED | scopes=admin | auth=key | Disable a dashboard operator account; its sessions stop working immediately. Management auth (admin scope) required.
