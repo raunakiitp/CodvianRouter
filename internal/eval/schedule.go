@@ -737,6 +737,10 @@ type Scheduler struct {
 	runCtx   context.Context
 	mu       sync.Mutex
 	inFlight map[string]int
+	// wg tracks in-flight run goroutines so a shutdown can wait for a
+	// running evaluation to finish persisting before the caller closes
+	// the store (otherwise a background write races directory cleanup).
+	wg sync.WaitGroup
 }
 
 // Run is the scheduler loop: every tick it starts any due schedule whose
@@ -794,7 +798,8 @@ func (s *Scheduler) tick(ctx context.Context) {
 		}
 		s.inFlight[sch.ID] = inflight + 1
 		s.mu.Unlock()
-		go s.runScheduled(ctx, sch, "") // timer run: id allocated when it finishes
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); s.runScheduled(ctx, sch, "") }() // timer run: id allocated when it finishes
 	}
 }
 
@@ -1200,8 +1205,26 @@ func (s *Scheduler) RunNow(scheduleID string) (string, error) {
 	if parent == nil {
 		parent = context.Background()
 	}
-	go s.runScheduled(parent, sch, id)
+	s.wg.Add(1)
+	go func() { defer s.wg.Done(); s.runScheduled(parent, sch, id) }()
 	return id, nil
+}
+
+// Wait blocks until every in-flight run goroutine has finished, or the
+// timeout elapses. A shutdown calls it after cancelling the loop so no
+// run is still writing persisted state when the store is closed.
+func (s *Scheduler) Wait(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // DefaultSchedule is the schedule seeded on a fresh install so the feature

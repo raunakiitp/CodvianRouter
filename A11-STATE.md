@@ -1,6 +1,6 @@
 # A11 — Org / RBAC — STATE (2026-12-03)
 
-One-shot run. Baseline main `b7bb636`. Final main: **`1c2d8ee`** (PR #245 merged; post-merge CI green). Every item below is BUILT and verified against live code on the final main, unless marked NOT BUILT.
+One-shot run. Baseline main `b7bb636`. Final main: **<PENDING-MERGE-SHA>** (recorded in a follow-up PR after the unbind fix merges). Every item below is BUILT and verified against live code on the final main, unless marked NOT BUILT.
 
 ## How to read this
 Each item names the file(s), the test(s) that prove it, and the removal run that satisfies the fail-when-removed rule. "Removal run recorded" means the removal was actually executed, the guarding test failed, and the code was restored.
@@ -22,7 +22,7 @@ Each item names the file(s), the test(s) that prove it, and the removal run that
 - **BUILT.** The org view in `web/index.html` (dead tables `orgsBody`/`teamsBody`, buttons `orgTeamsRefreshBtn`/`orgTeamsLoadBtn`) is now wired: the markup in `web/index.html` (tables `orgsBody`/`teamsBody`, buttons `orgTeamsRefreshBtn`/`orgTeamsLoadBtn`) fetches `GET /api/org` and `GET /api/org/analytics` and renders org/team tables, plus create-org/team, bind/unbind-key, and set-member-role forms against the live API. Test: `internal/server/a11_dashboard_ui_test.go` `TestDashboardOrgViewWired` (served page references the live endpoints).
 
 ## §A11.6 — Member invitations
-- **BUILT.** Routes `POST /api/org/teams/{id}/invites` (create, role-scoped, returns token + expiry), `GET /api/org/teams/{id}/invites` (list), `POST /api/org/invites/accept` (redeem), `POST /api/org/invites/{id}/revoke`; guard rows in `guard.go`; store methods in `internal/org/org.go` (`CreateInvite`, `AcceptInvite`, `RevokeInvite` with `team.invite.*` audit entries). Accept binds the redeeming key to the team with the invited role (role now recorded in team's Roles map via BindKeyLocked, fixing the prior gap where RoleOf returned viewer). Test: `TestA11InviteFlow` (create → accept → member listed → revoke) in `internal/server/a11_rbac_test.go`.
+- **BUILT.** Routes `POST /api/org/teams/{id}/invites` (create, role-scoped, returns token + expiry), `GET /api/org/teams/{id}/invites` (list), `POST /api/org/invites/accept` (redeem), `POST /api/org/invites/{id}/revoke`; guard rows in `guard.go`; store methods in `internal/org/org.go` (`CreateInvite`, `AcceptInvite`, `RevokeInvite` with `team.invite.*` audit entries). Accept binds the redeeming key to the team with the invited role (role recorded in the team's Roles map via BindKeyLocked). `UnbindKey` removes BOTH the binding and the key's role on the team, so a revoked key loses its team-admin rights — proven by `TestA11UnbindRemovesRole` (accept admin → manage 200 → unbind → RoleOf viewer, ExplicitRoleOf unset, same manage 403; 5/5). Test: `TestA11InviteFlow` (create → accept → member listed → revoke) in `internal/server/a11_rbac_test.go`.
 
 ## §A11.7 — Org switching
 - **BUILT.** `POST /api/org/select {org_id}` sets the caller's selected org in the dashboard auth store (session-scoped `dashSession`); `GET /api/org/selected` returns it; `GET /api/org` is filtered to the selected org's teams. Auth is by the authenticated gateway key: the caller must belong to the org (key bound to one of its teams, or an explicit role), else 403; unknown org 404. Test: `TestA11OrgSwitching` (select → summary filtered, cross-org 403, unknown 404, failed selects leave selection unchanged).
@@ -38,7 +38,7 @@ Each item names the file(s), the test(s) that prove it, and the removal run that
 - **BUILT.** Every mutating org/team/RBAC action writes an append-only, persisted audit entry via `auditLocked` in `internal/org/org.go`: `org.create/update/delete`, `team.create/update/delete`, `org.role.set/remove`, `team.role.set/remove`, `key.bind/unbind`, `team.invite.create/accept/revoke`, `request.denied`. Tests: `TestA11OrgAuditLogsMutations` (lifecycle actions newest-first via `GET /api/org/audit`) and `TestA11OrgAuditCoversRBAC` (§A11.9: role set/remove, key bind, invite create all appear in the audit feed).
 
 ## §A11.10 — State + README
-- **BUILT.** This file. README updated: **404 registered routes** (202 GET · 142 POST · 28 DELETE · 26 PATCH · 6 PUT), tiered 12 local-only / 84 always-protected / 308 management; **62 packages with tests** (of 63), **5,697 test functions** (counted on the final tree, not copied); guard_test.go error text corrected to the live 12/84/308.
+- **BUILT.** This file. README updated: **404 registered routes** (202 GET · 142 POST · 28 DELETE · 26 PATCH · 6 PUT), tiered 12 local-only / 84 always-protected / 308 management; **62 packages with tests** (of 63), **5,699 test functions** (counted on the final tree, not copied); guard_test.go error text corrected to the live 12/84/308.
 
 ## Stage 2 — TEST EVERYTHING (on the final main)
 - Fresh clone: `go build -buildvcs=false ./...` clean; `go vet -buildvcs=false ./...` clean; full suite green.

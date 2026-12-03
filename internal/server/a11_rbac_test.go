@@ -723,3 +723,122 @@ func TestA11OrgSwitching(t *testing.T) {
 		t.Fatalf("selected org_id = %q, want o1 after failed selects", sel.OrgID)
 	}
 }
+
+// TestA11UnbindRemovesRole (§1): when a key is unbound from a team,
+// its role must be removed so it can no longer perform manage actions.
+func TestA11UnbindRemovesRole(t *testing.T) {
+	// Role-driven authorization probe: the invitee key carries ONLY chat
+	// scope, so the team role (not key scope) is what authorizes a manage
+	// action. The real org handler is invoked directly (the route layer's
+	// admin-scope wrapper is a separate concern), so the decision is made
+	// by requireOrgRole consulting the store — exactly what the route does.
+	manage := func(t *testing.T, srv *Server, keyRaw, teamID string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/org/teams/"+teamID+"/roles",
+			strings.NewReader(`{"member":"m-probe","role":"viewer"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+keyRaw)
+		req.SetPathValue("id", teamID)
+		rec := httptest.NewRecorder()
+		srv.handleOrgTeamRolesSet(rec, req)
+		return rec.Code
+	}
+
+	for i := 0; i < 5; i++ {
+		t.Run(fmt.Sprintf("iter-%d", i), func(t *testing.T) {
+			s, srv, _, adminRaw, _, _, _, _, _, _ := a11Setup(t)
+			st := a11OrgStore(t, srv)
+			if err := st.AddOrg(&org.Organization{ID: "o1", Name: "Acme"}, org.RoleOwner); err != nil {
+				t.Fatalf("AddOrg: %v", err)
+			}
+			if err := st.AddTeam(&org.Team{ID: "t1", OrgID: "o1", Name: "Alpha"}, org.RoleOwner); err != nil {
+				t.Fatalf("AddTeam: %v", err)
+			}
+
+			inviteeKey, inviteeRaw, err := config.IssueKey("a11l-unbind-invitee", []string{"chat"}, 0)
+			if err != nil {
+				t.Fatalf("IssueKey: %v", err)
+			}
+			if err := s.cfg.AddGatewayKey(inviteeKey); err != nil {
+				t.Fatalf("AddGatewayKey: %v", err)
+			}
+
+			// Admin invites the chat-only key as team admin, and the key accepts.
+			rec := a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/invites", `{"role":"admin"}`, adminRaw)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create invite status = %d: %s", rec.Code, rec.Body.String())
+			}
+			var created struct {
+				Token string `json:"token"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&created); err != nil {
+				t.Fatalf("decode invite: %v", err)
+			}
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/invites/accept",
+				`{"token":"`+created.Token+`","key_id":"`+inviteeKey.ID+`"}`, adminRaw)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("accept status = %d: %s", rec.Code, rec.Body.String())
+			}
+
+			// The accepted role grants manage: RoleOf admin, mutation 200.
+			if role := st.RoleOf("t1", inviteeKey.ID); role != org.RoleAdmin {
+				t.Fatalf("RoleOf after accept = %v, want admin", role)
+			}
+			if got := manage(t, srv, inviteeRaw, "t1"); got != http.StatusOK {
+				t.Fatalf("manage with admin role = %d, want 200", got)
+			}
+
+			// Unbind: the binding AND the role must both die.
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/unbind?key_id="+inviteeKey.ID, "", adminRaw)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("unbind status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			if role := st.RoleOf("t1", inviteeKey.ID); role != org.RoleViewer {
+				t.Fatalf("RoleOf after unbind = %v, want viewer (role not revoked)", role)
+			}
+			if _, set := st.ExplicitRoleOf("t1", inviteeKey.ID); set {
+				t.Fatal("ExplicitRoleOf still reports a role after unbind")
+			}
+			// The same manage action must now be refused.
+			if got := manage(t, srv, inviteeRaw, "t1"); got != http.StatusForbidden {
+				t.Fatalf("manage after unbind = %d, want 403", got)
+			}
+
+			// Symmetry: removing the ROLE (binding kept) must also revoke
+			// manage permission, so no removal path leaves a grant behind.
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/invites", `{"role":"admin"}`, adminRaw)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create second invite status = %d: %s", rec.Code, rec.Body.String())
+			}
+			var created2 struct {
+				Token string `json:"token"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&created2); err != nil {
+				t.Fatalf("decode second invite: %v", err)
+			}
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/invites/accept",
+				`{"token":"`+created2.Token+`","key_id":"`+inviteeKey.ID+`"}`, adminRaw)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("accept second invite status = %d: %s", rec.Code, rec.Body.String())
+			}
+			if got := manage(t, srv, inviteeRaw, "t1"); got != http.StatusOK {
+				t.Fatalf("manage after re-invite = %d, want 200", got)
+			}
+			delReq := httptest.NewRequest(http.MethodDelete,
+				"/api/org/teams/t1/roles?member="+inviteeKey.ID, nil)
+			delReq.Header.Set("Authorization", "Bearer "+adminRaw)
+			delReq.SetPathValue("id", "t1")
+			delRec := httptest.NewRecorder()
+			srv.handleOrgTeamRolesRemove(delRec, delReq)
+			if delRec.Code != http.StatusOK {
+				t.Fatalf("remove role status = %d, want 200: %s", delRec.Code, delRec.Body.String())
+			}
+			if role := st.RoleOf("t1", inviteeKey.ID); role != org.RoleViewer {
+				t.Fatalf("RoleOf after role removal = %v, want viewer", role)
+			}
+			if got := manage(t, srv, inviteeRaw, "t1"); got != http.StatusForbidden {
+				t.Fatalf("manage after role removal = %d, want 403", got)
+			}
+		})
+	}
+}

@@ -660,16 +660,28 @@ func (s *Store) BindKey(keyID, teamID string, actor Role) error {
 }
 
 // UnbindKey removes a key's team binding (isolation off).
+// It also removes any role the key was granted on the team
+// (recorded by AcceptInvite via BindKeyLocked) so a revoked
+// key cannot retain elevated permissions.
 func (s *Store) UnbindKey(keyID string, actor Role) error {
 	if !actor.CanManage() {
 		return errors.New("org: actor role cannot unbind keys")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.bindings[keyID]; !ok {
+	b, ok := s.bindings[keyID]
+	if !ok {
 		return errors.New("org: key not bound")
 	}
+	teamID := b.TeamID
 	delete(s.bindings, keyID)
+	// Remove any role the key was granted on the team.
+	if t, ok := s.teams[teamID]; ok && t.Roles != nil {
+		if _, ok := t.Roles[keyID]; ok {
+			delete(t.Roles, keyID)
+			s.auditLocked(string(actor), "team.role.remove", teamID, keyID)
+		}
+	}
 	s.auditLocked(string(actor), "key.unbind", keyID, "")
 	return s.persist()
 }
