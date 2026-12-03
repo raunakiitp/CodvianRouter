@@ -67,6 +67,12 @@ type Schedule struct {
 	// pass rate across many models must never be claimed as one model's
 	// quality.
 	Model string `json:"model,omitempty"`
+	// TeamID optionally binds this schedule to a team. When set, eval
+	// spend from runs of this schedule is attributed to the team (and its
+	// org) budget windows, and the team may set a min_eval_quality floor
+	// that gates which models this schedule may evaluate. Unbound
+	// schedules behave exactly as today: their spend counts nowhere.
+	TeamID string `json:"team_id,omitempty"`
 	// Every is the run interval.
 	Every time.Duration `json:"every_ns"`
 	// Enabled toggles the schedule (paused = not enabled).
@@ -943,6 +949,7 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 			OK:               r.OK,
 			LatencyMS:        r.LatencyMs,
 			Kind:             ledger.KindEval,
+			TeamID:           sch.TeamID,
 		}
 		cost, err := s.RecordUsage(ctx, u)
 		if err != nil {

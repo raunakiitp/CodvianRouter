@@ -109,11 +109,18 @@ type dashAuthStore struct {
 	mu       sync.Mutex
 	file     string // "" = in-memory only (no data dir)
 	hash     string // "" = no password set
-	sessions map[string]time.Time
+	sessions map[string]dashSession
 	// failures counts consecutive failed logins per peer IP;
 	// lockedUntil is when a locked-out peer may try again.
 	failures    map[string]int
 	lockedUntil map[string]time.Time
+}
+
+type dashSession struct {
+	// expiresAt is when the session expires.
+	expiresAt time.Time
+	// selectedOrg is the operator's currently selected org (empty = none).
+	selectedOrg string
 }
 
 type dashAuthState struct {
@@ -126,7 +133,7 @@ type dashAuthState struct {
 // — a broken auth store must never silently open the dashboard.
 func newDashAuthStore(dataDir string) (*dashAuthStore, error) {
 	st := &dashAuthStore{
-		sessions:    map[string]time.Time{},
+		sessions:    map[string]dashSession{},
 		failures:    map[string]int{},
 		lockedUntil: map[string]time.Time{},
 	}
@@ -213,7 +220,7 @@ func (st *dashAuthStore) NewSession() (string, time.Time, error) {
 	exp := time.Now().Add(dashSessionTTL)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.sessions[tok] = exp
+	st.sessions[tok] = dashSession{expiresAt: exp}
 	return tok, exp, nil
 }
 
@@ -225,11 +232,11 @@ func (st *dashAuthStore) ValidSession(tok string) bool {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	exp, ok := st.sessions[tok]
+	ses, ok := st.sessions[tok]
 	if !ok {
 		return false
 	}
-	if time.Now().After(exp) {
+	if time.Now().After(ses.expiresAt) {
 		delete(st.sessions, tok)
 		return false
 	}
@@ -250,7 +257,34 @@ func (st *dashAuthStore) InvalidateSession(tok string) {
 func (st *dashAuthStore) InvalidateAllSessions() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.sessions = map[string]time.Time{}
+	st.sessions = map[string]dashSession{}
+}
+
+// SetSelectedOrg records the operator's selected org on a session.
+func (st *dashAuthStore) SetSelectedOrg(tok, orgID string) error {
+	if tok == "" {
+		return errors.New("org: empty session token")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ses, ok := st.sessions[tok]
+	if !ok {
+		return errors.New("org: session not found")
+	}
+	ses.selectedOrg = orgID
+	st.sessions[tok] = ses
+	return nil
+}
+
+// SelectedOrg returns the operator's selected org on a session.
+func (st *dashAuthStore) SelectedOrg(tok string) (string, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ses, ok := st.sessions[tok]
+	if !ok {
+		return "", false
+	}
+	return ses.selectedOrg, true
 }
 
 // LoginAllowed reports whether peer may attempt a login now.

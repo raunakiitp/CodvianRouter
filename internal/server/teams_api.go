@@ -533,7 +533,7 @@ func (s *Server) handleAPITeamPatch(w http.ResponseWriter, r *http.Request, team
 			if next.MaxBudgetUSD != nil {
 				budget = *next.MaxBudgetUSD
 			}
-			if err := ost.UpdateTeam(teamID, next.Name, budget, ot.AllowedModels, ot.AllowedStrategies, org.RoleOwner); err != nil {
+			if err := ost.UpdateTeam(teamID, next.Name, budget, ot.AllowedModels, ot.AllowedStrategies, ot.MinEvalQuality, org.RoleOwner); err != nil {
 				writeServerError(w, http.StatusInternalServerError, "org-store team update failed: "+err.Error())
 				return
 			}

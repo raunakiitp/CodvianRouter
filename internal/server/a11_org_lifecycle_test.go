@@ -310,3 +310,64 @@ func TestA11OrgAuditLogsMutations(t *testing.T) {
 		t.Fatalf("audit newest-first violated: first = %v", out[:1])
 	}
 }
+
+// TestA11OrgAuditCoversRBAC (§A11.9): the RBAC actions added by this run
+// — role set/remove, key bind, invite create — are audited like every
+// other mutation, newest-first via GET /api/org/audit.
+func TestA11OrgAuditCoversRBAC(t *testing.T) {
+	_, srv, _, adminRaw := a11lSetup(t)
+
+	rec := a11Do(t, srv, http.MethodPost, "/api/org", `{"id":"o1","name":"Acme"}`, adminRaw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create org status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/teams", `{"id":"t1","org_id":"o1","name":"Alpha"}`, adminRaw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create team status = %d: %s", rec.Code, rec.Body.String())
+	}
+	// Role set + remove at org level.
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/o1/roles", `{"member":"m-1","role":"admin"}`, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set org role status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = a11Do(t, srv, http.MethodDelete, "/api/org/roles/o1/m-1", "", adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remove org role status = %d: %s", rec.Code, rec.Body.String())
+	}
+	// Key bind + invite create.
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/bind", `{"key_id":"k-1"}`, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bind key status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/invites", `{"member":"m-2","role":"viewer"}`, adminRaw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("invite status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = a11Do(t, srv, http.MethodGet, "/api/org/audit", "", adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("audit status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var out []struct {
+		Action string `json:"action"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode audit: %v", err)
+	}
+	got := []string{}
+	for _, e := range out {
+		got = append(got, e.Action)
+	}
+	for _, w := range []string{"org.role.set", "org.role.remove", "key.bind", "team.invite.create"} {
+		found := false
+		for _, g := range got {
+			if g == w {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("audit missing action %q; got %v", w, got)
+		}
+	}
+}

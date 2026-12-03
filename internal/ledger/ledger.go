@@ -474,6 +474,11 @@ type Usage struct {
 	CompletionTokens int
 	TotalTokens      int
 	CachedTokens     int
+	// TeamID, when non-empty, overrides the team this row is attributed
+	// to instead of resolving it from the key's active binding. Used by
+	// eval schedules bound to a team (§A11.8): their spend counts toward
+	// that team's (and its org's) budget windows.
+	TeamID           string
 	// ReasoningTokens is the provider-reported count of completion
 	// tokens spent on internal reasoning (OpenAI
 	// completion_tokens_details.reasoning_tokens, Gemini
@@ -1524,6 +1529,9 @@ func (l *Ledger) Path() string { return l.path }
 // on what a row means or costs.
 type normalizedRow struct {
 	gatewayKeyID string
+	// teamID is an optional explicit team attribution from Usage.TeamID;
+	// empty means resolve from the key binding at insert time.
+	teamID string
 	// providerKeyID is the provider-side key that served the
 	// attempt (CHECKLIST 175), carried verbatim from Usage —
 	// it is an ID, never key material, and it is never pooled:
@@ -1637,6 +1645,7 @@ func normalizeUsage(u Usage, prices Prices, flatRateAsZero bool) normalizedRow {
 	u.GitBranch = guardrails.SanitizeSpendString(u.GitBranch)
 	var r normalizedRow
 	r.gatewayKeyID = u.GatewayKeyID
+	r.teamID = u.TeamID
 	r.providerKeyID = u.ProviderKeyID
 	r.provider = u.Provider
 	r.model = u.Model
@@ -1918,9 +1927,13 @@ func (l *Ledger) RecordUsage(ctx context.Context, u Usage, prices Prices) (float
 	// to right now, atomically with the insert — the binding is
 	// what the team budget counts, and a later reassignment must
 	// not rewrite history.
-	teamID, err := activeTeamIDForKeyTx(ctx, tx, r.gatewayKeyID)
-	if err != nil {
-		return 0, fmt.Errorf("ledger: resolve team for usage: %w", err)
+	teamID := r.teamID
+	if teamID == "" {
+		teamID2, err := activeTeamIDForKeyTx(ctx, tx, r.gatewayKeyID)
+		if err != nil {
+			return 0, fmt.Errorf("ledger: resolve team for usage: %w", err)
+		}
+		teamID = teamID2
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO usage_events

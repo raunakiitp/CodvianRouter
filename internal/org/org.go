@@ -19,6 +19,9 @@
 package org
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,6 +64,10 @@ type Team struct {
 	BudgetUSD         float64         `json:"budget_usd,omitempty"`     // 0 = unlimited
 	AllowedModels     []string        `json:"allowed_models,omitempty"` // empty = inherit org/unrestricted
 	AllowedStrategies []string        `json:"allowed_strategies,omitempty"`
+	// MinEvalQuality, when > 0, is a per-team quality floor: the team-policy
+	// gate refuses a model whose eval quality signal is below it. A model
+	// with NO eval signal is allowed (absence of evidence is not failure).
+	MinEvalQuality    float64         `json:"min_eval_quality,omitempty"` // 0 = off
 	Roles             map[string]Role `json:"roles,omitempty"` // member identity -> role
 	CreatedAt         time.Time       `json:"created_at"`
 }
@@ -90,12 +97,28 @@ type KeyBinding struct {
 	TeamID string `json:"team_id"`
 }
 
+// Invite is a single-use team invitation: the inviter shares the raw token
+// out of band (there is no mail sender), and the bearer accepts it to bind
+// their gateway key to the team with the invited role. Tokens are stored
+// hashed and never returned raw after creation.
+type Invite struct {
+	ID        string    `json:"id"`
+	TeamID    string    `json:"team_id"`
+	Role      Role      `json:"role"`
+	TokenHash string    `json:"token_hash"` // sha256 of the raw token
+	ExpiresAt time.Time `json:"expires_at"`
+	Used      bool      `json:"used"`
+	CreatedAt time.Time `json:"created_at"`
+	Inviter   string    `json:"inviter"` // key id or operator name who created the invite
+}
+
 // Store persists orgs, teams, key bindings and the audit log.
 type Store struct {
 	mu       sync.Mutex
 	orgs     map[string]*Organization
 	teams    map[string]*Team
 	bindings map[string]KeyBinding // by key id
+	invites  map[string]*Invite    // by invite id
 	audit    []AuditEntry
 	nextSeq  int
 	path     string
@@ -103,7 +126,7 @@ type Store struct {
 
 // Open loads the store from path ("" = memory only).
 func Open(path string) (*Store, error) {
-	s := &Store{orgs: map[string]*Organization{}, teams: map[string]*Team{}, bindings: map[string]KeyBinding{}, path: path}
+	s := &Store{orgs: map[string]*Organization{}, teams: map[string]*Team{}, bindings: map[string]KeyBinding{}, invites: map[string]*Invite{}, path: path}
 	if path == "" {
 		return s, nil
 	}
@@ -118,6 +141,7 @@ func Open(path string) (*Store, error) {
 		Orgs     map[string]*Organization `json:"orgs"`
 		Teams    map[string]*Team         `json:"teams"`
 		Bindings map[string]KeyBinding    `json:"bindings"`
+		Invites  map[string]*Invite       `json:"invites"`
 		Audit    []AuditEntry             `json:"audit"`
 	}
 	if err := json.Unmarshal(b, &snap); err != nil {
@@ -131,6 +155,9 @@ func Open(path string) (*Store, error) {
 	}
 	if snap.Bindings != nil {
 		s.bindings = snap.Bindings
+	}
+	if snap.Invites != nil {
+		s.invites = snap.Invites
 	}
 	if snap.Audit != nil {
 		s.audit = snap.Audit
@@ -149,7 +176,7 @@ func (s *Store) persist() error {
 	if s.path == "" {
 		return nil
 	}
-	snap := map[string]any{"orgs": s.orgs, "teams": s.teams, "bindings": s.bindings, "audit": s.audit}
+	snap := map[string]any{"orgs": s.orgs, "teams": s.teams, "bindings": s.bindings, "invites": s.invites, "audit": s.audit}
 	b, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
 		return err
@@ -379,7 +406,7 @@ func (s *Store) DeleteOrg(id string, actor Role) error {
 }
 
 // UpdateTeam updates a team's name, budget, allowed models and strategies.
-func (s *Store) UpdateTeam(id, name string, budgetUSD float64, allowedModels, allowedStrategies []string, actor Role) error {
+func (s *Store) UpdateTeam(id, name string, budgetUSD float64, allowedModels, allowedStrategies []string, minEvalQuality float64, actor Role) error {
 	if !actor.CanManage() {
 		return errors.New("org: actor role cannot manage teams")
 	}
@@ -395,7 +422,8 @@ func (s *Store) UpdateTeam(id, name string, budgetUSD float64, allowedModels, al
 	t.BudgetUSD = budgetUSD
 	t.AllowedModels = allowedModels
 	t.AllowedStrategies = allowedStrategies
-	s.auditLocked(string(actor), "team.update", id, fmt.Sprintf("name=%s budget_usd=%v", t.Name, t.BudgetUSD))
+	t.MinEvalQuality = minEvalQuality
+	s.auditLocked(string(actor), "team.update", id, fmt.Sprintf("name=%s budget_usd=%v min_eval_quality=%v", t.Name, t.BudgetUSD, t.MinEvalQuality))
 	return s.persist()
 }
 
@@ -415,6 +443,132 @@ func (s *Store) DeleteTeam(teamID string) error {
 	delete(s.teams, teamID)
 	s.auditLocked("system", "team.delete", teamID, "")
 	return s.persist()
+}
+
+// CreateInvite creates a single-use invite token for a team, valid 7 days.
+// The raw token is returned to the caller (to share out of band); only the
+// hash is stored. Returns (inviteID, rawToken, error).
+func (s *Store) CreateInvite(teamID string, role Role, inviter string, actor Role) (string, string, error) {
+	if !role.Valid() {
+		return "", "", errors.New("org: invalid role")
+	}
+	if !actor.CanManage() {
+		return "", "", errors.New("org: actor role cannot create invites")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.teams[teamID]; !ok {
+		return "", "", errors.New("org: unknown team")
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	token := hex.EncodeToString(raw)
+	hash := sha256.Sum256([]byte(token))
+	id := "inv-" + hex.EncodeToString(hash[:8])
+	inv := &Invite{
+		ID:        id,
+		TeamID:    teamID,
+		Role:      Role(role),
+		TokenHash: hex.EncodeToString(hash[:]),
+		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
+		CreatedAt: time.Now(),
+		Inviter:   inviter,
+	}
+	s.invites[id] = inv
+	s.auditLocked(string(actor), "team.invite.create", id, teamID+"="+string(role))
+	if err := s.persist(); err != nil {
+		return "", "", err
+	}
+	return id, token, nil
+}
+
+// ListInvites returns pending (not used, not expired) invites for a team.
+func (s *Store) ListInvites(teamID string) ([]*Invite, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.teams[teamID]; !ok {
+		return nil, errors.New("org: unknown team")
+	}
+	now := time.Now()
+	out := []*Invite{}
+	for _, inv := range s.invites {
+		if inv.TeamID != teamID || inv.Used || inv.ExpiresAt.Before(now) {
+			continue
+		}
+		out = append(out, inv)
+	}
+	return out, nil
+}
+
+// AcceptInvite consumes a single-use invite and binds the key to the team
+// with the invited role. Returns the invite's team id.
+func (s *Store) AcceptInvite(token, keyID, actor string) (string, error) {
+	if keyID == "" || actor == "" {
+		return "", errors.New("org: key id and actor required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hash := sha256.Sum256([]byte(token))
+	h := hex.EncodeToString(hash[:])
+	var inv *Invite
+	for _, c := range s.invites {
+		if c.TokenHash == h {
+			inv = c
+			break
+		}
+	}
+	if inv == nil {
+		return "", errors.New("org: invite not found")
+	}
+	if inv.Used {
+		return "", errors.New("org: invite already used")
+	}
+	if inv.ExpiresAt.Before(time.Now()) {
+		return "", errors.New("org: invite expired")
+	}
+	if _, ok := s.teams[inv.TeamID]; !ok {
+		return "", errors.New("org: invite's team no longer exists")
+	}
+	inv.Used = true
+	if err := s.BindKeyLocked(keyID, inv.TeamID, inv.Role); err != nil {
+		inv.Used = false // rollback the used mark on bind failure
+		return "", err
+	}
+	s.auditLocked(actor, "team.invite.accept", inv.ID, inv.TeamID+"="+keyID)
+	if err := s.persist(); err != nil {
+		return inv.TeamID, err
+	}
+	return inv.TeamID, nil
+}
+
+// RevokeInvite revokes a pending invite.
+func (s *Store) RevokeInvite(id string, actor Role) error {
+	if !actor.CanManage() {
+		return errors.New("org: actor role cannot revoke invites")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inv, ok := s.invites[id]
+	if !ok {
+		return errors.New("org: unknown invite")
+	}
+	if inv.Used {
+		return errors.New("org: invite already used")
+	}
+	delete(s.invites, id)
+	s.auditLocked(string(actor), "team.invite.revoke", id, inv.TeamID)
+	return s.persist()
+}
+
+// BindKeyLocked binds a key to a team with a role (caller holds s.mu).
+func (s *Store) BindKeyLocked(keyID, teamID string, role Role) error {
+	if _, ok := s.teams[teamID]; !ok {
+		return errors.New("org: unknown team")
+	}
+	s.bindings[keyID] = KeyBinding{KeyID: keyID, TeamID: teamID}
+	return nil
 }
 
 // SetRole assigns a role on a team (or org when teamID is "").

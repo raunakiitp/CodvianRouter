@@ -36,6 +36,7 @@ type teamBudgetStatus struct {
 	WindowEnd            time.Time
 	EstimatedListCostUSD float64
 	MeteredCostUSD       float64
+	EvalCostUSD          float64
 	HasUnpricedUsage     bool
 	Exceeded             bool
 }
@@ -72,6 +73,11 @@ func (s *Server) teamStatus(ctx context.Context, team ledger.Team, now time.Time
 		}
 		st.EstimatedListCostUSD += (float64(sl.PromptTokens)*p[0] + float64(sl.CompletionTokens)*p[1]) / 1e6
 	}
+	evalCost, err := s.ledger.EvalCostForTeam(ctx, team.ID, st.WindowStart, st.WindowEnd)
+	if err != nil {
+		return st, err
+	}
+	st.EvalCostUSD = evalCost
 	st.Exceeded = st.EstimatedListCostUSD >= *team.MaxBudgetUSD || st.HasUnpricedUsage
 	return st, nil
 }
@@ -213,6 +219,20 @@ func (s *Server) evaluateTeamPolicy(ctx context.Context, keyID, model, strategy 
 			Status:  http.StatusForbidden,
 			Message: fmt.Sprintf("routing strategy %q not allowed for this team", strategy),
 			Type:    "team_policy",
+		}
+	}
+	// §A11.8: per-team eval quality floor. A model with NO eval signal is
+	// allowed (absence of evidence is not failure); only a measured signal
+	// below the floor refuses, with a distinct error type.
+	if model != "" && team.MinEvalQuality > 0 {
+		sig, known := s.EvalModelSignal(model, 0)
+		if known && sig.PassRate < team.MinEvalQuality {
+			st.RecordDenial(keyID, team.ID, fmt.Sprintf("model %s eval quality %.3f below team floor %.3f", model, sig.PassRate, team.MinEvalQuality))
+			return &teamPolicyRefusal{
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("model %q eval quality below the team's quality floor", model),
+				Type:    "eval_quality",
+			}
 		}
 	}
 	org := st.OrgOf(team.ID)
