@@ -33,6 +33,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
+	"github.com/raunakiitp/codvian-router/internal/org"
 )
 
 // apiTeamView builds one team's API row: the stored fields plus
@@ -118,6 +119,7 @@ type apiTeamCreate struct {
 	MaxBudgetUSD   *float64 `json:"max_budget_usd,omitempty"`
 	BudgetDuration string   `json:"budget_duration,omitempty"`
 	Members        []string `json:"members,omitempty"`
+	OrgID          string   `json:"org_id,omitempty"`
 }
 
 // newAPIID mints a server-generated resource id (team-<8 hex> or
@@ -216,6 +218,34 @@ func (s *Server) handleAPITeamsCreate(w http.ResponseWriter, r *http.Request) {
 			// never be left behind by a failed create.
 			_ = s.ledger.DeleteTeam(ctx, create.ID)
 			writeServerError(w, http.StatusInternalServerError, "could not assign team members")
+			return
+		}
+	}
+	// Mirror the team into the org store when an org_id is given, so a
+	// team created through /api/teams is visible through the org/team face
+	// and vice versa (§A11.4). The ledger is authoritative here: if the
+	// org-store mirror fails we roll the ledger team back.
+	if create.OrgID != "" {
+		ost, err := s.ensureOrgStore()
+		if err != nil || ost == nil {
+			_ = s.ledger.DeleteTeam(ctx, create.ID)
+			writeServerError(w, http.StatusInternalServerError, "could not open org store")
+			return
+		}
+		var budget float64
+		if create.MaxBudgetUSD != nil {
+			budget = *create.MaxBudgetUSD
+		}
+		if err := ost.AddTeam(&org.Team{
+			ID:                create.ID,
+			OrgID:             create.OrgID,
+			Name:              create.Name,
+			BudgetUSD:         budget,
+			AllowedModels:     nil,
+			AllowedStrategies: nil,
+		}, org.RoleOwner); err != nil {
+			_ = s.ledger.DeleteTeam(ctx, create.ID)
+			writeError(w, http.StatusBadRequest, "org-store team create failed: "+err.Error())
 			return
 		}
 	}
@@ -493,6 +523,22 @@ func (s *Server) handleAPITeamPatch(w http.ResponseWriter, r *http.Request, team
 		writeServerError(w, http.StatusInternalServerError, "could not save team")
 		return
 	}
+	// Mirror name/budget into the org store when the team belongs to one
+	// (§A11.4). The /api/teams face does not carry allowlists, so the
+	// org-store allowlists are left as-is.
+	ost, err := s.ensureOrgStore()
+	if err == nil && ost != nil {
+		if ot, ok := ost.Team(teamID); ok {
+			var budget float64
+			if next.MaxBudgetUSD != nil {
+				budget = *next.MaxBudgetUSD
+			}
+			if err := ost.UpdateTeam(teamID, next.Name, budget, ot.AllowedModels, ot.AllowedStrategies, org.RoleOwner); err != nil {
+				writeServerError(w, http.StatusInternalServerError, "org-store team update failed: "+err.Error())
+				return
+			}
+		}
+	}
 	now := time.Now()
 	if membersPresent {
 		want := map[string]bool{}
@@ -540,6 +586,16 @@ func (s *Server) handleAPITeamDelete(w http.ResponseWriter, r *http.Request, tea
 	if err := s.ledger.DeleteTeam(ctx, teamID); err != nil {
 		writeServerError(w, http.StatusInternalServerError, "could not delete team")
 		return
+	}
+	// Mirror the delete into the org store when the team belongs to one (§A11.4).
+	ost, err := s.ensureOrgStore()
+	if err == nil && ost != nil {
+		if _, ok := ost.Team(teamID); ok {
+			if err := ost.DeleteTeam(teamID); err != nil {
+				writeServerError(w, http.StatusInternalServerError, "org-store team delete failed: "+err.Error())
+				return
+			}
+		}
 	}
 	if s.cfg != nil && s.configPersist != nil {
 		prevCfg := append([]config.TeamConfig(nil), s.cfg.Teams...)

@@ -1966,7 +1966,6 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "DELETE", "/api/org/teams/{id}/roles", s.handleOrgTeamRolesRemove)
 	s.register(mux, "POST", "/api/org/{id}/roles", s.handleOrgRolesSet)
 	s.register(mux, "GET", "/api/org/{id}/roles", s.handleOrgRolesList)
-	s.register(mux, "DELETE", "/api/org/{id}/roles", s.handleOrgRolesRemove)
 	s.register(mux, "POST", "/api/operators", s.handleOperatorsCreate)
 	s.register(mux, "GET", "/api/operators", s.handleOperatorsList)
 	s.register(mux, "POST", "/api/operators/{name}/disable", s.handleOperatorsDisable)

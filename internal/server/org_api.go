@@ -7,6 +7,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
@@ -22,9 +23,13 @@ import (
 // instance (not a package global), so two Servers with different data
 // dirs stay isolated.
 type orgState struct {
-	mu       sync.Mutex
-	store    *org.Store
+	mu    sync.Mutex
+	store *org.Store
+	// storeErr records a fatal open error (reported on every call).
 	storeErr error
+	// divergenceLogged ensures the org-store vs ledger divergence check
+	// runs at most once per server lifetime.
+	divergenceLogged bool
 }
 
 func (s *Server) orgStateInit() *orgState {
@@ -39,24 +44,61 @@ func (s *Server) orgStateInit() *orgState {
 func (s *Server) ensureOrgStore() (*org.Store, error) {
 	st := s.orgStateInit()
 	st.mu.Lock()
-	defer st.mu.Unlock()
 	if st.storeErr != nil {
+		st.mu.Unlock()
 		return nil, st.storeErr
 	}
 	if st.store != nil {
+		st.mu.Unlock()
 		return st.store, nil
 	}
+	st.mu.Unlock()
 	var path string
 	if s.cfg != nil && s.cfg.DataDir != "" {
 		path = filepath.Join(s.cfg.DataDir, "org.json")
 	}
 	store, err := org.Open(path)
 	if err != nil {
+		st.mu.Lock()
 		st.storeErr = err
+		st.mu.Unlock()
 		return nil, err
 	}
+	st.mu.Lock()
 	st.store = store
-	return st.store, nil
+	needLog := s.ledger != nil && !st.divergenceLogged
+	st.divergenceLogged = true
+	st.mu.Unlock()
+	if needLog {
+		s.logOrgStoreDivergence(store)
+	}
+	return store, nil
+}
+
+// logOrgStoreDivergence logs (never fails) any pre-existing mismatch
+// between the org-store teams and the ledger teams, so an operator can
+// see divergence between the two team models (§A11.4). It runs once
+// per server lifetime, after the org store is first opened.
+func (s *Server) logOrgStoreDivergence(store *org.Store) {
+	ledTeams, err := s.ledger.ListTeams(context.Background())
+	if err != nil {
+		s.logger.Printf("org store: could not list ledger teams for divergence check: %v", err)
+		return
+	}
+	ledIDs := map[string]bool{}
+	for _, t := range ledTeams {
+		ledIDs[t.ID] = true
+	}
+	for _, ot := range store.Teams() {
+		if !ledIDs[ot.ID] {
+			s.logger.Printf("org store divergence: team %q (%q) in org store but not in ledger", ot.ID, ot.Name)
+		}
+	}
+	for _, lt := range ledTeams {
+		if _, ok := store.Team(lt.ID); !ok {
+			s.logger.Printf("org store divergence: team %q (%q) in ledger but not in org store", lt.ID, lt.Name)
+		}
+	}
 }
 
 type orgTeamView struct {
@@ -104,8 +146,9 @@ func (s *Server) handleOrgSummary(w http.ResponseWriter, r *http.Request) {
 
 // orgCreateInput is the org-create body.
 type orgCreateInput struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	DefaultBudgetUSD float64 `json:"default_budget_usd,omitempty"`
 }
 
 // handleOrgCreate (POST /api/org) creates/boootstraps an org.
@@ -122,11 +165,18 @@ func (s *Server) handleOrgCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	if err := st.AddOrg(&org.Organization{ID: in.ID, Name: in.Name}, org.RoleOwner); err != nil {
+	bootstrap := len(st.Orgs()) == 0
+	if !bootstrap {
+		_, _, ok := s.requireOrgRole(w, r, "")
+		if !ok {
+			return
+		}
+	}
+	if err := st.AddOrg(&org.Organization{ID: in.ID, Name: in.Name, DefaultBudgetUSD: in.DefaultBudgetUSD}, org.RoleOwner); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": in.ID, "name": in.Name})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": in.ID, "name": in.Name, "default_budget_usd": in.DefaultBudgetUSD, "bootstrap": bootstrap})
 }
 
 // orgTeamInput is the team-create body.
@@ -407,6 +457,214 @@ func (s *Server) handleOrgAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st.Audit(limit))
 }
 
+// orgUpdateInput is the org-update body (partial: omit fields to keep them).
+type orgUpdateInput struct {
+	Name             *string  `json:"name,omitempty"`
+	DefaultBudgetUSD *float64 `json:"default_budget_usd,omitempty"`
+}
+
+// orgTeamUpdateInput is the team-update body (partial).
+type orgTeamUpdateInput struct {
+	Name              *string  `json:"name,omitempty"`
+	BudgetUSD         *float64 `json:"budget_usd,omitempty"`
+	AllowedModels     []string `json:"allowed_models,omitempty"`
+	AllowedStrategies []string `json:"allowed_strategies,omitempty"`
+}
+
+// handleOrgUpdate serves PATCH /api/org/{id}: rename and/or set the
+// default budget. Role-checked (org-level), audited.
+func (s *Server) handleOrgUpdate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "org id required")
+		return
+	}
+	_, actorRole, ok := s.requireOrgRole(w, r, "")
+	if !ok {
+		return
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "org store unavailable")
+		return
+	}
+	var in orgUpdateInput
+	r.Body = http.MaxBytesReader(w, r.Body, maxAdminJSONBody)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	current := st.OrgByID(id)
+	if current == nil {
+		writeError(w, http.StatusNotFound, "org not found")
+		return
+	}
+	name := current.Name
+	if in.Name != nil {
+		name = *in.Name
+	}
+	budget := current.DefaultBudgetUSD
+	if in.DefaultBudgetUSD != nil {
+		budget = *in.DefaultBudgetUSD
+	}
+	if err := st.UpdateOrg(id, name, budget, actorRole); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+// handleOrgDelete serves DELETE /api/org/{id}. Refuses while teams exist.
+func (s *Server) handleOrgDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "org id required")
+		return
+	}
+	_, actorRole, ok := s.requireOrgRole(w, r, "")
+	if !ok {
+		return
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "org store unavailable")
+		return
+	}
+	if err := st.DeleteOrg(id, actorRole); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "deleted": true})
+}
+
+// handleOrgTeamUpdate serves PATCH /api/org/teams/{id}: name, budget,
+// allowed models/strategies. Role-checked (team-level), audited.
+func (s *Server) handleOrgTeamUpdate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "team id required")
+		return
+	}
+	_, actorRole, ok := s.requireOrgRole(w, r, id)
+	if !ok {
+		return
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "org store unavailable")
+		return
+	}
+	current, ok := st.Team(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "team not found")
+		return
+	}
+	var in orgTeamUpdateInput
+	r.Body = http.MaxBytesReader(w, r.Body, maxAdminJSONBody)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	name := current.Name
+	if in.Name != nil {
+		name = *in.Name
+	}
+	budget := current.BudgetUSD
+	if in.BudgetUSD != nil {
+		budget = *in.BudgetUSD
+	}
+	models := current.AllowedModels
+	if in.AllowedModels != nil {
+		models = in.AllowedModels
+	}
+	strategies := current.AllowedStrategies
+	if in.AllowedStrategies != nil {
+		strategies = in.AllowedStrategies
+	}
+	if err := st.UpdateTeam(id, name, budget, models, strategies, actorRole); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Mirror into the ledger twin so the team budget gate sees it.
+	if s.ledger != nil {
+		ledgerTeam := ledger.Team{
+			ID:             id,
+			Name:           name,
+			Description:    "",
+			Status:         "active",
+			MaxBudgetUSD:   nil,
+			BudgetDuration: "",
+		}
+		if budget > 0 {
+			ledgerTeam.MaxBudgetUSD = &budget
+			ledgerTeam.BudgetDuration = "30d"
+		}
+		if err := s.ledger.SetTeam(r.Context(), ledgerTeam); err != nil {
+			writeError(w, http.StatusBadRequest, "ledger team update failed: "+err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+}
+
+// handleOrgTeamDelete serves DELETE /api/org/teams/{id}: unbinds its keys,
+// removes the ledger twin, deletes the org-store team. Audited.
+func (s *Server) handleOrgTeamDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "team id required")
+		return
+	}
+	_, actorRole, ok := s.requireOrgRole(w, r, id)
+	if !ok {
+		return
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "org store unavailable")
+		return
+	}
+	for _, keyID := range st.TeamKeyBindings(id) {
+		if err := st.UnbindKey(keyID, actorRole); err != nil {
+			writeError(w, http.StatusBadRequest, "unbind key "+keyID+": "+err.Error())
+			return
+		}
+		if s.ledger != nil {
+			if _, err := s.ledger.UnassignKeyFromTeam(r.Context(), keyID, time.Now()); err != nil {
+				writeError(w, http.StatusBadRequest, "ledger unbind key "+keyID+": "+err.Error())
+				return
+			}
+		}
+	}
+	if err := st.DeleteTeam(id); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if s.ledger != nil {
+		if err := s.ledger.DeleteTeam(r.Context(), id); err != nil {
+			writeError(w, http.StatusBadRequest, "ledger team delete failed: "+err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "deleted": true})
+}
+
 // registerOrgRoutes wires the P3-A management API (guard rows exist).
 func (s *Server) registerOrgRoutes(mux *http.ServeMux) {
 	s.register(mux, "GET", "/api/org", s.handleOrgSummary)
@@ -417,4 +675,8 @@ func (s *Server) registerOrgRoutes(mux *http.ServeMux) {
 	s.register(mux, "GET", "/api/org/audit", s.handleOrgAudit)
 	s.register(mux, "GET", "/api/org/analytics", s.handleOrgAnalytics)
 	s.register(mux, "GET", "/api/org/teams/{id}/analytics", s.handleOrgTeamAnalytics)
+	s.register(mux, "PATCH", "/api/org/{id}", s.handleOrgUpdate)
+	s.register(mux, "DELETE", "/api/org/{id}", s.handleOrgDelete)
+	s.register(mux, "PATCH", "/api/org/teams/{id}", s.handleOrgTeamUpdate)
+	s.register(mux, "DELETE", "/api/org/teams/{id}", s.handleOrgTeamDelete)
 }

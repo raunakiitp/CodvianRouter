@@ -21,6 +21,7 @@ package org
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -337,6 +338,67 @@ func (s *Store) AddTeam(t *Team, actor Role) error {
 	return s.persist()
 }
 
+// UpdateOrg renames an org and/or sets its default budget.
+func (s *Store) UpdateOrg(id, name string, defaultBudgetUSD float64, actor Role) error {
+	if !actor.CanManage() {
+		return errors.New("org: actor role cannot manage orgs")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o, ok := s.orgs[id]
+	if !ok {
+		return errors.New("org: unknown org")
+	}
+	if name != "" {
+		o.Name = name
+	}
+	o.DefaultBudgetUSD = defaultBudgetUSD
+	s.auditLocked(string(actor), "org.update", id, fmt.Sprintf("name=%s default_budget_usd=%v", o.Name, o.DefaultBudgetUSD))
+	return s.persist()
+}
+
+// DeleteOrg removes an org. Refuses while teams exist.
+func (s *Store) DeleteOrg(id string, actor Role) error {
+	if !actor.CanManage() {
+		return errors.New("org: actor role cannot manage orgs")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o, ok := s.orgs[id]
+	if !ok {
+		return errors.New("org: unknown org")
+	}
+	for _, t := range s.teams {
+		if t.OrgID == id {
+			return fmt.Errorf("org: %q has teams; delete them first", id)
+		}
+	}
+	delete(s.orgs, id)
+	s.auditLocked(string(actor), "org.delete", id, o.Name)
+	return s.persist()
+}
+
+// UpdateTeam updates a team's name, budget, allowed models and strategies.
+func (s *Store) UpdateTeam(id, name string, budgetUSD float64, allowedModels, allowedStrategies []string, actor Role) error {
+	if !actor.CanManage() {
+		return errors.New("org: actor role cannot manage teams")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.teams[id]
+	if !ok {
+		return errors.New("org: unknown team")
+	}
+	if name != "" {
+		t.Name = name
+	}
+	t.BudgetUSD = budgetUSD
+	t.AllowedModels = allowedModels
+	t.AllowedStrategies = allowedStrategies
+	s.auditLocked(string(actor), "team.update", id, fmt.Sprintf("name=%s budget_usd=%v", t.Name, t.BudgetUSD))
+	return s.persist()
+}
+
 // DeleteTeam removes a team and all its associated data.
 func (s *Store) DeleteTeam(teamID string) error {
 	s.mu.Lock()
@@ -466,6 +528,31 @@ func (s *Store) TeamForKey(keyID string) *Team {
 	}
 	c := *t
 	return &c
+}
+
+// Team returns one team by id (nil when unknown).
+func (s *Store) Team(id string) (*Team, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.teams[id]
+	if !ok {
+		return nil, false
+	}
+	c := *t
+	return &c, true
+}
+
+// TeamKeyBindings returns the key ids bound to a team.
+func (s *Store) TeamKeyBindings(teamID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []string{}
+	for keyID, binding := range s.bindings {
+		if binding.TeamID == teamID {
+			out = append(out, keyID)
+		}
+	}
+	return out
 }
 
 // RoleOf returns a member's role on a team (team-level wins; else org-level).
