@@ -208,3 +208,265 @@ func (s *Server) handleRoleRemove(w http.ResponseWriter, r *http.Request, id str
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"member": member, "removed": true})
 }
+
+// handleOrgTeamInvitesCreate serves POST /api/org/teams/{id}/invites {role}.
+// Creates a single-use invite token (valid 7 days) for the team. Owner/admin
+// only; the raw token is returned once and must be shared out of band.
+func (s *Server) handleOrgTeamInvitesCreate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "team id required")
+		return
+	}
+	actor, role, ok := s.requireOrgRole(w, r, id)
+	if !ok {
+		return
+	}
+	var in struct {
+		Role string `json:"role"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxAdminJSONBody)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if !org.Role(in.Role).Valid() {
+		writeError(w, http.StatusBadRequest, "valid role required")
+		return
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "org store unavailable")
+		return
+	}
+	inviteID, token, err := st.CreateInvite(id, org.Role(in.Role), actor, role)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Return the raw token once; it is never stored reversibly.
+	writeJSON(w, http.StatusCreated, map[string]any{"id": inviteID, "token": token, "team_id": id, "role": in.Role, "expires_in_hours": 168})
+}
+
+// handleOrgTeamInvitesList serves GET /api/org/teams/{id}/invites.
+// Lists pending (not used, not expired) invites; token hashes are hidden.
+func (s *Server) handleOrgTeamInvitesList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "team id required")
+		return
+	}
+	if _, _, ok := s.requireOrgRole(w, r, id); !ok {
+		return
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "org store unavailable")
+		return
+	}
+	invites, err := st.ListInvites(id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	out := []map[string]any{}
+	for _, inv := range invites {
+		out = append(out, map[string]any{
+			"id":         inv.ID,
+			"role":       string(inv.Role),
+			"expires_at": inv.ExpiresAt,
+			"inviter":    inv.Inviter,
+			"created_at": inv.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"invites": out})
+}
+
+// handleOrgInviteAccept serves POST /api/org/invites/accept {token, key_id}.
+// Consumes the single-use invite and binds key_id to the team with the invited
+// role. Token hashes are stored; the raw token is single-use.
+func (s *Server) handleOrgInviteAccept(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var in struct {
+		Token string `json:"token"`
+		KeyID string `json:"key_id"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxAdminJSONBody)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if in.Token == "" || in.KeyID == "" {
+		writeError(w, http.StatusBadRequest, "token and key_id required")
+		return
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "org store unavailable")
+		return
+	}
+	identity := s.dashOperatorName(r)
+	if identity == "" {
+		identity = s.callerKeyID(r)
+	}
+	teamID, err := st.AcceptInvite(in.Token, in.KeyID, identity)
+	if err != nil {
+		switch err.Error() {
+		case "org: invite already used", "org: invite expired":
+			writeError(w, http.StatusGone, err.Error())
+		case "org: invite not found":
+			writeError(w, http.StatusNotFound, err.Error())
+		default:
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"team_id": teamID, "key_id": in.KeyID, "consumed": true})
+}
+
+// handleOrgInviteRevoke serves POST /api/org/invites/{id}/revoke.
+// Revokes a pending (not used, not expired) invite. Owner/admin only.
+func (s *Server) handleOrgInviteRevoke(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "invite id required")
+		return
+	}
+	_, role, ok := s.requireOrgRole(w, r, "")
+	if !ok {
+		return
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "org store unavailable")
+		return
+	}
+	if err := st.RevokeInvite(id, role); err != nil {
+		switch err.Error() {
+		case "org: invite already used":
+			writeError(w, http.StatusGone, err.Error())
+		default:
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "revoked": true})
+}
+
+// callerBelongsToOrg reports whether keyID has a role on orgID (org-level)
+// or on any team under orgID (team-level).
+func callerBelongsToOrg(st *org.Store, orgID, keyID string) bool {
+	if _, ok := st.ExplicitRoleOf("", keyID); ok {
+		// org-level role: check it is on this org (single-org model:
+		// SetRole with teamID "" assigns to the first org; if there is
+		// more than one org, require an explicit team-level role to be
+		// unambiguous).
+		orgs := st.Orgs()
+		if len(orgs) == 1 && orgs[0].ID == orgID {
+			return true
+		}
+	}
+	team := st.TeamForKey(keyID)
+	if team != nil && team.OrgID == orgID {
+		return true
+	}
+	for _, t := range st.Teams() {
+		if t.OrgID == orgID {
+			if _, ok := st.ExplicitRoleOf(t.ID, keyID); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// handleOrgSelect serves POST /api/org/select {org_id}: records the
+// selected org in the caller's dashboard session. The caller must belong
+// to the org (org-level role or team-level role on one of its teams),
+// else 403.
+func (s *Server) handleOrgSelect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var in struct {
+		OrgID string `json:"org_id"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxAdminJSONBody)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if in.OrgID == "" {
+		writeError(w, http.StatusBadRequest, "org_id required")
+		return
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "org store unavailable")
+		return
+	}
+	if st.OrgByID(in.OrgID) == nil {
+		writeError(w, http.StatusNotFound, "org not found")
+		return
+	}
+	keyID := s.callerKeyID(r)
+	if keyID == "" {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	if !callerBelongsToOrg(st, in.OrgID, keyID) {
+		writeError(w, http.StatusForbidden, "org: caller is not a member of this org")
+		return
+	}
+	c, cerr := r.Cookie(dashSessionCookie)
+	if cerr != nil || c.Value == "" {
+		writeError(w, http.StatusBadRequest, "no dashboard session; select an org after logging in")
+		return
+	}
+	dst, derr := s.dashboardAuth()
+	if derr != nil || dst == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "dashboard auth unavailable")
+		return
+	}
+	if err := dst.SetSelectedOrg(c.Value, in.OrgID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"org_id": in.OrgID, "selected": true})
+}
+
+// handleOrgSelected serves GET /api/org/selected: returns the caller's
+// selected org (empty string when none).
+func (s *Server) handleOrgSelected(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	c, cerr := r.Cookie(dashSessionCookie)
+	selected := ""
+	if cerr == nil && c.Value != "" {
+		dst, derr := s.dashboardAuth()
+		if derr == nil && dst != nil {
+			if orgID, ok := dst.SelectedOrg(c.Value); ok {
+				selected = orgID
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"org_id": selected})
+}

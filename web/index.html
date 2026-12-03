@@ -3853,6 +3853,86 @@ resp = client.chat.completions.create(
               </div>
             </section>
 
+            <!-- A11 org actions: create org/team, bind/unbind key, set role (live endpoints). -->
+            <section class="view" id="view-org-actions">
+              <div class="page-head">
+                <div>
+                  <h1>Organization / Team actions</h1>
+                  <p>Create orgs and teams, bind/unbind gateway keys, and set member roles — live against POST /api/org and POST /api/org/teams/* (admin key).</p>
+                </div>
+              </div>
+              <div class="card" style="margin-bottom:14px">
+                <div class="card-body">
+                  <div class="row" style="gap:10px; flex-wrap:wrap">
+                    <div style="flex:1; min-width:260px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Create organization</h4>
+                      <form id="orgCreateForm" style="display:flex; flex-direction:column; gap:6px">
+                        <input id="orgCreateId" type="text" placeholder="org id" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="orgCreateName" type="text" placeholder="name" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="orgCreateBudget" type="number" placeholder="default_budget_usd (0 = unlimited)" step="any" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <button class="btn small" type="submit">Create org</button>
+                        <div id="orgCreateMsg" style="font-size:12px; color:var(--text-2); margin-top:4px"></div>
+                      </form>
+                    </div>
+                    <div style="flex:1; min-width:260px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Create team</h4>
+                      <form id="teamCreateForm" style="display:flex; flex-direction:column; gap:6px">
+                        <input id="teamCreateId" type="text" placeholder="team id" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="teamCreateOrgId" type="text" placeholder="org_id" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="teamCreateName" type="text" placeholder="name" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="teamCreateBudget" type="number" placeholder="budget_usd" step="any" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="teamCreateModels" type="text" placeholder="allowed_models (comma separated)" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <button class="btn small" type="submit">Create team</button>
+                        <div id="teamCreateMsg" style="font-size:12px; color:var(--text-2); margin-top:4px"></div>
+                      </form>
+                    </div>
+                  </div>
+                  <div class="row" style="gap:10px; flex-wrap:wrap; margin-top:10px">
+                    <div style="flex:1; min-width:260px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Bind / unbind key</h4>
+                      <form id="teamBindForm" style="display:flex; flex-direction:column; gap:6px">
+                        <input id="bindTeamId" type="text" placeholder="team_id" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="bindKeyId" type="text" placeholder="key_id" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <button class="btn small" type="submit">Bind key</button>
+                        <button class="btn small ghost" type="button" id="teamUnbindBtn">Unbind key</button>
+                        <div id="bindMsg" style="font-size:12px; color:var(--text-2); margin-top:4px"></div>
+                      </form>
+                      <input id="unbindTeamId" type="text" placeholder="team_id" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text); margin-top:6px"/>
+                      <input id="unbindKeyId" type="text" placeholder="key_id" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                    </div>
+                    <div style="flex:1; min-width:260px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Set member role</h4>
+                      <form id="roleSetForm" style="display:flex; flex-direction:column; gap:6px">
+                        <input id="roleOrgId" type="text" placeholder="org_id (org-level) or leave blank for team" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="roleTeamId" type="text" placeholder="team_id (team-level)" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="roleMember" type="text" placeholder="member (key id)" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <input id="roleRole" type="text" placeholder="role (owner/admin/member/viewer)" style="font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                        <button class="btn small" type="submit">Set role</button>
+                        <div id="roleMsg" style="font-size:12px; color:var(--text-2); margin-top:4px"></div>
+                      </form>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- A11 org audit log: live from GET /api/org/audit, newest first, limit control. -->
+              <div class="card">
+                <div class="card-head"><h3>Org audit log</h3><div class="right"><span class="sub" id="orgAuditMeta">Newest first</span></div></div>
+                <div class="card-body">
+                  <div class="row" style="gap:8px; align-items:flex-end; flex-wrap:wrap; margin-bottom:8px">
+                    <label style="font-size:12.5px; color:var(--text-2); margin:0">Limit</label>
+                    <input id="orgAuditLimit" type="number" value="50" min="1" max="200" step="1" style="width:90px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                    <button class="btn small" id="orgAuditLoadBtn">Load audit</button>
+                  </div>
+                  <table>
+                    <thead><tr><th style="text-align:left">At</th><th style="text-align:left">Actor</th><th style="text-align:left">Action</th><th style="text-align:left">Target</th><th style="text-align:left">Detail</th></tr></thead>
+                    <tbody id="orgAuditBody"></tbody>
+                  </table>
+                  <div id="orgAuditEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No audit entries.</div>
+                  <div id="orgAuditError" style="color:var(--red); font-weight:600; font-size:12.5px; margin-top:6px"></div>
+                </div>
+              </div>
+            </section>
             <!-- P3-B Evaluation Schedules -->
             <section class="view" id="view-eval-schedules">
               <div class="page-head">
@@ -4521,6 +4601,186 @@ function renderQuotaFreeTier(pools){
   });
   el.innerHTML = rows.join("");
 }
+/* ---------- A11 Organizations & Teams: live from /api/org ---------- */
+var orgTeamsKeyed = false; /* last successful load sent an admin key */
+
+function escHtmlOrg(v){ return escHtml(v==null? "": v); }
+
+function orgTeamsRender(orgs, teams){
+  var ob = $("#orgsBody");
+  if(ob){
+    if(!orgs || !orgs.length){
+      ob.innerHTML = "";
+      $("#orgsEmpty").style.display = "";
+      $("#orgsMeta").textContent = orgs? orgs.length + " organizations" : "0 organizations";
+    } else {
+      $("#orgsEmpty").style.display = "none";
+      $("#orgsMeta").textContent = orgs.length + " organizations";
+      var rows = orgs.map(function(o){
+        var roles = o.roles? Object.keys(o.roles).length : 0;
+        return "<tr><td style=\"font-weight:600\">"+escHtmlOrg(o.name)+"</td>"+
+          "<td class=\"num\">"+o.team_count+"</td>"+
+          "<td class=\"num\">"+(o.default_budget_usd>0? "$"+o.default_budget_usd.toFixed(2): "\u2014")+"</td>"+
+          "<td style=\"font-size:12px; color:var(--text-3)\">"+escHtmlOrg(o.created_at? new Date(o.created_at).toLocaleDateString(): "\u2014")+"</td>"+
+          "<td class=\"num\">"+roles+"</td></tr>";
+      }).join("");
+      ob.innerHTML = rows;
+    }
+  }
+  var tb = $("#teamsBody");
+  if(tb){
+    if(!teams || !teams.length){
+      tb.innerHTML = "";
+      $("#teamsEmpty").style.display = "";
+      $("#teamsMeta").textContent = "0 teams";
+    } else {
+      $("#teamsEmpty").style.display = "none";
+      $("#teamsMeta").textContent = teams.length + " teams";
+      var trows = teams.map(function(t){
+        var members = t.roles? Object.keys(t.roles).length : 0;
+        return "<tr><td style=\"font-weight:600\">"+escHtmlOrg(t.name)+"</td>"+
+          "<td style=\"font-size:12px; color:var(--text-3)\">"+escHtmlOrg(t.org_id)+"</td>"+
+          "<td class=\"num\">"+(t.budget_usd>0? "$"+t.budget_usd.toFixed(2): "\u2014")+"</td>"+
+          "<td style=\"font-size:12px\">"+(t.allowed_models&&t.allowed_models.length? t.allowed_models.join(", "): "\u2014")+"</td>"+
+          "<td style=\"font-size:12px\">"+(t.allowed_strategies&&t.allowed_strategies.length? t.allowed_strategies.join(", "): "\u2014")+"</td>"+
+          "<td class=\"num\">"+members+"</td>"+
+          "<td style=\"font-size:12px; color:var(--text-3)\">"+escHtmlOrg(t.created_at? new Date(t.created_at).toLocaleDateString(): "\u2014")+"</td></tr>";
+      }).join("");
+      tb.innerHTML = trows;
+    }
+  }
+}
+
+function orgTeamsLoad(){
+  var headers = adminHeaders();
+  if(!headers) return; /* adminHeaders already toasted */
+  fetch("/api/org", {headers: headers}).then(function(r){
+    if(r.status === 401 || r.status === 403){
+      $("#orgTeamsKeyCard").style.display = "";
+      $("#orgTeamsErrorCard").style.display = "none";
+      $("#orgsBody").innerHTML = ""; $("#teamsBody").innerHTML = "";
+      $("#orgsEmpty").style.display = ""; $("#teamsEmpty").style.display = "";
+      $("#orgsMeta").textContent = "Sign in with an admin key";
+      $("#teamsMeta").textContent = "";
+      return;
+    }
+    if(!r.ok){ throw new Error("HTTP " + r.status); }
+    return r.json();
+  }).then(function(d){
+    orgTeamsKeyed = true;
+    $("#orgTeamsKeyCard").style.display = "none";
+    $("#orgTeamsErrorCard").style.display = "none";
+    orgTeamsRender(d.orgs || [], d.teams || []);
+  }).catch(function(err){
+    $("#orgTeamsError").textContent = "Could not load orgs/teams: " + (err && err.message? err.message: "fetch failed");
+    $("#orgTeamsErrorCard").style.display = "";
+  });
+}
+
+if($("#orgTeamsRefreshBtn")){ $("#orgTeamsRefreshBtn").addEventListener("click", function(){ orgTeamsLoad(); }); }
+if($("#orgTeamsLoadBtn")){ $("#orgTeamsLoadBtn").addEventListener("click", function(){ orgTeamsLoad(); }); }
+/* org action forms: create org/team, bind/unbind key, set role (live endpoints). */
+function orgActionMsg(id, msg){
+  var el = $(id); if(el) el.textContent = msg || "";
+}
+function orgActionResult(id, ok, msg){
+  var el = $(id); if(el){ el.textContent = (ok? "OK: " : "Error: ") + (msg||""); el.style.color = ok? "var(--green)" : "var(--red)"; }
+}
+function orgJsonBody(form){
+  var out = {};
+  var inputs = form.querySelectorAll("input");
+  for(var i = 0; i < inputs.length; i++){
+    var inp = inputs[i];
+    if(!inp.name && !inp.id) continue;
+    var key = inp.name || inp.id;
+    var v = inp.value.trim();
+    if(key === "allowed_models" || key === "allowed_strategies"){
+      out[key] = v? v.split(",").map(function(s){ return s.trim(); }).filter(function(s){ return s !== ""; }) : [];
+    } else if(key === "default_budget_usd" || key === "budget_usd"){
+      out[key] = v === ""? 0 : parseFloat(v);
+    } else {
+      out[key] = v;
+    }
+  }
+  return out;
+}
+function orgPost(path, body, msgId, onOk){
+  var headers = adminHeaders();
+  if(!headers) return;
+  fetch(path, {method: "POST", headers: headers, body: JSON.stringify(body)}).then(function(r){
+    if(r.status === 401 || r.status === 403){ orgActionResult(msgId, false, "401/403 — admin key required"); return; }
+    if(!r.ok){ return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j&&j.error&&j.error.message? ": "+j.error.message: "")); }); }
+    return r.json();
+  }).then(function(d){
+    orgActionResult(msgId, true, JSON.stringify(d));
+    if(onOk) onOk(d);
+  }).catch(function(err){
+    orgActionResult(msgId, false, err && err.message? err.message: "request failed");
+  });
+}
+
+$("#orgCreateForm").addEventListener("submit", function(e){
+  e.preventDefault();
+  var body = orgJsonBody(e.target);
+  orgPost("/api/org", body, "orgCreateMsg");
+});
+$("#teamCreateForm").addEventListener("submit", function(e){
+  e.preventDefault();
+  var body = orgJsonBody(e.target);
+  orgPost("/api/org/teams", body, "teamCreateMsg");
+});
+$("#teamBindForm").addEventListener("submit", function(e){
+  e.preventDefault();
+  var tid = $("#bindTeamId").value.trim(), kid = $("#bindKeyId").value.trim();
+  if(!tid || !kid){ orgActionResult("bindMsg", false, "team_id and key_id required"); return; }
+  orgPost("/api/org/teams/" + encodeURIComponent(tid) + "/bind", {key_id: kid}, "bindMsg");
+});
+$("#teamUnbindBtn").addEventListener("click", function(){
+  var tid = $("#unbindTeamId").value.trim(), kid = $("#unbindKeyId").value.trim();
+  if(!tid || !kid){ orgActionResult("bindMsg", false, "team_id and key_id required"); return; }
+  orgPost("/api/org/teams/" + encodeURIComponent(tid) + "/unbind", {key_id: kid}, "bindMsg");
+});
+$("#roleSetForm").addEventListener("submit", function(e){
+  e.preventDefault();
+  var orgId = $("#roleOrgId").value.trim(), teamId = $("#roleTeamId").value.trim(), member = $("#roleMember").value.trim(), role = $("#roleRole").value.trim();
+  if(!member || !role){ orgActionResult("roleMsg", false, "member and role required"); return; }
+  var body = {member: member, role: role};
+  var path = orgId? ("/api/org/" + encodeURIComponent(orgId) + "/roles") : ("/api/org/teams/" + encodeURIComponent(teamId) + "/roles");
+  orgPost(path, body, "roleMsg");
+});
+
+/* Org audit log: live from GET /api/org/audit, newest first, limit control. */
+function orgAuditLoad(){
+  var headers = adminHeaders();
+  if(!headers) return;
+  var limit = $("#orgAuditLimit").value.trim() || "50";
+  fetch("/api/org/audit?limit=" + encodeURIComponent(limit), {headers: headers}).then(function(r){
+    if(r.status === 401 || r.status === 403){ $("#orgAuditBody").innerHTML = ""; $("#orgAuditEmpty").style.display = ""; $("#orgAuditError").textContent = "401/403 — admin key required"; $("#orgAuditError").style.display = ""; return; }
+    if(!r.ok){ throw new Error("HTTP " + r.status); }
+    return r.json();
+  }).then(function(d){
+    var entries = d && d.audit? d.audit : (Array.isArray(d)? d : []);
+    var tb = $("#orgAuditBody");
+    tb.innerHTML = "";
+    if(!entries.length){ $("#orgAuditEmpty").style.display = ""; $("#orgAuditError").style.display = "none"; return; }
+    $("#orgAuditEmpty").style.display = "none"; $("#orgAuditError").style.display = "none";
+    $("#orgAuditMeta").textContent = entries.length + " entries (newest first)";
+    var rows = entries.map(function(e){
+      return "<tr><td style=\"font-size:12px; color:var(--text-3)\">"+escHtmlOrg(e.at)+"</td>"+
+        "<td style=\"font-size:12px\">"+escHtmlOrg(e.actor)+"</td>"+
+        "<td style=\"font-size:12px; font-weight:600\">"+escHtmlOrg(e.action)+"</td>"+
+        "<td style=\"font-size:12px\">"+escHtmlOrg(e.target)+"</td>"+
+        "<td style=\"font-size:12px; color:var(--text-2)\">"+escHtmlOrg(e.detail)+"</td></tr>";
+    }).join("");
+    tb.innerHTML = rows;
+  }).catch(function(err){
+    $("#orgAuditError").textContent = "Could not load audit: " + (err && err.message? err.message: "fetch failed");
+    $("#orgAuditError").style.display = "";
+  });
+}
+if($("#orgAuditLoadBtn")){ $("#orgAuditLoadBtn").addEventListener("click", orgAuditLoad); }
+
+
 function go(view){
     var target = $("#view-" + view); if(!target) return;
     /* The Auto-router section shows the last REAL routing decision:
@@ -4587,6 +4847,8 @@ function go(view){
     if(view === "eval-schedules"){ a12EvalLoad(false); }
     /* Same for Audit: the live audit feed, refreshed on open. */
     if(view === "audit"){ m10_9LoadAudit(m10_9Keyed); }
+    /* Same for Organizations & Teams: live orgs + teams from /api/org. */
+    if(view === "org-teams"){ orgTeamsLoad(); }
     /* Same for Evaluation Schedules: live schedules + global run feed,
        refreshed on open (P3-B dashboard wiring). */
     if(view === "eval-schedules"){ evalSchedLoadAll(evalSchedKeyed); }

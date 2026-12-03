@@ -470,6 +470,25 @@ func (l *Ledger) UsageSlicesForTeam(ctx context.Context, teamID string, start, e
 	return out, nil
 }
 
+// EvalCostForTeam sums the eval-spend rows (kind = 'eval') attributed to a
+// team inside a window — the §A11.8 breakdown line of the team/org
+// analytics. Rows carry the team id at record time via the schedule's
+// team_id override; the SUM is priced cost only (0 when nothing was
+// recorded or the team has no eval spend).
+func (l *Ledger) EvalCostForTeam(ctx context.Context, teamID string, start, end time.Time) (float64, error) {
+	var cost float64
+	err := l.rdb.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(cost_usd), 0)
+		FROM usage_events
+		WHERE team_id = ? AND ok = 1 AND shared = 0 AND kind = 'eval'
+		  AND ts >= ? AND ts < ?`,
+		teamID, start.UnixMilli(), end.UnixMilli()).Scan(&cost)
+	if err != nil {
+		return 0, fmt.Errorf("ledger: eval cost for team: %w", err)
+	}
+	return cost, nil
+}
+
 // TeamMemberUsageSlice is one (key, provider, model) group's usage
 // inside a team's window — the per-key rows of the cost-center
 // report.

@@ -625,6 +625,14 @@ var guardRouteTable = []GuardRoute{
 	{Method: "POST", Path: "/api/org/{id}/roles", Tier: TierAlwaysProtected, Description: "Set a member's role on an org. Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
 	{Method: "GET", Path: "/api/org/{id}/roles", Tier: TierManagement, Description: "List roles on an org. Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
 	{Method: "DELETE", Path: "/api/org/roles/{org_id}/{member}", Tier: TierAlwaysProtected, Description: "Remove a member's role on an org. Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
+	// A11.6 member invitations
+	{Method: "POST", Path: "/api/org/teams/{id}/invites", Tier: TierAlwaysProtected, Description: "Create a single-use invite token for a team (valid 7 days). Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/api/org/teams/{id}/invites", Tier: TierManagement, Description: "List pending invites for a team (token hashes hidden). Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/api/org/invites/accept", Tier: TierAlwaysProtected, Description: "Consume a single-use invite and bind a gateway key to the team with the invited role.", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/api/org/invites/{id}/revoke", Tier: TierAlwaysProtected, Description: "Revoke a pending invite. Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
+	// A11.7 org switching
+	{Method: "POST", Path: "/api/org/select", Tier: TierAlwaysProtected, Description: "Select the org the dashboard session operates in (must belong to caller). Management auth (admin scope) required.", Scopes: []string{"admin"}},
+	{Method: "GET", Path: "/api/org/selected", Tier: TierManagement, Description: "Return the caller's selected org (empty when none). Management auth (admin scope) required.", Scopes: []string{"admin"}},
 	// A11.2 dashboard operator accounts
 	{Method: "POST", Path: "/api/operators", Tier: TierAlwaysProtected, Description: "Create a dashboard operator account (first bootstraps as owner). Management auth (admin scope) required.", Scopes: []string{"admin"}},
 	{Method: "GET", Path: "/api/operators", Tier: TierManagement, Description: "List dashboard operator accounts (names, roles, disabled flag; no password hashes). Management auth (admin scope) required.", Scopes: []string{"admin"}},

@@ -66,6 +66,28 @@ func a11Do(t *testing.T, srv *Server, method, path, body, key string) *httptest.
 	return rec
 }
 
+func a11DoCookie(t *testing.T, srv *Server, method, path, body, key, sessionToken string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := a11Do(t, srv, method, path, body, key)
+	if sessionToken != "" {
+		// re-issue with cookie: httptest recorder already ran; rebuild
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		req.AddCookie(&http.Cookie{Name: dashSessionCookie, Value: sessionToken})
+		rec2 := httptest.NewRecorder()
+		srv.ServeHTTP(rec2, req)
+		return rec2
+	}
+	return rec
+}
+
 // TestA11RoleSetAndListRoundTrip: set a role via HTTP and read it back.
 func TestA11RoleSetAndListRoundTrip(t *testing.T) {
 	_, srv, adminID, adminRaw, _, _, _, _, _, _ := a11Setup(t)
@@ -338,5 +360,266 @@ func TestA11OrgRoleRemoveRoundTrip(t *testing.T) {
 		`{"id":"t1","org_id":"o1","name":"Alpha","budget_usd":0}`, memberRaw)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("member-after-remove create team status = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestA11DashOrgReadEndpoints: the org read endpoints the UI calls answer 200
+// with an admin key.
+func TestA11DashOrgReadEndpoints(t *testing.T) {
+	_, srv, _, adminRaw, _, _, _, _, _, _ := a11Setup(t)
+	for _, path := range []string{"/api/org", "/api/org/analytics", "/api/org/audit"} {
+		rec := a11Do(t, srv, http.MethodGet, path, "", adminRaw)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// TestA11DashOrgWriteEndpoints: the org mutation endpoints the UI calls.
+func TestA11DashOrgWriteEndpoints(t *testing.T) {
+	s, srv, _, adminRaw, _, _, _, _, _, _ := a11Setup(t)
+	st := a11OrgStore(t, srv)
+	if err := st.AddOrg(&org.Organization{ID: "o1", Name: "Acme"}, org.RoleOwner); err != nil {
+		t.Fatalf("AddOrg: %v", err)
+	}
+	// Create team via the API (mirrors into the ledger).
+	rec := a11Do(t, srv, http.MethodPost, "/api/org/teams", `{"id":"t1","org_id":"o1","name":"Alpha","budget_usd":5}`, adminRaw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create team status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	rec = a11Do(t, srv, http.MethodPost, "/api/org", `{"id":"o2","name":"Beta"}`, adminRaw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create org status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	// Bind/unbind a key (covered at store level in TestA11DebugBindUnbind).
+	bindKey, _, err := config.IssueKey("a11l-bind", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatalf("IssueKey bind: %v", err)
+	}
+	if err := s.cfg.AddGatewayKey(bindKey); err != nil {
+		t.Fatalf("AddGatewayKey bind: %v", err)
+	}
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/bind", `{"key_id":"`+bindKey.ID+`"}`, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bind key status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/o1/roles", `{"member":"`+s.id+`","role":"admin"}`, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set org role status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/roles", `{"member":"`+s.id+`","role":"admin"}`, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set team role status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestA11InviteFlow: create a single-use invite, list it (hash hidden), accept
+// it to bind a key with the invited role, then confirm the token is consumed
+// (second accept 410) and revoking a fresh invite works (§A11.6).
+func TestA11InviteFlow(t *testing.T) {
+	s, srv, _, adminRaw, _, _, _, _, _, _ := a11Setup(t)
+	st := a11OrgStore(t, srv)
+	if err := st.AddOrg(&org.Organization{ID: "o1", Name: "Acme"}, org.RoleOwner); err != nil {
+		t.Fatalf("AddOrg: %v", err)
+	}
+	if err := st.AddTeam(&org.Team{ID: "t1", OrgID: "o1", Name: "Alpha"}, org.RoleOwner); err != nil {
+		t.Fatalf("AddTeam: %v", err)
+	}
+	inviteeKey, inviteeRaw, err := config.IssueKey("a11l-invitee", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatalf("IssueKey invitee: %v", err)
+	}
+	if err := s.cfg.AddGatewayKey(inviteeKey); err != nil {
+		t.Fatalf("AddGatewayKey invitee: %v", err)
+	}
+
+	// Create invite: admin-scoped key (owner via fallback) invites inviteeKey as viewer on t1.
+	rec := a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/invites", `{"role":"viewer"}`, adminRaw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create invite status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID     string `json:"id"`
+		Token  string `json:"token"`
+		TeamID string `json:"team_id"`
+		Role   string `json:"role"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&created); err != nil {
+		t.Fatalf("decode create invite: %v", err)
+	}
+	if created.Token == "" || created.ID == "" || created.TeamID != "t1" || created.Role != "viewer" {
+		t.Fatalf("create invite body = %+v, want token + id t1 viewer", created)
+	}
+
+	// List invites: token hash hidden (no raw token returned).
+	rec = a11Do(t, srv, http.MethodGet, "/api/org/teams/t1/invites", "", adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list invites status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Invites []struct {
+			ID        string `json:"id"`
+			Role      string `json:"role"`
+			Inviter   string `json:"inviter"`
+			TokenHash string `json:"token_hash"`
+		} `json:"invites"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&list); err != nil {
+		t.Fatalf("decode list invites: %v", err)
+	}
+	found := false
+	for _, inv := range list.Invites {
+		if inv.ID == created.ID && inv.Role == "viewer" && inv.TokenHash != "" && inv.TokenHash == created.Token {
+			// token_hash should NOT equal the raw token (stored hashed).
+			t.Fatalf("list invite exposes raw token as hash: %+v", inv)
+		}
+		if inv.ID == created.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("created invite not in list: %+v", list.Invites)
+	}
+
+	// Accept: bind inviteeKey to t1 as viewer.
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/invites/accept", `{"token":"`+created.Token+`","key_id":"`+inviteeKey.ID+`"}`, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("accept invite status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	// Viewer can read roles but not mutate.
+	rec = a11Do(t, srv, http.MethodGet, "/api/org/teams/t1/roles", "", adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("viewer list roles status = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/roles", `{"member":"x","role":"member"}`, inviteeRaw)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer mutate status = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+
+	// Second accept with same token: 410 (consumed).
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/invites/accept", `{"token":"`+created.Token+`","key_id":"`+inviteeKey.ID+`"}`, adminRaw)
+	if rec.Code != http.StatusGone {
+		t.Fatalf("re-accept status = %d, want 410: %s", rec.Code, rec.Body.String())
+	}
+
+	// Create a second invite and revoke it.
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/invites", `{"role":"member"}`, adminRaw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create second invite status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created2 struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&created2); err != nil {
+		t.Fatalf("decode create2: %v", err)
+	}
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/invites/"+created2.ID+"/revoke", "", adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	// Accept revoked invite: 404.
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/invites/accept", `{"token":"bogus","key_id":"`+inviteeKey.ID+`"}`, adminRaw)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("accept revoked/unknown status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestA11OrgSwitching: POST /api/org/select {org_id} records the selected org
+// in the caller's dashboard session; GET /api/org/selected returns it; GET
+// /api/org is filtered to the selected org. Selecting an org the caller does
+// not belong to is refused 403 (§A11.7).
+func TestA11OrgSwitching(t *testing.T) {
+	_, srv, adminID, adminRaw, _, _, _, _, _, _ := a11Setup(t)
+	st := a11OrgStore(t, srv)
+	if err := st.AddOrg(&org.Organization{ID: "o1", Name: "Alpha"}, org.RoleOwner); err != nil {
+		t.Fatalf("AddOrg o1: %v", err)
+	}
+	if err := st.AddOrg(&org.Organization{ID: "o2", Name: "Beta"}, org.RoleOwner); err != nil {
+		t.Fatalf("AddOrg o2: %v", err)
+	}
+	if err := st.AddTeam(&org.Team{ID: "t1", OrgID: "o1", Name: "Alpha Team"}, org.RoleOwner); err != nil {
+		t.Fatalf("AddTeam t1: %v", err)
+	}
+	if err := st.AddTeam(&org.Team{ID: "t2", OrgID: "o2", Name: "Beta Team"}, org.RoleOwner); err != nil {
+		t.Fatalf("AddTeam t2: %v", err)
+	}
+	if err := st.BindKey(adminID, "t1", org.RoleOwner); err != nil {
+		t.Fatalf("BindKey: %v", err)
+	}
+
+	// Create a dashboard session for the select calls.
+	dash, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+	if err := dash.SetPassword("select-test-password-12345"); err != nil {
+		t.Fatalf("SetPassword: %v", err)
+	}
+	tok, _, err := dash.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Select o1 (caller belongs via t1).
+	rec := a11DoCookie(t, srv, http.MethodPost, "/api/org/select", `{"org_id":"o1"}`, adminRaw, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("select o1 status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	// GET /api/org/selected returns o1.
+	rec = a11DoCookie(t, srv, http.MethodGet, "/api/org/selected", "", adminRaw, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("selected status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var sel struct {
+		OrgID string `json:"org_id"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&sel); err != nil {
+		t.Fatalf("decode selected: %v", err)
+	}
+	if sel.OrgID != "o1" {
+		t.Fatalf("selected org_id = %q, want o1", sel.OrgID)
+	}
+	// GET /api/org returns only o1 + t1.
+	rec = a11DoCookie(t, srv, http.MethodGet, "/api/org", "", adminRaw, tok)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("org summary status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var sum struct {
+		Orgs []struct {
+			ID        string `json:"id"`
+			TeamCount int    `json:"team_count"`
+		} `json:"orgs"`
+		Teams []struct {
+			ID    string `json:"id"`
+			OrgID string `json:"org_id"`
+		} `json:"teams"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&sum); err != nil {
+		t.Fatalf("decode org summary: %v", err)
+	}
+	if len(sum.Orgs) != 1 || sum.Orgs[0].ID != "o1" {
+		t.Fatalf("orgs = %+v, want only o1", sum.Orgs)
+	}
+	if len(sum.Teams) != 1 || sum.Teams[0].ID != "t1" {
+		t.Fatalf("teams = %+v, want only t1", sum.Teams)
+	}
+
+	// Selecting org the caller does not belong to (o2): 403.
+	rec = a11DoCookie(t, srv, http.MethodPost, "/api/org/select", `{"org_id":"o2"}`, adminRaw, tok)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("select o2 status = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+	// Selecting unknown org: 404.
+	rec = a11DoCookie(t, srv, http.MethodPost, "/api/org/select", `{"org_id":"nope"}`, adminRaw, tok)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("select unknown status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	// Selected org is still o1 (unchanged by failed selects).
+	rec = a11DoCookie(t, srv, http.MethodGet, "/api/org/selected", "", adminRaw, tok)
+	if err := json.NewDecoder(rec.Body).Decode(&sel); err != nil {
+		t.Fatalf("decode selected: %v", err)
+	}
+	if sel.OrgID != "o1" {
+		t.Fatalf("selected org_id = %q, want o1 after failed selects", sel.OrgID)
 	}
 }

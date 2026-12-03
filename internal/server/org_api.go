@@ -49,8 +49,9 @@ func (s *Server) ensureOrgStore() (*org.Store, error) {
 		return nil, st.storeErr
 	}
 	if st.store != nil {
+		store := st.store
 		st.mu.Unlock()
-		return st.store, nil
+		return store, nil
 	}
 	st.mu.Unlock()
 	var path string
@@ -122,8 +123,17 @@ func orgTeamViewOf(t *org.Team) orgTeamView {
 	}
 }
 
+type orgView struct {
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	DefaultBudgetUSD float64           `json:"default_budget_usd,omitempty"`
+	Roles            map[string]string `json:"roles,omitempty"` // member identity -> role
+	CreatedAt        time.Time         `json:"created_at"`
+	TeamCount        int               `json:"team_count"`
+}
+
 type orgSummaryView struct {
-	Orgs     int           `json:"orgs"`
+	Orgs     []orgView     `json:"orgs"`
 	Teams    []orgTeamView `json:"teams"`
 	Bindings []string      `json:"bindings"` // bound key ids
 }
@@ -135,13 +145,67 @@ func (s *Server) handleOrgSummary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "org store unavailable: "+err.Error())
 		return
 	}
-	view := orgSummaryView{Orgs: len(st.Orgs())}
+	// §A11.7: honour the selected org. When a dashboard session has a
+	// selection, return only that org and its teams; otherwise return all.
+	selectedOrg := ""
+	if c, cerr := r.Cookie(dashSessionCookie); cerr == nil && c.Value != "" {
+		dst, derr := s.dashboardAuth()
+		if derr == nil && dst != nil {
+			if orgID, ok := dst.SelectedOrg(c.Value); ok {
+				selectedOrg = orgID
+			}
+		}
+	}
+	orgMap := map[string]*orgView{}
+	for _, o := range st.Orgs() {
+		if selectedOrg != "" && o.ID != selectedOrg {
+			continue
+		}
+		orgMap[o.ID] = &orgView{
+			ID:               o.ID,
+			Name:             o.Name,
+			DefaultBudgetUSD: o.DefaultBudgetUSD,
+			Roles:            orgRoleStrings(o.Roles),
+			CreatedAt:        o.CreatedAt,
+		}
+	}
+	teamCount := map[string]int{}
 	for _, t := range st.Teams() {
+		if selectedOrg != "" && t.OrgID != selectedOrg {
+			continue
+		}
+		teamCount[t.OrgID]++
+	}
+	for id, ov := range orgMap {
+		if c, ok := teamCount[id]; ok {
+			ov.TeamCount = c
+		}
+	}
+	view := orgSummaryView{Teams: []orgTeamView{}, Bindings: []string{}}
+	for _, o := range st.Orgs() {
+		if selectedOrg != "" && o.ID != selectedOrg {
+			continue
+		}
+		view.Orgs = append(view.Orgs, *orgMap[o.ID])
+	}
+	for _, t := range st.Teams() {
+		if selectedOrg != "" && t.OrgID != selectedOrg {
+			continue
+		}
 		view.Teams = append(view.Teams, orgTeamViewOf(t))
 	}
 	// Bindings are not enumerated here (a key id is sensitive); the
 	// audit log records bind/unbind actions with the key ids.
 	writeJSON(w, http.StatusOK, view)
+}
+
+// orgRoleStrings converts a role map to string values for JSON output.
+func orgRoleStrings(roles map[string]org.Role) map[string]string {
+	out := map[string]string{}
+	for m, r := range roles {
+		out[m] = string(r)
+	}
+	return out
 }
 
 // orgCreateInput is the org-create body.
@@ -187,6 +251,7 @@ type orgTeamInput struct {
 	BudgetUSD         float64  `json:"budget_usd"`
 	AllowedModels     []string `json:"allowed_models"`
 	AllowedStrategies []string `json:"allowed_strategies"`
+	MinEvalQuality    float64  `json:"min_eval_quality"`
 }
 
 // handleOrgTeamCreate (POST /api/org/teams).
@@ -204,7 +269,7 @@ func (s *Server) handleOrgTeamCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := &org.Team{ID: in.ID, OrgID: in.OrgID, Name: in.Name, BudgetUSD: in.BudgetUSD,
-		AllowedModels: in.AllowedModels, AllowedStrategies: in.AllowedStrategies}
+		AllowedModels: in.AllowedModels, AllowedStrategies: in.AllowedStrategies, MinEvalQuality: in.MinEvalQuality}
 	// The operator key's scope maps to an owner-level actor here (this
 	// server has no separate identity store; the gateway key IS the
 	// admin principal, so manage actions are authorized by admin scope).
@@ -261,6 +326,7 @@ func (s *Server) handleOrgTeamBind(w http.ResponseWriter, r *http.Request) {
 	if in.TeamID != "" {
 		teamID = in.TeamID
 	}
+	s.logger.Printf("DEBUG bind: teamID=%q keyID=%q", teamID, in.KeyID)
 	if err := st.BindKey(in.KeyID, teamID, org.RoleOwner); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -290,6 +356,7 @@ func (s *Server) handleOrgTeamUnbind(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing key_id")
 		return
 	}
+	s.logger.Printf("DEBUG unbind: keyID=%q", keyID)
 	if err := st.UnbindKey(keyID, org.RoleOwner); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -328,6 +395,7 @@ func (s *Server) handleOrgAnalytics(w http.ResponseWriter, r *http.Request) {
 		WindowEnd            time.Time `json:"window_end"`
 		EstimatedListCostUSD float64   `json:"estimated_list_cost_usd"`
 		MeteredCostUSD       float64   `json:"metered_cost_usd"`
+		EvalCostUSD          float64   `json:"eval_cost_usd"`
 		HasUnpricedUsage     bool      `json:"has_unpriced_usage"`
 		Exceeded             bool      `json:"exceeded"`
 		RequestCount         int       `json:"request_count"`
@@ -357,6 +425,7 @@ func (s *Server) handleOrgAnalytics(w http.ResponseWriter, r *http.Request) {
 				v.WindowEnd = st.WindowEnd
 				v.EstimatedListCostUSD = st.EstimatedListCostUSD
 				v.MeteredCostUSD = st.MeteredCostUSD
+				v.EvalCostUSD = st.EvalCostUSD
 				v.HasUnpricedUsage = st.HasUnpricedUsage
 				v.Exceeded = st.Exceeded
 			}
@@ -421,6 +490,7 @@ func (s *Server) handleOrgTeamAnalytics(w http.ResponseWriter, r *http.Request) 
 			v["window_end"] = st.WindowEnd
 			v["estimated_list_cost_usd"] = st.EstimatedListCostUSD
 			v["metered_cost_usd"] = st.MeteredCostUSD
+			v["eval_cost_usd"] = st.EvalCostUSD
 			v["has_unpriced_usage"] = st.HasUnpricedUsage
 			v["exceeded"] = st.Exceeded
 		}
@@ -469,6 +539,7 @@ type orgTeamUpdateInput struct {
 	BudgetUSD         *float64 `json:"budget_usd,omitempty"`
 	AllowedModels     []string `json:"allowed_models,omitempty"`
 	AllowedStrategies []string `json:"allowed_strategies,omitempty"`
+	MinEvalQuality    *float64 `json:"min_eval_quality,omitempty"`
 }
 
 // handleOrgUpdate serves PATCH /api/org/{id}: rename and/or set the
@@ -593,7 +664,11 @@ func (s *Server) handleOrgTeamUpdate(w http.ResponseWriter, r *http.Request) {
 	if in.AllowedStrategies != nil {
 		strategies = in.AllowedStrategies
 	}
-	if err := st.UpdateTeam(id, name, budget, models, strategies, actorRole); err != nil {
+	minEvalQuality := current.MinEvalQuality
+	if in.MinEvalQuality != nil {
+		minEvalQuality = *in.MinEvalQuality
+	}
+	if err := st.UpdateTeam(id, name, budget, models, strategies, minEvalQuality, actorRole); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

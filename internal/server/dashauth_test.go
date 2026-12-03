@@ -475,7 +475,7 @@ func TestDashAuthSessionExpires(t *testing.T) {
 	}
 	// An expired session is dropped on sight.
 	st.mu.Lock()
-	st.sessions[tok] = time.Now().Add(-time.Minute)
+	st.sessions[tok] = dashSession{expiresAt: time.Now().Add(-time.Minute)}
 	st.mu.Unlock()
 	if st.ValidSession(tok) {
 		t.Fatal("expired session must be invalid")

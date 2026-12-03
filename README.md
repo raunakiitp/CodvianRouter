@@ -244,8 +244,8 @@ with real keys touch the network.
 
 ## API compatibility
 
-**383 registered routes** (197 GET · 132 POST · 24 DELETE · 24 PATCH ·
-6 PUT), tiered as 12 local-only, 68 always-protected and 303 management.
+**404 registered routes** (202 GET · 142 POST · 28 DELETE · 26 PATCH ·
+6 PUT), tiered as 12 local-only, 84 always-protected and 308 management.
 The full list with request/response shapes is generated into
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md) (regeneration is
 reproducible and checked).
@@ -522,7 +522,7 @@ Browse what the catalog offers with `./codvian-router catalog`.
 
 ## Testing and CI
 
-- **62 packages with tests** (of 63 packages), **5,676 test functions**,
+- **62 packages with tests** (of 63 packages), **5,697 test functions**,
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
