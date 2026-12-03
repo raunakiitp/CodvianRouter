@@ -326,7 +326,6 @@ func (s *Server) handleOrgTeamBind(w http.ResponseWriter, r *http.Request) {
 	if in.TeamID != "" {
 		teamID = in.TeamID
 	}
-	s.logger.Printf("DEBUG bind: teamID=%q keyID=%q", teamID, in.KeyID)
 	if err := st.BindKey(in.KeyID, teamID, org.RoleOwner); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -356,7 +355,6 @@ func (s *Server) handleOrgTeamUnbind(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing key_id")
 		return
 	}
-	s.logger.Printf("DEBUG unbind: keyID=%q", keyID)
 	if err := st.UnbindKey(keyID, org.RoleOwner); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -521,6 +522,105 @@ func TestA11InviteFlow(t *testing.T) {
 	rec = a11Do(t, srv, http.MethodPost, "/api/org/invites/accept", `{"token":"bogus","key_id":"`+inviteeKey.ID+`"}`, adminRaw)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("accept revoked/unknown status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestA11InviteAcceptRecordsRole (§1): an admin-scoped invite must
+// record the invited role on accept, so the invitee can immediately
+// perform manage actions. A viewer invite must still only allow read.
+func TestA11InviteAcceptRecordsRole(t *testing.T) {
+	for i := 0; i < 3; i++ {
+		t.Run(fmt.Sprintf("iter-%d", i), func(t *testing.T) {
+			s, srv, _, adminRaw, _, _, _, _, _, _ := a11Setup(t)
+			st := a11OrgStore(t, srv)
+			if err := st.AddOrg(&org.Organization{ID: "o1", Name: "Acme"}, org.RoleOwner); err != nil {
+				t.Fatalf("AddOrg: %v", err)
+			}
+			if err := st.AddTeam(&org.Team{ID: "t1", OrgID: "o1", Name: "Alpha"}, org.RoleOwner); err != nil {
+				t.Fatalf("AddTeam: %v", err)
+			}
+
+			// Case 1: ADMIN invite → accept → role=admin → can mutate.
+			inviteeAdminKey, inviteeAdminRaw, err := config.IssueKey("a11l-admin-invitee", []string{"chat", "admin"}, 0)
+			if err != nil {
+				t.Fatalf("IssueKey admin invitee: %v", err)
+			}
+			if err := s.cfg.AddGatewayKey(inviteeAdminKey); err != nil {
+				t.Fatalf("AddGatewayKey admin invitee: %v", err)
+			}
+
+			rec := a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/invites", `{"role":"admin"}`, adminRaw)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create admin invite status = %d: %s", rec.Code, rec.Body.String())
+			}
+			var createdAdmin struct {
+				ID     string `json:"id"`
+				Token  string `json:"token"`
+				TeamID string `json:"team_id"`
+				Role   string `json:"role"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&createdAdmin); err != nil {
+				t.Fatalf("decode admin invite: %v", err)
+			}
+			if createdAdmin.Role != "admin" {
+				t.Fatalf("admin invite role = %q, want admin", createdAdmin.Role)
+			}
+
+			// Accept the admin invite.
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/invites/accept", `{"token":"`+createdAdmin.Token+`","key_id":"`+inviteeAdminKey.ID+`"}`, adminRaw)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("accept admin invite status = %d: %s", rec.Code, rec.Body.String())
+			}
+
+			// RoleOf must now return admin for this key.
+			if role := st.RoleOf("t1", inviteeAdminKey.ID); role != org.RoleAdmin {
+				t.Fatalf("RoleOf(admin invitee) = %v, want admin", role)
+			}
+
+			// Admin can mutate (create a team).
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/teams", `{"id":"t2","org_id":"o1","name":"Beta"}`, inviteeAdminRaw)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("admin invitee create team status = %d, want 201: %s", rec.Code, rec.Body.String())
+			}
+
+			// Case 2: VIEWER invite → accept → role=viewer → cannot mutate.
+			inviteeViewerKey, inviteeViewerRaw, err := config.IssueKey("a11l-viewer-invitee", []string{"chat"}, 0)
+			if err != nil {
+				t.Fatalf("IssueKey viewer invitee: %v", err)
+			}
+			if err := s.cfg.AddGatewayKey(inviteeViewerKey); err != nil {
+				t.Fatalf("AddGatewayKey viewer invitee: %v", err)
+			}
+
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/teams/t1/invites", `{"role":"viewer"}`, adminRaw)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create viewer invite status = %d: %s", rec.Code, rec.Body.String())
+			}
+			var createdViewer struct {
+				ID     string `json:"id"`
+				Token  string `json:"token"`
+				TeamID string `json:"team_id"`
+				Role   string `json:"role"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&createdViewer); err != nil {
+				t.Fatalf("decode viewer invite: %v", err)
+			}
+
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/invites/accept", `{"token":"`+createdViewer.Token+`","key_id":"`+inviteeViewerKey.ID+`"}`, adminRaw)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("accept viewer invite status = %d: %s", rec.Code, rec.Body.String())
+			}
+
+			if role := st.RoleOf("t1", inviteeViewerKey.ID); role != org.RoleViewer {
+				t.Fatalf("RoleOf(viewer invitee) = %v, want viewer", role)
+			}
+
+			// Viewer cannot mutate.
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/teams", `{"id":"t3","org_id":"o1","name":"Gamma"}`, inviteeViewerRaw)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("viewer invitee mutate status = %d, want 403: %s", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 

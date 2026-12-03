@@ -4681,10 +4681,10 @@ if($("#orgTeamsRefreshBtn")){ $("#orgTeamsRefreshBtn").addEventListener("click",
 if($("#orgTeamsLoadBtn")){ $("#orgTeamsLoadBtn").addEventListener("click", function(){ orgTeamsLoad(); }); }
 /* org action forms: create org/team, bind/unbind key, set role (live endpoints). */
 function orgActionMsg(id, msg){
-  var el = $(id); if(el) el.textContent = msg || "";
+  var el = $("#" + id); if(el) el.textContent = msg || "";
 }
 function orgActionResult(id, ok, msg){
-  var el = $(id); if(el){ el.textContent = (ok? "OK: " : "Error: ") + (msg||""); el.style.color = ok? "var(--green)" : "var(--red)"; }
+  var el = $("#" + id); if(el){ el.textContent = (ok? "OK: " : "Error: ") + (msg||""); el.style.color = ok? "var(--green)" : "var(--red)"; }
 }
 function orgJsonBody(form){
   var out = {};

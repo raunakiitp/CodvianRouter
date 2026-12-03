@@ -568,6 +568,12 @@ func (s *Store) BindKeyLocked(keyID, teamID string, role Role) error {
 		return errors.New("org: unknown team")
 	}
 	s.bindings[keyID] = KeyBinding{KeyID: keyID, TeamID: teamID}
+	// Also record the role so RoleOf returns it for this key.
+	t := s.teams[teamID]
+	if t.Roles == nil {
+		t.Roles = make(map[string]Role)
+	}
+	t.Roles[keyID] = role
 	return nil
 }
 
