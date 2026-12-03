@@ -58,18 +58,18 @@ func (r Role) CanManage() bool { return r == RoleOwner || r == RoleAdmin }
 
 // Team is one tenant under an org.
 type Team struct {
-	ID                string          `json:"id"`
-	OrgID             string          `json:"org_id"`
-	Name              string          `json:"name"`
-	BudgetUSD         float64         `json:"budget_usd,omitempty"`     // 0 = unlimited
-	AllowedModels     []string        `json:"allowed_models,omitempty"` // empty = inherit org/unrestricted
-	AllowedStrategies []string        `json:"allowed_strategies,omitempty"`
+	ID                string   `json:"id"`
+	OrgID             string   `json:"org_id"`
+	Name              string   `json:"name"`
+	BudgetUSD         float64  `json:"budget_usd,omitempty"`     // 0 = unlimited
+	AllowedModels     []string `json:"allowed_models,omitempty"` // empty = inherit org/unrestricted
+	AllowedStrategies []string `json:"allowed_strategies,omitempty"`
 	// MinEvalQuality, when > 0, is a per-team quality floor: the team-policy
 	// gate refuses a model whose eval quality signal is below it. A model
 	// with NO eval signal is allowed (absence of evidence is not failure).
-	MinEvalQuality    float64         `json:"min_eval_quality,omitempty"` // 0 = off
-	Roles             map[string]Role `json:"roles,omitempty"` // member identity -> role
-	CreatedAt         time.Time       `json:"created_at"`
+	MinEvalQuality float64         `json:"min_eval_quality,omitempty"` // 0 = off
+	Roles          map[string]Role `json:"roles,omitempty"`            // member identity -> role
+	CreatedAt      time.Time       `json:"created_at"`
 }
 
 // Organization is the top-level tenant.

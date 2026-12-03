@@ -478,7 +478,7 @@ type Usage struct {
 	// to instead of resolving it from the key's active binding. Used by
 	// eval schedules bound to a team (§A11.8): their spend counts toward
 	// that team's (and its org's) budget windows.
-	TeamID           string
+	TeamID string
 	// ReasoningTokens is the provider-reported count of completion
 	// tokens spent on internal reasoning (OpenAI
 	// completion_tokens_details.reasoning_tokens, Gemini
