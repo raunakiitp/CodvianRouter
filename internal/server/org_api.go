@@ -270,10 +270,14 @@ func (s *Server) handleOrgTeamCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	t := &org.Team{ID: in.ID, OrgID: in.OrgID, Name: in.Name, BudgetUSD: in.BudgetUSD,
 		AllowedModels: in.AllowedModels, AllowedStrategies: in.AllowedStrategies, MinEvalQuality: in.MinEvalQuality}
-	// The operator key's scope maps to an owner-level actor here (this
-	// server has no separate identity store; the gateway key IS the
-	// admin principal, so manage actions are authorized by admin scope).
-	if err := st.AddTeam(t, org.RoleOwner); err != nil {
+	// Authorize the actor: a caller must be able to manage at org level.
+	// A viewer/member role (or a key with no admin scope) is refused here;
+	// an admin-scoped key with no explicit role keeps the owner fallback.
+	_, actorRole, ok := s.requireOrgRole(w, r, "")
+	if !ok {
+		return
+	}
+	if err := st.AddTeam(t, actorRole); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -326,7 +330,14 @@ func (s *Server) handleOrgTeamBind(w http.ResponseWriter, r *http.Request) {
 	if in.TeamID != "" {
 		teamID = in.TeamID
 	}
-	if err := st.BindKey(in.KeyID, teamID, org.RoleOwner); err != nil {
+	// Bind is a manage action on the target team: a viewer/member (or a
+	// key with no admin scope) is refused; the resolved actor role is
+	// what the store records.
+	_, actorRole, ok := s.requireOrgRole(w, r, teamID)
+	if !ok {
+		return
+	}
+	if err := st.BindKey(in.KeyID, teamID, actorRole); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -355,7 +366,14 @@ func (s *Server) handleOrgTeamUnbind(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing key_id")
 		return
 	}
-	if err := st.UnbindKey(keyID, org.RoleOwner); err != nil {
+	// Unbind is a manage action on the team: a viewer/member (or a key
+	// with no admin scope) is refused; the resolved actor role is what
+	// the store records.
+	_, actorRole, ok := s.requireOrgRole(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	if err := st.UnbindKey(keyID, actorRole); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

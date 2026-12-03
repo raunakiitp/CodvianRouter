@@ -228,6 +228,19 @@ func (st *OperatorStore) SetPassword(name, password string) error {
 	return st.persist()
 }
 
+// Get returns one operator (without its password hash) and whether it
+// exists. Used to resolve a dashboard session's identity and to reject a
+// session whose operator was disabled after login.
+func (st *OperatorStore) Get(name string) (Operator, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	o, ok := st.ops[name]
+	if !ok {
+		return Operator{}, false
+	}
+	return Operator{Name: o.Name, Role: o.Role, Disabled: o.Disabled, Created: o.Created}, true
+}
+
 // Verify checks name+password against the stored hash.
 func (st *OperatorStore) Verify(name, password string) bool {
 	st.mu.Lock()
@@ -285,12 +298,35 @@ func (s *Server) ensureOperatorStore() (*OperatorStore, error) {
 // s.callerKeyID, so identity is: dashboard session operator name,
 // else gateway key id.
 func (s *Server) dashOperatorName(r *http.Request) string {
-	// Sessions are anonymous (the dashboard login is the existing shared
-	// password flow); operator identity for RBAC is the gateway key id,
-	// resolved by requireOrgRole via s.callerKeyID. This keeps RBAC
-	// genuine without rewriting the TOTP login flow; session-bound
-	// operator names can be added later as an identity source.
-	return ""
+	// The operator name bound to the dashboard session is the primary
+	// identity for RBAC; requireOrgRole falls back to the gateway key id
+	// when there is no operator-bound session.
+	name, ok := s.dashSessionOperator(r)
+	if !ok {
+		return ""
+	}
+	return name
+}
+
+// auditOperator appends an operator-account mutation to the shared
+// append-only audit log (the org store's), so operator changes are read
+// back by GET /api/org/audit alongside org/team/invite entries. A store
+// error is logged, never returned: the account change already succeeded.
+func (s *Server) auditOperator(r *http.Request, action, target, detail string) {
+	ost, err := s.ensureOrgStore()
+	if err != nil || ost == nil {
+		return
+	}
+	actor := s.dashOperatorName(r)
+	if actor == "" {
+		actor = s.callerKeyID(r)
+	}
+	if actor == "" {
+		actor = "system"
+	}
+	if err := ost.RecordAudit(actor, action, target, detail); err != nil {
+		s.logger.Printf("audit: could not record %s for %s: %v", action, target, err)
+	}
 }
 
 // handleOperatorsCreate serves POST /api/operators: create an operator
@@ -343,6 +379,7 @@ func (s *Server) handleOperatorsCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.auditOperator(r, "operator.create", in.Name, "role="+role)
 	writeJSON(w, http.StatusCreated, map[string]any{"name": in.Name, "role": role, "bootstrap": bootstrap})
 }
 
@@ -388,6 +425,15 @@ func (s *Server) handleOperatorDisabled(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if disabled {
+		// Disabling an account ends every session bound to it at once.
+		if dst, derr := s.dashboardAuth(); derr == nil && dst != nil {
+			dst.InvalidateOperatorSessions(name)
+		}
+		s.auditOperator(r, "operator.disable", name, "")
+	} else {
+		s.auditOperator(r, "operator.enable", name, "")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "disabled": disabled})
 }
 
@@ -418,6 +464,11 @@ func (s *Server) handleOperatorsPassword(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// A password reset ends that operator's existing sessions.
+	if dst, derr := s.dashboardAuth(); derr == nil && dst != nil {
+		dst.InvalidateOperatorSessions(name)
+	}
+	s.auditOperator(r, "operator.password.reset", name, "")
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "password_set": true})
 }
 

@@ -244,6 +244,18 @@ func (s *Store) auditLocked(actor, action, target, detail string) {
 	s.audit = append(s.audit, AuditEntry{Seq: s.nextSeq, At: time.Now(), Actor: actor, Action: action, Target: target, Detail: detail})
 }
 
+// RecordAudit appends one entry to the append-only audit log and persists
+// it. It is the single exported append path for mutations that live
+// outside this store's own helpers (operator accounts, schedule team
+// binding), so every A11 mutation lands in the same ordered log that
+// GET /api/org/audit reads.
+func (s *Store) RecordAudit(actor, action, target, detail string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.auditLocked(actor, action, target, detail)
+	return s.persist()
+}
+
 // OrgOf returns the organization a team belongs to (nil when the team
 // is unknown or its org id resolves to nothing). A copy is returned so
 // callers cannot mutate store state.
