@@ -17,7 +17,7 @@
 //	DELETE /api/org/teams/{id}/roles?member=... — remove
 //	POST /api/org/{id}/roles         {member, role}   — set (org-level)
 //	GET  /api/org/{id}/roles         — list (org-level)
-//	DELETE /api/org/{id}/roles?member=... — remove (org-level)
+//	DELETE /api/org/roles/{org_id}/{member} — remove (org-level)
 //
 // Every change is audited through the org store's append-only log.
 package server
@@ -88,7 +88,7 @@ func (s *Server) handleOrgTeamRolesList(w http.ResponseWriter, r *http.Request) 
 
 // handleOrgTeamRolesRemove serves DELETE /api/org/teams/{id}/roles?member=...
 func (s *Server) handleOrgTeamRolesRemove(w http.ResponseWriter, r *http.Request) {
-	s.handleRoleRemove(w, r, r.PathValue("id"), true)
+	s.handleRoleRemove(w, r, r.PathValue("id"), true, r.URL.Query().Get("member"))
 }
 
 // handleOrgRolesSet serves POST /api/org/{id}/roles.
@@ -101,9 +101,9 @@ func (s *Server) handleOrgRolesList(w http.ResponseWriter, r *http.Request) {
 	s.handleRoleList(w, r, r.PathValue("id"), false)
 }
 
-// handleOrgRolesRemove serves DELETE /api/org/{id}/roles?member=...
-func (s *Server) handleOrgRolesRemove(w http.ResponseWriter, r *http.Request) {
-	s.handleRoleRemove(w, r, r.PathValue("id"), false)
+// handleOrgRolesRemoveMember serves DELETE /api/org/{id}/roles/{member}.
+func (s *Server) handleOrgRolesRemoveMember(w http.ResponseWriter, r *http.Request) {
+	s.handleRoleRemove(w, r, r.PathValue("org_id"), false, r.PathValue("member"))
 }
 
 // handleRoleSet assigns a member's role on a team (teamLevel) or org.
@@ -184,12 +184,11 @@ func (s *Server) handleRoleList(w http.ResponseWriter, r *http.Request, id strin
 }
 
 // handleRoleRemove removes a member's role.
-func (s *Server) handleRoleRemove(w http.ResponseWriter, r *http.Request, id string, teamLevel bool) {
+func (s *Server) handleRoleRemove(w http.ResponseWriter, r *http.Request, id string, teamLevel bool, member string) {
 	_, role, ok := s.requireOrgRole(w, r, id)
 	if !ok {
 		return
 	}
-	member := r.URL.Query().Get("member")
 	if member == "" {
 		writeError(w, http.StatusBadRequest, "member required")
 		return

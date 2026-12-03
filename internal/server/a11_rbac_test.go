@@ -273,3 +273,70 @@ func TestA11OperatorDisableAndPassword(t *testing.T) {
 		t.Fatalf("reset password status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestA11OrgRoleRemoveRoundTrip: set an org-level role via the new endpoint,
+// remove it via DELETE /api/org/{id}/roles/{member}, confirm it is gone, and
+// confirm the removed member (chat-scoped key, no explicit role) loses the
+// permission to mutate (§A11.1).
+func TestA11OrgRoleRemoveRoundTrip(t *testing.T) {
+	s, srv, _, adminRaw, _, _, _, _, _, _ := a11Setup(t)
+	st := a11OrgStore(t, srv)
+	if err := st.AddOrg(&org.Organization{ID: "o1", Name: "Acme"}, org.RoleOwner); err != nil {
+		t.Fatalf("AddOrg: %v", err)
+	}
+	// A chat-scoped key with no explicit role: non-admin -> cannot manage.
+	memberKey, memberRaw, err := config.IssueKey("a11l-member", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatalf("IssueKey member: %v", err)
+	}
+	if err := s.cfg.AddGatewayKey(memberKey); err != nil {
+		t.Fatalf("AddGatewayKey member: %v", err)
+	}
+
+	// adminRaw (admin-scoped, owner via fallback) sets memberKey = admin on org o1.
+	rec := a11Do(t, srv, http.MethodPost, "/api/org/o1/roles",
+		`{"member":"`+memberKey.ID+`","role":"admin"}`, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set org role status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	// List: memberKey = admin.
+	rec = a11Do(t, srv, http.MethodGet, "/api/org/o1/roles", "", adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list org roles status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Roles map[string]string `json:"roles"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out.Roles[memberKey.ID] != "admin" {
+		t.Fatalf("roles = %+v, want %s=admin", out.Roles, memberKey.ID)
+	}
+
+	// Remove: DELETE /api/org/roles/o1/{memberKey.ID}.
+	rec = a11Do(t, srv, http.MethodDelete, "/api/org/roles/o1/"+memberKey.ID, "", adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remove org role status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	// List: memberKey gone. Fresh decode variable: json.Decode merges into an
+	// existing non-nil map, so reusing `out` would retain the old entry.
+	var out2 struct {
+		Roles map[string]string `json:"roles"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&out2); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, present := out2.Roles[memberKey.ID]; present {
+		t.Fatalf("roles still contain %s: %+v", memberKey.ID, out2.Roles)
+	}
+
+	// memberKey (chat-scoped, no explicit role) now gets 403 on a mutation.
+	rec = a11Do(t, srv, http.MethodPost, "/api/org/teams",
+		`{"id":"t1","org_id":"o1","name":"Alpha","budget_usd":0}`, memberRaw)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("member-after-remove create team status = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+}

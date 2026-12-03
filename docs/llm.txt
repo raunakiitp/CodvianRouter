@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 397
+# Routes: 398
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -400,6 +400,7 @@ DELETE /api/org/teams/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Delete
 DELETE /api/org/teams/{id}/roles | ALWAYS_PROTECTED | scopes=admin | auth=key | Remove a member's role on a team. Management auth (admin scope) required; caller must be able to manage.
 POST /api/org/{id}/roles | ALWAYS_PROTECTED | scopes=admin | auth=key | Set a member's role on an org. Management auth (admin scope) required; caller must be able to manage.
 GET /api/org/{id}/roles | MANAGEMENT | scopes=admin | auth=key | List roles on an org. Management auth (admin scope) required; caller must be able to manage.
+DELETE /api/org/roles/{org_id}/{member} | ALWAYS_PROTECTED | scopes=admin | auth=key | Remove a member's role on an org. Management auth (admin scope) required; caller must be able to manage.
 POST /api/operators | ALWAYS_PROTECTED | scopes=admin | auth=key | Create a dashboard operator account (first bootstraps as owner). Management auth (admin scope) required.
 GET /api/operators | MANAGEMENT | scopes=admin | auth=key | List dashboard operator accounts (names, roles, disabled flag; no password hashes). Management auth (admin scope) required.
 POST /api/operators/{name}/disable | ALWAYS_PROTECTED | scopes=admin | auth=key | Disable a dashboard operator account; its sessions stop working immediately. Management auth (admin scope) required.
