@@ -4607,15 +4607,15 @@ var orgTeamsKeyed = false; /* last successful load sent an admin key */
 function escHtmlOrg(v){ return escHtml(v==null? "": v); }
 
 function orgTeamsRender(orgs, teams){
-  var ob = $("orgsBody");
+  var ob = $("#orgsBody");
   if(ob){
     if(!orgs || !orgs.length){
       ob.innerHTML = "";
-      $("orgsEmpty").style.display = "";
-      $("orgsMeta").textContent = orgs? orgs.length + " organizations" : "0 organizations";
+      $("#orgsEmpty").style.display = "";
+      $("#orgsMeta").textContent = orgs? orgs.length + " organizations" : "0 organizations";
     } else {
-      $("orgsEmpty").style.display = "none";
-      $("orgsMeta").textContent = orgs.length + " organizations";
+      $("#orgsEmpty").style.display = "none";
+      $("#orgsMeta").textContent = orgs.length + " organizations";
       var rows = orgs.map(function(o){
         var roles = o.roles? Object.keys(o.roles).length : 0;
         return "<tr><td style=\"font-weight:600\">"+escHtmlOrg(o.name)+"</td>"+
@@ -4627,15 +4627,15 @@ function orgTeamsRender(orgs, teams){
       ob.innerHTML = rows;
     }
   }
-  var tb = $("teamsBody");
+  var tb = $("#teamsBody");
   if(tb){
     if(!teams || !teams.length){
       tb.innerHTML = "";
-      $("teamsEmpty").style.display = "";
-      $("teamsMeta").textContent = "0 teams";
+      $("#teamsEmpty").style.display = "";
+      $("#teamsMeta").textContent = "0 teams";
     } else {
-      $("teamsEmpty").style.display = "none";
-      $("teamsMeta").textContent = teams.length + " teams";
+      $("#teamsEmpty").style.display = "none";
+      $("#teamsMeta").textContent = teams.length + " teams";
       var trows = teams.map(function(t){
         var members = t.roles? Object.keys(t.roles).length : 0;
         return "<tr><td style=\"font-weight:600\">"+escHtmlOrg(t.name)+"</td>"+
@@ -4656,29 +4656,29 @@ function orgTeamsLoad(){
   if(!headers) return; /* adminHeaders already toasted */
   fetch("/api/org", {headers: headers}).then(function(r){
     if(r.status === 401 || r.status === 403){
-      $("orgTeamsKeyCard").style.display = "";
-      $("orgTeamsErrorCard").style.display = "none";
-      $("orgsBody").innerHTML = ""; $("teamsBody").innerHTML = "";
-      $("orgsEmpty").style.display = ""; $("teamsEmpty").style.display = "";
-      $("orgsMeta").textContent = "Sign in with an admin key";
-      $("teamsMeta").textContent = "";
+      $("#orgTeamsKeyCard").style.display = "";
+      $("#orgTeamsErrorCard").style.display = "none";
+      $("#orgsBody").innerHTML = ""; $("#teamsBody").innerHTML = "";
+      $("#orgsEmpty").style.display = ""; $("#teamsEmpty").style.display = "";
+      $("#orgsMeta").textContent = "Sign in with an admin key";
+      $("#teamsMeta").textContent = "";
       return;
     }
     if(!r.ok){ throw new Error("HTTP " + r.status); }
     return r.json();
   }).then(function(d){
     orgTeamsKeyed = true;
-    $("orgTeamsKeyCard").style.display = "none";
-    $("orgTeamsErrorCard").style.display = "none";
+    $("#orgTeamsKeyCard").style.display = "none";
+    $("#orgTeamsErrorCard").style.display = "none";
     orgTeamsRender(d.orgs || [], d.teams || []);
   }).catch(function(err){
-    $("orgTeamsError").textContent = "Could not load orgs/teams: " + (err && err.message? err.message: "fetch failed");
-    $("orgTeamsErrorCard").style.display = "";
+    $("#orgTeamsError").textContent = "Could not load orgs/teams: " + (err && err.message? err.message: "fetch failed");
+    $("#orgTeamsErrorCard").style.display = "";
   });
 }
 
-if($("orgTeamsRefreshBtn")){ $("orgTeamsRefreshBtn").addEventListener("click", function(){ orgTeamsLoad(); }); }
-if($("orgTeamsLoadBtn")){ $("orgTeamsLoadBtn").addEventListener("click", function(){ orgTeamsLoad(); }); }
+if($("#orgTeamsRefreshBtn")){ $("#orgTeamsRefreshBtn").addEventListener("click", function(){ orgTeamsLoad(); }); }
+if($("#orgTeamsLoadBtn")){ $("#orgTeamsLoadBtn").addEventListener("click", function(){ orgTeamsLoad(); }); }
 /* org action forms: create org/team, bind/unbind key, set role (live endpoints). */
 function orgActionMsg(id, msg){
   var el = $(id); if(el) el.textContent = msg || "";
@@ -4719,30 +4719,30 @@ function orgPost(path, body, msgId, onOk){
   });
 }
 
-$("orgCreateForm").addEventListener("submit", function(e){
+$("#orgCreateForm").addEventListener("submit", function(e){
   e.preventDefault();
   var body = orgJsonBody(e.target);
   orgPost("/api/org", body, "orgCreateMsg");
 });
-$("teamCreateForm").addEventListener("submit", function(e){
+$("#teamCreateForm").addEventListener("submit", function(e){
   e.preventDefault();
   var body = orgJsonBody(e.target);
   orgPost("/api/org/teams", body, "teamCreateMsg");
 });
-$("teamBindForm").addEventListener("submit", function(e){
+$("#teamBindForm").addEventListener("submit", function(e){
   e.preventDefault();
-  var tid = $("bindTeamId").value.trim(), kid = $("bindKeyId").value.trim();
+  var tid = $("#bindTeamId").value.trim(), kid = $("#bindKeyId").value.trim();
   if(!tid || !kid){ orgActionResult("bindMsg", false, "team_id and key_id required"); return; }
   orgPost("/api/org/teams/" + encodeURIComponent(tid) + "/bind", {key_id: kid}, "bindMsg");
 });
-$("teamUnbindBtn").addEventListener("click", function(){
-  var tid = $("unbindTeamId").value.trim(), kid = $("unbindKeyId").value.trim();
+$("#teamUnbindBtn").addEventListener("click", function(){
+  var tid = $("#unbindTeamId").value.trim(), kid = $("#unbindKeyId").value.trim();
   if(!tid || !kid){ orgActionResult("bindMsg", false, "team_id and key_id required"); return; }
   orgPost("/api/org/teams/" + encodeURIComponent(tid) + "/unbind", {key_id: kid}, "bindMsg");
 });
-$("roleSetForm").addEventListener("submit", function(e){
+$("#roleSetForm").addEventListener("submit", function(e){
   e.preventDefault();
-  var orgId = $("roleOrgId").value.trim(), teamId = $("roleTeamId").value.trim(), member = $("roleMember").value.trim(), role = $("roleRole").value.trim();
+  var orgId = $("#roleOrgId").value.trim(), teamId = $("#roleTeamId").value.trim(), member = $("#roleMember").value.trim(), role = $("#roleRole").value.trim();
   if(!member || !role){ orgActionResult("roleMsg", false, "member and role required"); return; }
   var body = {member: member, role: role};
   var path = orgId? ("/api/org/" + encodeURIComponent(orgId) + "/roles") : ("/api/org/teams/" + encodeURIComponent(teamId) + "/roles");
@@ -4753,18 +4753,18 @@ $("roleSetForm").addEventListener("submit", function(e){
 function orgAuditLoad(){
   var headers = adminHeaders();
   if(!headers) return;
-  var limit = $("orgAuditLimit").value.trim() || "50";
+  var limit = $("#orgAuditLimit").value.trim() || "50";
   fetch("/api/org/audit?limit=" + encodeURIComponent(limit), {headers: headers}).then(function(r){
-    if(r.status === 401 || r.status === 403){ $("orgAuditBody").innerHTML = ""; $("orgAuditEmpty").style.display = ""; $("orgAuditError").textContent = "401/403 — admin key required"; $("orgAuditError").style.display = ""; return; }
+    if(r.status === 401 || r.status === 403){ $("#orgAuditBody").innerHTML = ""; $("#orgAuditEmpty").style.display = ""; $("#orgAuditError").textContent = "401/403 — admin key required"; $("#orgAuditError").style.display = ""; return; }
     if(!r.ok){ throw new Error("HTTP " + r.status); }
     return r.json();
   }).then(function(d){
     var entries = d && d.audit? d.audit : (Array.isArray(d)? d : []);
-    var tb = $("orgAuditBody");
+    var tb = $("#orgAuditBody");
     tb.innerHTML = "";
-    if(!entries.length){ $("orgAuditEmpty").style.display = ""; $("orgAuditError").style.display = "none"; return; }
-    $("orgAuditEmpty").style.display = "none"; $("orgAuditError").style.display = "none";
-    $("orgAuditMeta").textContent = entries.length + " entries (newest first)";
+    if(!entries.length){ $("#orgAuditEmpty").style.display = ""; $("#orgAuditError").style.display = "none"; return; }
+    $("#orgAuditEmpty").style.display = "none"; $("#orgAuditError").style.display = "none";
+    $("#orgAuditMeta").textContent = entries.length + " entries (newest first)";
     var rows = entries.map(function(e){
       return "<tr><td style=\"font-size:12px; color:var(--text-3)\">"+escHtmlOrg(e.at)+"</td>"+
         "<td style=\"font-size:12px\">"+escHtmlOrg(e.actor)+"</td>"+
@@ -4774,11 +4774,11 @@ function orgAuditLoad(){
     }).join("");
     tb.innerHTML = rows;
   }).catch(function(err){
-    $("orgAuditError").textContent = "Could not load audit: " + (err && err.message? err.message: "fetch failed");
-    $("orgAuditError").style.display = "";
+    $("#orgAuditError").textContent = "Could not load audit: " + (err && err.message? err.message: "fetch failed");
+    $("#orgAuditError").style.display = "";
   });
 }
-if($("orgAuditLoadBtn")){ $("orgAuditLoadBtn").addEventListener("click", orgAuditLoad); }
+if($("#orgAuditLoadBtn")){ $("#orgAuditLoadBtn").addEventListener("click", orgAuditLoad); }
 
 
 function go(view){
