@@ -176,15 +176,22 @@ func (s *Server) startEvalScheduler() {
 	}()
 }
 
-// stopEvalScheduler cancels the scheduler loop (called on Shutdown).
+// stopEvalScheduler cancels the scheduler loop and waits (bounded) for
+// any in-flight run goroutine to finish persisting, so a shutdown never
+// races a background write against the store's directory cleanup.
 func (s *Server) stopEvalScheduler() {
 	st := s.evalStateInit()
 	st.mu.Lock()
-	if st.cancel != nil {
-		st.cancel()
-		st.cancel = nil
-	}
+	cancel := st.cancel
+	sched := st.scheduler
+	st.cancel = nil
 	st.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if sched != nil {
+		sched.Wait(10 * time.Second)
+	}
 }
 
 // evalScheduleView is the API projection of a schedule (no internals).
