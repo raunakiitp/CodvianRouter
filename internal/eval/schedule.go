@@ -858,10 +858,12 @@ func (s *Scheduler) RunSchedule(ctx context.Context, sch *Schedule) *Run {
 
 // execute runs one evaluation and records its history + regression.
 func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID string) {
+	released := false
 	defer func() {
 		s.mu.Lock()
-		if s.inFlight[sch.ID] > 0 {
+		if !released && s.inFlight[sch.ID] > 0 {
 			s.inFlight[sch.ID]--
+			released = true
 		}
 		s.mu.Unlock()
 	}()
@@ -1024,6 +1026,17 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		// store). The in-memory history still holds the run.
 		s.Logf("eval: could not persist run for schedule %q: %v", sch.ID, err)
 	}
+	// Release the concurrency slot now that the run is recorded
+	// (completed/failed) in history, so a run observed as "completed"
+	// can always be followed by RunNow - the slot is free before
+	// execute returns.
+	s.mu.Lock()
+	if s.inFlight[sch.ID] > 0 {
+		s.inFlight[sch.ID]--
+		released = true
+	}
+	s.mu.Unlock()
+
 	if s.Notify != nil {
 		// The event reflects the RUN outcome, independent of whether
 		// the run persisted:
