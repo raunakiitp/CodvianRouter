@@ -244,8 +244,8 @@ with real keys touch the network.
 
 ## API compatibility
 
-**350 registered routes** (183 GET · 118 POST · 22 DELETE · 22 PATCH ·
-5 PUT), tiered as 11 local-only, 58 always-protected and 281 management.
+**383 registered routes** (197 GET · 132 POST · 24 DELETE · 24 PATCH ·
+6 PUT), tiered as 12 local-only, 68 always-protected and 303 management.
 The full list with request/response shapes is generated into
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md) (regeneration is
 reproducible and checked).
@@ -261,7 +261,7 @@ reproducible and checked).
 | Structured output | Tool schemas (`parametersJsonSchema`) mapped and tested; response-side `responseSchema`/`responseMimeType` is **rejected with the field named** rather than silently dropped |
 | Usage accounting, cancellation, retry semantics, error mapping | Implemented and tested per surface |
 
-**63 routes answer `501 feature_unavailable` on purpose** — settings that
+**60 routes answer `501 feature_unavailable` on purpose** — settings that
 were stored but never applied (budget templates, management tokens, key
 pools, global IP filters, feature flags, CORS, stickiness, log
 destinations, and others). Each answer names the route to use instead
@@ -513,9 +513,16 @@ Browse what the catalog offers with `./codvian-router catalog`.
 - System-service installation (systemd / launchd / Windows service) is
   **not** supported yet and answers `501`.
 
+## Evaluations (A12)
+
+- **Scheduled evals** are honest about cost: a default schedule runs the local mock engine and spends nothing; real-engine runs are an explicit per-schedule opt-in. `POST /api/eval/schedules/{id}/run` runs one immediately (202 + run id, 409 while one is in flight). A disabled `default-regression` suite is seeded on a fresh store.
+- **Named suites** (general-quality, coding, + operator CRUD), **per-case scoring** (contains / exact / regex, named in each run), **model comparison + scorecards**, and **per-model + cost-over-time trends** — all built from real runs; a scorecard with no runs is empty, never zeros.
+- **Eval spend** lands in the ledger as `Kind = eval` under the sentinel `eval` key, priced from the same price book every request uses, and shows in `/api/analytics/costs`, by-model, by-key and the forecast. **Budget templates** (`/admin/budget-templates`) apply real, enforced per-key budgets (a request over the cap is refused 402 before any provider is dialled).
+- Eval results feed a **per-model quality signal** the router/scoring path reads where one exists and reports honestly unknown where it does not. A CI job runs the permanent regression suite on every PR (mock engine only); a nightly job publishes the scorecard as a workflow artifact. The pre-call budget gate reserves the completion leg so a fail-closed budget cannot be overspent by completion tokens.
+
 ## Testing and CI
 
-- **62 packages with tests** (of 63 packages), **5,586 test functions**,
+- **62 packages with tests** (of 63 packages), **5,677 test functions**,
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
