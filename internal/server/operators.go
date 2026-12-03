@@ -432,9 +432,16 @@ func (s *Server) requireOperatorOwner(w http.ResponseWriter, r *http.Request, st
 	st.mu.Lock()
 	o, ok := st.ops[keyID]
 	st.mu.Unlock()
-	if !ok || o.Role != "owner" {
-		writeError(w, http.StatusForbidden, "operators: only an owner may perform this action")
-		return errors.New("operators: caller is not an owner")
+	if ok && o.Role == "owner" {
+		return nil // explicit owner operator
 	}
-	return nil
+	// Admin-key fallback: an admin-scoped gateway key with no explicit
+	// operator role is treated as owner (mirrors requireOrgRole's
+	// admin-key fallback in org_rbac.go), so scope-gated operator
+	// management is reachable by an admin key.
+	if s.adminScopeOK(r) {
+		return nil
+	}
+	writeError(w, http.StatusForbidden, "operators: only an owner may perform this action")
+	return errors.New("operators: caller is not an owner")
 }
