@@ -171,7 +171,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/org/analytics", "GET /api/org/teams/{id}/analytics",
 		// A11.1 RBAC roles on teams and orgs
 		"POST /api/org/teams/{id}/roles", "GET /api/org/teams/{id}/roles", "DELETE /api/org/teams/{id}/roles",
-		"POST /api/org/{id}/roles", "GET /api/org/{id}/roles",
+		"POST /api/org/{id}/roles", "GET /api/org/{id}/roles", "DELETE /api/org/roles/{org_id}/{member}",
 		// A11.3 org/team lifecycle
 		"PATCH /api/org/{id}", "DELETE /api/org/{id}", "PATCH /api/org/teams/{id}", "DELETE /api/org/teams/{id}",
 		// A11.2 dashboard operator accounts
@@ -264,8 +264,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 79 || counts[TierManagement] != 306 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/79/306: +11 ALWAYS_PROTECTED / +3 MANAGEMENT for the A11 role, operator and org/team lifecycle routes; modality stats/video routes and A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 80 || counts[TierManagement] != 306 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/80/306: +12 ALWAYS_PROTECTED / +3 MANAGEMENT for the A11 role, operator and org/team lifecycle routes; modality stats/video routes and A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 

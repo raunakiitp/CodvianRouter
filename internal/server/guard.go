@@ -624,6 +624,7 @@ var guardRouteTable = []GuardRoute{
 	{Method: "DELETE", Path: "/api/org/teams/{id}/roles", Tier: TierAlwaysProtected, Description: "Remove a member's role on a team. Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/api/org/{id}/roles", Tier: TierAlwaysProtected, Description: "Set a member's role on an org. Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
 	{Method: "GET", Path: "/api/org/{id}/roles", Tier: TierManagement, Description: "List roles on an org. Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
+	{Method: "DELETE", Path: "/api/org/roles/{org_id}/{member}", Tier: TierAlwaysProtected, Description: "Remove a member's role on an org. Management auth (admin scope) required; caller must be able to manage.", Scopes: []string{"admin"}},
 	// A11.2 dashboard operator accounts
 	{Method: "POST", Path: "/api/operators", Tier: TierAlwaysProtected, Description: "Create a dashboard operator account (first bootstraps as owner). Management auth (admin scope) required.", Scopes: []string{"admin"}},
 	{Method: "GET", Path: "/api/operators", Tier: TierManagement, Description: "List dashboard operator accounts (names, roles, disabled flag; no password hashes). Management auth (admin scope) required.", Scopes: []string{"admin"}},

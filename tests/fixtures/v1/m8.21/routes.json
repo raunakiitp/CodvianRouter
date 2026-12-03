@@ -4460,6 +4460,18 @@
     "bootstrap": false
   },
   {
+    "method": "DELETE",
+    "path": "/api/org/roles/{org_id}/{member}",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Remove a member's role on an org. Management auth (admin scope) required; caller must be able to manage.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
     "method": "POST",
     "path": "/api/operators",
     "tier": "ALWAYS_PROTECTED",
