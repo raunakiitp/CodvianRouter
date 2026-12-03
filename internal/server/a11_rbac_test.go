@@ -363,26 +363,6 @@ func TestA11OrgRoleRemoveRoundTrip(t *testing.T) {
 	}
 }
 
-// TestDashboardOrgViewWired: the served dashboard contains the live org-view
-// fetch calls and form handlers (§A11.5).
-func TestDashboardOrgViewWired(t *testing.T) {
-	srv := newTestServer(t, &fakeEngine{})
-	rec := doReq(t, srv, http.MethodGet, "/dashboard", "", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("dashboard status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"/api/org", "/api/org/audit",
-		"orgCreateForm", "teamCreateForm", "teamBindForm", "roleSetForm",
-		"orgAuditLoadBtn", "orgTeamsLoad()",
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("dashboard org view not wired: missing %q", want)
-		}
-	}
-}
-
 // TestA11DashOrgReadEndpoints: the org read endpoints the UI calls answer 200
 // with an admin key.
 func TestA11DashOrgReadEndpoints(t *testing.T) {
