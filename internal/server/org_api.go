@@ -49,8 +49,9 @@ func (s *Server) ensureOrgStore() (*org.Store, error) {
 		return nil, st.storeErr
 	}
 	if st.store != nil {
+		store := st.store
 		st.mu.Unlock()
-		return st.store, nil
+		return store, nil
 	}
 	st.mu.Unlock()
 	var path string
