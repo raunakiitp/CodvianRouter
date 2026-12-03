@@ -609,6 +609,9 @@ type Server struct {
 	// Servers with different data dirs are isolated.
 	orgStateMu sync.Mutex
 	orgState   *orgState
+	// operatorStoreMu guards the lazily-opened operator accounts store (§A11.2).
+	operatorStoreMu sync.Mutex
+	operatorStore   *OperatorStore
 	// dedupStore is the cross-turn session-dedup store (B4-23):
 	// process memory, created eagerly in New — Seen/Mark are
 	// mutex-safe, and an empty store is exactly "no session
@@ -1957,6 +1960,18 @@ func New(engine Engine, opts ...Option) *Server {
 	s.registerEvalRoutes(mux)
 	s.registerBudgetTemplateRoutes(mux)
 	s.registerOrgRoutes(mux)
+	// A11.1 RBAC + §A11.2 operator accounts.
+	s.register(mux, "POST", "/api/org/teams/{id}/roles", s.handleOrgTeamRolesSet)
+	s.register(mux, "GET", "/api/org/teams/{id}/roles", s.handleOrgTeamRolesList)
+	s.register(mux, "DELETE", "/api/org/teams/{id}/roles", s.handleOrgTeamRolesRemove)
+	s.register(mux, "POST", "/api/org/{id}/roles", s.handleOrgRolesSet)
+	s.register(mux, "GET", "/api/org/{id}/roles", s.handleOrgRolesList)
+	s.register(mux, "DELETE", "/api/org/{id}/roles", s.handleOrgRolesRemove)
+	s.register(mux, "POST", "/api/operators", s.handleOperatorsCreate)
+	s.register(mux, "GET", "/api/operators", s.handleOperatorsList)
+	s.register(mux, "POST", "/api/operators/{name}/disable", s.handleOperatorsDisable)
+	s.register(mux, "POST", "/api/operators/{name}/enable", s.handleOperatorsEnable)
+	s.register(mux, "POST", "/api/operators/{name}/password", s.handleOperatorsPassword)
 	s.registerCostRoutes(mux)
 	// A8.4 personal-data settings (M10 Wave 3): PII type selection,
 	// active template, and preview.

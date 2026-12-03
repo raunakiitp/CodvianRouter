@@ -169,6 +169,12 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"POST /api/org/teams/{id}/unbind", "GET /api/org/audit",
 		// P3-A org/team analytics.
 		"GET /api/org/analytics", "GET /api/org/teams/{id}/analytics",
+		// A11.1 RBAC roles on teams and orgs
+		"POST /api/org/teams/{id}/roles", "GET /api/org/teams/{id}/roles", "DELETE /api/org/teams/{id}/roles",
+		"POST /api/org/{id}/roles", "GET /api/org/{id}/roles", "DELETE /api/org/{id}/roles",
+		// A11.2 dashboard operator accounts
+		"POST /api/operators", "GET /api/operators",
+		"POST /api/operators/{name}/disable", "POST /api/operators/{name}/enable", "POST /api/operators/{name}/password",
 		// P3-C Cost Estimation & Reconciliation.
 		"POST /api/cost/estimate", "POST /api/cost/reconcile",
 		// P1.1 Free-tier Budget Intelligence & Quota Dashboard.
@@ -256,8 +262,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 68 || counts[TierManagement] != 303 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/68/303: the modality stats/video routes and the A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable; the A12 eval suite/comparison/trends mutations, the budget-template mutations, and eval run-now/run are ALWAYS_PROTECTED, and their reads plus GET /api/eval/runs are MANAGEMENT)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 76 || counts[TierManagement] != 306 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/76/306: +8 ALWAYS_PROTECTED / +3 MANAGEMENT for the A11 role and operator routes; modality stats/video routes and A8.4 personal-data settings routes sit at the management tier, video/extract is LOCAL_ONLY spawn-capable)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
