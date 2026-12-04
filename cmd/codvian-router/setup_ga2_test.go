@@ -221,3 +221,101 @@ func TestSetupCrushMerge(t *testing.T) {
 		t.Errorf("crush merge missing explicit key in env map: %v", merged["env"])
 	}
 }
+
+func TestSetupOpenClaudeFreshWrite(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "env.sh")
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1", apiKey: "crk_test_key_123"}
+	if code := runSetupIO(opts, []string{"openclaude"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("reading env file: %v", err)
+	}
+	content := string(data)
+	for _, want := range []string{
+		"export CLAUDE_CODE_USE_OPENAI=1",
+		`export OPENAI_API_KEY="crk_test_key_123"`,
+		`export OPENAI_BASE_URL="http://127.0.0.1:20128/v1"`,
+		`export OPENAI_MODEL="gpt-5"`,
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("openclaude env file missing %q, got:\n%s", want, content)
+		}
+	}
+	// The exact export lines are printed to the user.
+	for _, want := range []string{
+		"export CLAUDE_CODE_USE_OPENAI=1",
+		"export OPENAI_BASE_URL=\"http://127.0.0.1:20128/v1\"",
+		"export OPENAI_MODEL=\"gpt-5\"",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("setup output missing export line %q, got:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestSetupOpenClaudeMerge(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "env.sh")
+	existing := "# my settings\nexport WEB_SEARCH_PROVIDER=ddg\nexport OPENAI_MODEL=\"old-model\"\n"
+	if err := os.WriteFile(cfgPath, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, endpoint: "http://127.0.0.1:20128/v1"}
+	if code := runSetupIO(opts, []string{"openclaude"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	// User settings survive.
+	if !strings.Contains(content, "export WEB_SEARCH_PROVIDER=ddg") {
+		t.Errorf("openclaude merge lost user setting, got:\n%s", content)
+	}
+	// Router variables land; OPENAI_MODEL replaced in place (no duplicate).
+	for _, want := range []string{
+		"export CLAUDE_CODE_USE_OPENAI=1",
+		`export OPENAI_MODEL="gpt-5"`,
+		`export OPENAI_BASE_URL="http://127.0.0.1:20128/v1"`,
+		`export OPENAI_API_KEY="${CODVIAN_ROUTER_API_KEY:-}"`,
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("openclaude merge missing %q, got:\n%s", want, content)
+		}
+	}
+	if strings.Contains(content, `"old-model"`) || strings.Contains(content, "old-model") {
+		t.Errorf("openclaude merge left stale OPENAI_MODEL value, got:\n%s", content)
+	}
+	if n := strings.Count(content, "export OPENAI_MODEL="); n != 1 {
+		t.Errorf("openclaude merge produced %d OPENAI_MODEL lines, want 1:\n%s", n, content)
+	}
+}
+
+func TestSetupOpenClaudeDefaultPathHonoursConfigDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("OPENCLAUDE_CONFIG_DIR", dir)
+	m := &OpenClaudeConfigManager{}
+	got, err := m.DefaultConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "env.sh"); got != want {
+		t.Errorf("DefaultConfigPath with OPENCLAUDE_CONFIG_DIR = %q, want %q", got, want)
+	}
+	fallback := t.TempDir()
+	ga2IsolateHome(t, fallback)
+	t.Setenv("OPENCLAUDE_CONFIG_DIR", "")
+	got, err = m.DefaultConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(fallback, ".openclaude", "env.sh"); got != want {
+		t.Errorf("DefaultConfigPath without OPENCLAUDE_CONFIG_DIR = %q, want %q", got, want)
+	}
+}

@@ -55,6 +55,7 @@ const (
 func init() {
 	registerAgentManager(&GrokBuildConfigManager{}, "grok-build")
 	registerAgentManager(&CrushConfigManager{}, "crush")
+	registerAgentManager(&OpenClaudeConfigManager{}, "openclaude")
 }
 
 // --- shared TOML helpers for the two TOML managers (grok-build,
@@ -317,5 +318,68 @@ func (c *CrushConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKe
 		return nil, nil, err
 	}
 	out = append(out, '\n')
+	return out, changes, nil
+}
+
+// --- row 9: openclaude (open Claude Code fork) ---
+
+// OpenClaudeConfigManager persists the official env-var path
+// (CLAUDE_CODE_USE_OPENAI=1, OPENAI_API_KEY, OPENAI_BASE_URL,
+// OPENAI_MODEL) into a sourceable env file at
+// ~/.openclaude/env.sh (OPENCLAUDE_CONFIG_DIR moves the dir) — the
+// same persistence pattern row 18 (copilot) uses for its env vars —
+// and records the exact export lines in the changes map so setup
+// prints them. Merge is line-wise: user export lines that are not one
+// of the four managed variables pass through untouched. Without an
+// explicit key the file defers to CODVIAN_ROUTER_API_KEY at source
+// time instead of storing a key.
+type OpenClaudeConfigManager struct{}
+
+func (o *OpenClaudeConfigManager) Name() string { return "openclaude" }
+
+func (o *OpenClaudeConfigManager) DefaultConfigPath() (string, error) {
+	if custom := os.Getenv("OPENCLAUDE_CONFIG_DIR"); custom != "" {
+		return filepath.Join(custom, "env.sh"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".openclaude", "env.sh"), nil
+}
+
+func (o *OpenClaudeConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	changes := make(map[string]any)
+	if endpoint == "" {
+		endpoint = ga2RouterEndpoint
+	}
+	if model == "" {
+		model = ga2DefaultModel
+	}
+
+	keyValue := `"${` + ga2KeyEnvVar + `:-}"`
+	changes["OPENAI_API_KEY"] = "defers to " + ga2KeyEnvVar + " when the file is sourced"
+	if apiKey != "" {
+		keyValue = fmt.Sprintf("%q", apiKey)
+		changes["OPENAI_API_KEY"] = "[set]"
+	}
+
+	out := existing
+	if len(existing) == 0 {
+		out = []byte("# Codvian Router provider environment for OpenClaude.\n# Source this file before launching openclaude:\n#   source ~/.openclaude/env.sh\n")
+	}
+	out = envFileSetVar(out, "CLAUDE_CODE_USE_OPENAI", "1")
+	out = envFileSetVar(out, "OPENAI_API_KEY", keyValue)
+	out = envFileSetVar(out, "OPENAI_BASE_URL", fmt.Sprintf("%q", endpoint))
+	out = envFileSetVar(out, "OPENAI_MODEL", fmt.Sprintf("%q", model))
+
+	changes["CLAUDE_CODE_USE_OPENAI"] = "1"
+	changes["OPENAI_BASE_URL"] = endpoint
+	changes["OPENAI_MODEL"] = model
+	changes["export_lines"] = "export CLAUDE_CODE_USE_OPENAI=1\n" +
+		"export OPENAI_API_KEY=" + keyValue + "\n" +
+		"export OPENAI_BASE_URL=" + fmt.Sprintf("%q", endpoint) + "\n" +
+		"export OPENAI_MODEL=" + fmt.Sprintf("%q", model)
+	changes["source_hint"] = "source ~/.openclaude/env.sh before launching openclaude"
 	return out, changes, nil
 }
