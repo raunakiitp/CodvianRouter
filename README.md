@@ -324,8 +324,16 @@ background panic containment — a panicking worker is counted in
 `codvian_router_panics_total` and logged redacted, never silently
 swallowed.
 
-Agent setup is one command: `codvian-router setup codevn` (the CLI also
-supports `claude` and `continue`).
+Agent setup is one command: `codvian-router setup <agent>`, and **43 agents
+are supported** — every alias the registry answers to: the 13 built-ins
+(`codevn` (the default), `claude`, `continue`, `codex`, `opencode`, `cursor`,
+`cline`, `aider`, `gemini`, `qwen`, `goose`, `roo`, `kilo`) plus 30 registered
+aliases (`zcode`, `forge`/`forgecode`, `jcode`, `codewhale`/`deepseek-tui`,
+`droid`, `smelt`, `grok-build`, `crush`, `openclaude`, `zed`, `whycodes`, `pi`,
+`hermes`/`hermes-agent`, `openclaw`, `interpreter`, `omp`, `prime-agent`,
+`copilot`/`github-copilot`/`copilot-cli`, `letta`, `5dive`/`fivedive`,
+`antigravity`/`agy`, `warp`/`warp-terminal`). An unknown agent exits non-zero
+and prints the full list; [docs/CLI.md](docs/CLI.md) documents every command.
 
 ## Security and guardrails
 
@@ -478,8 +486,11 @@ doing nothing. Route-by-route reference:
 ## Provider setup examples
 
 ```bash
-# OpenAI-compatible provider with your own key
-./codvian-router providers add --id openai --key sk-…
+# OpenAI-compatible provider with your own key: base URL + key
+./codvian-router provider add https://api.openai.com/v1 "$OPENAI_API_KEY" --name openai
+
+# Or add a catalog entry by id — the router fills the base URL and tests the key
+./codvian-router provider add-catalog openai "$OPENAI_API_KEY"
 
 # OpenRouter account login (OAuth PKCE) — key live-tested, stored encrypted
 ./codvian-router provider login openrouter
@@ -491,7 +502,9 @@ doing nothing. Route-by-route reference:
 claude setup-token
 ```
 
-Browse what the catalog offers with `./codvian-router catalog`.
+Browse what the catalog offers with `./codvian-router catalog list` (offline, no
+network); `./codvian-router catalog audit` re-checks that catalog against the
+live models.dev catalog and reports only.
 
 `--remote HOST[:PORT]` (alias `--host`) points the lifecycle commands
 (`status`, `stop`, `restart`, `logs`, `health`) and the `mcp` control
@@ -502,15 +515,28 @@ auth-exempt `/healthz` unauthenticated.
 
 ## CLI commands
 
-31 subcommands, including `serve`, `init`, `run`, `doctor`, `tray`,
-`restart`, `stop`, `status`, `provider`/`providers`, `catalog`, `key`,
-`eval`, `setup` and `release`, plus maintenance helpers. The §A10.5
-gateway-management verbs (`keys`, `budgets`, `models`, `cache`, `db export`)
-call the running gateway's own HTTP API, so the CLI never re-implements a
-rule: `keys` lists/mints/rotates/revokes gateway keys, `budgets` sets a
-key's calendar budget or rolling 5h cap, `models` lists models and their
-health, `cache stats|flush` reads and flushes the cache, and `db export`
-writes the usage-history export `db import` consumes.
+**67 leaf commands** — every fully-qualified command the binary answers, counted
+by a test straight from `usage()`/`--help` and kept in lockstep with the
+generated [docs/CLI.md](docs/CLI.md). They sit under 36 top-level first words:
+`serve`, `init`, `run`, `wizard`, `keygen`, `eval`, `eval-feedback`,
+`validate`, `tray`, `doctor`, `configure`, `setup`, `service`, `mcp`,
+`provider`, `catalog`, `verify-release`, `release`, `db`, `keys`, `orgs`,
+`guardrails`, `webhooks`, `strategies`, `budgets`, `models`, `cache`, `status`,
+`stop`, `restart`, `logs`, `health`, `update`, `clients`, `help`, `version`.
+There is **no** `providers` (plural) and **no** `key` (singular) subcommand:
+the provider surface is `provider`, the key surface is `keys`.
+
+The §A10.5 gateway-management verbs (`keys`, `budgets`, `models`, `cache`,
+`db export`) call the running gateway's own HTTP API, so the CLI never
+re-implements a rule: `keys` lists/mints/rotates/revokes gateway keys,
+`budgets` sets a key's calendar budget or rolling 5h cap, `models` lists
+models and their health, `cache stats|flush` reads and flushes the cache, and
+`db export` writes the usage-history export `db import` consumes. Those verbs
+(plus `orgs`, `guardrails`, `webhooks`, `strategies`, `provider login` and the
+`mcp` control commands) need a running gateway and a gateway key (`--key` or
+`CODVIAN_ROUTER_GATEWAY_KEY`); [docs/CLI.md](docs/CLI.md) marks every such
+command and lists the offline ones.
+
 `./codvian-router --help` lists them all with usage; the guided wizard and
 `doctor` are the two commands worth knowing first.
 
@@ -609,6 +635,7 @@ MIT — © Codvian. See [LICENSE](LICENSE).
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Install, verify, troubleshoot |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the router is put together |
+| [docs/CLI.md](docs/CLI.md) | Every CLI command, flag and example (drift-tested against `--help`) |
 | [docs/API_REFERENCE.md](docs/API_REFERENCE.md) | Every route, generated from the guard table |
 | [docs/PROVIDER_LOGIN.md](docs/PROVIDER_LOGIN.md) | Provider account login flows |
 | [docs/PROVIDER_AUTH_MATRIX.md](docs/PROVIDER_AUTH_MATRIX.md) | Per-provider auth evidence tiers |

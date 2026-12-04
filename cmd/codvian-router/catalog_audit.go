@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/cataudit"
 )
 
 // runCatalog manages the provider catalog:
 //
+//	catalog list
 //	catalog audit [--out-dir DIR] [--web-json PATH] [--models-dev-url URL]
 //	              [--skip-reachability] [--concurrency N] [--probe-timeout SEC]
 //	              [--triage-summary PATH]
@@ -66,14 +68,16 @@ func catalogAuditBaseDir(opts options) string {
 
 func runCatalog(opts options, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "codvian-router: catalog requires an action: audit")
+		fmt.Fprintln(os.Stderr, "codvian-router: catalog requires an action: list, audit")
 		return 2
 	}
 	switch args[0] {
+	case "list":
+		return runCatalogList(opts, args[1:])
 	case "audit":
 		return runCatalogAudit(opts, args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "codvian-router: unknown catalog action %q (want audit)\n", args[0])
+		fmt.Fprintf(os.Stderr, "codvian-router: unknown catalog action %q (want list or audit)\n", args[0])
 		return 2
 	}
 }
@@ -182,5 +186,38 @@ func runCatalogAudit(opts options, args []string) int {
 	}
 	fmt.Printf("report: %s\nmarkdown: %s\ndashboard JSON: %s\n", jsonPath, mdPath, webNote)
 	fmt.Println("The audit only reports — it did not edit the catalog. Fixes land separately, each with its cited source.")
+	return 0
+}
+
+// runCatalogList prints the compiled-in provider catalog (internal/catalog)
+// — the same data `catalog audit` audits — as a plain offline read: no
+// network, no side effects, no config required. It is the read surface the
+// README points at ("browse the catalog"); `catalog audit` remains the
+// freshness audit. The list is the catalog as it ships, so a provider that
+// needs a key is a starting point here, not a promise: add it with
+// `provider add-catalog <id> <api-key>` (or `provider add <base-url> <api-key>`).
+func runCatalogList(opts options, args []string) int {
+	for _, a := range args {
+		fmt.Fprintf(os.Stderr, "codvian-router: catalog list: unknown argument %q\n", a)
+		return 2
+	}
+	all := catalog.All()
+	withBase := 0
+	for _, p := range all {
+		if len(p.BaseURLs) > 0 {
+			withBase++
+		}
+	}
+	fmt.Printf("catalog: %d entries (%d with a base URL, %d metadata-only)\n", len(all), withBase, len(all)-withBase)
+	fmt.Printf("%-26s %-34s %-13s %-5s %s\n", "ID", "NAME", "CATEGORY", "BASE", "VERIFICATION")
+	for _, p := range all {
+		base := "no"
+		if len(p.BaseURLs) > 0 {
+			base = "yes"
+		}
+		fmt.Printf("%-26s %-34s %-13s %-5s %s\n", p.ID, p.Name, string(p.Category), base, string(p.Verification))
+	}
+	fmt.Println("These are starting points, not promises: nothing routes until you add the provider with your own key (`provider add-catalog <id> <api-key>`).")
+	fmt.Println("Run `codvian-router catalog audit` to re-check this catalog against live models.dev.")
 	return 0
 }

@@ -7,7 +7,7 @@
 //	codvian-router keygen                               # print a fresh gateway key
 //	codvian-router [--config PATH] [--model MODEL] eval  # smoke-eval the live engine
 //	codvian-router [--config PATH] validate             # validate the config file
-//	codvian-router [--config PATH] [--port PORT] tray   # supervise the gateway headless
+//	codvian-router [--config PATH] [--port PORT] tray   # supervisor only (no tray icon): keep the gateway running as a child
 //	codvian-router [--config PATH] doctor              # check config, keys, providers, ports, dashboard
 //	codvian-router [--config PATH] [--port PORT] configure # first-run setup (interactive or --provider/--api-key)
 //	codvian-router [--config PATH] mcp                 # MCP server on stdio (router_status, provider_list, model_list)
@@ -1004,7 +1004,11 @@ Usage:
   codvian-router keygen                               print a fresh gateway key (not stored)
   codvian-router [--config PATH] [--model MODEL] eval  smoke-eval the live engine
   codvian-router [--config PATH] validate             validate the config file
-  codvian-router [--config PATH] [--port PORT] tray   supervise the gateway headless
+  codvian-router [--config PATH] [--port PORT] tray   SUPERVISOR ONLY, no tray icon: run the gateway
+                                                as a supervised child (restart-once on an unexpected
+                                                exit), staying in the foreground until Ctrl-C. It
+                                                never draws a GUI/menu and never prints a secret; the
+                                                name is historical (see docs/CLI.md).
   codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] status
                                                 show the gateway: locally, the supervised pid from <config-dir>/router.pid + GET /healthz (exit 0 when running); with --remote, GET /healthz on that gateway (unauthenticated probe)
   codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] stop
@@ -1096,6 +1100,8 @@ Usage:
                                                 set the global routing strategy (POST /dashboard/strategies)
   codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] provider login <catalog-id> [redirect-uri]
                                                 account login through the running gateway: openrouter (PKCE) plus every catalog OAuth provider with an interactive flow (code or device); a provider with no login flow is refused honestly, naming it
+  codvian-router catalog list
+                                                print the compiled-in provider catalog (id, name, category, whether a base URL is known) — offline, no network
   codvian-router catalog audit [--out-dir DIR] [--web-json PATH] [--models-dev-url URL] [--skip-reachability] [--concurrency N] [--probe-timeout SEC] [--triage-summary PATH]
                                                 audit the provider catalog against live models.dev + base-URL/website reachability; reports only, never edits the catalog (docs/catalog-audit-<date>.json/.md + web/catalog-audit.json)
   codvian-router [--config PATH] provider remove <provider-id>  delete a configured provider (persisted)
@@ -6427,11 +6433,13 @@ func runValidate(opts options) int {
 	return 0
 }
 
-// runTray supervises the gateway headless: it starts
-// `codvian-router --port PORT --config PATH serve` as a child process
-// and restarts it once if it dies unexpectedly. It blocks until
-// SIGINT/SIGTERM, then stops the child. (The GUI tray icon is not
-// built — see internal/tray/README.md.)
+// runTray is the `tray` command: a bare SUPERVISOR with no tray icon.
+// It starts `codvian-router --port PORT --config PATH serve` as a child
+// process and restarts it once if it dies unexpectedly. It blocks until
+// SIGINT/SIGTERM, then stops the child. There is NO system-tray/GUI
+// icon and no menu: `tray` never shows, logs, or transmits a secret and
+// never draws anything — the name is historical, the job is keeping the
+// gateway alive (see internal/tray/README.md and docs/CLI.md).
 func runTray(opts options) int {
 	path, err := resolveConfigPath(opts.configPath)
 	if err != nil {
