@@ -509,4 +509,3 @@ func init() {
 	registerAgentManager(&LettaConfigManager{}, "letta")
 	registerAgentManager(&FiveDiveConfigManager{}, "5dive", "fivedive")
 }
-
