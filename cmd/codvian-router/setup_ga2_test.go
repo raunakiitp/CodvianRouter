@@ -508,3 +508,129 @@ func TestSetupWhyCodesDefaultPathHonoursHome(t *testing.T) {
 		t.Errorf("DefaultConfigPath without WHYCODES_HOME = %q, want %q", got, want)
 	}
 }
+
+func TestSetupPiFreshWrite(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "models.json")
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1", apiKey: "crk_test_key_123"}
+	if code := runSetupIO(opts, []string{"pi"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("reading models.json: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	providers, ok := parsed["providers"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected providers map, got %v", parsed["providers"])
+	}
+	codvian, ok := providers["codvian"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected codvian provider, got %v", providers["codvian"])
+	}
+	if codvian["baseUrl"] != "http://127.0.0.1:20128/v1" {
+		t.Errorf("pi baseUrl = %v, want http://127.0.0.1:20128/v1", codvian["baseUrl"])
+	}
+	if codvian["api"] != "openai-completions" {
+		t.Errorf("pi api = %v, want openai-completions", codvian["api"])
+	}
+	if codvian["apiKey"] != "$CODVIAN_ROUTER_API_KEY" {
+		t.Errorf("pi apiKey = %v, want $CODVIAN_ROUTER_API_KEY (env-var name, never the key)", codvian["apiKey"])
+	}
+	models, ok := codvian["models"].([]any)
+	if !ok || len(models) != 1 {
+		t.Fatalf("expected one model entry, got %v", codvian["models"])
+	}
+	m0, _ := models[0].(map[string]any)
+	if m0["id"] != "gpt-5" {
+		t.Errorf("pi model id = %v, want gpt-5", m0["id"])
+	}
+	if m0["contextWindow"] != float64(128000) || m0["maxTokens"] != float64(16384) {
+		t.Errorf("pi model window values = %v/%v, want pi documented defaults 128000/16384", m0["contextWindow"], m0["maxTokens"])
+	}
+	// The passed key must never land in the file.
+	if strings.Contains(string(data), "crk_test_key_123") {
+		t.Errorf("pi models.json must not contain the inline API key, got:\n%s", string(data))
+	}
+}
+
+func TestSetupPiMerge(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "models.json")
+	existing := map[string]any{
+		"providers": map[string]any{
+			"local": map[string]any{
+				"baseUrl": "http://localhost:8080/v1",
+				"api":     "openai-completions",
+				"apiKey":  "sk-local-user",
+				"models": []any{
+					map[string]any{"id": "qwen-local", "contextWindow": float64(32768), "maxTokens": float64(8192)},
+				},
+			},
+		},
+	}
+	initialBytes, _ := json.Marshal(existing)
+	if err := os.WriteFile(cfgPath, initialBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1"}
+	if code := runSetupIO(opts, []string{"pi"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merged map[string]any
+	if err := json.Unmarshal(data, &merged); err != nil {
+		t.Fatalf("unmarshal merged: %v", err)
+	}
+	providers := merged["providers"].(map[string]any)
+	// User provider survives untouched.
+	local, ok := providers["local"].(map[string]any)
+	if !ok || local["apiKey"] != "sk-local-user" {
+		t.Errorf("pi merge lost user local provider: %v", providers["local"])
+	}
+	localModels := local["models"].([]any)
+	if len(localModels) != 1 || localModels[0].(map[string]any)["id"] != "qwen-local" {
+		t.Errorf("pi merge lost user model entries: %v", localModels)
+	}
+	// Router provider present with env-var apiKey.
+	codvian := providers["codvian"].(map[string]any)
+	if codvian["apiKey"] != "$CODVIAN_ROUTER_API_KEY" || codvian["baseUrl"] != "http://127.0.0.1:20128/v1" {
+		t.Errorf("pi merged codvian provider wrong: %v", codvian)
+	}
+	models := codvian["models"].([]any)
+	if len(models) != 1 || models[0].(map[string]any)["id"] != "gpt-5" {
+		t.Errorf("pi merged models wrong: %v", models)
+	}
+}
+
+func TestSetupPiDefaultPathHonoursAgentDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	m := &PiConfigManager{}
+	got, err := m.DefaultConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "models.json"); got != want {
+		t.Errorf("DefaultConfigPath with PI_CODING_AGENT_DIR = %q, want %q", got, want)
+	}
+	fallback := t.TempDir()
+	ga2IsolateHome(t, fallback)
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	got, err = m.DefaultConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(fallback, ".pi", "agent", "models.json"); got != want {
+		t.Errorf("DefaultConfigPath without PI_CODING_AGENT_DIR = %q, want %q", got, want)
+	}
+}

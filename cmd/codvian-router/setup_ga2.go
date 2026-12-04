@@ -58,6 +58,7 @@ func init() {
 	registerAgentManager(&OpenClaudeConfigManager{}, "openclaude")
 	registerAgentManager(&ZedConfigManager{}, "zed")
 	registerAgentManager(&WhyCodesConfigManager{}, "whycodes")
+	registerAgentManager(&PiConfigManager{}, "pi")
 }
 
 // --- shared TOML helpers for the two TOML managers (grok-build,
@@ -525,4 +526,91 @@ func (w *WhyCodesConfigManager) ApplyConfig(existing []byte, endpoint, model, ap
 	changes["default_model.model_id"] = model
 	changes["key_env"] = "set CODVIAN_API_KEY in the environment; whycodes reads <PROVIDER>_API_KEY when api_key is unset"
 	return out, changes, nil
+}
+
+// --- row 12: pi (Pi agent) ---
+
+// PiConfigManager manages $PI_CODING_AGENT_DIR/models.json or
+// ~/.pi/agent/models.json: one providers.codvian entry with baseUrl
+// pointing at the router, api "openai-completions", and apiKey
+// holding the ENV-VAR NAME reference "$CODVIAN_ROUTER_API_KEY"
+// (never the key). The model is added to the provider models list
+// with id/contextWindow/maxTokens; the window values are pi own
+// documented defaults (pi assumes 128000/16384 when the fields are
+// absent), written explicitly so the slot is complete without
+// inventing numbers. JSON merge preserves every provider and setting
+// the user already has.
+type PiConfigManager struct{}
+
+func (p *PiConfigManager) Name() string { return "pi" }
+
+func (p *PiConfigManager) DefaultConfigPath() (string, error) {
+	if custom := os.Getenv("PI_CODING_AGENT_DIR"); custom != "" {
+		return filepath.Join(custom, "models.json"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".pi", "agent", "models.json"), nil
+}
+
+func (p *PiConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	cfgMap := make(map[string]any)
+	if len(existing) > 0 {
+		if err := json.Unmarshal(existing, &cfgMap); err != nil {
+			return nil, nil, fmt.Errorf("invalid existing pi models JSON: %w", err)
+		}
+	}
+	changes := make(map[string]any)
+	if endpoint == "" {
+		endpoint = ga2RouterEndpoint
+	}
+	if model == "" {
+		model = ga2DefaultModel
+	}
+
+	providers, _ := cfgMap["providers"].(map[string]any)
+	if providers == nil {
+		providers = make(map[string]any)
+		cfgMap["providers"] = providers
+	}
+	const slot = "codvian"
+	prov, _ := providers[slot].(map[string]any)
+	if prov == nil {
+		prov = make(map[string]any)
+		providers[slot] = prov
+	}
+	prov["baseUrl"] = endpoint
+	prov["api"] = "openai-completions"
+	// pi expands a leading $ in apiKey as an environment-variable
+	// reference: the env-var NAME is stored, never the key.
+	prov["apiKey"] = "$" + ga2KeyEnvVar
+	if apiKey != "" {
+		changes["apiKey"] = "ignored: pi slot stores the env-var name $" + ga2KeyEnvVar + ", not the key"
+	}
+
+	// Add the model unless the user already has an entry with the same id.
+	models, _ := prov["models"].([]any)
+	found := false
+	for _, m := range models {
+		if mm, ok := m.(map[string]any); ok && mm["id"] == model {
+			found = true
+			break
+		}
+	}
+	if !found {
+		prov["models"] = append(models, map[string]any{
+			"id":            model,
+			"contextWindow": 128000,
+			"maxTokens":     16384,
+		})
+		changes["providers."+slot+".models"] = "added " + model + " (contextWindow 128000, maxTokens 16384 — pi own documented defaults)"
+	}
+
+	changes["providers."+slot+".baseUrl"] = endpoint
+	changes["providers."+slot+".api"] = "openai-completions"
+	changes["providers."+slot+".apiKey"] = "$" + ga2KeyEnvVar
+
+	return jsonMarshalSettings(cfgMap), changes, nil
 }
