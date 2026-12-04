@@ -49,9 +49,9 @@ func (s *Server) requireOrgRole(w http.ResponseWriter, r *http.Request, teamID s
 	role, set := st.ExplicitRoleOf(teamID, identity)
 	if !set {
 		// For org-level mutations (teamID == ""), an admin-scoped key whose
-	// ONLY explicit role is team-level must NOT fall back to owner: a
-	// team-level role is an explicit role, so the "no explicit role"
-	// backward-compat fallback does not apply. Deny with 403.
+		// ONLY explicit role is team-level must NOT fall back to owner: a
+		// team-level role is an explicit role, so the "no explicit role"
+		// backward-compat fallback does not apply. Deny with 403.
 		if teamID == "" && identity != "" && s.hasAnyTeamRole(identity) {
 			writeError(w, http.StatusForbidden, "org: team-level role cannot manage at org level")
 			return "", "", false

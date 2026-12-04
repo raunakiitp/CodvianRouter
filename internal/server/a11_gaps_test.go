@@ -88,7 +88,7 @@ func TestA11OperatorSessionIdentity(t *testing.T) {
 	// Create the operator (bootstrap → owner account) and give it an org
 	// role of viewer: RBAC uses the org role, not the operator record role.
 	rec = dashReq(t, srv, http.MethodPost, "/api/operators",
-	dashJSONBody(t, map[string]string{"name": "ops-bob", "password": "bob-password-123", "role": "viewer"}), adminRaw, "")
+		dashJSONBody(t, map[string]string{"name": "ops-bob", "password": "bob-password-123", "role": "viewer"}), adminRaw, "")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create operator = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -173,7 +173,7 @@ func TestA11AuditOperatorAndSchedule(t *testing.T) {
 	// id == operator name). All operator mutations are then attributed to
 	// adminID.
 	rec := a11Do(t, srv, http.MethodPost, "/api/operators",
-		`{"name":"` + adminID + `","password":"audit-password-123","role":"owner"}`, adminRaw)
+		`{"name":"`+adminID+`","password":"audit-password-123","role":"owner"}`, adminRaw)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create operator = %d: %s", rec.Code, rec.Body.String())
 	}
