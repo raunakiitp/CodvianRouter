@@ -119,10 +119,10 @@ func TestBuildRunEnv(t *testing.T) {
 		"CODEVN_API_ENDPOINT":     "http://127.0.0.1:20128/v1",
 		"CODEVN_API_KEY":          "crk_testkey",
 		"CODEVN_MODEL":            "gpt-4o",
-		"ANTHROPIC_BASE_URL":        "http://127.0.0.1:20128/v1",
-		"ANTHROPIC_API_KEY":         "crk_testkey",
-		"GOOGLE_GEMINI_BASE_URL":    "http://127.0.0.1:20128/v1",
-		"GEMINI_API_KEY":            "crk_testkey",
+		"ANTHROPIC_BASE_URL":      "http://127.0.0.1:20128/v1",
+		"ANTHROPIC_API_KEY":       "crk_testkey",
+		"GOOGLE_GEMINI_BASE_URL":  "http://127.0.0.1:20128/v1",
+		"GEMINI_API_KEY":          "crk_testkey",
 	}
 	if len(env) != len(want) {
 		t.Fatalf("env = %v, want %d entries", env, len(want))
