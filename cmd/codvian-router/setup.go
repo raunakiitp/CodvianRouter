@@ -714,6 +714,13 @@ func (c *KiloCodeConfigManager) ApplyConfig(existing []byte, endpoint, model, ap
 	return out, changes, err
 }
 
+// setupPreviewer is implemented by managers whose ApplyConfig has a live
+// side effect (a HTTP call or a shell-out). PreviewConfig computes the same
+// proposed change without performing it, keeping --dry-run side-effect-free.
+type setupPreviewer interface {
+	PreviewConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error)
+}
+
 // mergeTopLevelMachineConfig merges router-owned keys into a
 // hand-editable machine config file (TOML or flat YAML) without
 // destroying anything else the user has in it. keyOf returns the
@@ -884,6 +891,9 @@ func indentOf(line string) int {
 }
 
 func getAgentManager(agentName string) (AgentConfigManager, error) {
+	if m, ok := lookupExtraAgentManager(agentName); ok {
+		return m, nil
+	}
 	switch strings.ToLower(strings.TrimSpace(agentName)) {
 	case "", "codevn":
 		return &CodeVNConfigManager{}, nil
@@ -913,7 +923,7 @@ func getAgentManager(agentName string) (AgentConfigManager, error) {
 	case "kilo", "kilo-code":
 		return &KiloCodeConfigManager{}, nil
 	default:
-		return nil, fmt.Errorf("unknown agent %q: supported agents are codevn, claude, continue, codex, opencode, cursor, cline, aider, gemini, qwen, goose, roo, kilo", agentName)
+		return nil, fmt.Errorf("unknown agent %q: supported agents are %s", agentName, strings.Join(supportedAgentList(), ", "))
 	}
 }
 
@@ -922,6 +932,11 @@ func runSetupIO(opts options, args []string, out, errOut io.Writer) int {
 	agentName := "codevn"
 	if len(args) > 0 {
 		agentName = args[0]
+	}
+
+	if reason, refused := setupRefusalFor(agentName); refused {
+		fmt.Fprintf(errOut, "codvian-router setup: %s cannot be configured by this command: %s\n", agentName, reason)
+		return 2
 	}
 
 	mgr, err := getAgentManager(agentName)
@@ -986,7 +1001,20 @@ func runSetupIO(opts options, args []string, out, errOut io.Writer) int {
 		existing = data
 	}
 
-	merged, changes, err := mgr.ApplyConfig(existing, endpoint, opts.model, opts.apiKey)
+	// In dry-run mode prefer a side-effect-free preview when the manager
+	// provides one (managers whose ApplyConfig performs a live server call
+	// or a shell-out), so --dry-run never mutates anything.
+	var merged []byte
+	var changes map[string]any
+	if opts.dryRun {
+		if p, ok := mgr.(setupPreviewer); ok {
+			merged, changes, err = p.PreviewConfig(existing, endpoint, opts.model, opts.apiKey)
+		} else {
+			merged, changes, err = mgr.ApplyConfig(existing, endpoint, opts.model, opts.apiKey)
+		}
+	} else {
+		merged, changes, err = mgr.ApplyConfig(existing, endpoint, opts.model, opts.apiKey)
+	}
 	if err != nil {
 		fmt.Fprintf(errOut, "codvian-router setup: cannot generate configuration: %v\n", err)
 		return 1

@@ -44,7 +44,10 @@ func TestA12DashboardServesSuiteComparisonAndTrendSurfaces(t *testing.T) {
 		`"/api/eval/trends/cost?limit=50"`,
 		`function a12FmtPct(v)`,
 		`function a12FmtUSD(v)`,
-		`if(view === "eval-schedules"){ a12EvalLoad(false); }`,
+		// One loader: go() dispatches eval-schedules exactly once and the
+		// A12 feeds ride the same evalSchedLoadAll call (no a12EvalLoad
+		// dispatch in go(), no second wiring of the Refresh button).
+		`if(view === "eval-schedules"){ evalSchedLoadAll(evalSchedKeyed); }`,
 		// An absent measurement renders an em dash, never 0.
 		`if(v === null || v === undefined || isNaN(Number(v))) return "—";`,
 		// An unpriced model is "unknown", never $0.
