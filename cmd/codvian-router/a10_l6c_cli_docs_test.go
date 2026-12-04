@@ -1,0 +1,244 @@
+package main
+
+// A10.6 (§L6c) — CLI documentation drift and the `catalog list` verb.
+//
+// TestCLIDocsUsageDrift parses the command list from BOTH the binary's
+// usage() (what `--help` prints) and docs/CLI.md, reduces each to the
+// same space-joined leaf-command signature, and fails when the two sets
+// differ — so the doc can never drift from the binary. docs/CLI.md lists
+// every command as a level-3 heading (`### keys rotate`); usage() prints
+// every command as a `codvian-router ...` line.
+//
+// TestCLIDocsReadmeCountMatches pins the README's "**N leaf commands**"
+// figure to the real count, so that number cannot rot either.
+//
+// TestCatalogListVerb drives the `catalog list` verb through the real CLI
+// entry: the happy path (offline, lists the catalog) and the honest
+// failure paths (unknown argument / missing action / unknown action).
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// cliIndexRun returns the index in s at which a run of n or more spaces
+// begins, or -1. usage() separates a command invocation from its inline
+// description with two or more spaces.
+func cliIndexRun(s string, n int) int {
+	run := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' {
+			run++
+			if run >= n {
+				return i - n + 1
+			}
+		} else {
+			run = 0
+		}
+	}
+	return -1
+}
+
+// cliStripBrackets removes every [--flag VALUE] group (including nested
+// placeholder brackets such as [--remote HOST[:PORT]]).
+func cliStripBrackets(s string) string {
+	var b strings.Builder
+	depth := 0
+	for _, r := range s {
+		switch r {
+		case '[':
+			depth++
+		case ']':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
+var cliWord = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// cliCommandWords returns the leading command words of one invocation
+// segment: it stops at the first token that is not a lowercase command
+// word (a flag, a <placeholder>, or a description word).
+func cliCommandWords(seg string) string {
+	var words []string
+	for _, w := range strings.Fields(seg) {
+		if !cliWord.MatchString(w) {
+			break
+		}
+		words = append(words, w)
+	}
+	return strings.Join(words, " ")
+}
+
+// usageLeafCommands extracts every fully-qualified command signature from
+// the usage() text: each line that begins with the binary name is reduced
+// to its command words, with `A | B | C` alternatives expanded under their
+// shared noun.
+func usageLeafCommands(text string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimLeft(line, " ")
+		if !strings.HasPrefix(trimmed, "codvian-router ") {
+			continue
+		}
+		rest := strings.TrimPrefix(trimmed, "codvian-router ")
+		invocation := rest
+		if i := cliIndexRun(rest, 2); i >= 0 {
+			invocation = rest[:i]
+		}
+		invocation = cliStripBrackets(invocation)
+		segs := strings.Split(invocation, "|")
+		first := cliCommandWords(segs[0])
+		if first == "" {
+			continue
+		}
+		out = append(out, first)
+		if len(segs) > 1 {
+			words := strings.Fields(first)
+			noun := strings.Join(words[:len(words)-1], " ")
+			for _, s := range segs[1:] {
+				alt := cliCommandWords(s)
+				if alt == "" {
+					continue
+				}
+				if noun != "" {
+					alt = noun + " " + alt
+				}
+				out = append(out, alt)
+			}
+		}
+	}
+	return out
+}
+
+var cliDocHeading = regexp.MustCompile(`(?m)^### (.+)$`)
+
+// docLeafCommands extracts the command list from docs/CLI.md: every
+// level-3 heading is one command signature (sections use level 2).
+func docLeafCommands(md string) []string {
+	var out []string
+	for _, m := range cliDocHeading.FindAllStringSubmatch(md, -1) {
+		out = append(out, strings.TrimSpace(m[1]))
+	}
+	return out
+}
+
+func cliSet(cmds []string) map[string]bool {
+	set := map[string]bool{}
+	for _, c := range cmds {
+		if c != "" {
+			set[c] = true
+		}
+	}
+	return set
+}
+
+// TestCLIDocsUsageDrift is the doc-drift gate: the command list in
+// docs/CLI.md and the one usage()/--help prints must be identical sets.
+// Adding a verb to one without the other, or deleting a command from
+// either, fails this test.
+func TestCLIDocsUsageDrift(t *testing.T) {
+	rawUsage := usageLeafCommands(usageText())
+	usage := cliSet(rawUsage)
+	if len(usage) < 60 {
+		t.Fatalf("parsed only %d leaf commands from usage() — the extractor is broken", len(usage))
+	}
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "CLI.md"))
+	if err != nil {
+		t.Fatalf("reading docs/CLI.md: %v", err)
+	}
+	rawDoc := docLeafCommands(string(raw))
+	doc := cliSet(rawDoc)
+	if len(doc) < 60 {
+		t.Fatalf("parsed only %d commands from docs/CLI.md — the extractor is broken", len(doc))
+	}
+	if len(rawDoc) != len(doc) {
+		t.Errorf("docs/CLI.md has duplicate command headings: %d headings, %d unique", len(rawDoc), len(doc))
+	}
+
+	var missing, extra []string
+	for c := range usage {
+		if !doc[c] {
+			missing = append(missing, c)
+		}
+	}
+	for c := range doc {
+		if !usage[c] {
+			extra = append(extra, c)
+		}
+	}
+	if len(missing) > 0 || len(extra) > 0 {
+		sort.Strings(missing)
+		sort.Strings(extra)
+		t.Errorf("docs/CLI.md and --help disagree on the command list:\n  in --help but not docs/CLI.md: %v\n  in docs/CLI.md but not --help: %v", missing, extra)
+	}
+}
+
+var cliReadmeCount = regexp.MustCompile(`\*\*(\d+) leaf commands\*\*`)
+
+// TestCLIDocsReadmeCountMatches pins the README's headline leaf-command
+// count to the real count parsed from usage().
+func TestCLIDocsReadmeCountMatches(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatalf("reading README.md: %v", err)
+	}
+	m := cliReadmeCount.FindStringSubmatch(string(raw))
+	if m == nil {
+		t.Fatalf("README.md does not state the leaf-command count as **N leaf commands**")
+	}
+	want := len(cliSet(usageLeafCommands(usageText())))
+	if m[1] != strconv.Itoa(want) {
+		t.Errorf("README.md says %s leaf commands, but the binary's usage() lists %d", m[1], want)
+	}
+}
+
+// TestCatalogListVerb drives `catalog list` through the real CLI entry:
+// the happy path lists the catalog offline (no gateway, no key), and the
+// honest failures exit 2 with a clear message.
+func TestCatalogListVerb(t *testing.T) {
+	var code int
+	var out, errOut string
+
+	out, errOut = a10CaptureOutput(t, func() { code = run([]string{"catalog", "list"}) })
+	if code != 0 {
+		t.Fatalf("catalog list exit = %d, want 0 (stderr %q)", code, errOut)
+	}
+	if !strings.Contains(out, "catalog:") || !strings.Contains(out, "entries") {
+		t.Errorf("catalog list stdout does not look like the catalog summary: %q", out)
+	}
+	if !strings.Contains(out, "openai") {
+		t.Errorf("catalog list stdout does not list the openai entry")
+	}
+	if strings.Contains(errOut, "gateway") {
+		t.Errorf("catalog list is offline but wrote a gateway error: %q", errOut)
+	}
+
+	_, errOut = a10CaptureOutput(t, func() { code = run([]string{"catalog", "list", "bogus"}) })
+	if code != 2 || !strings.Contains(errOut, "unknown argument") {
+		t.Errorf("catalog list bogus arg: exit = %d stderr %q; want 2 + unknown argument", code, errOut)
+	}
+
+	_, errOut = a10CaptureOutput(t, func() { code = run([]string{"catalog"}) })
+	if code != 2 || !strings.Contains(errOut, "catalog requires an action") {
+		t.Errorf("bare catalog: exit = %d stderr %q; want 2 + catalog requires an action", code, errOut)
+	}
+
+	_, errOut = a10CaptureOutput(t, func() { code = run([]string{"catalog", "bogus"}) })
+	if code != 2 || !strings.Contains(errOut, "unknown catalog action") {
+		t.Errorf("catalog bogus action: exit = %d stderr %q; want 2 + unknown catalog action", code, errOut)
+	}
+}
