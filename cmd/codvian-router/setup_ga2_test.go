@@ -727,8 +727,16 @@ func TestSetupGA2RegisteredAliases(t *testing.T) {
 		}
 	}
 	// The pi manager must not answer for the omp or prime-agent tools
-	// (rows 16/17 are different products with different home dirs).
-	if _, err := getAgentManager("omp"); err == nil {
-		t.Errorf("getAgentManager(omp) unexpectedly succeeded; pi must not answer for omp")
+	// (rows 16/17 are different products with different home dirs): each
+	// resolves to its OWN manager, never to the pi-family one.
+	if m, err := getAgentManager("omp"); err != nil {
+		t.Errorf("getAgentManager(omp) failed: %v", err)
+	} else if _, ok := m.(*OmpConfigManager); !ok {
+		t.Errorf("getAgentManager(omp) = %T; want *OmpConfigManager (pi must not answer for omp)", m)
+	}
+	if m, err := getAgentManager("prime-agent"); err != nil {
+		t.Errorf("getAgentManager(prime-agent) failed: %v", err)
+	} else if _, ok := m.(*PrimeAgentConfigManager); !ok {
+		t.Errorf("getAgentManager(prime-agent) = %T; want *PrimeAgentConfigManager", m)
 	}
 }
