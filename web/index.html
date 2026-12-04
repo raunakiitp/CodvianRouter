@@ -7950,7 +7950,13 @@ function go(view){
       if(!d.captured){
         box.textContent = "";
         var e0 = $("#logConsoleEmpty");
-        if(e0){ e0.style.display = "block"; e0.textContent = "Server log capture is not wired in this build — no lines to show yet."; }
+        /* captured:false means this server instance has no log
+           capture ring attached — it does NOT mean the feature is
+           missing: the shipped binary wires a real capture ring
+           (WithAPILogCapture in the main entrypoint) and serves its
+           own redacted log lines here. State the honest empty
+           condition; never claim the build lacks the feature. */
+        if(e0){ e0.style.display = "block"; e0.textContent = "No server log lines captured yet — this instance has no log capture attached. Lines appear here once capture is on and the server logs."; }
         return;
       }
       box.textContent = lines.map(function(l){ return (l.at ? fmtClock(l.at) + "  " : "") + (l.line || ""); }).join("\n");

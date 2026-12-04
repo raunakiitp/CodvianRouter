@@ -265,3 +265,45 @@ func TestA9DashBudgetTemplatesListSendsKey(t *testing.T) {
 		t.Errorf("GET /admin/budget-templates with admin key status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 }
+
+// TestA9DashConsoleEmptyStateHonest (A9.3 item 5): the console view
+// never claims the capture feature is missing. Real capture IS wired —
+// the shipped binary attaches a capture ring (WithAPILogCapture in the
+// main entrypoint) — so the served page states the honest per-instance
+// empty condition, and a server with the ring attached serves real,
+// redacted lines through the full HTTP chain.
+func TestA9DashConsoleEmptyStateHonest(t *testing.T) {
+	body := a9DashServedBody(t)
+	if strings.Contains(body, "not wired in this build") {
+		t.Error("the dead not-wired message survives in the served dashboard")
+	}
+	if !strings.Contains(body, "No server log lines captured yet") {
+		t.Error("served dashboard has no honest empty state for captured:false")
+	}
+	// Same wiring the main entrypoint uses: a real capture ring. The
+	// server logs three lines, GET /api/logs (admin scope, ServeHTTP)
+	// answers captured:true with real lines.
+	ring := NewAPILogRing(100)
+	srv := newTestServer(t, &fakeEngine{}, WithAPILogCapture(ring))
+	srv.logger.Printf("lane-dash1 capture probe line one")
+	srv.logger.Printf("lane-dash1 capture probe line two")
+	rec := doReq(t, srv, http.MethodGet, "/api/logs?limit=100", "", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/logs with admin key status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	var d struct {
+		Captured bool `json:"captured"`
+		Lines    []struct {
+			Line string `json:"line"`
+		} `json:"lines"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&d); err != nil {
+		t.Fatalf("decode /api/logs: %v", err)
+	}
+	if !d.Captured || len(d.Lines) < 2 {
+		t.Fatalf("captured=%v lines=%d, want captured:true with the logged lines", d.Captured, len(d.Lines))
+	}
+	if !strings.Contains(d.Lines[0].Line, "line two") {
+		t.Errorf("newest-first violated: first line = %q", d.Lines[0].Line)
+	}
+}
