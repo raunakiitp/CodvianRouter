@@ -502,9 +502,15 @@ auth-exempt `/healthz` unauthenticated.
 
 ## CLI commands
 
-27 subcommands, including `serve`, `init`, `run`, `doctor`, `tray`,
+31 subcommands, including `serve`, `init`, `run`, `doctor`, `tray`,
 `restart`, `stop`, `status`, `provider`/`providers`, `catalog`, `key`,
-`eval`, `setup` and `release`, plus maintenance helpers.
+`eval`, `setup` and `release`, plus maintenance helpers. The §A10.5
+gateway-management verbs (`keys`, `budgets`, `models`, `cache`, `db export`)
+call the running gateway's own HTTP API, so the CLI never re-implements a
+rule: `keys` lists/mints/rotates/revokes gateway keys, `budgets` sets a
+key's calendar budget or rolling 5h cap, `models` lists models and their
+health, `cache stats|flush` reads and flushes the cache, and `db export`
+writes the usage-history export `db import` consumes.
 `./codvian-router --help` lists them all with usage; the guided wizard and
 `doctor` are the two commands worth knowing first.
 
