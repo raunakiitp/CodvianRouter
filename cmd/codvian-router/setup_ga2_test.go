@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,5 +123,101 @@ func TestSetupGrokBuildDefaultPathHonoursGrokHome(t *testing.T) {
 	}
 	if want := filepath.Join(fallback, ".grok", "config.toml"); got != want {
 		t.Errorf("DefaultConfigPath without GROK_HOME = %q, want %q", got, want)
+	}
+}
+
+func TestSetupCrushFreshWrite(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "crush.json")
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1"}
+	if code := runSetupIO(opts, []string{"crush"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("reading config: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	providers, ok := parsed["providers"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected providers map, got %v", parsed["providers"])
+	}
+	codvian, ok := providers["codvian"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected codvian provider, got %v", providers["codvian"])
+	}
+	if codvian["type"] != "openai-compat" {
+		t.Errorf("crush provider type = %v, want openai-compat", codvian["type"])
+	}
+	if codvian["base_url"] != "http://127.0.0.1:20128/v1" {
+		t.Errorf("crush base_url = %v, want http://127.0.0.1:20128/v1", codvian["base_url"])
+	}
+	if codvian["api_key"] != "$CODVIAN_ROUTER_API_KEY" {
+		t.Errorf("crush api_key = %v, want $CODVIAN_ROUTER_API_KEY (env-var reference, never inline)", codvian["api_key"])
+	}
+	models, ok := codvian["models"].([]any)
+	if !ok || len(models) != 1 {
+		t.Fatalf("expected one model entry, got %v", codvian["models"])
+	}
+	m0, _ := models[0].(map[string]any)
+	if m0["id"] != "gpt-5" {
+		t.Errorf("crush model id = %v, want gpt-5", m0["id"])
+	}
+	if _, hasName := m0["name"]; !hasName {
+		t.Errorf("crush model entry missing required name field")
+	}
+}
+
+func TestSetupCrushMerge(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "crush.json")
+	existing := map[string]any{
+		"options": map[string]any{"disable_provider_auto_update": true},
+		"providers": map[string]any{
+			"anthropic": map[string]any{
+				"type":    "anthropic",
+				"api_key": "$ANTHROPIC_API_KEY",
+			},
+		},
+	}
+	initialBytes, _ := json.Marshal(existing)
+	if err := os.WriteFile(cfgPath, initialBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1", apiKey: "crk_test_key_123"}
+	if code := runSetupIO(opts, []string{"crush"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merged map[string]any
+	if err := json.Unmarshal(data, &merged); err != nil {
+		t.Fatalf("unmarshal merged: %v", err)
+	}
+	// User settings survive.
+	opts_, ok := merged["options"].(map[string]any)
+	if !ok || opts_["disable_provider_auto_update"] != true {
+		t.Errorf("crush merge lost user options block: %v", merged["options"])
+	}
+	providers := merged["providers"].(map[string]any)
+	anthropic, ok := providers["anthropic"].(map[string]any)
+	if !ok || anthropic["api_key"] != "$ANTHROPIC_API_KEY" {
+		t.Errorf("crush merge lost user anthropic provider: %v", providers["anthropic"])
+	}
+	// Router slot present with env-var key, explicit key in env map.
+	codvian := providers["codvian"].(map[string]any)
+	if codvian["api_key"] != "$CODVIAN_ROUTER_API_KEY" {
+		t.Errorf("crush merged api_key = %v, want $CODVIAN_ROUTER_API_KEY", codvian["api_key"])
+	}
+	envMap, ok := merged["env"].(map[string]any)
+	if !ok || envMap["CODVIAN_ROUTER_API_KEY"] != "crk_test_key_123" {
+		t.Errorf("crush merge missing explicit key in env map: %v", merged["env"])
 	}
 }

@@ -28,6 +28,7 @@ package main
 // only router-owned keys are added or overwritten.
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,6 +54,7 @@ const (
 // fail with exit 1 (unknown agent).
 func init() {
 	registerAgentManager(&GrokBuildConfigManager{}, "grok-build")
+	registerAgentManager(&CrushConfigManager{}, "crush")
 }
 
 // --- shared TOML helpers for the two TOML managers (grok-build,
@@ -220,5 +222,100 @@ api_backend = "responses"
 	if apiKey != "" {
 		changes["api_key"] = "ignored: grok-build supports env_key, the key env-var name is stored instead"
 	}
+	return out, changes, nil
+}
+
+// --- row 8: crush (Charm Crush) ---
+
+// CrushConfigManager manages ~/.config/crush/crush.json: an
+// openai-compat provider slot "codvian" pointing at the router with
+// the key stored as "$CODVIAN_ROUTER_API_KEY" (crush expands $VAR in
+// config values, so the key env-var name is stored, never an inline
+// key). When the caller passes an explicit key it is persisted through
+// the crush-native top-level "env" map instead of the provider slot.
+// Models documented as optional (cost fields, context_window,
+// default_max_tokens) are not invented; crush fills provider defaults.
+type CrushConfigManager struct{}
+
+func (c *CrushConfigManager) Name() string { return "crush" }
+
+func (c *CrushConfigManager) DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "crush", "crush.json"), nil
+}
+
+func (c *CrushConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	cfgMap := make(map[string]any)
+	if len(existing) > 0 {
+		if err := json.Unmarshal(existing, &cfgMap); err != nil {
+			return nil, nil, fmt.Errorf("invalid existing crush config JSON: %w", err)
+		}
+	}
+	changes := make(map[string]any)
+	if endpoint == "" {
+		endpoint = ga2RouterEndpoint
+	}
+	if model == "" {
+		model = ga2DefaultModel
+	}
+
+	providers, _ := cfgMap["providers"].(map[string]any)
+	if providers == nil {
+		providers = make(map[string]any)
+		cfgMap["providers"] = providers
+	}
+	const slot = "codvian"
+	prov, _ := providers[slot].(map[string]any)
+	if prov == nil {
+		prov = make(map[string]any)
+		providers[slot] = prov
+	}
+	prov["type"] = "openai-compat"
+	prov["base_url"] = endpoint
+	prov["api_key"] = "$" + ga2KeyEnvVar
+
+	// Add the model to the slot model list unless the user already
+	// has an entry with the same id.
+	models, _ := prov["models"].([]any)
+	found := false
+	for _, m := range models {
+		if mm, ok := m.(map[string]any); ok && mm["id"] == model {
+			found = true
+			break
+		}
+	}
+	if !found {
+		prov["models"] = append(models, map[string]any{
+			"id":   model,
+			"name": model + " (Codvian Router)",
+		})
+		changes["providers."+slot+".models"] = "added " + model
+	}
+
+	if apiKey != "" {
+		// Persist an explicitly passed key through the crush-native
+		// top-level env map (crush sets these before providers load);
+		// the provider slot keeps the env-var reference.
+		envMap, _ := cfgMap["env"].(map[string]any)
+		if envMap == nil {
+			envMap = make(map[string]any)
+			cfgMap["env"] = envMap
+		}
+		envMap[ga2KeyEnvVar] = apiKey
+		changes["env."+ga2KeyEnvVar] = "[set]"
+	}
+
+	changes["providers."+slot+".type"] = "openai-compat"
+	changes["providers."+slot+".base_url"] = endpoint
+	changes["providers."+slot+".api_key"] = "$" + ga2KeyEnvVar
+
+	out, err := json.MarshalIndent(cfgMap, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	out = append(out, '\n')
 	return out, changes, nil
 }
