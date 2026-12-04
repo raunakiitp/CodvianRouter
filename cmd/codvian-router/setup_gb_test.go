@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -548,5 +549,47 @@ func TestSetupGBAliasesRegistered(t *testing.T) {
 		if !found {
 			t.Errorf("supportedAgentList() missing %q: %v", alias, list)
 		}
+	}
+}
+
+// TestSetupGBDryRunHasNoLiveSideEffects proves --dry-run never performs the
+// live operation for the Group B mechanisms: no HTTP request reaches the
+// Letta server and the 5dive binary is never executed.
+func TestSetupGBDryRunHasNoLiveSideEffects(t *testing.T) {
+	var hit int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hit, 1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	t.Setenv("CODVIAN_LETTA_SERVER_URL", srv.URL)
+	dir := t.TempDir()
+
+	var out, errOut bytes.Buffer
+	lettaOpts := options{configPath: filepath.Join(dir, "letta-providers.json"), model: "auto/coding", endpoint: "http://127.0.0.1:20128/v1", dryRun: true}
+	if code := runSetupIO(lettaOpts, []string{"letta"}, &out, &errOut); code != 0 {
+		t.Fatalf("letta dry-run exit = %d: %s", code, errOut.String())
+	}
+	if n := atomic.LoadInt32(&hit); n != 0 {
+		t.Fatalf("letta dry-run sent %d request(s) to the server; want 0", n)
+	}
+	if _, err := os.Stat(lettaOpts.configPath); !os.IsNotExist(err) {
+		t.Fatalf("letta dry-run wrote the record file; want none")
+	}
+
+	fake := &fiveDiveFake{exitCode: 0, output: `{"ok":true}`}
+	setFiveDiveFake(t, fake)
+	fiveOpts := options{configPath: filepath.Join(dir, "5dive-auth-profile.json"), model: "auto/coding", endpoint: "http://127.0.0.1:20128/v1", dryRun: true}
+	out.Reset()
+	errOut.Reset()
+	if code := runSetupIO(fiveOpts, []string{"5dive"}, &out, &errOut); code != 0 {
+		t.Fatalf("5dive dry-run exit = %d: %s", code, errOut.String())
+	}
+	if fake.argv != nil {
+		t.Fatalf("5dive dry-run executed the binary: argv=%v", fake.argv)
+	}
+	if _, err := os.Stat(fiveOpts.configPath); !os.IsNotExist(err) {
+		t.Fatalf("5dive dry-run wrote the record file; want none")
 	}
 }

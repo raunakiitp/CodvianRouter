@@ -266,7 +266,19 @@ func (c *LettaConfigManager) DefaultConfigPath() (string, error) {
 	return filepath.Join(dir, "letta-providers.json"), nil
 }
 
+// ApplyConfig registers the router as a Letta provider on the running
+// server and returns the audit record to write.
 func (c *LettaConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	return c.apply(existing, endpoint, model, apiKey, true)
+}
+
+// PreviewConfig computes the same result without contacting the Letta
+// server, so `setup letta --dry-run` has no side effect.
+func (c *LettaConfigManager) PreviewConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	return c.apply(existing, endpoint, model, apiKey, false)
+}
+
+func (c *LettaConfigManager) apply(existing []byte, endpoint, model, apiKey string, live bool) ([]byte, map[string]any, error) {
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:20128/v1"
 	}
@@ -276,9 +288,13 @@ func (c *LettaConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKe
 	serverURL := lettaServerAddress()
 	key := resolveRouterAPIKey(apiKey)
 
-	already, err := lettaRegisterProvider(serverURL, endpoint, key)
-	if err != nil {
-		return nil, nil, err
+	already := false
+	if live {
+		var err error
+		already, err = lettaRegisterProvider(serverURL, endpoint, key)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	modelHandle := lettaProviderName + "/" + model
@@ -290,7 +306,10 @@ func (c *LettaConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKe
 		"model_handle":  modelHandle,
 		"registered":    "true",
 	}
-	if already {
+	switch {
+	case !live:
+		changes["registered"] = "dry-run (no request sent)"
+	case already:
 		changes["registered"] = "already-registered (HTTP 409, provider existed)"
 	}
 	switch {
@@ -455,7 +474,19 @@ func (c *FiveDiveConfigManager) DefaultConfigPath() (string, error) {
 	return filepath.Join(dir, "5dive-auth-profile.json"), nil
 }
 
+// ApplyConfig writes the 5dive auth profile on the fleet host via the
+// installed binary and returns the audit record to write.
 func (c *FiveDiveConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	return c.apply(existing, endpoint, model, apiKey, true)
+}
+
+// PreviewConfig computes the same result without running the binary, so
+// `setup 5dive --dry-run` has no side effect.
+func (c *FiveDiveConfigManager) PreviewConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	return c.apply(existing, endpoint, model, apiKey, false)
+}
+
+func (c *FiveDiveConfigManager) apply(existing []byte, endpoint, model, apiKey string, live bool) ([]byte, map[string]any, error) {
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:20128/v1"
 	}
@@ -464,9 +495,13 @@ func (c *FiveDiveConfigManager) ApplyConfig(existing []byte, endpoint, model, ap
 	}
 	key := resolveRouterAPIKey(apiKey)
 
-	output, err := fiveDiveAuthSet(endpoint, model, key)
-	if err != nil {
-		return nil, nil, err
+	output := ""
+	if live {
+		var err error
+		output, err = fiveDiveAuthSet(endpoint, model, key)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	changes := map[string]any{
@@ -479,6 +514,9 @@ func (c *FiveDiveConfigManager) ApplyConfig(existing []byte, endpoint, model, ap
 	}
 	if trimmed := strings.TrimSpace(output); trimmed != "" {
 		changes["binary_output"] = trimmed
+	}
+	if !live {
+		changes["dry_run"] = "no command executed"
 	}
 
 	record := map[string]any{}
