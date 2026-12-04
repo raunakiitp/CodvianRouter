@@ -2170,6 +2170,11 @@ func New(engine Engine, opts ...Option) *Server {
 	// Phase 0: every documented unavailable feature (501
 	// feature_unavailable), including the Tier 1 admin routes.
 	s.registerUnavailable(mux)
+	// A9.5.1: the try-it explorer (web/tryit.html) is served at
+	// GET /dashboard/tryit. It is a static client shell with no data
+	// of its own, so it is mounted on the mux directly, outside the
+	// guard table; headless mode still 404s it (see handleTryIt).
+	s.registerTryItRoute(mux)
 
 	// P3-B: start the scheduled-evaluation loop (no-op on a store
 	// failure — the store is lazy and re-opens on first API use).
