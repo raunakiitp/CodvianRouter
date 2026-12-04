@@ -46,7 +46,7 @@ var m10_14MovedIDs = []string{
 	"grKeyScoping", "grAsync", "grAsyncEvents", "grEvaluations",
 	"grByKind", "grEvents", "grEventsEmpty",
 	"grTogglePII", "grToggleSecrets", "grToggleInjection",
-	"grPill", "guardrailsRefreshBtn",
+	"guardrailsRefreshBtn",
 	// Route-guard cards (status + Tier 1/2/3 tables + tunnel + DB).
 	"guardPill", "guardDetail",
 	"guardTierLocal", "guardTierProtected", "guardTierMgmt",

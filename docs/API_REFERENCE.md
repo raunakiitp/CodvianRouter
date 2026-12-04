@@ -2291,7 +2291,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Recent server log lines, double-redacted, newest first (?limit, default 50, max 500); captured:false with an empty list until log capture is wired. Management auth (admin scope) required.
+- **Description:** Recent server log lines, double-redacted, newest first (?limit, default 50, max 500); captured:false with an empty list only when no capture ring is attached — the shipped binary wires WithAPILogCapture(NewAPILogRing(1000)), so lines are captured. Management auth (admin scope) required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3396,7 +3396,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (no console feed is recorded here). Use instead: GET /api/logs (captured server log lines).
+- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (this route itself is not wired; the server's stderr console stream is captured into the API log ring and served by GET /api/logs). Use instead: GET /api/logs (captured server log lines).
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 

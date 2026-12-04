@@ -12,6 +12,12 @@
 #      It NEVER starts a server, runs go test, or runs go build.
 #   3. Prints a "UI without backend" findings list, each item written so
 #      it can feed the internal parity tracker as a WRONG/MISSING row.
+#   3b. Structural wiring checks over web/index.html (§4b): a .view
+#      section that can never be opened (no go() dispatch case and no
+#      nav button with data-view), and an element id defined in the
+#      HTML that no documented channel references (script lookup,
+#      dynamic/composed script literal, inline on*= handler, form-scoped
+#      read, label/aria/href target, or wrapper of referenced ids).
 #   4. (§5b, Phase 0) Checks production Go code for the known backend
 #      fakes removed on 2026-11-21 and the contracts that replaced them:
 #      fabricated values, removed routes, 501s outside
@@ -82,6 +88,17 @@ for _f in "$ROOT"/internal/server/*.go; do
     | grep -vE '^[[:space:]]*//' || true
 done | grep -oE 's\.register\(mux, "[A-Z]+", "[^"]+"' \
   | sed 's/s\.register(mux, "//; s/", "/ /; s/"$//' | sort -u > "$TMP/registered.txt"
+# Routes mounted straight on the mux (Go 1.22 pattern "METHOD /path"),
+# e.g. registerTryItRoute's mux.HandleFunc("GET /dashboard/tryit", ...).
+# These are real, served routes; missing them reported live UI links as
+# would-be 404s.
+for _f in "$ROOT"/internal/server/*.go; do
+  case "$_f" in *_test.go) continue;; esac
+  grep -oE 'mux\.HandleFunc\("[A-Z]+ /[^"]+"' "$_f" 2>/dev/null \
+    | grep -vE '^[[:space:]]*//' || true
+done | grep -oE 'mux\.HandleFunc\("[A-Z]+ /[^"]+"' \
+  | sed 's/mux\.HandleFunc("//; s/".*//' | sort -u >> "$TMP/registered.txt"
+sort -u "$TMP/registered.txt" -o "$TMP/registered.txt"
 # Routes registered in a loop by registerUnavailable (Phase 0): the
 # "METHOD path" keys of unavailableRoutes in unavailable_routes.go.
 UNAV="$ROOT/internal/server/unavailable_routes.go"
@@ -279,6 +296,154 @@ fi
 say ""
 
 # ------------------------------------------------------------------
+# 4b. ORPHAN VIEWS + UNREFERENCED ELEMENT IDS (web/index.html)
+# ------------------------------------------------------------------
+# Two structural wiring checks over the served page source:
+#
+# (i) ORPHAN VIEW: a <section class="view" id="view-X"> that can never
+#     be opened - the inline script has no `if(view === "X")` dispatch
+#     case (and no literal go("X") call) AND no nav button carries
+#     data-view="X". Such a section renders nothing, ever.
+#
+# (ii) UNREFERENCED ID: an element id defined in the HTML that nothing
+#     references. An id counts as REFERENCED when the inline script
+#     contains it - as a $("#id") / getElementById("id") literal, as a
+#     quoted string, behind a dynamic prefix ("view-" + view), or
+#     composed from script string literals (spendCard("costSpendDay")
+#     + "Note" -> costSpendDayNote) - OR the element wires itself with
+#     an inline on*= handler, OR it is a form control inside a <form>
+#     whose id the script references (fields are read by name), OR
+#     another element targets it (label for=, aria-labelledby=,
+#     aria-describedby=, aria-controls=, href="#id", use href="#id"),
+#     OR it is a wrapper whose descendant ids are referenced (the
+#     card/chrome ids that exist only to mark static structure).
+#     Everything else is dead markup: it looks wired but no code can
+#     ever touch it.
+say ""
+say "--- 4b. Orphan views + unreferenced element ids (web/index.html) ---"
+if command -v python3 >/dev/null 2>&1; then
+  # Native python3.exe (Windows) cannot open MSYS /c/... paths — hand it
+  # a Windows path when cygpath is available (no-op on Linux/CI).
+  UI_PY="$UI"
+  command -v cygpath >/dev/null 2>&1 && UI_PY="$(cygpath -m "$UI")"
+  python3 - "$UI_PY" > "$TMP/ids_findings.txt" <<'A9IDSEOF'
+import re, sys
+from html.parser import HTMLParser
+
+ui = open(sys.argv[1], encoding="utf-8", newline="").read()
+spos = ui.rfind("<script>")
+send = ui.rfind("</script>")
+html_part = ui[:spos]
+script = ui[spos:send]
+out = []
+
+# ---- (i) orphan views ----
+views = sorted(set(re.findall(r'id="view-([A-Za-z0-9_-]+)"', html_part)))
+nav = set(re.findall(r'data-view="([A-Za-z0-9_-]+)"', html_part))
+for v in views:
+    dispatch = ('if(view === "' + v + '")') in script
+    if not dispatch:
+        dispatch = re.search(r'go\((["\'])' + re.escape(v) + r'\1\)', script) is not None
+    if not dispatch and v not in nav:
+        out.append('view section "view-' + v + '" has no go() dispatch case and no nav button targeting it (can never be opened)')
+
+# ---- (ii) unreferenced ids ----
+VOID = {"area","base","br","col","embed","hr","img","input","link","meta",
+        "param","source","track","wbr"}
+class Tree(HTMLParser):
+    def __init__(self):
+        HTMLParser.__init__(self, convert_charrefs=False)
+        self.stack = []; self.parent = {}; self.kids = {}
+    def _start(self, tag, attrs):
+        d = dict(attrs); i = d.get("id"); pid = None
+        for t, x in reversed(self.stack):
+            if x: pid = x; break
+        if i:
+            self.parent[i] = pid
+            self.kids.setdefault(pid, []).append(i)
+        if tag not in VOID:
+            self.stack.append((tag, i))
+    def handle_starttag(self, tag, attrs): self._start(tag, attrs)
+    def handle_startendtag(self, tag, attrs): self._start(tag, attrs)
+    def handle_endtag(self, tag):
+        for k in range(len(self.stack) - 1, -1, -1):
+            if self.stack[k][0] == tag:
+                del self.stack[k:]; return
+tree = Tree(); tree.feed(html_part)
+ids = sorted(tree.parent.keys())
+
+dyn_prefixes = set(re.findall(r'["\x27]#?([A-Za-z0-9_-]+-)"\s*\+', script))
+concat_sfx = set(re.findall(r'\+\s*"([A-Za-z][A-Za-z0-9_]*)"', script))
+quoted = set(re.findall(r'"([^"\\\n]{2,120})"', script)) | set(re.findall(r"\x27([^\x27\\\n]{2,120})\x27", script))
+id_pos = {}
+for m in re.finditer(r'\sid="([^"]+)"', ui):
+    id_pos.setdefault(m.group(1), m.start())
+
+def script_ref(i):
+    if ("#" + i) in script: return True
+    if ('"' + i + '"') in script or ("'" + i + "'") in script or ("`" + i + "`") in script: return True
+    if any(i.startswith(p) and len(i) > len(p) for p in dyn_prefixes): return True
+    if any(i.startswith(b) and len(i) > len(b) and i[len(b):] in concat_sfx for b in quoted): return True
+    return False
+
+def inline_on(i):
+    q = id_pos.get(i)
+    if q is None or q >= spos: return False
+    ls = html_part.rfind("<", 0, q); gt = html_part.find(">", q)
+    return bool(re.search(r'\son(click|change|input|submit|keydown|load|focus|blur)=', html_part[ls:gt + 1]))
+
+form_spans = []
+for fm in re.finditer(r'<form[^>]*\bid="([^"]+)"[^>]*>', ui):
+    fe = ui.find("</form>", fm.end())
+    form_spans.append((fm.start(), fe, fm.group(1)))
+
+def form_read(i):
+    q = id_pos.get(i)
+    if q is None: return False
+    for s, e, fid in form_spans:
+        if s < q < e and (('#' + fid) in script or ('"' + fid + '"') in script or ("'" + fid + "'") in script):
+            return True
+    return False
+
+attr_targets = set()
+for m in re.finditer(r'(?:\bfor|aria-labelledby|aria-describedby|aria-controls)\s*=\s*"([^"]+)"', ui):
+    attr_targets.update(m.group(1).split())
+for m in re.finditer(r'href="#([^"]+)"', ui):
+    attr_targets.add(m.group(1))
+
+ref = {i: script_ref(i) or inline_on(i) or form_read(i) or (i in attr_targets) for i in ids}
+changed = True
+while changed:
+    changed = False
+    for i in ids:
+        if ref[i]: continue
+        stack = list(tree.kids.get(i, []))
+        while stack:
+            x = stack.pop()
+            if ref[x]: ref[i] = True; changed = True; break
+            stack.extend(tree.kids.get(x, []))
+
+for i in ids:
+    if not ref[i]:
+        out.append('element id "' + i + '" (in the HTML) is never referenced by the inline script or any documented wiring channel (dead markup)')
+for line in out:
+    print(line)
+A9IDSEOF
+  PY4B_RC=$?
+  if [ "$PY4B_RC" -ne 0 ]; then
+    unverified "4b orphan-view/unreferenced-id checks could not run (python3 exited $PY4B_RC) — UNRUN, never counted as PASS"
+  fi
+  while IFS= read -r l; do
+    [ -n "$l" ] && finding "$l"
+  done < "$TMP/ids_findings.txt"
+  say "  Orphan-view / unreferenced-id findings: $(wc -l < "$TMP/ids_findings.txt" | tr -d ' ')"
+  say "  (a finding here means dead markup: wire it, target it, or delete the id)"
+else
+  unverified "python3 not available: 4b orphan-view / unreferenced-id checks SKIPPED (install python3 for the full gate)"
+fi
+say ""
+
+# ------------------------------------------------------------------
 # 5. UNVERIFIED — static evidence is ambiguous, needs a live check
 # ------------------------------------------------------------------
 say "--- 5. UNVERIFIED (static grep cannot settle these — live check needed) ---"
@@ -338,11 +503,18 @@ for r in "POST /v1/systemone" "GET /v1/video-bridge/drilldown" "POST /v1/video-b
 done
 
 # P3. Every 501 in production server code must come from the
-# documented unavailable handler. Allowed: unavailable_routes.go, and
+# documented unavailable handler. Allowed: unavailable_routes.go,
 # resilience_api.go's breaker-reset refusal (an engine without a
-# reset method - a real capability check, not a stub).
+# reset method - a real capability check, not a stub), and
+# oauth_provider_routes.go's typed registry-refusal mapper (same
+# class: a real capability check with the registry's own reason).
+# Allowed besides unavailable_routes.go: resilience_api.go's breaker-reset
+# refusal (an engine without a reset method - a real capability check, not
+# a stub), and oauth_provider_routes.go's providerOAuthRefusal (maps the
+# providers registry's typed ErrNotImplemented to 501 with the registry's
+# documented reason - also a real capability check, never a stub route).
 hits="$(prod_grep 'StatusNotImplemented' | grep '^internal/server/' \
-        | grep -vE '^internal/server/(unavailable_routes|resilience_api)\.go:')"
+        | grep -vE '^internal/server/(unavailable_routes|resilience_api|oauth_provider_routes)\.go:')"
 [ -n "$hits" ] && p0_finding "501 answered outside unavailable_routes.go: $(printf '%s' "$hits" | head -3 | tr '\n' ' ')"
 hits="$(prod_grep 'notImplementedAdmin')"
 [ -n "$hits" ] && p0_finding "legacy notImplementedAdmin stub still present: $(printf '%s' "$hits" | head -2 | tr '\n' ' ')"
@@ -420,8 +592,8 @@ say "Routes registered: $NREG (guard table: $NGUARD) | UI literal paths: $(wc -l
 say "FINDINGS (UI without backend + Phase 0 backend fakes): $FINDINGS (Phase 0: $P0) | UNVERIFIED: $UNVERIFIED | REVIEW notes: $REVIEW"
 say "NOTE: this is a STATIC audit. Re-run after the Sprint gate; the tree may be mid-flight."
 if [ "$FINDINGS" -gt 0 ]; then
-  say "RESULT: FAIL — $FINDINGS finding(s): UI controls without a live backend and/or Phase 0 backend fakes (gate: must be 0)."
+  say "RESULT: FAIL — $FINDINGS finding(s): UI controls without a live backend, Phase 0 backend fakes, orphan .view sections and/or unreferenced element ids (gate: must be 0)."
   exit 1
 fi
-say "RESULT: PASS — zero UI controls without a live backend, Phase 0 contract holds."
+say "RESULT: PASS — zero UI controls without a live backend, Phase 0 contract holds, every .view section openable, every element id referenced."
 exit 0

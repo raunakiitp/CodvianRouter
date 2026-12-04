@@ -99,7 +99,7 @@
     only to point at another router you operate.</p>
     <div class="row">
       <label for="baseUrl">Base URL</label>
-      <input id="baseUrl" type="text" class="mono" value="" placeholder="http://127.0.0.1:20128" />
+      <input id="baseUrl" type="text" class="mono" value="" placeholder="http://127.0.0.1:8080" />
       <label for="apiKey">Gateway key</label>
       <input id="apiKey" type="password" class="mono" placeholder="paste gateway key (kept in memory only)" autocomplete="off" />
     </div>
@@ -1536,7 +1536,7 @@ const ROUTES = [
     "path": "/api/logs",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Recent server log lines, double-redacted, newest first (?limit, default 50, max 500); captured:false with an empty list until log capture is wired. Management auth (admin scope) required.",
+    "description": "Recent server log lines, double-redacted, newest first (?limit, default 50, max 500); captured:false with an empty list only when no capture ring is attached \u2014 the shipped binary wires WithAPILogCapture(NewAPILogRing(1000)), so lines are captured. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3900,7 +3900,7 @@ const ROUTES = [
     "path": "/api/logs/console",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (no console feed is recorded here). Use instead: GET /api/logs (captured server log lines).",
+    "description": "Unavailable: answers 501 feature_unavailable, does nothing (this route itself is not wired; the server's stderr console stream is captured into the API log ring and served by GET /api/logs). Use instead: GET /api/logs (captured server log lines).",
     "auth_exempt": false,
     "scopes": [
       "admin"
