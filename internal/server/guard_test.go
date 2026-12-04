@@ -992,6 +992,17 @@ func TestScopeEnforcedTableDriven(t *testing.T) {
 				}
 				return
 			}
+			// M11.4: operator disable / password reset are owner-operator-only
+			// (§1(d)). An admin-scoped key passes the admin-scope gate but is not
+			// an owner operator, so requireOperatorOwner refuses it with 403 —
+			// the handler's own verdict, not a scope-gate failure.
+			if route.Path == "/api/operators/{name}/disable" || route.Path == "/api/operators/{name}/password" {
+				rec = doReqPeer(t, srv, route.Method, path, body, adminRaw, loopbackPeer)
+				if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "only an owner may perform this action") {
+					t.Errorf("admin key on %s %s: status %d, want 403 owner-only: %s", route.Method, route.Path, rec.Code, rec.Body.String())
+				}
+				return
+			}
 			// A key with the scope (admin implies all): the scope
 			// gate passes — the status is the handler's own
 			// verdict, anything but 401/403.

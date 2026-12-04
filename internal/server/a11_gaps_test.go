@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/org"
 )
 
@@ -87,10 +88,18 @@ func TestA11OperatorSessionIdentity(t *testing.T) {
 	// Create the operator (bootstrap → owner account) and give it an org
 	// role of viewer: RBAC uses the org role, not the operator record role.
 	rec = dashReq(t, srv, http.MethodPost, "/api/operators",
-		dashJSONBody(t, map[string]string{"name": "ops-bob", "password": "bob-password-123", "role": "viewer"}), adminRaw, "")
+	dashJSONBody(t, map[string]string{"name": "ops-bob", "password": "bob-password-123", "role": "viewer"}), adminRaw, "")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create operator = %d: %s", rec.Code, rec.Body.String())
 	}
+	// A gateway key whose id is the operator name, so ops-bob can disable
+	// itself as the owner operator (§1(d): disable is owner-only).
+	bobRaw := "bob-raw-token-0123456789abcdef"
+	bobKey := config.GatewayKey{ID: "ops-bob", Name: "ops-bob", Scopes: []string{"admin"}, KeyHash: config.HashKey(bobRaw)}
+	if err := srv.cfg.AddGatewayKey(bobKey); err != nil {
+		t.Fatalf("AddGatewayKey ops-bob: %v", err)
+	}
+
 	rec = dashReq(t, srv, http.MethodPost, "/api/org/o1/roles",
 		dashJSONBody(t, map[string]string{"member": "ops-bob", "role": "viewer"}), adminRaw, "")
 	if rec.Code != http.StatusOK {
@@ -136,7 +145,7 @@ func TestA11OperatorSessionIdentity(t *testing.T) {
 		t.Fatalf("feed before disable = %d, want 200", rec.Code)
 	}
 	// ...and is dead the instant the operator is disabled.
-	rec = dashReq(t, srv, http.MethodPost, "/api/operators/ops-bob/disable", "", adminRaw, "")
+	rec = dashReq(t, srv, http.MethodPost, "/api/operators/ops-bob/disable", "", bobRaw, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("disable = %d: %s", rec.Code, rec.Body.String())
 	}
