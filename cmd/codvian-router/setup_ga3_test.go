@@ -50,6 +50,7 @@ func TestSetupGA3Registrations(t *testing.T) {
 		{"openclaw", "openclaw"},
 		{"interpreter", "interpreter"},
 		{"omp", "omp"},
+		{"prime-agent", "prime-agent"},
 	}
 	for _, tc := range cases {
 		m, err := getAgentManager(tc.alias)
@@ -62,7 +63,7 @@ func TestSetupGA3Registrations(t *testing.T) {
 	}
 	list := supportedAgentList()
 	pos := -1
-	for _, w := range []string{"hermes", "hermes-agent", "openclaw", "interpreter", "omp"} {
+	for _, w := range []string{"hermes", "hermes-agent", "openclaw", "interpreter", "omp", "prime-agent"} {
 		idx := -1
 		for i, a := range list {
 			if a == w {
@@ -450,10 +451,91 @@ func TestSetupGA3OmpDefaultPath(t *testing.T) {
 	}
 }
 
+// --- row 17: prime-agent ----------------------------------------------------------
+
+func TestSetupGA3PrimeAgentFreshWrite(t *testing.T) {
+	m := ga3ManagerFor(t, "prime-agent")
+	out, changes, err := m.ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatalf("prime-agent output is not valid JSON: %v\n%s", err, out)
+	}
+	prov := ga3AsMap(ga3AsMap(cfg["providers"])["codvian"])
+	if prov == nil {
+		t.Fatalf("providers.codvian missing: %s", out)
+	}
+	if prov["baseUrl"] != "http://127.0.0.1:20128/v1" {
+		t.Fatalf("baseUrl = %v", prov["baseUrl"])
+	}
+	if prov["api"] != "openai-completions" {
+		t.Fatalf("api = %v", prov["api"])
+	}
+	if prov["apiKey"] != "CODVIAN_ROUTER_API_KEY" {
+		t.Fatalf("apiKey must be the env-var name, got %v", prov["apiKey"])
+	}
+	ms, _ := prov["models"].([]any)
+	if len(ms) != 1 || ga3AsMap(ms[0])["id"] != "auto/coding" {
+		t.Fatalf("models list = %v", prov["models"])
+	}
+	if _, ok := changes["providers.codvian.apiKey"]; !ok {
+		t.Fatalf("changes missing providers.codvian.apiKey: %v", changes)
+	}
+}
+
+func TestSetupGA3PrimeAgentMergeKeepsUserProviders(t *testing.T) {
+	m := ga3ManagerFor(t, "prime-agent")
+	existing := `{"providers":{"acme":{"baseUrl":"https://acme.example/v1","api":"openai-completions","apiKey":"ACME_KEY","models":[{"id":"acme-large","contextWindow":128000,"maxTokens":8192}]}}}`
+	out, _, err := m.ApplyConfig([]byte(existing), "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatalf("merged output invalid JSON: %v", err)
+	}
+	providers := ga3AsMap(cfg["providers"])
+	acme := ga3AsMap(providers["acme"])
+	if acme == nil || acme["baseUrl"] != "https://acme.example/v1" || acme["apiKey"] != "ACME_KEY" {
+		t.Fatalf("user provider acme damaged: %v", providers["acme"])
+	}
+	am, _ := acme["models"].([]any)
+	if len(am) != 1 || ga3AsMap(am[0])["contextWindow"] != float64(128000) {
+		t.Fatalf("user model entry damaged: %v", acme["models"])
+	}
+	if providers["codvian"] == nil {
+		t.Fatalf("codvian provider missing: %s", out)
+	}
+}
+
+func TestSetupGA3PrimeAgentPaths(t *testing.T) {
+	home := isolateUserDirs(t)
+	t.Setenv("PRIME_AGENT_CODING_AGENT_DIR", "")
+	m := ga3ManagerFor(t, "prime-agent")
+	p, err := m.DefaultConfigPath()
+	if err != nil {
+		t.Fatalf("DefaultConfigPath: %v", err)
+	}
+	if want := filepath.Join(home, ".prime", "agent", "models.json"); p != want {
+		t.Fatalf("DefaultConfigPath = %q, want %q", p, want)
+	}
+	override := t.TempDir()
+	t.Setenv("PRIME_AGENT_CODING_AGENT_DIR", override)
+	p, err = m.DefaultConfigPath()
+	if err != nil {
+		t.Fatalf("DefaultConfigPath with override: %v", err)
+	}
+	if want := filepath.Join(override, "models.json"); p != want {
+		t.Fatalf("DefaultConfigPath with PRIME_AGENT_CODING_AGENT_DIR = %q, want %q", p, want)
+	}
+}
+
 // --- cross-cutting: pi fork managers must never touch ~/.pi/agent/ ----------------
 
 func TestSetupGA3PiForksNeverWritePiDir(t *testing.T) {
-	for _, alias := range []string{"omp"} {
+	for _, alias := range []string{"omp", "prime-agent"} {
 		t.Run(alias, func(t *testing.T) {
 			home := isolateUserDirs(t)
 			t.Setenv("PRIME_AGENT_CODING_AGENT_DIR", "")
@@ -482,7 +564,7 @@ func TestSetupGA3PiForksNeverWritePiDir(t *testing.T) {
 // --- shared entry-point checks: dry-run writes nothing, revert restores ----------
 
 func TestSetupGA3DryRunWritesNothing(t *testing.T) {
-	for _, alias := range []string{"hermes", "openclaw", "interpreter", "omp"} {
+	for _, alias := range []string{"hermes", "openclaw", "interpreter", "omp", "prime-agent"} {
 		t.Run(alias, func(t *testing.T) {
 			home := isolateUserDirs(t)
 			t.Setenv("LOCALAPPDATA", filepath.Join(home, "lapp"))
@@ -511,6 +593,7 @@ func TestSetupGA3RevertRestoresBackup(t *testing.T) {
 		"openclaw":    "{\n  // user config\n  models: { providers: { acme: { baseUrl: \"https://acme.example/v1\" }, }, },\n}\n",
 		"interpreter": "# user config\nmodel_provider = \"acme\"\n\n[model_providers.acme]\nbase_url = \"https://acme.example/v1\"\n",
 		"omp":         "providers:\n  acme:\n    baseUrl: \"https://acme.example/v1\"\n    models:\n      - id: \"acme-large\"\n",
+		"prime-agent": "{\"providers\":{\"acme\":{\"baseUrl\":\"https://acme.example/v1\",\"api\":\"openai-completions\",\"apiKey\":\"ACME_KEY\",\"models\":[{\"id\":\"acme-large\"}]}}}\n",
 	}
 	for alias, seed := range seeds {
 		t.Run(alias, func(t *testing.T) {

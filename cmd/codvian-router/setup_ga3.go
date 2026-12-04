@@ -45,6 +45,7 @@ func init() {
 	registerAgentManager(&OpenClawConfigManager{}, "openclaw")
 	registerAgentManager(&InterpreterConfigManager{}, "interpreter")
 	registerAgentManager(&OmpConfigManager{}, "omp")
+	registerAgentManager(&PrimeAgentConfigManager{}, "prime-agent")
 }
 
 const (
@@ -949,4 +950,83 @@ func ga3OmpFreshYAML(endpoint, model string) string {
 		"    models:",
 		"      - id: " + ga3Quote(model),
 	}, "\n") + "\n"
+}
+
+// --- row 17: prime-agent -----------------------------------------------------------
+
+// PrimeAgentConfigManager manages ~/.prime/agent/models.json for Prime Agent
+// (a pi fork: same models.json provider shape as pi, different directory).
+// PRIME_AGENT_CODING_AGENT_DIR overrides the agent directory. This manager
+// never writes ~/.pi/agent/.
+type PrimeAgentConfigManager struct{}
+
+func (p *PrimeAgentConfigManager) Name() string { return "prime-agent" }
+
+func (p *PrimeAgentConfigManager) DefaultConfigPath() (string, error) {
+	if dir := os.Getenv("PRIME_AGENT_CODING_AGENT_DIR"); dir != "" {
+		return filepath.Join(dir, "models.json"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".prime", "agent", "models.json"), nil
+}
+
+func (p *PrimeAgentConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = ga3DefaultEndpoint
+	}
+	if model == "" {
+		model = ga3DefaultModel
+	}
+	cfg := map[string]any{}
+	if len(existing) > 0 {
+		if err := json.Unmarshal(existing, &cfg); err != nil {
+			return nil, nil, fmt.Errorf("invalid existing prime-agent models JSON: %w", err)
+		}
+	}
+	providers := ga3AsMap(cfg["providers"])
+	if providers == nil {
+		providers = map[string]any{}
+		cfg["providers"] = providers
+	}
+	entry := ga3AsMap(providers[ga3ProviderName])
+	if entry == nil {
+		entry = map[string]any{}
+	}
+	entry["baseUrl"] = endpoint
+	entry["api"] = ga3WireOpenAI
+	// pi-shaped models.json stores the env-var NAME in apiKey.
+	entry["apiKey"] = ga3KeyEnvVar
+	mlist, _ := entry["models"].([]any)
+	ours := map[string]any{"id": model}
+	replaced := false
+	for idx, it := range mlist {
+		if im := ga3AsMap(it); im != nil && im["id"] == model {
+			mlist[idx] = ours
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		mlist = append([]any{ours}, mlist...)
+	}
+	entry["models"] = mlist
+	providers[ga3ProviderName] = entry
+
+	changes := map[string]any{
+		"providers." + ga3ProviderName + ".baseUrl": endpoint,
+		"providers." + ga3ProviderName + ".api":     ga3WireOpenAI,
+		"providers." + ga3ProviderName + ".apiKey":  ga3KeyEnvVar + " (env-var name)",
+		"providers." + ga3ProviderName + ".models":  "ensured id " + model,
+	}
+	if apiKey != "" {
+		changes["api_key"] = "[ignored: prime-agent models.json stores the env-var name in apiKey]"
+	}
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, changes, nil
 }
