@@ -96,9 +96,11 @@ func resolveRunCLI(name string) (string, error) {
 
 // buildRunEnv is the environment a launched CLI runs with: the
 // router as its OpenAI-compatible base URL, the gateway key as its
-// API key, and the requested model. Only OpenAI-wire CLIs pick
-// these up automatically; a CLI that speaks another wire needs its
-// own configuration — the CODVIAN_ROUTER_* vars name the router
+// API key, and the requested model. OpenAI-wire CLIs read the
+// OPENAI_* pair, Anthropic-wire CLIs the ANTHROPIC_* pair, and
+// Gemini-native CLIs the GOOGLE_GEMINI_BASE_URL + GEMINI_API_KEY
+// pair; a CLI that speaks yet another wire needs its own
+// configuration — the CODVIAN_ROUTER_* vars name the router
 // explicitly so a wrapper can use them.
 func buildRunEnv(baseURL, rawKey, model string) []string {
 	return []string{
@@ -112,6 +114,11 @@ func buildRunEnv(baseURL, rawKey, model string) []string {
 		"CODEVN_MODEL=" + model,
 		"ANTHROPIC_BASE_URL=" + baseURL,
 		"ANTHROPIC_API_KEY=" + rawKey,
+		// Gemini-native CLIs (the gemini CLI) read the Google-style
+		// pair, not the OpenAI pair: the same base URL + key, under
+		// the Gemini names, so a launched Gemini CLI is routed too.
+		"GOOGLE_GEMINI_BASE_URL=" + baseURL,
+		"GEMINI_API_KEY=" + rawKey,
 	}
 }
 
@@ -255,7 +262,20 @@ func runRunIO(opts options, args []string, _ io.Reader, out io.Writer, errOut io
 	if gatewayRunning(port) {
 		rawKey = os.Getenv("CODVIAN_ROUTER_API_KEY")
 		if rawKey == "" {
-			fmt.Fprintf(errOut, "codvian-router: a gateway is already running on 127.0.0.1:%d and its key cannot be recovered from the config (only the hash is stored) — either stop it first (run will start its own headless gateway with a fresh key) or set CODVIAN_ROUTER_API_KEY to an existing gateway key\n", port)
+			// Reuse needs a key the running process already knows.
+			// Config stores gateway keys by hash only, so the raw
+			// value is unrecoverable here — exactly as in the
+			// dashboard, where the operator types their key into the
+			// Operator key field and it is never stored. Instead of a
+			// vague refusal, print the exact command that sets the
+			// key, plus the stop-first alternative.
+			fmt.Fprintf(errOut, "codvian-router: a gateway is already running on 127.0.0.1:%d; to reuse it, supply a gateway key it knows (a stored key's raw value cannot be recovered from the config — only its hash is stored).\n", port)
+			fmt.Fprintf(errOut, "  set it for this shell, then re-run the same command:\n")
+			fmt.Fprintf(errOut, "    PowerShell:  $env:CODVIAN_ROUTER_API_KEY=\"<your gateway key>\"\n")
+			fmt.Fprintf(errOut, "    bash/zsh:    export CODVIAN_ROUTER_API_KEY=\"<your gateway key>\"\n")
+			fmt.Fprintf(errOut, "    cmd.exe:     set CODVIAN_ROUTER_API_KEY=<your gateway key>\n")
+			fmt.Fprintf(errOut, "  or stop the running gateway first (the next run starts its own headless gateway with a fresh key):\n")
+			fmt.Fprintf(errOut, "    codvian-router stop --config %s\n", path)
 			return 1
 		}
 		fmt.Fprintf(out, "gateway already running on 127.0.0.1:%d — reusing it (key from CODVIAN_ROUTER_API_KEY)\n", port)

@@ -6055,6 +6055,12 @@ func runEval(opts options) int {
 	// Flush the async ledger writer before the DB closes (LIFO:
 	// this runs first) so a graceful stop loses no usage rows.
 	defer st.asyncLed.Close()
+	// The persistent caches (exact/semantic/reasoning) hold SQLite file handles
+	// that openStack opened; run them through the same shutdown sync+close the
+	// serve path uses so the CLI exits with no dangling handle (a leaked handle
+	// kept the data dir locked, which also stopped an in-process eval test from
+	// cleaning up its temp home).
+	defer st.syncCachesOnShutdown(context.Background())
 
 	ctx := context.Background()
 	st.checker.CheckAll(ctx)
