@@ -4262,6 +4262,10 @@ resp = client.chat.completions.create(
                 </div>
               </div>
 
+              <div class="card" id="quotaKeyCard" style="display:none; margin-bottom:14px">
+                <div class="card-body" style="color:var(--text-2)">Quota intelligence needs an admin-scoped gateway key. Type your key in the sidebar Operator key field, then press <button class="btn small" id="quotaLoadBtn" type="button">Load quota intelligence</button></div>
+              </div>
+
               <div class="card" style="margin-bottom:14px">
                 <div class="card-head"><h3>Summary</h3></div>
                 <div class="card-body" id="quotaSummary">
@@ -4287,7 +4291,7 @@ resp = client.chat.completions.create(
 
               <div class="card" id="quotaPoolsCard" style="margin-bottom:14px">
                 <div class="card-head"><h3>Quota Pools</h3></div>
-                <div class="card-body" id="quotaPoolsBody" style="color:var(--text-2); font-size:13px">Loading…</div>
+                <div class="card-body" id="quotaViewPoolsBody" style="color:var(--text-2); font-size:13px">Loading…</div>
               </div>
 
               <div class="card" id="quotaSchedulesCard" style="margin-bottom:14px">
@@ -4434,6 +4438,20 @@ resp = client.chat.completions.create(
     return {"Content-Type": "application/json", "Authorization": "Bearer " + key};
   }
 
+  /* Admin-scoped GET loads (quota intelligence, budget-template list,
+     eval suites/comparisons/trends) read the SAME sidebar operator key
+     (#operatorKeyInput), typed fresh, read once per load and cleared —
+     never stored. Unlike adminHeaders() they do not toast when no key
+     was typed: a read-only load without a key may still try, and the
+     server's 401 tells the view to show its key card. */
+  function adminGetHeaders(){
+    var el = $("#operatorKeyInput");
+    var key = el ? el.value.trim() : "";
+    if(el) el.value = ""; /* never retain the typed key */
+    if(!key) return null;
+    return {"Content-Type": "application/json", "Authorization": "Bearer " + key};
+  }
+
   /* ---------- Dashboard login (B3-04) ----------
      The dashboard has an operator password + session. With no
      password set the feeds are open (the probe below answers 200);
@@ -4503,9 +4521,19 @@ resp = client.chat.completions.create(
   }
 
   /* ---------- Navigation ---------- */
-  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit" };
+  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation" };
   var viewTimer = null;
-  function loadQuotaIntelligence(){
+  function loadQuotaIntelligence(useKey){
+  /* GET /api/quota/intelligence is admin-scoped (guard.go), so the
+     load sends the sidebar operator key: with a keyed Load (useKey
+     true) adminHeaders() reads and clears it and aborts with a toast
+     when none was typed; Refresh/Clear/go() send the key when the
+     field holds one (adminGetHeaders) and let the server answer
+     otherwise. The key is never stored. */
+  var headers = null;
+  if(useKey){ headers = adminHeaders(); if(!headers) return; }
+  else { headers = adminGetHeaders(); }
+  var fetchOpts = headers ? {headers: headers} : undefined;
   var params = [];
   if($("#quotaFreeTierOnly").checked) params.push("free_tier_only=true");
   var pool = ($("#quotaPoolId")||{value:""}).value.trim();
@@ -4513,7 +4541,11 @@ resp = client.chat.completions.create(
   if(pool) params.push("pool_id="+encodeURIComponent(pool));
   if(key) params.push("key_id="+encodeURIComponent(key));
   var url = "/api/quota/intelligence"+(params.length?"?"+params.join("&"):"");
-  fetch(url).then(function(r){
+  fetch(url, fetchOpts).then(function(r){
+    if(r.status === 401 || r.status === 403){
+      var kc = $("#quotaKeyCard"); if(kc) kc.style.display = "block";
+      throw new Error("needs-key");
+    }
     if(!r.ok) throw new Error("HTTP "+r.status);
     return r.json();
   }).then(function(d){
@@ -4537,7 +4569,15 @@ resp = client.chat.completions.create(
     renderQuotaInternalBudgets(d.internal_budgets||[]);
     renderQuotaFreeTier(d.pools||[]);
   }).catch(function(err){
-    $("#quotaPoolsBody").innerHTML = '<p style="color:var(--red); font-weight:600">Error loading quota intelligence: '+escHtml(err.message)+'</p>';
+    if(err && err.message === "needs-key"){
+      /* Auth refused: show the key card and an honest state, not a
+         red failure painted into every body — no key is an expected
+         condition, not a crash. */
+      $("#quotaViewPoolsBody").innerHTML = '<p style="color:var(--text-2)">Quota intelligence needs an admin-scoped gateway key — type it in the sidebar Operator key field.</p>';
+      $("#quotaSummary").innerHTML = "";
+      return;
+    }
+    $("#quotaViewPoolsBody").innerHTML = '<p style="color:var(--red); font-weight:600">Error loading quota intelligence: '+escHtml(err.message)+'</p>';
     $("#quotaSchedulesBody").innerHTML = "";
     $("#quotaKeyBudgetsBody").innerHTML = "";
     $("#quotaInternalBudgetsBody").innerHTML = "";
@@ -4546,7 +4586,7 @@ resp = client.chat.completions.create(
   });
 }
 function renderQuotaPools(pools){
-  var el = $("#quotaPoolsBody");
+  var el = $("#quotaViewPoolsBody");
   if(!pools.length){ el.innerHTML = '<p style="color:var(--text-2)">No quota pools.</p>'; return; }
   var rows = pools.map(function(p){
     var stateClass = p.state==="exhausted"? "off" : (p.state==="approaching_limit"? "warn" : (p.state==="unknown"? "off" : "ok"));
@@ -4810,7 +4850,7 @@ function go(view){
     if(view === "providers"){ loadProviders(); }
     if(view === "logs"){ loadLogs(); }
     if(view === "costs"){ loadUsage(); a12btLoad(); }
-    if(view === "quota"){ loadQuotaIntelligence(); }
+    if(view === "quota"){ loadQuotaIntelligence(false); }
     if(view === "benchmark"){ loadBenchmark(); loadReleaseVerify(); loadMemstats(); loadStreaming(); }
     /* Same for verification status: the honest proven/unproven table. */
     if(view === "verification"){ loadVerification(); }
@@ -4842,9 +4882,9 @@ function go(view){
     if(view === "batch"){ m10_16LoadBatch(m10_16BatchKeyed); }
     /* Same for Responses: identifiers + chains, refreshed on open. */
     if(view === "responses"){ m10_16LoadResponses(); }
-    /* Same for Eval Schedules: suites, comparisons/scorecard, and the
-       per-model + cost trends, all live from the eval API. */
-    if(view === "eval-schedules"){ a12EvalLoad(false); }
+    /* Same for Eval Schedules: one loader loads the schedules, the
+       run feed AND the A12 suites/comparisons/trends (see
+       evalSchedLoadAll) — never two loaders on the same view. */
     /* Same for Audit: the live audit feed, refreshed on open. */
     if(view === "audit"){ m10_9LoadAudit(m10_9Keyed); }
     /* Same for Organizations & Teams: live orgs + teams from /api/org. */
@@ -4912,15 +4952,20 @@ function go(view){
     });
   }
   function evalSchedLoadAll(useKey){
-    /* Both feeds require the admin key when one is set, so a keyed load
-       reads the key ONCE (adminHeaders clears the field after each use)
-       and sends the same headers to both the schedule list and the run
-       feed. An unkeyed load sends none and lets the server decide. */
+    /* EVERY feed on this view is admin-scoped (schedules, runs, and
+       the A12 suites/comparisons/trends), so this is the view's ONE
+       loader: a keyed load reads the key ONCE (adminHeaders clears
+       the field after each use) and sends the same headers to all of
+       them; an unkeyed load sends the key when the sidebar field
+       holds one (adminGetHeaders) and lets the server decide. There
+       is no second loader wired to the same buttons. */
     var headers = null;
     if(useKey){ headers = evalSchedHeaders(); if(!headers) return; }
+    else { headers = adminGetHeaders(); }
     var opts = headers ? {headers: headers} : undefined;
     evalSchedLoadRuns(opts);
     evalSchedLoadSchedulesWith(headers);
+    a12EvalLoadWith(opts);
   }
   function evalSchedLoadRuns(opts){
     evalSchedFetchJSON("/api/eval/runs?limit=100", opts).then(function(res){
@@ -5191,9 +5236,17 @@ function go(view){
     if(v == null) return '<span class="sub">—</span>';
     return '<span class="mono">$' + Number(v).toFixed(2) + '</span>';
   }
-  function a12btLoad(){
-    var meta = $("#a12btMeta");
-    a12btFetch("/admin/budget-templates", undefined).then(function(res){
+  function a12btLoad(reuse){
+    /* GET /admin/budget-templates is admin-scoped: the list load sends
+       the sidebar operator key when the field holds one (read once via
+       adminGetHeaders and cleared — never stored), so an authed
+       install loads the list instead of 401-ing into the needs-key
+       message. After a save/delete the SAME headers object is reused
+       (adminHeaders already cleared the field, so a fresh read would
+       find it empty and wrongly show needs-key). */
+    var headers = reuse || adminGetHeaders();
+    var opts = headers ? {headers: headers} : undefined;
+    a12btFetch("/admin/budget-templates", opts).then(function(res){
       if(res.status === 401 || res.status === 403){
         a12btErr("Budget templates need an admin-scoped gateway key — type it in the sidebar Operator key field, then Refresh.");
         return;
@@ -5286,7 +5339,7 @@ function go(view){
       a12btEditing = null;
       if($("#a12btId")) $("#a12btId").value = "";
       if($("#a12btName")) $("#a12btName").value = "";
-      a12btLoad();
+      a12btLoad(headers);
     }).catch(function(){ a12btErr("Save failed: the server did not answer."); });
   }
   function a12btEdit(id){
@@ -5315,7 +5368,7 @@ function go(view){
       }
       toast("Template deleted.");
       if(a12btEditing === id) a12btEditing = null;
-      a12btLoad();
+      a12btLoad(headers);
     }).catch(function(){ a12btErr("Delete failed: the server did not answer."); });
   }
   function a12btApply(){
@@ -6801,7 +6854,7 @@ function go(view){
     return d.toLocaleString("en-GB", { day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit", second:"2-digit" });
   }
   function renderModelsDevStatus(){
-    var el = $("modelSyncStatus");
+    var el = $("#modelSyncStatus");
     if(!el) return;
     if(!modelsDev){
       el.textContent = "Live price/context sync is off — enable models_dev in the config.";
@@ -6838,7 +6891,7 @@ function go(view){
     return "—";
   }
   function renderFitSummary(){
-    var el = $("modelFitSummary");
+    var el = $("#modelFitSummary");
     if(!el) return;
     if(!contextFit){
       el.textContent = "No fit check yet — it appears here after the first request.";
@@ -6986,7 +7039,7 @@ function go(view){
   };
   var catalogAuditKindOrder = ["verified_base_unreachable", "base_url_unreachable", "website_unreachable", "base_url_differs", "renamed", "possible_rename", "base_url_missing_in_catalog", "base_url_path_differs", "base_url_missing_in_modelsdev", "missing_in_catalog", "missing_in_modelsdev"];
   function loadCatalogAudit(){
-    var el = $("catalogAuditBody");
+    var el = $("#catalogAuditBody");
     if(!el) return;
     fetch("/dashboard/catalog-audit").then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(function(d){
       if(!d || d.available === false){
@@ -7436,7 +7489,7 @@ function go(view){
     }).catch(function(){
       modelsState = "unavailable";
       renderModels();
-      var syncEl = $("modelSyncStatus");
+      var syncEl = $("#modelSyncStatus");
       if(syncEl) syncEl.textContent = "Price/context sync status unavailable.";
     });
   }
@@ -7530,7 +7583,7 @@ function go(view){
     return '<span class="status-chip ok"><span class="dot green"></span> ' + Math.round(m.success_rate * 100) + '% · ' + fmtNum(m.attempts) + ' attempts</span>';
   }
   function renderGroups(){
-    var body = $("groupsBody");
+    var body = $("#groupsBody");
     if(!body) return;
     if(groupsState === "loading"){ body.textContent = "Loading routing groups…"; return; }
     if(groupsState === "unavailable"){ body.textContent = "Routing-groups feed unreachable — check the router and reload."; return; }
@@ -7897,7 +7950,13 @@ function go(view){
       if(!d.captured){
         box.textContent = "";
         var e0 = $("#logConsoleEmpty");
-        if(e0){ e0.style.display = "block"; e0.textContent = "Server log capture is not wired in this build — no lines to show yet."; }
+        /* captured:false means this server instance has no log
+           capture ring attached — it does NOT mean the feature is
+           missing: the shipped binary wires a real capture ring
+           (WithAPILogCapture in the main entrypoint) and serves its
+           own redacted log lines here. State the honest empty
+           condition; never claim the build lacks the feature. */
+        if(e0){ e0.style.display = "block"; e0.textContent = "No server log lines captured yet — this instance has no log capture attached. Lines appear here once capture is on and the server logs."; }
         return;
       }
       box.textContent = lines.map(function(l){ return (l.at ? fmtClock(l.at) + "  " : "") + (l.line || ""); }).join("\n");
@@ -8397,7 +8456,7 @@ function go(view){
      disabled cap reports honestly as disabled, never as a 30-minute
      cap that is not enforced. */
   function loadStreamLifetime(){
-    var host = $("streamLifetimeLine"); if(!host) return;
+    var host = $("#streamLifetimeLine"); if(!host) return;
     fetch("/dashboard/stream-lifetime").then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(function(d){
       if(!d || !d.enabled){ host.textContent = "Stream lifetime cap: disabled."; return; }
       host.textContent = "Stream lifetime cap: " + (d.max_lifetime || "—") + " · killed at cap: " + fmtNum(d.killed_total || 0);
@@ -14066,13 +14125,13 @@ function go(view){
     }
   }
   /* A12-S3-PURE-END */
-  function a12EvalLoad(useKey){
-    var headers = null;
-    if(useKey){
-      headers = adminHeaders();
-      if(!headers) return;
-    }
-    var opts = headers ? {headers: headers} : undefined;
+  /* a12EvalLoadWith(opts) is the A12 suites/comparisons/trends loader
+     core: it takes ready-made fetch options (undefined sends no key,
+     {headers} sends the operator key read ONCE by the caller —
+     adminHeaders clears the field, so a second read would find it
+     empty). a12EvalLoad(useKey) stays as the keyed wrapper for
+     callers outside the eval-schedules view. */
+  function a12EvalLoadWith(opts){
     var keyCard = $("#evalSchedKeyCard");
     var errCard = $("#evalSchedErrorCard");
     var errText = $("#evalSchedError");
@@ -14103,12 +14162,14 @@ function go(view){
       }
     });
   }
-  (function(){
-    var btn = $("#evalSchedRefreshBtn");
-    if(btn) btn.addEventListener("click", function(){ a12EvalLoad(false); a12EvalLoad(true); });
-    var loadBtn = $("#evalSchedLoadBtn");
-    if(loadBtn) loadBtn.addEventListener("click", function(){ a12EvalLoad(true); });
-  })();
+  function a12EvalLoad(useKey){
+    var headers = null;
+    if(useKey){
+      headers = adminHeaders();
+      if(!headers) return;
+    }
+    return a12EvalLoadWith(headers ? {headers: headers} : undefined);
+  }
   /* ---------- Guardrails ---------- */
   /* Last per-type toggle state from the feed (B3-17): the
      click handler computes the POSTed disabled_types list
@@ -15219,13 +15280,15 @@ function go(view){
   var dashLogoutBtn = $("#dashLogoutBtn");
   if(dashLogoutBtn){ dashLogoutBtn.addEventListener("click", dashAuthLogout); }
   var quotaRefreshBtn = $("#quotaRefreshBtn");
-  if(quotaRefreshBtn){ quotaRefreshBtn.addEventListener("click", loadQuotaIntelligence); }
+  if(quotaRefreshBtn){ quotaRefreshBtn.addEventListener("click", function(){ loadQuotaIntelligence(false); }); }
+  var quotaLoadBtn = $("#quotaLoadBtn");
+  if(quotaLoadBtn){ quotaLoadBtn.addEventListener("click", function(){ loadQuotaIntelligence(true); }); }
   var quotaClearBtn = $("#quotaClearBtn");
   if(quotaClearBtn){ quotaClearBtn.addEventListener("click", function(){
     $("#quotaFreeTierOnly").checked = false;
     $("#quotaPoolId").value = "";
     $("#quotaKeyId").value = "";
-    loadQuotaIntelligence();
+    loadQuotaIntelligence(false);
   }); }
   dashAuthProbe();
 })();
