@@ -1,0 +1,132 @@
+// Lane DASH-1 (A9.3 item 1): quota-view credential + duplicate id fixes.
+//
+// Proves, against the SERVED dashboard and the real HTTP handler chain:
+//   - the Quota Intelligence view has its own pools element
+//     (#quotaViewPoolsBody): #quotaPoolsBody now exists exactly once
+//     (the Overview widget), so the Quota pools card can no longer
+//     render into the wrong view;
+//   - the quota view carries its own key card + Load button (like the
+//     other admin views), wired to loadQuotaIntelligence(true);
+//   - loadQuotaIntelligence sends the sidebar operator key on the
+//     admin-scoped GET /api/quota/intelligence (adminHeaders() on the
+//     keyed Load, adminGetHeaders() on Refresh/Clear/go()) — asserted
+//     as the real statements, mirroring how the M10 admin-load tests
+//     assert the Authorization pattern;
+//   - GET /api/quota/intelligence through srv.ServeHTTP: 401/403
+//     without a key, 200 with the admin key.
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func a9DashServedBody(t *testing.T) string {
+	t.Helper()
+	return m10_0DashboardBody(t)
+}
+
+func a9DashScript(t *testing.T) string {
+	t.Helper()
+	return m10_0InlineScript(t, a9DashServedBody(t))
+}
+
+// TestA9DashQuotaViewOwnPoolsElement: the Quota view markup has its own
+// unique pools element and its own key card + Load button.
+func TestA9DashQuotaViewOwnPoolsElement(t *testing.T) {
+	body := a9DashServedBody(t)
+	start := strings.Index(body, `id="view-quota"`)
+	if start < 0 {
+		t.Fatal("served dashboard has no view-quota section")
+	}
+	rest := body[start:]
+	end := strings.Index(rest, "</section>")
+	if end < 0 {
+		t.Fatal("view-quota section is not closed")
+	}
+	section := rest[:end]
+	for _, want := range []string{
+		`id="quotaViewPoolsBody"`,
+		`id="quotaKeyCard"`,
+		`id="quotaLoadBtn"`,
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("view-quota section missing %q", want)
+		}
+	}
+	if n := strings.Count(body, `id="quotaPoolsBody"`); n != 1 {
+		t.Errorf(`id="quotaPoolsBody" appears %d times in the served page, want exactly 1 (the Overview widget)`, n)
+	}
+	if n := strings.Count(body, `id="quotaViewPoolsBody"`); n != 1 {
+		t.Errorf(`id="quotaViewPoolsBody" appears %d times in the served page, want exactly 1`, n)
+	}
+}
+
+// TestA9DashQuotaLoadSendsAdminKey: the loader carries the operator key
+// pattern on the admin-scoped GET, and the endpoint behaves as the UI
+// assumes through the real handler chain.
+func TestA9DashQuotaLoadSendsAdminKey(t *testing.T) {
+	script := a9DashScript(t)
+
+	// The loader reads the key once per action: keyed Load through the
+	// shared adminHeaders() helper (read + clear + toast when absent),
+	// Refresh/Clear/go() through adminGetHeaders() (read + clear, no
+	// toast on a read-only GET).
+	start := strings.Index(script, "function loadQuotaIntelligence(")
+	if start < 0 {
+		t.Fatal("served script has no loadQuotaIntelligence")
+	}
+	fn := script[start : start+2200]
+	if !strings.Contains(fn, "adminHeaders()") || !strings.Contains(fn, "adminGetHeaders()") {
+		t.Error("loadQuotaIntelligence does not send the operator key via adminHeaders()/adminGetHeaders()")
+	}
+	if !strings.Contains(fn, `fetch(url, fetchOpts)`) {
+		t.Error("loadQuotaIntelligence fetch does not pass the keyed options")
+	}
+
+	gh := strings.Index(script, "function adminGetHeaders()")
+	if gh < 0 {
+		t.Fatal("served script has no adminGetHeaders helper")
+	}
+	helper := script[gh : gh+520]
+	for _, want := range []string{
+		`$("#operatorKeyInput")`,
+		`Authorization`,
+		`"Bearer " + key`,
+	} {
+		if !strings.Contains(helper, want) {
+			t.Errorf("adminGetHeaders missing %q", want)
+		}
+	}
+
+	// The key card Load button loads WITH the key; Refresh and Clear
+	// load with the key when the field holds one (useKey false).
+	for _, want := range []string{
+		`quotaLoadBtn.addEventListener("click", function(){ loadQuotaIntelligence(true); })`,
+		`quotaRefreshBtn.addEventListener("click", function(){ loadQuotaIntelligence(false); })`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("quota view wiring missing %q", want)
+		}
+	}
+
+	// Real handler chain: no key is refused, the admin key is served.
+	srv := newTestServer(t, &fakeEngine{})
+	rec := doReq(t, srv, http.MethodGet, "/api/quota/intelligence", "", "")
+	if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
+		t.Fatalf("GET /api/quota/intelligence without key status = %d, want 401/403", rec.Code)
+	}
+	rec = doReq(t, srv, http.MethodGet, "/api/quota/intelligence", "", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/quota/intelligence with admin key status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	var d map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&d); err != nil {
+		t.Fatalf("decode /api/quota/intelligence: %v", err)
+	}
+	if _, ok := d["pools"]; !ok {
+		t.Error("/api/quota/intelligence response has no pools field")
+	}
+}

@@ -4262,6 +4262,10 @@ resp = client.chat.completions.create(
                 </div>
               </div>
 
+              <div class="card" id="quotaKeyCard" style="display:none; margin-bottom:14px">
+                <div class="card-body" style="color:var(--text-2)">Quota intelligence needs an admin-scoped gateway key. Type your key in the sidebar Operator key field, then press <button class="btn small" id="quotaLoadBtn" type="button">Load quota intelligence</button></div>
+              </div>
+
               <div class="card" style="margin-bottom:14px">
                 <div class="card-head"><h3>Summary</h3></div>
                 <div class="card-body" id="quotaSummary">
@@ -4287,7 +4291,7 @@ resp = client.chat.completions.create(
 
               <div class="card" id="quotaPoolsCard" style="margin-bottom:14px">
                 <div class="card-head"><h3>Quota Pools</h3></div>
-                <div class="card-body" id="quotaPoolsBody" style="color:var(--text-2); font-size:13px">Loading…</div>
+                <div class="card-body" id="quotaViewPoolsBody" style="color:var(--text-2); font-size:13px">Loading…</div>
               </div>
 
               <div class="card" id="quotaSchedulesCard" style="margin-bottom:14px">
@@ -4434,6 +4438,20 @@ resp = client.chat.completions.create(
     return {"Content-Type": "application/json", "Authorization": "Bearer " + key};
   }
 
+  /* Admin-scoped GET loads (quota intelligence, budget-template list,
+     eval suites/comparisons/trends) read the SAME sidebar operator key
+     (#operatorKeyInput), typed fresh, read once per load and cleared —
+     never stored. Unlike adminHeaders() they do not toast when no key
+     was typed: a read-only load without a key may still try, and the
+     server's 401 tells the view to show its key card. */
+  function adminGetHeaders(){
+    var el = $("#operatorKeyInput");
+    var key = el ? el.value.trim() : "";
+    if(el) el.value = ""; /* never retain the typed key */
+    if(!key) return null;
+    return {"Content-Type": "application/json", "Authorization": "Bearer " + key};
+  }
+
   /* ---------- Dashboard login (B3-04) ----------
      The dashboard has an operator password + session. With no
      password set the feeds are open (the probe below answers 200);
@@ -4505,7 +4523,17 @@ resp = client.chat.completions.create(
   /* ---------- Navigation ---------- */
   var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit" };
   var viewTimer = null;
-  function loadQuotaIntelligence(){
+  function loadQuotaIntelligence(useKey){
+  /* GET /api/quota/intelligence is admin-scoped (guard.go), so the
+     load sends the sidebar operator key: with a keyed Load (useKey
+     true) adminHeaders() reads and clears it and aborts with a toast
+     when none was typed; Refresh/Clear/go() send the key when the
+     field holds one (adminGetHeaders) and let the server answer
+     otherwise. The key is never stored. */
+  var headers = null;
+  if(useKey){ headers = adminHeaders(); if(!headers) return; }
+  else { headers = adminGetHeaders(); }
+  var fetchOpts = headers ? {headers: headers} : undefined;
   var params = [];
   if($("#quotaFreeTierOnly").checked) params.push("free_tier_only=true");
   var pool = ($("#quotaPoolId")||{value:""}).value.trim();
@@ -4513,7 +4541,11 @@ resp = client.chat.completions.create(
   if(pool) params.push("pool_id="+encodeURIComponent(pool));
   if(key) params.push("key_id="+encodeURIComponent(key));
   var url = "/api/quota/intelligence"+(params.length?"?"+params.join("&"):"");
-  fetch(url).then(function(r){
+  fetch(url, fetchOpts).then(function(r){
+    if(r.status === 401 || r.status === 403){
+      var kc = $("#quotaKeyCard"); if(kc) kc.style.display = "block";
+      throw new Error("needs-key");
+    }
     if(!r.ok) throw new Error("HTTP "+r.status);
     return r.json();
   }).then(function(d){
@@ -4537,7 +4569,15 @@ resp = client.chat.completions.create(
     renderQuotaInternalBudgets(d.internal_budgets||[]);
     renderQuotaFreeTier(d.pools||[]);
   }).catch(function(err){
-    $("#quotaPoolsBody").innerHTML = '<p style="color:var(--red); font-weight:600">Error loading quota intelligence: '+escHtml(err.message)+'</p>';
+    if(err && err.message === "needs-key"){
+      /* Auth refused: show the key card and an honest state, not a
+         red failure painted into every body — no key is an expected
+         condition, not a crash. */
+      $("#quotaViewPoolsBody").innerHTML = '<p style="color:var(--text-2)">Quota intelligence needs an admin-scoped gateway key — type it in the sidebar Operator key field.</p>';
+      $("#quotaSummary").innerHTML = "";
+      return;
+    }
+    $("#quotaViewPoolsBody").innerHTML = '<p style="color:var(--red); font-weight:600">Error loading quota intelligence: '+escHtml(err.message)+'</p>';
     $("#quotaSchedulesBody").innerHTML = "";
     $("#quotaKeyBudgetsBody").innerHTML = "";
     $("#quotaInternalBudgetsBody").innerHTML = "";
@@ -4546,7 +4586,7 @@ resp = client.chat.completions.create(
   });
 }
 function renderQuotaPools(pools){
-  var el = $("#quotaPoolsBody");
+  var el = $("#quotaViewPoolsBody");
   if(!pools.length){ el.innerHTML = '<p style="color:var(--text-2)">No quota pools.</p>'; return; }
   var rows = pools.map(function(p){
     var stateClass = p.state==="exhausted"? "off" : (p.state==="approaching_limit"? "warn" : (p.state==="unknown"? "off" : "ok"));
@@ -4810,7 +4850,7 @@ function go(view){
     if(view === "providers"){ loadProviders(); }
     if(view === "logs"){ loadLogs(); }
     if(view === "costs"){ loadUsage(); a12btLoad(); }
-    if(view === "quota"){ loadQuotaIntelligence(); }
+    if(view === "quota"){ loadQuotaIntelligence(false); }
     if(view === "benchmark"){ loadBenchmark(); loadReleaseVerify(); loadMemstats(); loadStreaming(); }
     /* Same for verification status: the honest proven/unproven table. */
     if(view === "verification"){ loadVerification(); }
@@ -15219,13 +15259,15 @@ function go(view){
   var dashLogoutBtn = $("#dashLogoutBtn");
   if(dashLogoutBtn){ dashLogoutBtn.addEventListener("click", dashAuthLogout); }
   var quotaRefreshBtn = $("#quotaRefreshBtn");
-  if(quotaRefreshBtn){ quotaRefreshBtn.addEventListener("click", loadQuotaIntelligence); }
+  if(quotaRefreshBtn){ quotaRefreshBtn.addEventListener("click", function(){ loadQuotaIntelligence(false); }); }
+  var quotaLoadBtn = $("#quotaLoadBtn");
+  if(quotaLoadBtn){ quotaLoadBtn.addEventListener("click", function(){ loadQuotaIntelligence(true); }); }
   var quotaClearBtn = $("#quotaClearBtn");
   if(quotaClearBtn){ quotaClearBtn.addEventListener("click", function(){
     $("#quotaFreeTierOnly").checked = false;
     $("#quotaPoolId").value = "";
     $("#quotaKeyId").value = "";
-    loadQuotaIntelligence();
+    loadQuotaIntelligence(false);
   }); }
   dashAuthProbe();
 })();
