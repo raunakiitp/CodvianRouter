@@ -246,7 +246,7 @@ func TestSetupGA1ForgeLegacyOpenAITableMerge(t *testing.T) {
 // --- wiring: the rows answer to their aliases through the registry ---
 
 func TestSetupGA1ManagersRegistered(t *testing.T) {
-	aliases := []string{"zcode", "forge", "forgecode", "jcode"}
+	aliases := []string{"zcode", "forge", "forgecode", "jcode", "codewhale", "deepseek-tui"}
 	for _, a := range aliases {
 		m, err := getAgentManager(a)
 		if err != nil || m == nil {
@@ -268,7 +268,7 @@ func TestSetupGA1ManagersRegistered(t *testing.T) {
 // --- end-to-end: dry-run prints without writing, revert restores ---
 
 func TestSetupGA1DryRunDoesNotWrite(t *testing.T) {
-	cases := []string{"zcode", "forge", "jcode"}
+	cases := []string{"zcode", "forge", "jcode", "codewhale"}
 	for _, agent := range cases {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "config")
@@ -287,7 +287,7 @@ func TestSetupGA1DryRunDoesNotWrite(t *testing.T) {
 }
 
 func TestSetupGA1WriteThenRevertRestoresUserConfig(t *testing.T) {
-	cases := []string{"zcode", "forge", "jcode"}
+	cases := []string{"zcode", "forge", "jcode", "codewhale"}
 	for _, agent := range cases {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "config")
@@ -415,5 +415,62 @@ func TestSetupGA1JcodeReapplyReplacesOwnBlock(t *testing.T) {
 	}
 	if got := strings.Count(s, "[provider]"); got != 1 {
 		t.Fatalf("re-apply duplicated the [provider] defaults (count %d):\n%s", got, s)
+	}
+}
+
+// --- Row 4: codewhale ---
+
+func TestSetupGA1CodewhaleFreshWrite(t *testing.T) {
+	out, _, err := (&CodewhaleConfigManager{}).ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig(nil) error: %v", err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		"[openai]",
+		"api_key = \"CODVIAN_ROUTER_API_KEY\"",
+		"base_url = \"http://127.0.0.1:20128/v1\"",
+		"model = \"auto/coding\"",
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("fresh codewhale config missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestSetupGA1CodewhaleMerge(t *testing.T) {
+	existing := []byte(`[openai]
+api_key = "sk-user-legacy"
+base_url = "https://api.deepseek.example"
+model = "deepseek-chat"
+stream = true
+
+[display]
+theme = "dark"
+`)
+	out, _, err := (&CodewhaleConfigManager{}).ApplyConfig(existing, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig(existing) error: %v", err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "stream = true") {
+		t.Fatalf("user key inside [openai] did not survive:\n%s", s)
+	}
+	if !strings.Contains(s, "[display]\ntheme = \"dark\"") {
+		t.Fatalf("user [display] section did not survive:\n%s", s)
+	}
+	if !strings.Contains(s, "base_url = \"http://127.0.0.1:20128/v1\"") ||
+		!strings.Contains(s, "model = \"auto/coding\"") {
+		t.Fatalf("router keys missing after merge:\n%s", s)
+	}
+}
+
+func TestSetupGA1CodewhaleExplicitKeyWritten(t *testing.T) {
+	out, _, err := (&CodewhaleConfigManager{}).ApplyConfig(nil, "", "", "sk-explicit-123")
+	if err != nil {
+		t.Fatalf("ApplyConfig error: %v", err)
+	}
+	if !strings.Contains(string(out), "api_key = \"sk-explicit-123\"") {
+		t.Fatalf("explicit apiKey not written to the inline slot:\n%s", out)
 	}
 }

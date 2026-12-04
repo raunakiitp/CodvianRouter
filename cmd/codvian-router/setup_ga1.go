@@ -41,6 +41,7 @@ func init() {
 	registerAgentManager(&ZcodeConfigManager{}, "zcode")
 	registerAgentManager(&ForgeConfigManager{}, "forge", "forgecode")
 	registerAgentManager(&JcodeConfigManager{}, "jcode")
+	registerAgentManager(&CodewhaleConfigManager{}, "codewhale", "deepseek-tui")
 }
 
 // --- shared TOML surgery helpers (line-based, conservative) ---
@@ -469,4 +470,51 @@ func ga1TomlHasKey(src, key string) bool {
 		}
 	}
 	return false
+}
+
+// --- Row 4: codewhale (deepseek-tui renamed; one product, one manager) ---
+// Current path ~/.codewhale/config.toml [openai] (api_key, base_url,
+// model). The legacy ~/.deepseek/config.toml is only read by the old
+// binary, so this manager always writes the CURRENT path and the
+// legacy auto-update is NOT implemented: the shared runSetupIO path
+// writes exactly one config file per invocation and the
+// AgentConfigManager interface has no second-target hook, so there is
+// no safe place to also update the legacy file. Users of the old
+// binary can run setup codewhale --config <path> to write
+// ~/.deepseek/config.toml explicitly. Recorded as a limitation in the
+// lane report, not faked.
+
+type CodewhaleConfigManager struct{}
+
+func (c *CodewhaleConfigManager) Name() string { return "codewhale" }
+
+func (c *CodewhaleConfigManager) DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".codewhale", "config.toml"), nil
+}
+
+func (c *CodewhaleConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = ga1DefaultEndpoint
+	}
+	model = ga1ModelOrDefault(model)
+	apiKeyVal := ga1RouterKeyEnv
+	changes := map[string]any{}
+	if apiKey != "" {
+		apiKeyVal = apiKey
+		changes["openai.api_key"] = "[set]"
+	} else {
+		changes["openai.api_key"] = ga1RouterKeyEnv
+	}
+	out, err := ga1TomlUpsertSectionKeys(string(existing), "openai", map[string]string{
+		"api_key":  strconv.Quote(apiKeyVal),
+		"base_url": strconv.Quote(endpoint),
+		"model":    strconv.Quote(model),
+	})
+	changes["openai.base_url"] = endpoint
+	changes["openai.model"] = model
+	return []byte(out), changes, err
 }
