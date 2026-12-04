@@ -48,6 +48,7 @@ func TestSetupGA3Registrations(t *testing.T) {
 		{"hermes", "hermes"},
 		{"hermes-agent", "hermes"},
 		{"openclaw", "openclaw"},
+		{"interpreter", "interpreter"},
 	}
 	for _, tc := range cases {
 		m, err := getAgentManager(tc.alias)
@@ -60,7 +61,7 @@ func TestSetupGA3Registrations(t *testing.T) {
 	}
 	list := supportedAgentList()
 	pos := -1
-	for _, w := range []string{"hermes", "hermes-agent", "openclaw"} {
+	for _, w := range []string{"hermes", "hermes-agent", "openclaw", "interpreter"} {
 		idx := -1
 		for i, a := range list {
 			if a == w {
@@ -290,10 +291,69 @@ func TestSetupGA3OpenClawRejectsBrokenJSON5(t *testing.T) {
 	}
 }
 
+// --- row 15: interpreter --------------------------------------------------------
+
+func TestSetupGA3InterpreterFreshWrite(t *testing.T) {
+	m := ga3ManagerFor(t, "interpreter")
+	out, changes, err := m.ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	ga3MustContain(t, string(out),
+		"model_provider = \"codvian\"\n",
+		"model = \"auto/coding\"\n",
+		"[model_providers.codvian]\n",
+		"base_url = \"http://127.0.0.1:20128/v1\"\n",
+		"env_key = \"CODVIAN_ROUTER_API_KEY\"\n",
+		"wire_api = \"chat\"\n",
+	)
+	if _, ok := changes["model_providers.codvian.env_key"]; !ok {
+		t.Fatalf("changes missing model_providers.codvian.env_key: %v", changes)
+	}
+}
+
+func TestSetupGA3InterpreterMergeKeepsUserTOML(t *testing.T) {
+	m := ga3ManagerFor(t, "interpreter")
+	existing := strings.Join([]string{
+		"# user config",
+		"model_provider = \"acme\"",
+		"model = \"acme-large\"",
+		"",
+		"[model_providers.acme]",
+		"base_url = \"https://acme.example/v1\"",
+		"env_key = \"ACME_KEY\"",
+		"wire_api = \"chat\"",
+		"",
+		"[model_providers.acme.extra]",
+		"flag = true",
+		"",
+	}, "\n")
+	out, _, err := m.ApplyConfig([]byte(existing), "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	s := string(out)
+	ga3MustContain(t, s,
+		"# user config",
+		"model_provider = \"codvian\"",
+		"model = \"auto/coding\"",
+		"[model_providers.acme]",
+		"base_url = \"https://acme.example/v1\"",
+		"env_key = \"ACME_KEY\"",
+		"[model_providers.acme.extra]",
+		"flag = true",
+		"[model_providers.codvian]",
+		"env_key = \"CODVIAN_ROUTER_API_KEY\"",
+	)
+	if n := ga3CountLine(s, "model_provider = \"acme\""); n != 0 {
+		t.Fatalf("old model_provider survived:\n%s", s)
+	}
+}
+
 // --- shared entry-point checks: dry-run writes nothing, revert restores ----------
 
 func TestSetupGA3DryRunWritesNothing(t *testing.T) {
-	for _, alias := range []string{"hermes", "openclaw"} {
+	for _, alias := range []string{"hermes", "openclaw", "interpreter"} {
 		t.Run(alias, func(t *testing.T) {
 			home := isolateUserDirs(t)
 			t.Setenv("LOCALAPPDATA", filepath.Join(home, "lapp"))
@@ -318,8 +378,9 @@ func TestSetupGA3DryRunWritesNothing(t *testing.T) {
 
 func TestSetupGA3RevertRestoresBackup(t *testing.T) {
 	seeds := map[string]string{
-		"hermes":   "# user config\nproviders:\n  acme:\n    base_url: \"https://acme.example/v1\"\n    key_env: \"ACME_KEY\"\n",
-		"openclaw": "{\n  // user config\n  models: { providers: { acme: { baseUrl: \"https://acme.example/v1\" }, }, },\n}\n",
+		"hermes":      "# user config\nproviders:\n  acme:\n    base_url: \"https://acme.example/v1\"\n    key_env: \"ACME_KEY\"\n",
+		"openclaw":    "{\n  // user config\n  models: { providers: { acme: { baseUrl: \"https://acme.example/v1\" }, }, },\n}\n",
+		"interpreter": "# user config\nmodel_provider = \"acme\"\n\n[model_providers.acme]\nbase_url = \"https://acme.example/v1\"\n",
 	}
 	for alias, seed := range seeds {
 		t.Run(alias, func(t *testing.T) {

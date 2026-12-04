@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
@@ -42,6 +43,7 @@ import (
 func init() {
 	registerAgentManager(&HermesConfigManager{}, "hermes", "hermes-agent")
 	registerAgentManager(&OpenClawConfigManager{}, "openclaw")
+	registerAgentManager(&InterpreterConfigManager{}, "interpreter")
 }
 
 const (
@@ -704,4 +706,146 @@ func ga3StripJSON5(src string) (string, error) {
 		}
 	}
 	return b.String(), nil
+}
+
+// --- row 15: interpreter ---------------------------------------------------------
+
+// InterpreterConfigManager manages ~/.openinterpreter/config.toml for the
+// Rust build of Open Interpreter: [model_providers.<name>] (base_url,
+// env_key, wire_api="chat") plus top-level model_provider and model. The
+// editor is surgical: user sections and unknown top-level keys survive.
+type InterpreterConfigManager struct{}
+
+func (in *InterpreterConfigManager) Name() string { return "interpreter" }
+
+func (in *InterpreterConfigManager) DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".openinterpreter", "config.toml"), nil
+}
+
+func (in *InterpreterConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = ga3DefaultEndpoint
+	}
+	if model == "" {
+		model = ga3DefaultModel
+	}
+	out := ga3ApplyInterpreterTOML(existing, endpoint, model)
+	changes := map[string]any{
+		"model_provider": ga3ProviderName,
+		"model":          model,
+		"model_providers." + ga3ProviderName + ".base_url": endpoint,
+		"model_providers." + ga3ProviderName + ".env_key":  ga3KeyEnvVar,
+		"model_providers." + ga3ProviderName + ".wire_api": "chat",
+	}
+	if apiKey != "" {
+		changes["api_key"] = "[ignored: interpreter reads the key through env_key only]"
+	}
+	return out, changes, nil
+}
+
+func ga3TOMLLines(existing []byte) []string {
+	raw := strings.Split(string(existing), "\n")
+	lines := make([]string, len(raw))
+	for i, l := range raw {
+		lines[i] = strings.TrimSuffix(l, "\r")
+	}
+	return lines
+}
+
+// ga3TOMLFirstSection returns the index of the first [section] header line.
+func ga3TOMLFirstSection(lines []string) int {
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+			return i
+		}
+	}
+	return len(lines)
+}
+
+// ga3TOMLSetTop sets a top-level (pre-section) key = value, replacing the
+// existing line or prepending one.
+func ga3TOMLSetTop(lines []string, limit int, key, value string) []string {
+	re := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(key) + `\s*=`)
+	for i := 0; i < limit && i < len(lines); i++ {
+		if re.MatchString(lines[i]) {
+			lines[i] = key + " = " + value
+			return lines
+		}
+	}
+	out := make([]string, 0, len(lines)+1)
+	out = append(out, key+" = "+value)
+	out = append(out, lines...)
+	return out
+}
+
+// ga3TOMLSetInSection sets key = value inside lines[sstart..send] (a TOML
+// table body), replacing the existing line or inserting after the header.
+func ga3TOMLSetInSection(lines []string, sstart, send int, key, value string) []string {
+	re := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(key) + `\s*=`)
+	for j := sstart + 1; j <= send && j < len(lines); j++ {
+		if re.MatchString(lines[j]) {
+			lines[j] = key + " = " + value
+			return lines
+		}
+	}
+	return ga3YAMLInsertAt(lines, sstart+1, key+" = "+value)
+}
+
+func ga3ApplyInterpreterTOML(existing []byte, endpoint, model string) []byte {
+	if len(strings.TrimSpace(string(existing))) == 0 {
+		return []byte(strings.Join([]string{
+			"model_provider = " + ga3Quote(ga3ProviderName),
+			"model = " + ga3Quote(model),
+			"",
+			"[model_providers." + ga3ProviderName + "]",
+			"base_url = " + ga3Quote(endpoint),
+			"env_key = " + ga3Quote(ga3KeyEnvVar),
+			"wire_api = " + ga3Quote("chat"),
+		}, "\n") + "\n")
+	}
+	lines := ga3TOMLLines(existing)
+	first := ga3TOMLFirstSection(lines)
+	lines = ga3TOMLSetTop(lines, first, "model_provider", ga3Quote(ga3ProviderName))
+	// recompute: insertion above can shift the section index
+	first = ga3TOMLFirstSection(lines)
+	lines = ga3TOMLSetTop(lines, first, "model", ga3Quote(model))
+	first = ga3TOMLFirstSection(lines)
+
+	section := "[model_providers." + ga3ProviderName + "]"
+	secStart := -1
+	for i, l := range lines {
+		if strings.TrimSpace(l) == section {
+			secStart = i
+			break
+		}
+	}
+	if secStart >= 0 {
+		secEnd := len(lines) - 1
+		for j := secStart + 1; j < len(lines); j++ {
+			if t := strings.TrimSpace(lines[j]); strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+				secEnd = j - 1
+				break
+			}
+		}
+		for secEnd > secStart && strings.TrimSpace(lines[secEnd]) == "" {
+			secEnd--
+		}
+		lines = ga3TOMLSetInSection(lines, secStart, secEnd, "base_url", ga3Quote(endpoint))
+		lines = ga3TOMLSetInSection(lines, secStart, secEnd, "env_key", ga3Quote(ga3KeyEnvVar))
+		lines = ga3TOMLSetInSection(lines, secStart, secEnd, "wire_api", ga3Quote("chat"))
+	} else {
+		lines = append(lines,
+			"",
+			section,
+			"base_url = "+ga3Quote(endpoint),
+			"env_key = "+ga3Quote(ga3KeyEnvVar),
+			"wire_api = "+ga3Quote("chat"),
+		)
+	}
+	return ga3YAMLFinish(lines)
 }
