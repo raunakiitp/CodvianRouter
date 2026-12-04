@@ -246,7 +246,7 @@ func TestSetupGA1ForgeLegacyOpenAITableMerge(t *testing.T) {
 // --- wiring: the rows answer to their aliases through the registry ---
 
 func TestSetupGA1ManagersRegistered(t *testing.T) {
-	aliases := []string{"zcode", "forge", "forgecode"}
+	aliases := []string{"zcode", "forge", "forgecode", "jcode"}
 	for _, a := range aliases {
 		m, err := getAgentManager(a)
 		if err != nil || m == nil {
@@ -268,7 +268,7 @@ func TestSetupGA1ManagersRegistered(t *testing.T) {
 // --- end-to-end: dry-run prints without writing, revert restores ---
 
 func TestSetupGA1DryRunDoesNotWrite(t *testing.T) {
-	cases := []string{"zcode", "forge"}
+	cases := []string{"zcode", "forge", "jcode"}
 	for _, agent := range cases {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "config")
@@ -287,7 +287,7 @@ func TestSetupGA1DryRunDoesNotWrite(t *testing.T) {
 }
 
 func TestSetupGA1WriteThenRevertRestoresUserConfig(t *testing.T) {
-	cases := []string{"zcode", "forge"}
+	cases := []string{"zcode", "forge", "jcode"}
 	for _, agent := range cases {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "config")
@@ -332,5 +332,88 @@ func ga1SeedConfig(agent string) string {
 		return "-- user settings\n-- keep_me = true\n"
 	default:
 		return "# user settings\nkeep_me = true\n"
+	}
+}
+
+// --- Row 3: jcode ---
+
+func TestSetupGA1JcodeFreshWrite(t *testing.T) {
+	out, _, err := (&JcodeConfigManager{}).ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig(nil) error: %v", err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		"[providers.codvian-router]",
+		"type = \"openai-compatible\"",
+		"base_url = \"http://127.0.0.1:20128/v1\"",
+		"api_key_env = \"CODVIAN_ROUTER_API_KEY\"",
+		"default_model = \"auto/coding\"",
+		"[[providers.codvian-router.models]]",
+		"id = \"auto/coding\"",
+		"[provider]",
+		"default_provider = \"codvian-router\"",
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("fresh jcode config missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestSetupGA1JcodeNeverWritesInlineKey(t *testing.T) {
+	out, _, err := (&JcodeConfigManager{}).ApplyConfig(nil, "", "", "sk-explicit-123")
+	if err != nil {
+		t.Fatalf("ApplyConfig error: %v", err)
+	}
+	if strings.Contains(string(out), "sk-explicit-123") {
+		t.Fatalf("jcode config.toml has no inline key slot but the key was written:\n%s", out)
+	}
+}
+
+func TestSetupGA1JcodeMerge(t *testing.T) {
+	existing := []byte(`[provider]
+default_provider = "my-api"
+default_model = "my-model"
+
+[providers.my-api]
+type = "openai-compatible"
+base_url = "https://llm.example.com/v1"
+api_key_env = "MY_API_KEY"
+
+[[providers.my-api.models]]
+id = "my-model"
+`)
+	out, _, err := (&JcodeConfigManager{}).ApplyConfig(existing, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig(existing) error: %v", err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "default_provider = \"my-api\"") {
+		t.Fatalf("user default_provider did not survive:\n%s", s)
+	}
+	if !strings.Contains(s, "base_url = \"https://llm.example.com/v1\"") ||
+		!strings.Contains(s, "api_key_env = \"MY_API_KEY\"") {
+		t.Fatalf("user provider block did not survive:\n%s", s)
+	}
+	if !strings.Contains(s, "[providers.codvian-router]") {
+		t.Fatalf("router provider block missing after merge:\n%s", s)
+	}
+}
+
+func TestSetupGA1JcodeReapplyReplacesOwnBlock(t *testing.T) {
+	once, _, err := (&JcodeConfigManager{}).ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("first ApplyConfig error: %v", err)
+	}
+	twice, _, err := (&JcodeConfigManager{}).ApplyConfig(once, "", "", "")
+	if err != nil {
+		t.Fatalf("second ApplyConfig error: %v", err)
+	}
+	s := string(twice)
+	if got := strings.Count(s, "[providers.codvian-router]"); got != 1 {
+		t.Fatalf("re-apply duplicated the router provider (count %d):\n%s", got, s)
+	}
+	if got := strings.Count(s, "[provider]"); got != 1 {
+		t.Fatalf("re-apply duplicated the [provider] defaults (count %d):\n%s", got, s)
 	}
 }

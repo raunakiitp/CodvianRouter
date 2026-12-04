@@ -40,6 +40,7 @@ const (
 func init() {
 	registerAgentManager(&ZcodeConfigManager{}, "zcode")
 	registerAgentManager(&ForgeConfigManager{}, "forge", "forgecode")
+	registerAgentManager(&JcodeConfigManager{}, "jcode")
 }
 
 // --- shared TOML surgery helpers (line-based, conservative) ---
@@ -369,4 +370,103 @@ func ga1EndpointOrDefault(endpoint string) string {
 		return ga1DefaultEndpoint
 	}
 	return endpoint
+}
+
+// --- Row 3: jcode (jcode agent) ---
+// ~/.jcode/config.toml - [providers.<name>] blocks (type, base_url,
+// api_key_env, default_model) plus a [[providers.<name>.models]] entry,
+// and [provider] default_provider/default_model. Shape verified against
+// the jcode agent docs (jcode provider add writes exactly this shape).
+// The key is stored as an env-var NAME (api_key_env); config.toml never
+// carries an inline key. An existing user default_provider is left
+// untouched. MCP servers live in ~/.jcode/mcp.json and are out of
+// scope for this manager (config.toml only).
+
+type JcodeConfigManager struct{}
+
+func (j *JcodeConfigManager) Name() string { return "jcode" }
+
+func (j *JcodeConfigManager) DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".jcode", "config.toml"), nil
+}
+
+func (j *JcodeConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = ga1DefaultEndpoint
+	}
+	model = ga1ModelOrDefault(model)
+	changes := map[string]any{
+		"api_key_env": ga1RouterKeyEnv + " (jcode keys come from an env var; never inline)",
+	}
+	block := []string{
+		"[providers." + ga1ProviderID + "]",
+		"type = \"openai-compatible\"",
+		"base_url = " + strconv.Quote(endpoint),
+		"api_key_env = " + strconv.Quote(ga1RouterKeyEnv),
+		"default_model = " + strconv.Quote(model),
+		"",
+		"[[providers." + ga1ProviderID + ".models]]",
+		"id = " + strconv.Quote(model),
+		"",
+	}
+	out, err := ga1JcodeUpsertProviderBlock(string(existing), block)
+	changes["providers."+ga1ProviderID] = "type=openai-compatible base_url=" + endpoint + " default_model=" + model
+	if err == nil && !ga1TomlHasKey(out, "default_provider") {
+		out = ga1TomlAppendBlock(out, []string{
+			"[provider]",
+			"default_provider = " + strconv.Quote(ga1ProviderID),
+			"default_model = " + strconv.Quote(model),
+		})
+		changes["provider.default_provider"] = ga1ProviderID
+	}
+	return []byte(out), changes, err
+}
+
+// ga1JcodeUpsertProviderBlock replaces the whole router provider block
+// (header plus any [[providers.<id>...]] continuation tables) or
+// appends it. Other provider blocks survive verbatim.
+func ga1JcodeUpsertProviderBlock(src string, block []string) (string, error) {
+	lines := strings.Split(src, "\n")
+	own := "[providers." + ga1ProviderID + "]"
+	cont := "[[providers." + ga1ProviderID
+	for i := 0; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != own {
+			continue
+		}
+		j := i + 1
+		for ; j < len(lines); j++ {
+			tj := strings.TrimSpace(lines[j])
+			if !ga1TomlHeaderRe.MatchString(tj) {
+				continue
+			}
+			if strings.HasPrefix(tj, cont) {
+				continue
+			}
+			break
+		}
+		out := append([]string{}, lines[:i]...)
+		out = append(out, block...)
+		out = append(out, lines[j:]...)
+		return strings.Join(out, "\n"), nil
+	}
+	return ga1TomlAppendBlock(src, block), nil
+}
+
+// ga1TomlHasKey reports whether any non-comment line defines key.
+func ga1TomlHasKey(src, key string) bool {
+	re := regexp.MustCompile("^" + regexp.QuoteMeta(key) + "\\s*=")
+	for _, ln := range strings.Split(src, "\n") {
+		t := strings.TrimSpace(ln)
+		if strings.HasPrefix(t, "#") {
+			continue
+		}
+		if re.MatchString(t) {
+			return true
+		}
+	}
+	return false
 }
