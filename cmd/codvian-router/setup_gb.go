@@ -32,10 +32,14 @@ package main
 // written); for copilot ApplyConfig is pure and dry-run writes nothing.
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // codvianRouterRecordDir is the directory under the user home where the
@@ -187,10 +191,143 @@ func (c *CopilotConfigManager) ApplyConfig(existing []byte, endpoint, model, api
 }
 
 // ---------------------------------------------------------------------------
+// Row 19 — letta: register the provider on a RUNNING letta server
+// ---------------------------------------------------------------------------
+
+// lettaServerDefaultURL is the base URL of the letta server setup registers
+// against: letta's documented default port is 8283. CODVIAN_LETTA_SERVER_URL
+// moves it (our setup plumbing, not a letta config field).
+var lettaServerDefaultURL = "http://127.0.0.1:8283"
+
+func lettaServerAddress() string {
+	if v := strings.TrimRight(os.Getenv("CODVIAN_LETTA_SERVER_URL"), "/"); v != "" {
+		return v
+	}
+	return lettaServerDefaultURL
+}
+
+// lettaHTTPClient is a package var so tests can shorten timeouts.
+var lettaHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
+// lettaProviderName is the provider name registered on the server; agents
+// address its models through handles of the form <provider>/<model>.
+const lettaProviderName = "codvian-router"
+
+// lettaRegisterProvider POSTs the provider to a running letta server.
+// Verified against letta's documented provider API: POST /v1/providers with
+// {name, provider_type, api_key, base_url}. 409 counts as already
+// registered (re-running setup stays green).
+func lettaRegisterProvider(serverURL, endpoint, apiKey string) (alreadyRegistered bool, err error) {
+	body := map[string]string{
+		"name":          lettaProviderName,
+		"provider_type": "openai",
+		"api_key":       apiKey,
+		"base_url":      endpoint,
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return false, err
+	}
+	req, err := http.NewRequest(http.MethodPost, serverURL+"/v1/providers", bytes.NewReader(payload))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := lettaHTTPClient.Do(req)
+	if err != nil {
+		// Honest failure: name the exact command that starts the server.
+		return false, fmt.Errorf("no letta server answered at %s (%v) — start it first with: letta server", serverURL, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		return true, nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		buf := make([]byte, 300)
+		n, _ := resp.Body.Read(buf)
+		return false, fmt.Errorf("letta server at %s rejected the provider registration (HTTP %d): %s", serverURL, resp.StatusCode, string(buf[:n]))
+	}
+	return false, nil
+}
+
+// LettaConfigManager registers the router as an openai provider on a
+// running letta server and records what was registered.
+type LettaConfigManager struct{}
+
+func (c *LettaConfigManager) Name() string { return "letta" }
+
+func (c *LettaConfigManager) DefaultConfigPath() (string, error) {
+	dir, err := codvianRouterRecordDir()
+	if err != nil {
+		return "", err
+	}
+	// letta has NO config file — this is our own record of the registration.
+	return filepath.Join(dir, "letta-providers.json"), nil
+}
+
+func (c *LettaConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = "http://127.0.0.1:20128/v1"
+	}
+	if model == "" {
+		model = "auto/coding"
+	}
+	serverURL := lettaServerAddress()
+	key := resolveRouterAPIKey(apiKey)
+
+	already, err := lettaRegisterProvider(serverURL, endpoint, key)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	modelHandle := lettaProviderName + "/" + model
+	changes := map[string]any{
+		"letta_server":  serverURL,
+		"provider_name": lettaProviderName,
+		"provider_type": "openai",
+		"base_url":      endpoint,
+		"model_handle":  modelHandle,
+		"registered":    "true",
+	}
+	if already {
+		changes["registered"] = "already-registered (HTTP 409, provider existed)"
+	}
+	switch {
+	case apiKey != "":
+		changes["api_key"] = "[set]"
+	case key != "":
+		changes["api_key"] = "from CODVIAN_ROUTER_API_KEY"
+	default:
+		changes["api_key"] = "[unset — export CODVIAN_ROUTER_API_KEY and re-run]"
+	}
+
+	// Record what was applied, merging into any previous record (unknown
+	// keys survive) — letta never reads this file, it is our audit trail.
+	record := map[string]any{}
+	if len(existing) > 0 {
+		if err := json.Unmarshal(existing, &record); err != nil {
+			return nil, nil, fmt.Errorf("invalid existing letta setup record JSON: %w", err)
+		}
+	}
+	record["letta_server"] = serverURL
+	record["provider_name"] = lettaProviderName
+	record["provider_type"] = "openai"
+	record["base_url"] = endpoint
+	record["model_handle"] = modelHandle
+	record["api_key"] = changes["api_key"]
+	out, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, changes, nil
+}
+
+// ---------------------------------------------------------------------------
 // Registry wiring (setup_registry.go seam — setup.go untouched)
 // ---------------------------------------------------------------------------
 
 func init() {
 	registerAgentManager(&CopilotConfigManager{}, "copilot", "github-copilot", "copilot-cli")
+	registerAgentManager(&LettaConfigManager{}, "letta")
 }
 
