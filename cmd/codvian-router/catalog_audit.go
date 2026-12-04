@@ -19,8 +19,13 @@ import (
 // It audits the compiled-in catalog (internal/catalog) against the
 // live models.dev catalog and the network reachability of each
 // catalog base URL and website, and writes a dated JSON + Markdown
-// report into the out dir (default docs/) plus the dashboard JSON
-// (default web/catalog-audit.json, embedded by the dashboard).
+// report into the out dir (default <base>/docs/) plus the dashboard
+// JSON (default <base>/web/catalog-audit.json, embedded by the
+// dashboard). <base> is catalogAuditBaseDir: the repo checkout the
+// running binary lives in, else the config file's directory — never
+// the process's current working directory, so `catalog audit` run
+// from any directory writes inside the repo/config area instead of
+// scattering reports into whatever directory the operator stood in.
 // It NEVER edits the catalog: the report is the only output, and
 // any fix lands separately with its cited source.
 //
@@ -28,6 +33,37 @@ import (
 // arrive here on opts — the handler used to parse its own flags,
 // which the global parser rejected as "unknown flag" before the
 // handler ever ran, so `catalog audit --out-dir` was broken.
+// catalogAuditBaseDir resolves the directory the default catalog-audit
+// outputs are rooted at: the repo checkout the running binary lives in
+// (the nearest ancestor directory holding a go.mod file), else the
+// config file's directory. It is never the process's current working
+// directory — running `catalog audit` from an unrelated directory must
+// still write its reports inside the repo/config area, not into the
+// caller's cwd.
+func catalogAuditBaseDir(opts options) string {
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		for dir := filepath.Dir(exe); ; {
+			if fi, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil && !fi.IsDir() {
+				return dir
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	if path, err := resolveConfigPath(opts.configPath); err == nil && path != "" {
+		return filepath.Dir(path)
+	}
+	// Last resort (no resolvable config): keep the historical
+	// relative default rather than inventing a location.
+	return "."
+}
+
 func runCatalog(opts options, args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "codvian-router: catalog requires an action: audit")
@@ -49,11 +85,15 @@ func runCatalogAudit(opts options, args []string) int {
 		fmt.Fprintf(os.Stderr, "codvian-router: catalog audit: unknown argument %q\n", a)
 		return 2
 	}
+	baseDir := catalogAuditBaseDir(opts)
 	outDir := opts.catalogOutDir
 	if outDir == "" {
-		outDir = "docs"
+		outDir = filepath.Join(baseDir, "docs")
 	}
-	webJSON := "web/catalog-audit.json"
+	// The dashboard JSON defaults inside <base> too: a relative
+	// "web/catalog-audit.json" silently wrote (or failed to write)
+	// wherever the operator happened to stand.
+	webJSON := filepath.Join(baseDir, "web", "catalog-audit.json")
 	if opts.catalogWebJSONSet {
 		webJSON = opts.catalogWebJSON
 	}
