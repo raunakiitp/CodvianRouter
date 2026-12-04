@@ -319,3 +319,94 @@ func TestSetupOpenClaudeDefaultPathHonoursConfigDir(t *testing.T) {
 		t.Errorf("DefaultConfigPath without OPENCLAUDE_CONFIG_DIR = %q, want %q", got, want)
 	}
 }
+
+func TestSetupZedFreshWrite(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "settings.json")
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1", apiKey: "crk_test_key_123"}
+	if code := runSetupIO(opts, []string{"zed"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("reading settings: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	lm := parsed["language_models"].(map[string]any)
+	oc := lm["openai_compatible"].(map[string]any)
+	prov, ok := oc["codvian-router"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected codvian-router slot, got %v", oc["codvian-router"])
+	}
+	if prov["api_url"] != "http://127.0.0.1:20128/v1" {
+		t.Errorf("zed api_url = %v, want http://127.0.0.1:20128/v1", prov["api_url"])
+	}
+	models, ok := prov["available_models"].([]any)
+	if !ok || len(models) != 1 {
+		t.Fatalf("expected one available model, got %v", prov["available_models"])
+	}
+	m0, _ := models[0].(map[string]any)
+	if m0["name"] != "gpt-5" {
+		t.Errorf("zed model name = %v, want gpt-5", m0["name"])
+	}
+	// Zed stores keys in the environment, never in settings.json.
+	if strings.Contains(string(data), "crk_test_key_123") || strings.Contains(string(data), "api_key") {
+		t.Errorf("zed settings.json must not contain an API key, got:\n%s", string(data))
+	}
+}
+
+func TestSetupZedMerge(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "settings.json")
+	existing := map[string]any{
+		"theme": "One Dark",
+		"language_models": map[string]any{
+			"anthropic": map[string]any{
+				"api_url": "https://api.anthropic.com",
+			},
+		},
+	}
+	initialBytes, _ := json.Marshal(existing)
+	if err := os.WriteFile(cfgPath, initialBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1"}
+	if code := runSetupIO(opts, []string{"zed"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merged map[string]any
+	if err := json.Unmarshal(data, &merged); err != nil {
+		t.Fatalf("unmarshal merged: %v", err)
+	}
+	// User settings survive.
+	if merged["theme"] != "One Dark" {
+		t.Errorf("zed merge lost user theme: %v", merged["theme"])
+	}
+	lm := merged["language_models"].(map[string]any)
+	anthropic, ok := lm["anthropic"].(map[string]any)
+	if !ok || anthropic["api_url"] != "https://api.anthropic.com" {
+		t.Errorf("zed merge lost user anthropic block: %v", lm["anthropic"])
+	}
+	oc := lm["openai_compatible"].(map[string]any)
+	prov := oc["codvian-router"].(map[string]any)
+	if prov["api_url"] != "http://127.0.0.1:20128/v1" {
+		t.Errorf("zed merged api_url = %v, want http://127.0.0.1:20128/v1", prov["api_url"])
+	}
+	models := prov["available_models"].([]any)
+	if len(models) != 1 {
+		t.Fatalf("expected one available model, got %v", models)
+	}
+	m0 := models[0].(map[string]any)
+	if m0["name"] != "gpt-5" {
+		t.Errorf("zed merged model name = %v, want gpt-5", m0["name"])
+	}
+}

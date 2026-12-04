@@ -56,6 +56,7 @@ func init() {
 	registerAgentManager(&GrokBuildConfigManager{}, "grok-build")
 	registerAgentManager(&CrushConfigManager{}, "crush")
 	registerAgentManager(&OpenClaudeConfigManager{}, "openclaude")
+	registerAgentManager(&ZedConfigManager{}, "zed")
 }
 
 // --- shared TOML helpers for the two TOML managers (grok-build,
@@ -382,4 +383,96 @@ func (o *OpenClaudeConfigManager) ApplyConfig(existing []byte, endpoint, model, 
 		"export OPENAI_MODEL=" + fmt.Sprintf("%q", model)
 	changes["source_hint"] = "source ~/.openclaude/env.sh before launching openclaude"
 	return out, changes, nil
+}
+
+// jsonMarshalSettings marshals a settings map the way the existing
+// JSON managers do (two-space indent) and terminates the file with a
+// newline.
+func jsonMarshalSettings(cfgMap map[string]any) []byte {
+	out, err := json.MarshalIndent(cfgMap, "", "  ")
+	if err != nil {
+		return nil
+	}
+	return append(out, '\n')
+}
+
+// --- row 10: zed (Zed editor + agent) ---
+
+// ZedConfigManager manages ~/.config/zed/settings.json: a
+// language_models.openai_compatible slot named "codvian-router" with
+// api_url pointing at the router and the model added to
+// available_models. Zed never stores provider keys in settings.json —
+// it reads them from the environment variable named after the
+// provider id uppercased plus _API_KEY, so slot "codvian-router"
+// resolves to CODVIAN_ROUTER_API_KEY; setup records that env var in
+// the changes map instead of writing a key. max_tokens (Zed required
+// context-window size) is deliberately not written: setup cannot know
+// the served model real window and inventing a number would misdrive
+// Zed context accounting; Zed own Add Provider flow or a manual edit
+// must supply it.
+type ZedConfigManager struct{}
+
+func (z *ZedConfigManager) Name() string { return "zed" }
+
+func (z *ZedConfigManager) DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "zed", "settings.json"), nil
+}
+
+func (z *ZedConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	cfgMap := make(map[string]any)
+	if len(existing) > 0 {
+		if err := json.Unmarshal(existing, &cfgMap); err != nil {
+			return nil, nil, fmt.Errorf("invalid existing zed settings JSON: %w", err)
+		}
+	}
+	changes := make(map[string]any)
+	if endpoint == "" {
+		endpoint = ga2RouterEndpoint
+	}
+	if model == "" {
+		model = ga2DefaultModel
+	}
+	_ = apiKey // Zed reads provider keys from the environment, never settings.json
+
+	lm, _ := cfgMap["language_models"].(map[string]any)
+	if lm == nil {
+		lm = make(map[string]any)
+		cfgMap["language_models"] = lm
+	}
+	oc, _ := lm["openai_compatible"].(map[string]any)
+	if oc == nil {
+		oc = make(map[string]any)
+		lm["openai_compatible"] = oc
+	}
+	const slot = "codvian-router"
+	prov, _ := oc[slot].(map[string]any)
+	if prov == nil {
+		prov = make(map[string]any)
+		oc[slot] = prov
+	}
+	prov["api_url"] = endpoint
+
+	models, _ := prov["available_models"].([]any)
+	found := false
+	for _, m := range models {
+		if mm, ok := m.(map[string]any); ok && mm["name"] == model {
+			found = true
+			break
+		}
+	}
+	if !found {
+		prov["available_models"] = append(models, map[string]any{
+			"name":         model,
+			"display_name": model + " (Codvian Router)",
+		})
+		changes["language_models.openai_compatible."+slot+".available_models"] = "added " + model
+	}
+
+	changes["language_models.openai_compatible."+slot+".api_url"] = endpoint
+	changes["key_env"] = "set " + ga2KeyEnvVar + " in the Zed process environment; Zed reads <PROVIDER>_API_KEY for slot " + slot
+	return jsonMarshalSettings(cfgMap), changes, nil
 }
