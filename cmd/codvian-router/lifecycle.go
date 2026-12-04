@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -69,21 +70,95 @@ func resolveLifecyclePort(opts options, configPath string) int {
 	return 20128
 }
 
-// healthProbe is the result of one GET /healthz attempt.
-type healthProbe struct {
-	ok     bool
-	status int
-	body   string
-	rtt    time.Duration
-	err    error
+// validateRemoteTargetFlag checks a --remote/--host value at parse
+// time: a host or host:port (numeric port 1-65535) — never a URL,
+// never an empty host (A10.4.1).
+func validateRemoteTargetFlag(name, value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fmt.Errorf("%s requires a host or host:port", name)
+	}
+	if strings.Contains(value, "://") {
+		return fmt.Errorf("%s must be host or host:port, not a URL (got %q)", name, value)
+	}
+	host, portStr, err := net.SplitHostPort(value)
+	if err != nil {
+		// Bare host: SplitHostPort reports a missing port, which is
+		// the accepted form (the standard port applies).
+		return nil
+	}
+	if host == "" {
+		return fmt.Errorf("%s requires a host (got %q)", name, value)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("%s has an invalid port %q", name, portStr)
+	}
+	return nil
 }
 
-// probeHealthz GETs http://127.0.0.1:<port>/healthz with a 5s
-// timeout. /healthz is auth-exempt, so no gateway key is needed.
-func probeHealthz(port int) healthProbe {
+// remoteTarget is the gateway the lifecycle commands (status/stop/
+// restart/logs/health) and the mcp control commands act on
+// (A10.4.1). Without --remote/--host it is the local gateway:
+// 127.0.0.1 on the resolved lifecycle port. With --remote it is the
+// given host[:port].
+type remoteTarget struct {
+	host   string
+	port   int
+	remote bool // true when --remote/--host selected the target
+}
+
+func (t remoteTarget) base() string {
+	return "http://" + net.JoinHostPort(t.host, strconv.Itoa(t.port))
+}
+
+func (t remoteTarget) healthzURL() string { return t.base() + "/healthz" }
+
+// resolveRemoteTarget resolves the target gateway: --remote/--host
+// HOST[:PORT] wins; a bare HOST defaults to the standard port (20128)
+// unless --port is also given. Without --remote the target is the
+// local gateway: 127.0.0.1 on the --port / config / 20128 port (the
+// same resolution the lifecycle commands always used).
+func resolveRemoteTarget(opts options, configPath string) (remoteTarget, error) {
+	if opts.remoteHost == "" {
+		return remoteTarget{host: "127.0.0.1", port: resolveLifecyclePort(opts, configPath)}, nil
+	}
+	value := strings.TrimSpace(opts.remoteHost)
+	if host, portStr, err := net.SplitHostPort(value); err == nil {
+		port, convErr := strconv.Atoi(portStr)
+		if convErr != nil || port < 1 || port > 65535 {
+			return remoteTarget{}, fmt.Errorf("--remote %q has an invalid port %q", value, portStr)
+		}
+		return remoteTarget{host: host, port: port, remote: true}, nil
+	}
+	// Bare host: the standard port, or an explicit --port.
+	port := 20128
+	if opts.port > 0 {
+		port = opts.port
+	}
+	return remoteTarget{host: value, port: port, remote: true}, nil
+}
+
+// gatewayCredential resolves the gateway key for remote actions: the
+// --key flag when given (the global parseArgs stores every --key in
+// options.releaseKey), else CODVIAN_ROUTER_GATEWAY_KEY. Identical to
+// the local credential handling: never a hardcoded key, never stored
+// in plaintext (A10.4.1).
+func gatewayCredential(opts options) string {
+	if opts.releaseKey != "" {
+		return opts.releaseKey
+	}
+	return os.Getenv("CODVIAN_ROUTER_GATEWAY_KEY")
+}
+
+// probeHealthzURL GETs the given /healthz URL with a 5s timeout.
+// /healthz is auth-exempt, so no gateway key is needed — a remote
+// probe is therefore always unauthenticated, and the command output
+// says so.
+func probeHealthzURL(healthzURL string) healthProbe {
 	client := &http.Client{Timeout: 5 * time.Second}
 	start := time.Now()
-	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", port))
+	resp, err := client.Get(healthzURL)
 	if err != nil {
 		return healthProbe{err: err}
 	}
@@ -102,6 +177,43 @@ func probeHealthz(port int) healthProbe {
 	return probe
 }
 
+// remoteAdminPOST POSTs to an authenticated gateway admin endpoint
+// (Authorization: Bearer <gateway key>) and returns the status code
+// and body. The key is never logged and never written anywhere.
+func remoteAdminPOST(url string, body []byte, key string) (int, string, error) {
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(string(body)))
+	if err != nil {
+		return 0, "", err
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	return resp.StatusCode, strings.TrimSpace(string(data)), nil
+}
+
+// healthProbe is the result of one GET /healthz attempt.
+type healthProbe struct {
+	ok     bool
+	status int
+	body   string
+	rtt    time.Duration
+	err    error
+}
+
+// probeHealthz GETs http://127.0.0.1:<port>/healthz — the local
+// gateway target. /healthz is auth-exempt, so no gateway key is
+// needed. Remote targets go through probeHealthzURL directly.
+func probeHealthz(port int) healthProbe {
+	return probeHealthzURL(fmt.Sprintf("http://127.0.0.1:%d/healthz", port))
+}
+
 func runStatus(opts options, args []string) int {
 	if len(args) > 0 {
 		fmt.Fprintf(os.Stderr, "codvian-router: status takes no arguments\n")
@@ -112,7 +224,15 @@ func runStatus(opts options, args []string) int {
 		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
 		return 1
 	}
-	port := resolveLifecyclePort(opts, configPath)
+	tgt, err := resolveRemoteTarget(opts, configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: status: %v\n", err)
+		return 1
+	}
+	if tgt.remote {
+		return runStatusRemote(tgt)
+	}
+	port := tgt.port
 	pidPath := tray.PIDFilePath(configPath)
 	probe := probeHealthz(port)
 
@@ -156,6 +276,22 @@ func runStatus(opts options, args []string) int {
 	return 1
 }
 
+// runStatusRemote reports a REMOTE gateway (A10.4.1): GET /healthz on
+// the --remote host:port. The supervisor PID file is a local file — it
+// says nothing about a remote machine — so a remote status is the
+// health probe only, and it says the probe is unauthenticated
+// (/healthz is auth-exempt; no gateway key is required or sent).
+func runStatusRemote(tgt remoteTarget) int {
+	probe := probeHealthzURL(tgt.healthzURL())
+	fmt.Printf("gateway: remote target %s\n  probe: unauthenticated (/healthz is auth-exempt — no gateway key required or sent)\n", tgt.base())
+	if probe.ok {
+		fmt.Printf("  health: ok (GET /healthz -> 200 in %s, %s)\n", probe.rtt.Round(time.Millisecond), probe.body)
+		return 0
+	}
+	fmt.Printf("  health: unreachable (%v)\n", probe.err)
+	return 1
+}
+
 func runHealth(opts options, args []string) int {
 	if len(args) > 0 {
 		fmt.Fprintf(os.Stderr, "codvian-router: health takes no arguments\n")
@@ -166,13 +302,20 @@ func runHealth(opts options, args []string) int {
 		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
 		return 1
 	}
-	port := resolveLifecyclePort(opts, configPath)
-	probe := probeHealthz(port)
+	tgt, err := resolveRemoteTarget(opts, configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: health: %v\n", err)
+		return 1
+	}
+	probe := probeHealthzURL(tgt.healthzURL())
 	if probe.ok {
-		fmt.Printf("ok: GET http://127.0.0.1:%d/healthz -> 200 in %s (%s)\n", port, probe.rtt.Round(time.Millisecond), probe.body)
+		fmt.Printf("ok: GET %s -> 200 in %s (%s)\n", tgt.healthzURL(), probe.rtt.Round(time.Millisecond), probe.body)
+		if tgt.remote {
+			fmt.Println("  probe: unauthenticated (/healthz is auth-exempt — no gateway key required or sent)")
+		}
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "codvian-router: health: GET http://127.0.0.1:%d/healthz failed: %v\n", port, probe.err)
+	fmt.Fprintf(os.Stderr, "codvian-router: health: GET %s failed: %v\n", tgt.healthzURL(), probe.err)
 	return 1
 }
 
@@ -284,7 +427,15 @@ func runStop(opts options, args []string) int {
 		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
 		return 1
 	}
-	port := resolveLifecyclePort(opts, configPath)
+	tgt, err := resolveRemoteTarget(opts, configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: stop: %v\n", err)
+		return 1
+	}
+	if tgt.remote {
+		return runStopRemote(opts, tgt)
+	}
+	port := tgt.port
 	stopped, unmanaged, err := stopSupervisedGateway(configPath, port)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: stop: %v\n", err)
@@ -299,6 +450,68 @@ func runStop(opts options, args []string) int {
 		return 0
 	}
 	fmt.Println("gateway: stopped")
+	return 0
+}
+
+// runStopRemote stops a REMOTE gateway (A10.4.1): POST /admin/shutdown
+// with the gateway key. Without a credential it fails closed — an
+// unauthenticated stop request is never sent. The gateway still
+// enforces its own admin policy (the local-only admin tier): a 403
+// from a gateway that refuses remote admin calls is reported honestly.
+func runStopRemote(opts options, tgt remoteTarget) int {
+	key := gatewayCredential(opts)
+	if key == "" {
+		fmt.Fprintln(os.Stderr, "codvian-router: stop --remote: gateway key required (pass --key or set CODVIAN_ROUTER_GATEWAY_KEY) — refusing to send an unauthenticated stop request")
+		return 2
+	}
+	url := tgt.base() + "/admin/shutdown"
+	status, body, err := remoteAdminPOST(url, nil, key)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: stop: POST %s failed: %v\n", url, err)
+		return 1
+	}
+	if status < 200 || status >= 300 {
+		if body != "" {
+			fmt.Fprintln(os.Stderr, body)
+		}
+		fmt.Fprintf(os.Stderr, "codvian-router: stop: POST %s -> %d\n", url, status)
+		return 1
+	}
+	fmt.Printf("gateway: stop requested (POST %s -> %d)\n", url, status)
+	if body != "" {
+		fmt.Println(body)
+	}
+	return 0
+}
+
+// runRestartRemote restarts a REMOTE gateway (A10.4.1): POST
+// /admin/restart with the gateway key. Same credential rule as
+// runStopRemote: without a key it fails closed. A 202 means the
+// gateway accepted the restart (it stops and relaunches itself; the
+// CLI cannot wait on a remote process, so it reports acceptance).
+func runRestartRemote(opts options, tgt remoteTarget) int {
+	key := gatewayCredential(opts)
+	if key == "" {
+		fmt.Fprintln(os.Stderr, "codvian-router: restart --remote: gateway key required (pass --key or set CODVIAN_ROUTER_GATEWAY_KEY) — refusing to send an unauthenticated restart request")
+		return 2
+	}
+	url := tgt.base() + "/admin/restart"
+	status, body, err := remoteAdminPOST(url, nil, key)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: restart: POST %s failed: %v\n", url, err)
+		return 1
+	}
+	if status < 200 || status >= 300 {
+		if body != "" {
+			fmt.Fprintln(os.Stderr, body)
+		}
+		fmt.Fprintf(os.Stderr, "codvian-router: restart: POST %s -> %d\n", url, status)
+		return 1
+	}
+	fmt.Printf("gateway: restart accepted by %s (POST %s -> %d)\n", tgt.base(), url, status)
+	if body != "" {
+		fmt.Println(body)
+	}
 	return 0
 }
 
@@ -379,7 +592,15 @@ func runRestart(opts options, args []string) int {
 		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
 		return 1
 	}
-	port := resolveLifecyclePort(opts, configPath)
+	tgt, err := resolveRemoteTarget(opts, configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: restart: %v\n", err)
+		return 1
+	}
+	if tgt.remote {
+		return runRestartRemote(opts, tgt)
+	}
+	port := tgt.port
 	stopped, unmanaged, err := stopSupervisedGateway(configPath, port)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: restart: %v\n", err)
@@ -497,6 +718,14 @@ func runLogs(opts options, args []string) int {
 		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
 		return 1
 	}
+	tgt, err := resolveRemoteTarget(opts, configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: logs: %v\n", err)
+		return 1
+	}
+	if tgt.remote {
+		return runLogsRemote(opts, tgt)
+	}
 	logPath := tray.LogFilePath(configPath)
 	lines := 50
 	if opts.logsLinesSet {
@@ -523,6 +752,63 @@ func runLogs(opts options, args []string) int {
 			fmt.Fprintf(os.Stderr, "codvian-router: logs: %v\n", err)
 			return 1
 		}
+	}
+	return 0
+}
+
+// runLogsRemote shows a REMOTE gateway's recent log lines (A10.4.1):
+// GET /api/logs (management auth, admin scope — the gateway key is
+// required). --lines N maps to the limit query parameter. --follow is
+// local-only: /api/logs is a snapshot feed with no streaming, and the
+// local tail logic reads a local file, so following a remote gateway
+// is refused instead of silently degraded.
+func runLogsRemote(opts options, tgt remoteTarget) int {
+	if opts.logsFollow {
+		fmt.Fprintln(os.Stderr, "codvian-router: logs --follow tails the local router.log file; a remote gateway is read through GET /api/logs snapshots, which cannot be followed")
+		return 1
+	}
+	key := gatewayCredential(opts)
+	if key == "" {
+		fmt.Fprintln(os.Stderr, "codvian-router: logs --remote: gateway key required (pass --key or set CODVIAN_ROUTER_GATEWAY_KEY); GET /api/logs needs management auth")
+		return 2
+	}
+	lines := 50
+	if opts.logsLinesSet {
+		lines = opts.logsLines
+	}
+	url := fmt.Sprintf("%s/api/logs?limit=%d", tgt.base(), lines)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: logs: %v\n", err)
+		return 1
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: logs: GET %s failed: %v\n", url, err)
+		return 1
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		fmt.Fprintf(os.Stderr, "codvian-router: logs: GET %s -> %d: %s\n", url, resp.StatusCode, strings.TrimSpace(string(data)))
+		return 1
+	}
+	var payload struct {
+		Captured bool `json:"captured"`
+		Lines    []struct {
+			Line string `json:"line"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: logs: cannot parse the /api/logs response: %v\n", err)
+		return 1
+	}
+	if !payload.Captured {
+		fmt.Println("remote gateway: no captured log lines (captured:false — the gateway has no log ring attached)")
+	}
+	for _, l := range payload.Lines {
+		fmt.Println(l.Line)
 	}
 	return 0
 }

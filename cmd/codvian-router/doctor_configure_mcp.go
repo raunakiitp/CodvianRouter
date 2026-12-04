@@ -2479,15 +2479,28 @@ func runMCPControl(opts options, args []string) int {
 		usage(os.Stderr)
 		return 2
 	}
-	port := mcpControlPort(opts)
-	if port == 0 {
+	configPath, err := resolveConfigPath(opts.configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
 		return 1
 	}
-	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	tgt, err := resolveRemoteTarget(opts, configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: mcp: %v\n", err)
+		return 1
+	}
+	base := tgt.base()
 
 	key, rest, ok := mcpConsumeKeyFlag(args)
 	if !ok {
 		return 2
+	}
+	if key == "" {
+		// The global parseArgs stores every --key in
+		// options.releaseKey, so `mcp enable sse --key K` (flag
+		// before or after the subcommand) lands there;
+		// mcpConsumeKeyFlag only sees --key placed after `--`.
+		key = gatewayCredential(opts)
 	}
 	if len(rest) == 0 {
 		fmt.Fprintln(os.Stderr, "codvian-router: mcp expects a subcommand: status | enable <transport> | disable <transport> | restart")
@@ -2501,7 +2514,7 @@ func runMCPControl(opts options, args []string) int {
 			fmt.Fprintln(os.Stderr, "codvian-router: mcp status takes no arguments")
 			return 2
 		}
-		return mcpControlGET(base + "/api/mcp/status")
+		return mcpControlGET(base+"/api/mcp/status", key)
 	case "enable":
 		return mcpControlTransport(opts, rest, base, true, key)
 	case "disable":
@@ -2516,17 +2529,6 @@ func runMCPControl(opts options, args []string) int {
 		fmt.Fprintf(os.Stderr, "codvian-router: unknown mcp subcommand %q\n", rest[0])
 		return 2
 	}
-}
-
-// mcpControlPort resolves the gateway port like the other lifecycle
-// commands: --port wins, then the config file's listen port, then 20128.
-func mcpControlPort(opts options) int {
-	configPath, err := resolveConfigPath(opts.configPath)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 0
-	}
-	return resolveLifecyclePort(opts, configPath)
 }
 
 // mcpConsumeKeyFlag pulls an optional --key flag (or --key=value) out of
@@ -2577,10 +2579,18 @@ func mcpControlTransport(opts options, rest []string, base string, enabled bool,
 }
 
 // mcpControlGET performs a GET and prints the response body. The MCP
-// status/tools/audit-stats reads are auth-exempt management feeds, so no
-// key is required.
-func mcpControlGET(url string) int {
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(url)
+// status/tools/audit-stats reads are auth-exempt management feeds, so
+// no key is required; a key is sent when the caller supplied one.
+func mcpControlGET(url string, key string) int {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: mcp: GET %s failed: %v\n", url, err)
+		return 1
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: mcp: GET %s failed: %v\n", url, err)
 		return 1

@@ -44,6 +44,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -704,13 +705,33 @@ func isLoopbackPeer(r *http.Request) bool {
 func (s *Server) requireLocalOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !isLoopbackPeer(r) {
-			s.localOnlyDenials.Add(1)
-			s.logger.Printf("route guard: LOCAL_ONLY route %s %s refused for non-loopback peer %s (guard working as designed)", r.Method, r.URL.Path, r.RemoteAddr)
-			writeError(w, http.StatusForbidden, "LOCAL_ONLY: this route is reachable only from loopback")
-			return
+			// Default: loopback-only. With the explicit operator opt-in
+			// (CODVIAN_ROUTER_ALLOW_REMOTE_ADMIN) a non-loopback caller
+			// falls through to the auth tier, so it still needs a valid
+			// admin-scoped gateway key — the key requirement is never
+			// dropped, only the loopback requirement is relaxed.
+			if !s.allowRemoteAdmin() {
+				s.localOnlyDenials.Add(1)
+				s.logger.Printf("route guard: LOCAL_ONLY route %s %s refused for non-loopback peer %s (guard working as designed)", r.Method, r.URL.Path, r.RemoteAddr)
+				writeError(w, http.StatusForbidden, "LOCAL_ONLY: this route is reachable only from loopback")
+				return
+			}
 		}
 		next(w, r)
 	}
+}
+
+// allowRemoteAdmin reports whether the operator has opted in to reaching
+// LOCAL_ONLY admin routes from a non-loopback peer. It is OFF unless
+// CODVIAN_ROUTER_ALLOW_REMOTE_ADMIN is one of 1/true/yes/on, so the
+// loopback-only safety default is unchanged. Even when ON, the wrapped
+// auth tier still requires a valid admin-scoped gateway key.
+func (s *Server) allowRemoteAdmin() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CODVIAN_ROUTER_ALLOW_REMOTE_ADMIN"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // requireAuthAlways is the Tier 2 guard: gateway-key auth is required
