@@ -1,6 +1,6 @@
 # A11 — Org / RBAC — STATE (2026-12-03)
 
-One-shot run. Baseline main `b7bb636`. Final main: **`8d153b2`** (PR #247 merged; post-merge CI green), then the 2026-12-04 gap-close PR (this file does not record that PR's merge SHA; it lands in a follow-up). This file lags one commit by design — the PR that records a SHA is always one behind; known and accepted. Every item below is BUILT and verified against live code on the final main, unless marked NOT BUILT.
+One-shot run. Baseline main `b7bb636`. Final main: **`4c85ff5`** (PR #250 merged; post-merge CI green). This file lags one commit by design — the PR that records a SHA is always one behind; known and accepted. Every item below is BUILT and verified against live code on the final main, unless marked NOT BUILT.
 
 ## How to read this
 Each item names the file(s), the test(s) that prove it, and the removal run that satisfies the fail-when-removed rule. "Removal run recorded" means the removal was actually executed, the guarding test failed, and the code was restored.
