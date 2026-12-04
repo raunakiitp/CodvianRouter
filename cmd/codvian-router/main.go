@@ -189,6 +189,11 @@ type options struct {
 	// and then to the config file's mcp.compress_descriptions.
 	mcpCompressDesc    bool
 	mcpCompressDescSet bool
+	// remoteHost is the --remote/--host target for the lifecycle
+	// commands (status/stop/restart/logs/health) and the mcp control
+	// commands (A10.4.1): host[:port], or a bare host (standard port).
+	// Empty means the local gateway — the previous, only behaviour.
+	remoteHost string
 }
 
 // parseArgs extracts every registered --flag (in "--flag value"
@@ -668,6 +673,36 @@ func parseArgs(args []string) (options, []string, error) {
 				return opts, nil, fmt.Errorf("--revert must be true or false: %w", err)
 			}
 			opts.revert = v
+		case a == "--remote":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--remote requires a value")
+			}
+			i++
+			if err := validateRemoteTargetFlag("--remote", args[i]); err != nil {
+				return opts, nil, err
+			}
+			opts.remoteHost = args[i]
+		case strings.HasPrefix(a, "--remote="):
+			v := strings.TrimPrefix(a, "--remote=")
+			if err := validateRemoteTargetFlag("--remote", v); err != nil {
+				return opts, nil, err
+			}
+			opts.remoteHost = v
+		case a == "--host":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--host requires a value")
+			}
+			i++
+			if err := validateRemoteTargetFlag("--host", args[i]); err != nil {
+				return opts, nil, err
+			}
+			opts.remoteHost = args[i]
+		case strings.HasPrefix(a, "--host="):
+			v := strings.TrimPrefix(a, "--host=")
+			if err := validateRemoteTargetFlag("--host", v); err != nil {
+				return opts, nil, err
+			}
+			opts.remoteHost = v
 		case a == "-h" || a == "--help" || a == "help":
 			positional = append(positional, "help")
 		case a == "-v" || a == "--version":
@@ -793,12 +828,16 @@ Usage:
   codvian-router [--config PATH] [--model MODEL] eval  smoke-eval the live engine
   codvian-router [--config PATH] validate             validate the config file
   codvian-router [--config PATH] [--port PORT] tray   supervise the gateway headless
-  codvian-router [--config PATH] [--port PORT] status  show the supervised gateway: pid from <config-dir>/router.pid + GET /healthz (exit 0 when running)
-  codvian-router [--config PATH] [--port PORT] stop    stop the supervised gateway (signals the tray supervisor first, so the child stops gracefully)
-  codvian-router [--config PATH] [--port PORT] restart stop, then start a detached supervised gateway; its output goes to <config-dir>/router.log
-  codvian-router [--config PATH] logs [--lines N] [--follow]
-                                                show the gateway log (<config-dir>/router.log — written only when the gateway was started by restart/update; a gateway started by hand logs to its terminal)
-  codvian-router [--config PATH] [--port PORT] health probe GET /healthz (exit 0 on 200)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] status
+                                                show the gateway: locally, the supervised pid from <config-dir>/router.pid + GET /healthz (exit 0 when running); with --remote, GET /healthz on that gateway (unauthenticated probe)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] stop
+                                                stop the gateway: locally, signals the tray supervisor first so the child stops gracefully; remotely, POST /admin/shutdown with the gateway key
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] restart
+                                                restart the gateway: locally, stop then start a detached supervised gateway (output to <config-dir>/router.log); remotely, POST /admin/restart with the gateway key
+  codvian-router [--config PATH] [--remote HOST[:PORT]] logs [--lines N] [--follow]
+                                                show the gateway log: locally <config-dir>/router.log (written only when the gateway was started by restart/update; a gateway started by hand logs to its terminal); remotely GET /api/logs with the gateway key (--follow is local-only)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] health
+                                                probe GET /healthz (exit 0 on 200; with --remote, on that gateway)
   codvian-router clients [--json]        print the client compatibility matrix (dialect, endpoint, credential, evidence)
   codvian-router [--config PATH] update [--tag TAG] [--check] [--yes]
                                                 self-update from the latest GitHub release: cosign signature (when cosign is installed) + SHA-256 against checksums.txt, then an atomic binary swap; stops and restarts the supervised gateway when it is running
@@ -873,6 +912,18 @@ Flags:
   --tag TAG       update: install this release tag instead of the latest
   --check         update: only report whether a newer release exists
   --yes           update: update without the interactive confirmation prompt
+  --remote HOST[:PORT]  target a REMOTE gateway for status/stop/restart/
+                  logs/health and the mcp control commands instead of the
+                  local one; a bare HOST uses the standard port (20128)
+                  unless --port is also given. Credentials are the same as
+                  local: the gateway key from --key or
+                  CODVIAN_ROUTER_GATEWAY_KEY. stop/restart/logs and mcp
+                  enable/disable/restart require it and fail without it;
+                  status/health probe unauthenticated via the
+                  auth-exempt /healthz. Note the gateway still enforces
+                  its own admin policy (loopback-only admin tier): a
+                  refused admin call is reported as the gateway answered.
+  --host HOST[:PORT]  alias for --remote
 
   run <cli> reads the gateway key from CODVIAN_ROUTER_API_KEY only when a
   gateway is already running (a stored key's raw value cannot be
