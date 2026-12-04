@@ -3942,6 +3942,150 @@ resp = client.chat.completions.create(
                   <div id="orgAuditError" style="color:var(--red); font-weight:600; font-size:12.5px; margin-top:6px"></div>
                 </div>
               </div>
+
+              <!-- A9.4.1 Org invites: create (token shown ONCE), list pending, accept, revoke. -->
+              <div class="card" id="oiCard" style="margin-top:14px">
+                <div class="card-head"><h3>Org invites</h3><div class="right"><span class="sub">Single-use tokens · live /api/org/teams/{id}/invites</span></div></div>
+                <div class="card-body">
+                  <div class="card" id="oiKeyCard" style="display:none; margin-bottom:12px"><div class="card-body" style="color:var(--text-2)">Invites need an admin-scoped gateway key. Type your key in the sidebar Operator key field, then retry — it is read once and never stored.</div></div>
+                  <div class="row" style="gap:10px; flex-wrap:wrap">
+                    <div style="flex:1; min-width:280px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Create invite</h4>
+                      <input id="oiInviteTeamId" type="text" placeholder="team_id" style="width:100%; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <input id="oiInviteRole" type="text" placeholder="role (owner/admin/member/viewer)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <button class="btn small" id="oiInviteCreateBtn" type="button" style="margin-top:6px">Create invite</button>
+                      <div id="oiInviteMsg" style="font-size:12px; color:var(--text-2); margin-top:6px"></div>
+                    </div>
+                    <div style="flex:1; min-width:280px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Accept invite</h4>
+                      <input id="oiAcceptToken" type="text" placeholder="invite token" style="width:100%; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <input id="oiAcceptKeyId" type="text" placeholder="key_id (gateway key to bind)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <button class="btn small" id="oiAcceptBtn" type="button" style="margin-top:6px">Accept invite</button>
+                      <div id="oiAcceptMsg" style="font-size:12px; color:var(--text-2); margin-top:6px"></div>
+                    </div>
+                  </div>
+                  <div id="oiInviteTokenOut" class="mono" style="display:none; margin-top:12px; padding:10px 12px; border-radius:12px; background:var(--surface-2); font-size:12.5px; word-break:break-all"></div>
+                  <div id="oiInviteTokenNote" style="display:none; margin-top:6px; font-size:12px; color:var(--amber)">Share this token out of band now — it is shown once and never again.</div>
+                  <div class="row" style="gap:8px; align-items:flex-end; flex-wrap:wrap; margin-top:14px">
+                    <button class="btn small" id="oiInviteListBtn" type="button">List pending invites</button>
+                    <span class="sub" id="oiInviteListMsg" style="font-size:12px; color:var(--text-2)"></span>
+                  </div>
+                  <table style="margin-top:8px">
+                    <thead><tr><th style="text-align:left">Invite</th><th style="text-align:left">Role</th><th style="text-align:left">Inviter</th><th style="text-align:left">Expires</th><th></th></tr></thead>
+                    <tbody id="oiInviteListBody"></tbody>
+                  </table>
+                  <div id="oiInviteListEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No pending invites for this team.</div>
+                </div>
+              </div>
+
+              <!-- A9.4.2 Org select: POST /api/org/select, GET /api/org/selected; GET /api/org honours the session selection. -->
+              <div class="card" id="osCard" style="margin-top:14px">
+                <div class="card-head"><h3>Selected organization</h3><div class="right"><span class="sub" id="osSelectedOut">Press Refresh to read the current selection.</span></div></div>
+                <div class="card-body">
+                  <div class="card" id="osKeyCard" style="display:none; margin-bottom:12px"><div class="card-body" style="color:var(--text-2)">Reading or changing the selection needs an admin-scoped gateway key and an active dashboard session; a key typed in the sidebar is read once and never stored.</div></div>
+                  <p style="margin-top:0; color:var(--text-2); font-size:13px">Selecting an org records it on your dashboard session, and the <strong>Organizations &amp; Teams</strong> list then shows only that org and its teams. Clear the selection to see every org again — the list honours the session selection through GET /api/org.</p>
+                  <div class="row" style="gap:8px; align-items:flex-end; flex-wrap:wrap">
+                    <input id="osOrgId" type="text" placeholder="org_id (leave blank to clear)" style="min-width:260px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                    <button class="btn small" id="osSelectBtn" type="button">Select org</button>
+                    <button class="btn small ghost" id="osClearBtn" type="button">Clear selection</button>
+                    <button class="btn small ghost" id="osRefreshBtn" type="button">Refresh</button>
+                  </div>
+                  <div id="osMsg" style="font-size:12px; color:var(--text-2); margin-top:6px"></div>
+                </div>
+              </div>
+
+              <!-- A9.4.3 Org/team edit + delete: PATCH/DELETE /api/org/{id} and /api/org/teams/{id}. -->
+              <div class="card" id="oeCard" style="margin-top:14px">
+                <div class="card-head"><h3>Edit / delete org &amp; team</h3><div class="right"><span class="sub">Live PATCH / DELETE on /api/org/{id} and /api/org/teams/{id}</span></div></div>
+                <div class="card-body">
+                  <div class="row" style="gap:10px; flex-wrap:wrap">
+                    <div style="flex:1; min-width:300px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Edit organization</h4>
+                      <input id="oeOrgId" type="text" placeholder="org_id" style="width:100%; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <input id="oeOrgName" type="text" placeholder="new name (blank = keep)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <input id="oeOrgBudget" type="number" step="any" placeholder="default_budget_usd (blank = keep)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <button class="btn small" id="oeOrgUpdateBtn" type="button" style="margin-top:6px">Save org</button>
+                      <button class="btn small ghost" id="oeOrgDeleteBtn" type="button" style="margin-top:6px">Delete org</button>
+                      <div id="oeOrgMsg" style="font-size:12px; color:var(--text-2); margin-top:6px"></div>
+                    </div>
+                    <div style="flex:1; min-width:300px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Edit team</h4>
+                      <input id="oeTeamId" type="text" placeholder="team_id" style="width:100%; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <input id="oeTeamName" type="text" placeholder="new name (blank = keep)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <input id="oeTeamBudget" type="number" step="any" placeholder="budget_usd (blank = keep)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <input id="oeTeamModels" type="text" placeholder="allowed_models (comma separated)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <input id="oeTeamStrategies" type="text" placeholder="allowed_strategies (comma separated)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <input id="oeTeamMinEval" type="number" step="any" placeholder="min_eval_quality" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <button class="btn small" id="oeTeamUpdateBtn" type="button" style="margin-top:6px">Save team</button>
+                      <button class="btn small ghost" id="oeTeamDeleteBtn" type="button" style="margin-top:6px">Delete team</button>
+                      <div id="oeTeamMsg" style="font-size:12px; color:var(--text-2); margin-top:6px"></div>
+                    </div>
+                  </div>
+                  <div id="oeDeleteRuleNote" style="margin-top:12px; padding:10px 12px; border-radius:12px; background:var(--surface-2); font-size:12.5px; color:var(--text-2)"><strong>Delete rule:</strong> deleting an organization is refused while it still has teams ("has teams; delete them first") — delete every team under it first. Deleting a team also unbinds its gateway keys.</div>
+                </div>
+              </div>
+
+              <!-- A9.4.4 Role list/remove: GET/DELETE team roles, GET org roles, DELETE org member role. -->
+              <div class="card" id="rlCard" style="margin-top:14px">
+                <div class="card-head"><h3>Role list / remove</h3><div class="right"><span class="sub">Live GET / DELETE on team + org roles</span></div></div>
+                <div class="card-body">
+                  <div class="card" id="rlKeyCard" style="display:none; margin-bottom:12px"><div class="card-body" style="color:var(--text-2)">Reading or removing roles needs an admin-scoped gateway key. Type your key in the sidebar Operator key field, then retry — it is read once and never stored.</div></div>
+                  <div class="row" style="gap:10px; flex-wrap:wrap">
+                    <div style="flex:1; min-width:300px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Team roles</h4>
+                      <input id="rlTeamId" type="text" placeholder="team_id" style="width:100%; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <button class="btn small" id="rlTeamListBtn" type="button" style="margin-top:6px">List team roles</button>
+                      <div id="rlTeamMsg" style="font-size:12px; color:var(--text-2); margin-top:6px"></div>
+                      <table style="margin-top:8px">
+                        <thead><tr><th style="text-align:left">Member</th><th style="text-align:left">Role</th><th></th></tr></thead>
+                        <tbody id="rlTeamRolesBody"></tbody>
+                      </table>
+                      <div id="rlTeamRolesEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No roles on this team.</div>
+                    </div>
+                    <div style="flex:1; min-width:300px">
+                      <h4 style="margin:0 0 8px 0; font-size:13px">Org roles</h4>
+                      <input id="rlOrgId" type="text" placeholder="org_id" style="width:100%; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                      <button class="btn small" id="rlOrgListBtn" type="button" style="margin-top:6px">List org roles</button>
+                      <div id="rlOrgMsg" style="font-size:12px; color:var(--text-2); margin-top:6px"></div>
+                      <table style="margin-top:8px">
+                        <thead><tr><th style="text-align:left">Member</th><th style="text-align:left">Role</th><th></th></tr></thead>
+                        <tbody id="rlOrgRolesBody"></tbody>
+                      </table>
+                      <div id="rlOrgRolesEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No org-level roles.</div>
+                    </div>
+                  </div>
+                  <div style="margin-top:12px; font-size:12px; color:var(--text-3)">Removing a team role calls DELETE /api/org/teams/{id}/roles?member=…; removing an org role calls DELETE /api/org/roles/{org_id}/{member}.</div>
+                </div>
+              </div>
+
+              <!-- A9.4.5 Org/team analytics: GET /api/org/analytics and GET /api/org/teams/{id}/analytics, eval spend its own line. -->
+              <div class="card" id="oaCard" style="margin-top:14px">
+                <div class="card-head"><h3>Org / team analytics</h3><div class="right"><span class="sub">Live /api/org/analytics · eval spend shown as its own line</span></div></div>
+                <div class="card-body">
+                  <div class="card" id="oaKeyCard" style="display:none; margin-bottom:12px"><div class="card-body" style="color:var(--text-2)">Analytics needs an admin-scoped gateway key. Type your key in the sidebar Operator key field, then retry — it is read once and never stored.</div></div>
+                  <div class="row" style="gap:8px; align-items:flex-end; flex-wrap:wrap">
+                    <button class="btn small" id="oaOrgLoadBtn" type="button">Load org analytics</button>
+                    <span class="sub" id="oaOrgMeta" style="font-size:12px; color:var(--text-2)"></span>
+                  </div>
+                  <div class="kpis3" style="margin-top:10px">
+                    <div class="card kpi"><div class="kpi-top"><span class="kpi-label">Requests</span></div><div class="kpi-value" id="oaOrgRequests">—</div></div>
+                    <div class="card kpi"><div class="kpi-top"><span class="kpi-label">Tokens</span></div><div class="kpi-value" id="oaOrgTokens">—</div></div>
+                    <div class="card kpi"><div class="kpi-top"><span class="kpi-label">Metered spend</span></div><div class="kpi-value" id="oaOrgMetered">—</div></div>
+                    <div class="card kpi"><div class="kpi-top"><span class="kpi-label">Eval spend</span></div><div class="kpi-value" id="oaOrgEval">—</div><div class="kpi-note">Evaluation-engine spend, separate from metered serving spend</div></div>
+                  </div>
+                  <table style="margin-top:10px">
+                    <thead><tr><th style="text-align:left">Team</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">Metered</th><th class="num">Eval spend</th><th>Budget</th></tr></thead>
+                    <tbody id="oaOrgTeamsBody"></tbody>
+                  </table>
+                  <div id="oaOrgTeamsEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No teams with budgets yet — org analytics has nothing to report.</div>
+                  <div class="row" style="gap:8px; align-items:flex-end; flex-wrap:wrap; margin-top:16px">
+                    <input id="oaTeamId" type="text" placeholder="team_id" style="min-width:220px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
+                    <button class="btn small" id="oaTeamLoadBtn" type="button">Load team analytics</button>
+                  </div>
+                  <div id="oaTeamOut" style="margin-top:8px; font-size:12.5px; color:var(--text-2)">Select a team to load its analytics.</div>
+                  <div id="oaTeamEvalLine" style="margin-top:6px; font-size:13px; font-weight:600; color:var(--text)"></div>
+                </div>
+              </div>
             </section>
             <!-- P3-B Evaluation Schedules -->
             <section class="view" id="view-eval-schedules">
@@ -4859,6 +5003,283 @@ function orgAuditLoad(){
   });
 }
 if($("#orgAuditLoadBtn")){ $("#orgAuditLoadBtn").addEventListener("click", orgAuditLoad); }
+
+/* ---------- A9.4 Organization surfaces ----------
+   Org invites, org select, org/team edit+delete, role list/remove and
+   org/team analytics — all live against the org API. Every admin GET
+   reads the sidebar operator key once via adminGetHeaders() and shows
+   its key card on 401/403; every mutation goes through adminHeaders().
+   The single-use invite token is rendered ONCE at creation and never
+   again afterwards. */
+function oiMsg(id, ok, msg){
+  var el = $("#" + id); if(!el) return;
+  el.textContent = (ok === null ? "" : (ok ? "OK: " : "Error: ")) + (msg || "");
+  el.style.color = (ok === null ? "var(--text-2)" : (ok ? "var(--green)" : "var(--red)"));
+}
+function oiInviteCreate(){
+  var team = ($("#oiInviteTeamId") || {value:""}).value.trim();
+  var role = ($("#oiInviteRole") || {value:""}).value.trim();
+  if(!team || !role){ oiMsg("oiInviteMsg", false, "team id and role required"); return; }
+  var headers = adminHeaders(); if(!headers) return;
+  fetch("/api/org/teams/" + encodeURIComponent(team) + "/invites", {method:"POST", headers:headers, body: JSON.stringify({role: role})}).then(function(r){
+    if(r.status === 401 || r.status === 403){ var k1 = $("#oiKeyCard"); if(k1) k1.style.display = ""; oiMsg("oiInviteMsg", false, "401/403 — admin key required"); return null; }
+    if(!r.ok){ return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); }); }
+    return r.json();
+  }).then(function(d){
+    if(!d) return;
+    var kc = $("#oiKeyCard"); if(kc) kc.style.display = "none";
+    oiMsg("oiInviteMsg", true, "invite " + (d.id || "") + " created for " + (d.role || role));
+    var out = $("#oiInviteTokenOut");
+    if(out){ out.style.display = ""; out.innerHTML = "Invite token (shown once): <span id='oiInviteTokenValue'>" + escHtml(d.token || "") + "</span>"; }
+    var note = $("#oiInviteTokenNote"); if(note) note.style.display = "";
+  }).catch(function(err){ oiMsg("oiInviteMsg", false, err && err.message ? err.message : "request failed"); });
+}
+function oiInviteList(){
+  var team = ($("#oiInviteTeamId") || {value:""}).value.trim();
+  if(!team){ oiMsg("oiInviteListMsg", false, "team id required"); return; }
+  var headers = adminGetHeaders();
+  fetch("/api/org/teams/" + encodeURIComponent(team) + "/invites", headers ? {headers: headers} : undefined).then(function(r){
+    if(r.status === 401 || r.status === 403){ var kc = $("#oiKeyCard"); if(kc) kc.style.display = ""; throw new Error("needs-key"); }
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(d){
+    var kc = $("#oiKeyCard"); if(kc) kc.style.display = "none";
+    var invites = d && d.invites ? d.invites : [];
+    var tb = $("#oiInviteListBody"); var empty = $("#oiInviteListEmpty");
+    if(!invites.length){ if(tb) tb.innerHTML = ""; if(empty) empty.style.display = ""; oiMsg("oiInviteListMsg", null, "0 pending invites"); return; }
+    if(empty) empty.style.display = "none";
+    if(tb) tb.innerHTML = invites.map(function(inv){
+      return "<tr><td style='font-size:12px'>" + escHtml(inv.id || "") + "</td>" +
+        "<td style='font-size:12px'>" + escHtml(inv.role || "") + "</td>" +
+        "<td style='font-size:12px; color:var(--text-3)'>" + escHtml(inv.inviter || "") + "</td>" +
+        "<td style='font-size:12px; color:var(--text-3)'>" + escHtml(inv.expires_at ? new Date(inv.expires_at).toLocaleString() : "\u2014") + "</td>" +
+        "<td><button class='btn small' data-oi-revoke='" + escHtml(inv.id || "") + "'>Revoke</button></td></tr>";
+    }).join("");
+    oiMsg("oiInviteListMsg", null, invites.length + " pending invite" + (invites.length === 1 ? "" : "s"));
+  }).catch(function(err){ if(err && err.message === "needs-key") return; oiMsg("oiInviteListMsg", false, err && err.message ? err.message : "fetch failed"); });
+}
+function oiAccept(){
+  var token = ($("#oiAcceptToken") || {value:""}).value.trim();
+  var keyId = ($("#oiAcceptKeyId") || {value:""}).value.trim();
+  if(!token || !keyId){ oiMsg("oiAcceptMsg", false, "token and key_id required"); return; }
+  var headers = adminHeaders(); if(!headers) return;
+  fetch("/api/org/invites/accept", {method:"POST", headers:headers, body: JSON.stringify({token: token, key_id: keyId})}).then(function(r){
+    if(r.status === 401 || r.status === 403){ var kc = $("#oiKeyCard"); if(kc) kc.style.display = ""; oiMsg("oiAcceptMsg", false, "401/403 — admin key required"); return null; }
+    if(!r.ok){ return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); }); }
+    return r.json();
+  }).then(function(d){ if(!d) return; var kc = $("#oiKeyCard"); if(kc) kc.style.display = "none"; oiMsg("oiAcceptMsg", true, "accepted — key " + (d.key_id || keyId) + " bound to team " + (d.team_id || "")); }).catch(function(err){ oiMsg("oiAcceptMsg", false, err && err.message ? err.message : "request failed"); });
+}
+if($("#oiInviteCreateBtn")){ $("#oiInviteCreateBtn").addEventListener("click", oiInviteCreate); }
+if($("#oiInviteListBtn")){ $("#oiInviteListBtn").addEventListener("click", oiInviteList); }
+if($("#oiAcceptBtn")){ $("#oiAcceptBtn").addEventListener("click", oiAccept); }
+document.addEventListener("click", function(e){
+  var b = e.target && e.target.closest ? e.target.closest("[data-oi-revoke]") : null;
+  if(!b) return;
+  var id = b.getAttribute("data-oi-revoke") || "";
+  var headers = adminHeaders(); if(!headers) return;
+  fetch("/api/org/invites/" + encodeURIComponent(id) + "/revoke", {method:"POST", headers:headers, body: "{}"}).then(function(r){
+    if(r.ok){ oiMsg("oiInviteListMsg", true, "invite " + id + " revoked"); oiInviteList(); return; }
+    return r.json().catch(function(){ return {}; }).then(function(j){ oiMsg("oiInviteListMsg", false, "HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); });
+  }).catch(function(err){ oiMsg("oiInviteListMsg", false, err && err.message ? err.message : "request failed"); });
+});
+
+/* item 2: org select — POST /api/org/select, GET /api/org/selected */
+function osRefresh(){
+  var headers = adminGetHeaders();
+  fetch("/api/org/selected", headers ? {headers: headers} : undefined).then(function(r){
+    if(r.status === 401 || r.status === 403){ var kc = $("#osKeyCard"); if(kc) kc.style.display = ""; throw new Error("needs-key"); }
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(d){
+    var kc = $("#osKeyCard"); if(kc) kc.style.display = "none";
+    var out = $("#osSelectedOut"); var id = d && d.org_id ? d.org_id : "";
+    if(out) out.textContent = id ? ("Selected org: " + id + " — the Organizations & Teams list shows only this org.") : "No org selected — the Organizations & Teams list shows every org.";
+  }).catch(function(err){
+    var out = $("#osSelectedOut");
+    if(err && err.message === "needs-key"){ if(out) out.textContent = "Enter an admin key to read the current selection."; return; }
+    if(out) out.textContent = "Could not read selection: " + (err && err.message ? err.message : "fetch failed");
+  });
+}
+function osSelect(clear){
+  var orgId = clear ? "" : ($("#osOrgId") || {value:""}).value.trim();
+  var headers = adminHeaders(); if(!headers) return;
+  fetch("/api/org/select", {method:"POST", headers:headers, body: JSON.stringify({org_id: orgId})}).then(function(r){
+    if(r.status === 401 || r.status === 403){ var kc = $("#osKeyCard"); if(kc) kc.style.display = ""; oiMsg("osMsg", false, "401/403 — an admin key and an active dashboard session are required"); return null; }
+    if(!r.ok){ return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); }); }
+    return r.json();
+  }).then(function(d){ if(!d) return; var kc = $("#osKeyCard"); if(kc) kc.style.display = "none"; oiMsg("osMsg", true, d.selected ? ("selected " + d.org_id) : "selection cleared"); osRefresh(); }).catch(function(err){ oiMsg("osMsg", false, err && err.message ? err.message : "request failed"); });
+}
+if($("#osRefreshBtn")){ $("#osRefreshBtn").addEventListener("click", osRefresh); }
+if($("#osSelectBtn")){ $("#osSelectBtn").addEventListener("click", function(){ osSelect(false); }); }
+if($("#osClearBtn")){ $("#osClearBtn").addEventListener("click", function(){ osSelect(true); }); }
+
+/* item 3: org/team edit + delete — PATCH/DELETE /api/org/{id}, /api/org/teams/{id} */
+function oeOrgBody(){
+  var body = {};
+  var name = ($("#oeOrgName") || {value:""}).value.trim(); if(name) body.name = name;
+  var budget = ($("#oeOrgBudget") || {value:""}).value.trim(); if(budget !== "") body.default_budget_usd = parseFloat(budget);
+  return body;
+}
+function oeTeamBody(){
+  var body = {};
+  var name = ($("#oeTeamName") || {value:""}).value.trim(); if(name) body.name = name;
+  var budget = ($("#oeTeamBudget") || {value:""}).value.trim(); if(budget !== "") body.budget_usd = parseFloat(budget);
+  var models = ($("#oeTeamModels") || {value:""}).value.trim(); if(models) body.allowed_models = models.split(",").map(function(s){ return s.trim(); }).filter(function(s){ return s !== ""; });
+  var strat = ($("#oeTeamStrategies") || {value:""}).value.trim(); if(strat) body.allowed_strategies = strat.split(",").map(function(s){ return s.trim(); }).filter(function(s){ return s !== ""; });
+  var minEval = ($("#oeTeamMinEval") || {value:""}).value.trim(); if(minEval !== "") body.min_eval_quality = parseFloat(minEval);
+  return body;
+}
+function oePatchOrg(){
+  var id = ($("#oeOrgId") || {value:""}).value.trim();
+  if(!id){ oiMsg("oeOrgMsg", false, "org id required"); return; }
+  var headers = adminHeaders(); if(!headers) return;
+  fetch("/api/org/" + encodeURIComponent(id), {method:"PATCH", headers:headers, body: JSON.stringify(oeOrgBody())}).then(function(r){
+    if(r.status === 401 || r.status === 403){ oiMsg("oeOrgMsg", false, "401/403 — admin key required"); return null; }
+    if(!r.ok){ return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); }); }
+    return r.json();
+  }).then(function(d){ if(!d) return; oiMsg("oeOrgMsg", true, "org " + id + " updated"); }).catch(function(err){ oiMsg("oeOrgMsg", false, err && err.message ? err.message : "request failed"); });
+}
+function oeDeleteOrg(){
+  var id = ($("#oeOrgId") || {value:""}).value.trim();
+  if(!id){ oiMsg("oeOrgMsg", false, "org id required"); return; }
+  var headers = adminHeaders(); if(!headers) return;
+  fetch("/api/org/" + encodeURIComponent(id), {method:"DELETE", headers:headers}).then(function(r){
+    if(r.status === 401 || r.status === 403){ oiMsg("oeOrgMsg", false, "401/403 — admin key required"); return null; }
+    if(!r.ok){ return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); }); }
+    return r.json();
+  }).then(function(d){ if(!d) return; oiMsg("oeOrgMsg", true, "org " + id + " deleted"); }).catch(function(err){ oiMsg("oeOrgMsg", false, (err && err.message ? err.message : "request failed") + " — an org with teams cannot be deleted"); });
+}
+function oePatchTeam(){
+  var id = ($("#oeTeamId") || {value:""}).value.trim();
+  if(!id){ oiMsg("oeTeamMsg", false, "team id required"); return; }
+  var headers = adminHeaders(); if(!headers) return;
+  fetch("/api/org/teams/" + encodeURIComponent(id), {method:"PATCH", headers:headers, body: JSON.stringify(oeTeamBody())}).then(function(r){
+    if(r.status === 401 || r.status === 403){ oiMsg("oeTeamMsg", false, "401/403 — admin key required"); return null; }
+    if(!r.ok){ return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); }); }
+    return r.json();
+  }).then(function(d){ if(!d) return; oiMsg("oeTeamMsg", true, "team " + id + " updated"); }).catch(function(err){ oiMsg("oeTeamMsg", false, err && err.message ? err.message : "request failed"); });
+}
+function oeDeleteTeam(){
+  var id = ($("#oeTeamId") || {value:""}).value.trim();
+  if(!id){ oiMsg("oeTeamMsg", false, "team id required"); return; }
+  var headers = adminHeaders(); if(!headers) return;
+  fetch("/api/org/teams/" + encodeURIComponent(id), {method:"DELETE", headers:headers}).then(function(r){
+    if(r.status === 401 || r.status === 403){ oiMsg("oeTeamMsg", false, "401/403 — admin key required"); return null; }
+    if(!r.ok){ return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); }); }
+    return r.json();
+  }).then(function(d){ if(!d) return; oiMsg("oeTeamMsg", true, "team " + id + " deleted"); }).catch(function(err){ oiMsg("oeTeamMsg", false, err && err.message ? err.message : "request failed"); });
+}
+if($("#oeOrgUpdateBtn")){ $("#oeOrgUpdateBtn").addEventListener("click", oePatchOrg); }
+if($("#oeOrgDeleteBtn")){ $("#oeOrgDeleteBtn").addEventListener("click", oeDeleteOrg); }
+if($("#oeTeamUpdateBtn")){ $("#oeTeamUpdateBtn").addEventListener("click", oePatchTeam); }
+if($("#oeTeamDeleteBtn")){ $("#oeTeamDeleteBtn").addEventListener("click", oeDeleteTeam); }
+
+/* item 4: role list / remove — team + org roles */
+function rlRender(roles, bodyId, emptyId, msgId, what){
+  var keys = Object.keys(roles || {});
+  var tb = $("#" + bodyId); var empty = $("#" + emptyId);
+  if(!keys.length){ if(tb) tb.innerHTML = ""; if(empty) empty.style.display = ""; oiMsg(msgId, null, "0 roles"); return; }
+  if(empty) empty.style.display = "none";
+  if(tb) tb.innerHTML = keys.map(function(m){
+    return "<tr><td style='font-size:12px'>" + escHtml(m) + "</td>" +
+      "<td style='font-size:12px; font-weight:600'>" + escHtml(roles[m]) + "</td>" +
+      "<td><button class='btn small' data-rl-remove-" + what + "='" + escHtml(m) + "'>Remove</button></td></tr>";
+  }).join("");
+  oiMsg(msgId, null, keys.length + " role" + (keys.length === 1 ? "" : "s"));
+}
+function rlLoadTeam(){
+  var id = ($("#rlTeamId") || {value:""}).value.trim();
+  if(!id){ oiMsg("rlTeamMsg", false, "team id required"); return; }
+  var headers = adminGetHeaders();
+  fetch("/api/org/teams/" + encodeURIComponent(id) + "/roles", headers ? {headers: headers} : undefined).then(function(r){
+    if(r.status === 401 || r.status === 403){ var kc = $("#rlKeyCard"); if(kc) kc.style.display = ""; throw new Error("needs-key"); }
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(d){ var kc = $("#rlKeyCard"); if(kc) kc.style.display = "none"; rlRender(d && d.roles, "rlTeamRolesBody", "rlTeamRolesEmpty", "rlTeamMsg", "team"); }).catch(function(err){ if(err && err.message === "needs-key") return; oiMsg("rlTeamMsg", false, err && err.message ? err.message : "fetch failed"); });
+}
+function rlLoadOrg(){
+  var id = ($("#rlOrgId") || {value:""}).value.trim();
+  if(!id){ oiMsg("rlOrgMsg", false, "org id required"); return; }
+  var headers = adminGetHeaders();
+  fetch("/api/org/" + encodeURIComponent(id) + "/roles", headers ? {headers: headers} : undefined).then(function(r){
+    if(r.status === 401 || r.status === 403){ var kc = $("#rlKeyCard"); if(kc) kc.style.display = ""; throw new Error("needs-key"); }
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(d){ var kc = $("#rlKeyCard"); if(kc) kc.style.display = "none"; rlRender(d && d.roles, "rlOrgRolesBody", "rlOrgRolesEmpty", "rlOrgMsg", "org"); }).catch(function(err){ if(err && err.message === "needs-key") return; oiMsg("rlOrgMsg", false, err && err.message ? err.message : "fetch failed"); });
+}
+if($("#rlTeamListBtn")){ $("#rlTeamListBtn").addEventListener("click", rlLoadTeam); }
+if($("#rlOrgListBtn")){ $("#rlOrgListBtn").addEventListener("click", rlLoadOrg); }
+document.addEventListener("click", function(e){
+  var bt = e.target && e.target.closest ? e.target.closest("[data-rl-remove-team]") : null;
+  if(bt){
+    var teamId = ($("#rlTeamId") || {value:""}).value.trim();
+    var member = bt.getAttribute("data-rl-remove-team") || "";
+    if(!teamId) return;
+    var headers = adminHeaders(); if(!headers) return;
+    fetch("/api/org/teams/" + encodeURIComponent(teamId) + "/roles?member=" + encodeURIComponent(member), {method:"DELETE", headers:headers}).then(function(r){
+      if(r.ok){ oiMsg("rlTeamMsg", true, "removed " + member); rlLoadTeam(); return; }
+      return r.json().catch(function(){ return {}; }).then(function(j){ oiMsg("rlTeamMsg", false, "HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); });
+    }).catch(function(err){ oiMsg("rlTeamMsg", false, err && err.message ? err.message : "request failed"); });
+    return;
+  }
+  var bo = e.target && e.target.closest ? e.target.closest("[data-rl-remove-org]") : null;
+  if(!bo) return;
+  var orgId = ($("#rlOrgId") || {value:""}).value.trim();
+  var member2 = bo.getAttribute("data-rl-remove-org") || "";
+  if(!orgId) return;
+  var headers2 = adminHeaders(); if(!headers2) return;
+  fetch("/api/org/roles/" + encodeURIComponent(orgId) + "/" + encodeURIComponent(member2), {method:"DELETE", headers:headers2}).then(function(r){
+    if(r.ok){ oiMsg("rlOrgMsg", true, "removed " + member2); rlLoadOrg(); return; }
+    return r.json().catch(function(){ return {}; }).then(function(j){ oiMsg("rlOrgMsg", false, "HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); });
+  }).catch(function(err){ oiMsg("rlOrgMsg", false, err && err.message ? err.message : "request failed"); });
+});
+
+/* item 5: org / team analytics — eval spend is kept on its own line */
+function oaLoadOrg(){
+  var headers = adminGetHeaders();
+  fetch("/api/org/analytics", headers ? {headers: headers} : undefined).then(function(r){
+    if(r.status === 401 || r.status === 403){ var kc = $("#oaKeyCard"); if(kc) kc.style.display = ""; throw new Error("needs-key"); }
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(d){
+    var kc = $("#oaKeyCard"); if(kc) kc.style.display = "none";
+    var teams = d && d.teams ? d.teams : [];
+    var evalTotal = 0;
+    teams.forEach(function(t){ evalTotal += Number(t.eval_cost_usd || 0); });
+    $("#oaOrgRequests").textContent = String(d.total_requests || 0);
+    $("#oaOrgTokens").textContent = String(d.total_tokens || 0);
+    $("#oaOrgMetered").textContent = "$" + Number(d.total_metered_usd || 0).toFixed(4);
+    $("#oaOrgEval").textContent = "$" + evalTotal.toFixed(4);
+    $("#oaOrgMeta").textContent = teams.length + " team" + (teams.length === 1 ? "" : "s") + " · eval spend is evaluation-engine only";
+    var tb = $("#oaOrgTeamsBody"); var empty = $("#oaOrgTeamsEmpty");
+    if(!teams.length){ if(tb) tb.innerHTML = ""; if(empty) empty.style.display = ""; return; }
+    if(empty) empty.style.display = "none";
+    if(tb) tb.innerHTML = teams.map(function(t){
+      return "<tr><td style='font-weight:600'>" + escHtml(t.team_name || t.team_id || "") + "</td>" +
+        "<td class='num'>" + String(t.request_count || 0) + "</td>" +
+        "<td class='num'>" + String(t.total_tokens || 0) + "</td>" +
+        "<td class='num'>$" + Number(t.metered_cost_usd || 0).toFixed(4) + "</td>" +
+        "<td class='num'>$" + Number(t.eval_cost_usd || 0).toFixed(4) + "</td>" +
+        "<td>" + (t.exceeded ? "over budget" : "ok") + "</td></tr>";
+    }).join("");
+  }).catch(function(err){ if(err && err.message === "needs-key") return; $("#oaOrgMeta").textContent = "Could not load analytics: " + (err && err.message ? err.message : "fetch failed"); });
+}
+function oaLoadTeam(){
+  var id = ($("#oaTeamId") || {value:""}).value.trim();
+  if(!id){ $("#oaTeamOut").textContent = "team id required"; return; }
+  var headers = adminGetHeaders();
+  fetch("/api/org/teams/" + encodeURIComponent(id) + "/analytics", headers ? {headers: headers} : undefined).then(function(r){
+    if(r.status === 401 || r.status === 403){ var kc = $("#oaKeyCard"); if(kc) kc.style.display = ""; throw new Error("needs-key"); }
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).then(function(d){
+    var kc = $("#oaKeyCard"); if(kc) kc.style.display = "none";
+    $("#oaTeamOut").textContent = "Team " + (d.team_name || id) + " · status " + (d.status || "\u2014") + " · metered $" + Number(d.metered_cost_usd || 0).toFixed(4) + " · budget " + (d.max_budget_usd != null ? "$" + Number(d.max_budget_usd).toFixed(2) : "unlimited") + " · " + (d.exceeded ? "over budget" : "within budget");
+    $("#oaTeamEvalLine").textContent = "Eval spend (evaluation engine only): $" + Number(d.eval_cost_usd || 0).toFixed(4);
+  }).catch(function(err){ if(err && err.message === "needs-key") return; $("#oaTeamOut").textContent = "Could not load team analytics: " + (err && err.message ? err.message : "fetch failed"); });
+}
+if($("#oaOrgLoadBtn")){ $("#oaOrgLoadBtn").addEventListener("click", oaLoadOrg); }
+if($("#oaTeamLoadBtn")){ $("#oaTeamLoadBtn").addEventListener("click", oaLoadTeam); }
 
 
 function go(view){
