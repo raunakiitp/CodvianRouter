@@ -273,7 +273,7 @@ type evalScheduleInput struct {
 	RegressionMaxPassDrop *float64 `json:"regression_max_pass_rate_drop,omitempty"`
 	MaxConcurrent         *int     `json:"max_concurrent,omitempty"`
 	UseRealEngine         *bool    `json:"use_real_engine,omitempty"`
-	TeamID                string   `json:"team_id,omitempty"`
+	TeamID                *string  `json:"team_id,omitempty"`
 }
 
 // handleEvalScheduleCreate (POST /api/eval/schedules).
@@ -299,7 +299,11 @@ func (s *Server) handleEvalScheduleCreate(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid or missing 'every' duration (e.g. 1h30m)")
 		return
 	}
-	sch := &eval.Schedule{ID: in.ID, Suite: in.Suite, Model: in.Model, Every: every, TimeZone: in.TimeZone, TeamID: in.TeamID}
+	var teamID string
+	if in.TeamID != nil {
+		teamID = *in.TeamID
+	}
+	sch := &eval.Schedule{ID: in.ID, Suite: in.Suite, Model: in.Model, Every: every, TimeZone: in.TimeZone, TeamID: teamID}
 	if in.Enabled != nil {
 		sch.Enabled = *in.Enabled
 	} else {
@@ -392,9 +396,10 @@ func (s *Server) handleEvalScheduleByID(w http.ResponseWriter, r *http.Request) 
 		if in.UseRealEngine != nil {
 			sch.UseRealEngine = *in.UseRealEngine
 		}
-		bindChanged := in.TeamID != "" && in.TeamID != sch.TeamID
-		if in.TeamID != "" {
-			sch.TeamID = in.TeamID
+		bindChanged := in.TeamID != nil && *in.TeamID != sch.TeamID
+		if in.TeamID != nil {
+			// Explicit team_id (including "") clears or rebinds the binding.
+			sch.TeamID = *in.TeamID
 		}
 		if err := st.Upsert(sch); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid schedule: "+err.Error())

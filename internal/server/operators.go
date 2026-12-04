@@ -418,7 +418,7 @@ func (s *Server) handleOperatorDisabled(w http.ResponseWriter, r *http.Request, 
 		writeServerError(w, http.StatusServiceUnavailable, "operator store unavailable: "+errSafe(err))
 		return
 	}
-	if err := s.requireOperatorOwner(w, r, st); err != nil {
+	if err := s.requireOperatorOwner(w, r, st, disabled); err != nil {
 		return
 	}
 	if err := st.SetDisabled(name, disabled); err != nil {
@@ -449,7 +449,7 @@ func (s *Server) handleOperatorsPassword(w http.ResponseWriter, r *http.Request)
 		writeServerError(w, http.StatusServiceUnavailable, "operator store unavailable: "+errSafe(err))
 		return
 	}
-	if err := s.requireOperatorOwner(w, r, st); err != nil {
+	if err := s.requireOperatorOwner(w, r, st, true); err != nil {
 		return
 	}
 	var in struct {
@@ -474,7 +474,7 @@ func (s *Server) handleOperatorsPassword(w http.ResponseWriter, r *http.Request)
 
 // requireOperatorOwner refuses 403 unless the caller is an owner operator
 // (gateway key id matches an operator name with role owner).
-func (s *Server) requireOperatorOwner(w http.ResponseWriter, r *http.Request, st *OperatorStore) error {
+func (s *Server) requireOperatorOwner(w http.ResponseWriter, r *http.Request, st *OperatorStore, strict bool) error {
 	keyID := s.callerKeyID(r)
 	if keyID == "" {
 		writeError(w, http.StatusForbidden, "operators: no gateway key presented")
@@ -486,11 +486,9 @@ func (s *Server) requireOperatorOwner(w http.ResponseWriter, r *http.Request, st
 	if ok && o.Role == "owner" {
 		return nil // explicit owner operator
 	}
-	// Admin-key fallback: an admin-scoped gateway key with no explicit
-	// operator role is treated as owner (mirrors requireOrgRole's
-	// admin-key fallback in org_rbac.go), so scope-gated operator
-	// management is reachable by an admin key.
-	if s.adminScopeOK(r) {
+	// When strict (disable / password reset) an admin-scoped API key alone
+	// is not enough: only an owner operator may perform the action.
+	if !strict && s.adminScopeOK(r) {
 		return nil
 	}
 	writeError(w, http.StatusForbidden, "operators: only an owner may perform this action")

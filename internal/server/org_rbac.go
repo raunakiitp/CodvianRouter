@@ -27,6 +27,7 @@ import (
 	"net/http"
 
 	"github.com/raunakiitp/codvian-router/internal/org"
+	"strings"
 )
 
 // requireOrgRole resolves the caller identity and their role on teamID
@@ -47,6 +48,14 @@ func (s *Server) requireOrgRole(w http.ResponseWriter, r *http.Request, teamID s
 	}
 	role, set := st.ExplicitRoleOf(teamID, identity)
 	if !set {
+		// For org-level mutations (teamID == ""), an admin-scoped key whose
+		// ONLY explicit role is team-level must NOT fall back to owner: a
+		// team-level role is an explicit role, so the "no explicit role"
+		// backward-compat fallback does not apply. Deny with 403.
+		if teamID == "" && identity != "" && s.hasAnyTeamRole(identity) {
+			writeError(w, http.StatusForbidden, "org: team-level role cannot manage at org level")
+			return "", "", false
+		}
 		// Admin-key fallback: an admin-scoped gateway key with no explicit
 		// role is treated as owner for org management (backward compat).
 		if identity != "" && s.adminScopeOK(r) {
@@ -61,6 +70,23 @@ func (s *Server) requireOrgRole(w http.ResponseWriter, r *http.Request, teamID s
 		return "", "", false
 	}
 	return identity, role, true
+}
+
+// hasAnyTeamRole reports whether identity has an explicit role on any team.
+func (s *Server) hasAnyTeamRole(identity string) bool {
+	if identity == "" {
+		return false
+	}
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		return false
+	}
+	for _, t := range st.Teams() {
+		if _, ok := st.ExplicitRoleOf(t.ID, identity); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func errSafe(err error) string {
@@ -132,7 +158,11 @@ func (s *Server) handleRoleSet(w http.ResponseWriter, r *http.Request, id string
 		teamID = "" // org-level
 	}
 	if err := st.SetRole(teamID, in.Member, org.Role(in.Role), role); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		if strings.Contains(err.Error(), "unknown team") {
+			writeError(w, http.StatusNotFound, err.Error())
+		} else {
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"member": in.Member, "role": in.Role})
@@ -203,7 +233,11 @@ func (s *Server) handleRoleRemove(w http.ResponseWriter, r *http.Request, id str
 		teamID = ""
 	}
 	if err := st.RemoveRole(teamID, member, role); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		if strings.Contains(err.Error(), "unknown team") {
+			writeError(w, http.StatusNotFound, err.Error())
+		} else {
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"member": member, "removed": true})
@@ -412,8 +446,28 @@ func (s *Server) handleOrgSelect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
+	keyID := s.callerKeyID(r)
+	if keyID == "" {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	c, cerr := r.Cookie(dashSessionCookie)
+	if cerr != nil || c.Value == "" {
+		writeError(w, http.StatusBadRequest, "no dashboard session; select an org after logging in")
+		return
+	}
+	dst, derr := s.dashboardAuth()
+	if derr != nil || dst == nil {
+		writeServerError(w, http.StatusServiceUnavailable, "dashboard auth unavailable")
+		return
+	}
+	// An empty org_id clears the selection; otherwise select the named org.
 	if in.OrgID == "" {
-		writeError(w, http.StatusBadRequest, "org_id required")
+		if err := dst.SetSelectedOrg(c.Value, ""); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"org_id": "", "selected": false})
 		return
 	}
 	st, err := s.ensureOrgStore()
@@ -425,23 +479,8 @@ func (s *Server) handleOrgSelect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "org not found")
 		return
 	}
-	keyID := s.callerKeyID(r)
-	if keyID == "" {
-		writeError(w, http.StatusUnauthorized, "authentication required")
-		return
-	}
 	if !callerBelongsToOrg(st, in.OrgID, keyID) {
 		writeError(w, http.StatusForbidden, "org: caller is not a member of this org")
-		return
-	}
-	c, cerr := r.Cookie(dashSessionCookie)
-	if cerr != nil || c.Value == "" {
-		writeError(w, http.StatusBadRequest, "no dashboard session; select an org after logging in")
-		return
-	}
-	dst, derr := s.dashboardAuth()
-	if derr != nil || dst == nil {
-		writeServerError(w, http.StatusServiceUnavailable, "dashboard auth unavailable")
 		return
 	}
 	if err := dst.SetSelectedOrg(c.Value, in.OrgID); err != nil {

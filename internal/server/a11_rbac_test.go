@@ -577,10 +577,15 @@ func TestA11InviteAcceptRecordsRole(t *testing.T) {
 				t.Fatalf("RoleOf(admin invitee) = %v, want admin", role)
 			}
 
-			// Admin can mutate (create a team).
+			// Team-level-only invitee cannot create a team at org level (§3 fix).
 			rec = a11Do(t, srv, http.MethodPost, "/api/org/teams", `{"id":"t2","org_id":"o1","name":"Beta"}`, inviteeAdminRaw)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("team-level invitee create team status = %d, want 403: %s", rec.Code, rec.Body.String())
+			}
+			// Org-level admin (no team role, owner fallback) can still create a team.
+			rec = a11Do(t, srv, http.MethodPost, "/api/org/teams", `{"id":"t2","org_id":"o1","name":"Beta"}`, adminRaw)
 			if rec.Code != http.StatusCreated {
-				t.Fatalf("admin invitee create team status = %d, want 201: %s", rec.Code, rec.Body.String())
+				t.Fatalf("org-level admin create team status = %d, want 201: %s", rec.Code, rec.Body.String())
 			}
 
 			// Case 2: VIEWER invite → accept → role=viewer → cannot mutate.
