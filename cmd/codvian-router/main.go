@@ -196,6 +196,28 @@ type options struct {
 	// commands (A10.4.1): host[:port], or a bare host (standard port).
 	// Empty means the local gateway — the previous, only behaviour.
 	remoteHost string `flag:"--remote,--host"`
+	// A10.5 gateway-management verbs (keys/budgets). Same precedent
+	// as the flags above: the global parser consumes every --flag, so
+	// each one must be registered here or the subcommand never sees it.
+	scopes       string  `flag:"--scopes"`
+	keyBudgetUSD float64 `flag:"--budget"`
+	// budgets: --limit is the rolling 5h cap. The *Set companions
+	// distinguish "flag absent" from an explicit 0 — 0 is a meaningful
+	// value for the 5h cap (any spend is over it) and the warning
+	// threshold (never warn), so the parser cannot fold them away.
+	budgetLimitSet       bool    `flag:"-"`
+	budgetLimit          float64 `flag:"--limit"`
+	budgetDaily          float64 `flag:"--daily"`
+	budgetWeekly         float64 `flag:"--weekly"`
+	budgetMonthly        float64 `flag:"--monthly"`
+	budgetWarningSet     bool    `flag:"-"`
+	budgetWarning        float64 `flag:"--warning"`
+	budgetResetInterval  string  `flag:"--reset-interval"`
+	budgetResetTime      string  `flag:"--reset-time"`
+	budgetUnpricedPolicy string  `flag:"--unpriced-policy"`
+	// exportOut is the db export output path (empty = a timestamped
+	// default file in the working directory).
+	exportOut string `flag:"--out"`
 }
 
 // parseArgs extracts every registered --flag (in "--flag value"
@@ -705,6 +727,142 @@ func parseArgs(args []string) (options, []string, error) {
 				return opts, nil, err
 			}
 			opts.remoteHost = v
+		case a == "--scopes":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--scopes requires a value")
+			}
+			i++
+			opts.scopes = args[i]
+		case strings.HasPrefix(a, "--scopes="):
+			opts.scopes = strings.TrimPrefix(a, "--scopes=")
+		case a == "--budget":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--budget requires a value")
+			}
+			i++
+			v, err := strconv.ParseFloat(args[i], 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--budget must be a number: %w", err)
+			}
+			opts.keyBudgetUSD = v
+		case strings.HasPrefix(a, "--budget="):
+			v, err := strconv.ParseFloat(strings.TrimPrefix(a, "--budget="), 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--budget must be a number: %w", err)
+			}
+			opts.keyBudgetUSD = v
+		case a == "--limit":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--limit requires a value")
+			}
+			i++
+			v, err := strconv.ParseFloat(args[i], 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--limit must be a number: %w", err)
+			}
+			opts.budgetLimit, opts.budgetLimitSet = v, true
+		case strings.HasPrefix(a, "--limit="):
+			v, err := strconv.ParseFloat(strings.TrimPrefix(a, "--limit="), 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--limit must be a number: %w", err)
+			}
+			opts.budgetLimit, opts.budgetLimitSet = v, true
+		case a == "--daily":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--daily requires a value")
+			}
+			i++
+			v, err := strconv.ParseFloat(args[i], 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--daily must be a number: %w", err)
+			}
+			opts.budgetDaily = v
+		case strings.HasPrefix(a, "--daily="):
+			v, err := strconv.ParseFloat(strings.TrimPrefix(a, "--daily="), 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--daily must be a number: %w", err)
+			}
+			opts.budgetDaily = v
+		case a == "--weekly":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--weekly requires a value")
+			}
+			i++
+			v, err := strconv.ParseFloat(args[i], 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--weekly must be a number: %w", err)
+			}
+			opts.budgetWeekly = v
+		case strings.HasPrefix(a, "--weekly="):
+			v, err := strconv.ParseFloat(strings.TrimPrefix(a, "--weekly="), 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--weekly must be a number: %w", err)
+			}
+			opts.budgetWeekly = v
+		case a == "--monthly":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--monthly requires a value")
+			}
+			i++
+			v, err := strconv.ParseFloat(args[i], 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--monthly must be a number: %w", err)
+			}
+			opts.budgetMonthly = v
+		case strings.HasPrefix(a, "--monthly="):
+			v, err := strconv.ParseFloat(strings.TrimPrefix(a, "--monthly="), 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--monthly must be a number: %w", err)
+			}
+			opts.budgetMonthly = v
+		case a == "--warning":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--warning requires a value")
+			}
+			i++
+			v, err := strconv.ParseFloat(args[i], 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--warning must be a number: %w", err)
+			}
+			opts.budgetWarning, opts.budgetWarningSet = v, true
+		case strings.HasPrefix(a, "--warning="):
+			v, err := strconv.ParseFloat(strings.TrimPrefix(a, "--warning="), 64)
+			if err != nil {
+				return opts, nil, fmt.Errorf("--warning must be a number: %w", err)
+			}
+			opts.budgetWarning, opts.budgetWarningSet = v, true
+		case a == "--reset-interval":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--reset-interval requires a value")
+			}
+			i++
+			opts.budgetResetInterval = args[i]
+		case strings.HasPrefix(a, "--reset-interval="):
+			opts.budgetResetInterval = strings.TrimPrefix(a, "--reset-interval=")
+		case a == "--reset-time":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--reset-time requires a value")
+			}
+			i++
+			opts.budgetResetTime = args[i]
+		case strings.HasPrefix(a, "--reset-time="):
+			opts.budgetResetTime = strings.TrimPrefix(a, "--reset-time=")
+		case a == "--unpriced-policy":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--unpriced-policy requires a value")
+			}
+			i++
+			opts.budgetUnpricedPolicy = args[i]
+		case strings.HasPrefix(a, "--unpriced-policy="):
+			opts.budgetUnpricedPolicy = strings.TrimPrefix(a, "--unpriced-policy=")
+		case a == "--out":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--out requires a value")
+			}
+			i++
+			opts.exportOut = args[i]
+		case strings.HasPrefix(a, "--out="):
+			opts.exportOut = strings.TrimPrefix(a, "--out=")
 		case a == "-h" || a == "--help" || a == "help":
 			positional = append(positional, "help")
 		case a == "-v" || a == "--version":
@@ -785,6 +943,14 @@ func run(args []string) int {
 		return runRelease(opts, positional[1:])
 	case "db":
 		return runDB(opts, positional[1:])
+	case "keys":
+		return runKeys(opts, positional[1:])
+	case "budgets":
+		return runBudgets(opts, positional[1:])
+	case "models":
+		return runModels(opts, positional[1:])
+	case "cache":
+		return runCache(opts, positional[1:])
 	case "status":
 		return runStatus(opts, positional[1:])
 	case "stop":
@@ -862,6 +1028,30 @@ Usage:
   codvian-router [--config PATH] [--port PORT] mcp enable <transport>   enable one MCP remote transport (sse/streamable; --key or CODVIAN_ROUTER_GATEWAY_KEY)
   codvian-router [--config PATH] [--port PORT] mcp disable <transport>  disable one MCP remote transport (sse/streamable; --key or CODVIAN_ROUTER_GATEWAY_KEY)
   codvian-router [--config PATH] [--port PORT] mcp restart      tear down all live MCP SSE/Streamable-HTTP sessions (POST /api/mcp/restart; --key or CODVIAN_ROUTER_GATEWAY_KEY)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] keys list
+                                                list gateway keys (id, name, scopes, created, budget, masked fingerprint — never the secret) via GET /dashboard/keys
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] keys add <name> [--scopes LIST] [--budget USD] [--key-file PATH]
+                                                mint one gateway key (POST /admin/keys); the raw key is shown ONCE (stdout, or written to --key-file at 0600)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] keys rotate <id> [--key-file PATH]
+                                                regenerate one gateway key (POST /admin/keys/{id}/rotate); the old key stops working, the new one is shown ONCE
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] keys revoke <id>
+                                                permanently revoke one gateway key (DELETE /admin/keys/{id})
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] budgets show <key-id>
+                                                a key's budget state + spend vs budget (GET /api/usage/budget)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] budgets set-calendar <key-id> [--limit USD] [--daily USD] [--weekly USD] [--monthly USD] [--warning F] [--reset-interval RI] [--reset-time HH:MM]
+                                                set a key's calendar budget (POST /api/usage/budget) — same enforcement path the API uses
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] budgets set-rolling <key-id> --limit USD [--unpriced-policy P]
+                                                set a key's rolling 5-hour USD cap (POST /dashboard/key-budgets)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] models
+                                                list the gateway's models (GET /v1/models)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] models health
+                                                per-model health (GET /v1/models/health)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] cache stats
+                                                cache analytics (GET /api/cache/stats)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] cache flush
+                                                flush every cache layer (DELETE /api/cache)
+  codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] db export [--out PATH]
+                                                export the config + usage history (POST /admin/db/export) to a file — the inverse of db import
   codvian-router [--config PATH] provider list        list configured providers
   codvian-router [--config PATH] provider add <base-url> <api-key> [--name NAME]
   codvian-router [--config PATH] provider add-catalog <catalog-id> <api-key> [--endpoint E] [--variant V] [--base-url URL]
@@ -964,6 +1154,20 @@ Flags:
                   CODVIAN_MCP_COMPRESS_DESCRIPTIONS and the config file)
   --mcp-scope-filter-list[=true|false]  MCP stdio: announce, per caller,
                   only the tools that caller's scopes permit calling
+  --scopes LIST   keys add: comma-separated scopes (chat, models, admin, or
+                  an mcp: scope); default chat,models
+  --budget USD    keys add: the new key's own spend cap in USD (0 = no cap)
+  --limit USD     budgets: the rolling 5-hour USD cap (set-calendar's optional
+                  cap; set-rolling's required cap — 0 means any spend is over it)
+  --daily USD     budgets set-calendar: daily calendar limit
+  --weekly USD    budgets set-calendar: weekly calendar limit
+  --monthly USD   budgets set-calendar: monthly calendar limit
+  --warning F     budgets set-calendar: warning threshold, 0-1
+  --reset-interval RI   budgets set-calendar: daily | weekly | monthly
+  --reset-time HH:MM    budgets set-calendar: reset time of day
+  --unpriced-policy P   budgets set-rolling: fail_closed | count_as_zero
+  --out PATH      db export: write the export file to PATH (default:
+                  codvian-router-db-export-<timestamp>.json in the current dir)
 
   run <cli> reads the gateway key from CODVIAN_ROUTER_API_KEY only when a
   gateway is already running (a stored key's raw value cannot be
@@ -6599,7 +6803,7 @@ const dbImportConfirm = "IMPORT"
 // live writer.
 func runDB(opts options, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "codvian-router: db requires an action: import")
+		fmt.Fprintln(os.Stderr, "codvian-router: db requires an action: import, export")
 		return 2
 	}
 	switch args[0] {
@@ -6609,8 +6813,14 @@ func runDB(opts options, args []string) int {
 			return 2
 		}
 		return runDBImport(opts, args[1])
+	case "export":
+		if len(args) > 1 {
+			fmt.Fprintln(os.Stderr, "codvian-router: usage: db export [--out PATH]")
+			return 2
+		}
+		return runDBExport(opts, opts.exportOut)
 	default:
-		fmt.Fprintf(os.Stderr, "codvian-router: unknown db action %q (want import)\n", args[0])
+		fmt.Fprintf(os.Stderr, "codvian-router: unknown db action %q (want import, export)\n", args[0])
 		return 2
 	}
 }
