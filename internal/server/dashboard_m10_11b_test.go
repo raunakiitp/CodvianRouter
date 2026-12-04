@@ -6,9 +6,13 @@
 // cooldown override control — all TierManagement / admin scope
 // through the shared adminHeaders() helper, every result shown
 // from the live response. The three settings with no runtime
-// backing (breaker_threshold, breaker_open_for_seconds,
-// cooldown_seconds) are rendered as read-only text from the live
-// settings feed, never as editable controls that pretend to work.
+// backing (a breaker threshold, a breaker open-for duration and a
+// global cooldown duration) stay UNBUILT: the A9.4 §12 decision removed
+// them from the dashboard copy — the engine reads those values when it
+// is built and exposes no setter, so the view neither offers nor names
+// them. The backend still refuses them with 501 (pinned in
+// TestDashboardM10_11bSettingsPatchRoundTrip below and in
+// a9_dash4_test.go), which is the honest basis for the decision.
 package server
 
 import (
@@ -91,8 +95,12 @@ func TestDashboardM10_11bSectionsRender(t *testing.T) {
 		}
 	}
 	// (b) Settings form: global cooldown-mode select
-	// (hard/soft-demote/inherit) + save/load + the honest note
-	// that the three unbacked settings answer 501, not a control.
+	// (hard/soft-demote/inherit) + save/load. A9.4 §12 recorded the
+	// decision that the three unbacked settings stay unbuilt and removed
+	// them from the dashboard copy, so the section neither offers nor
+	// names them — only the backend genuinely applies and persists the
+	// cooldown mode. (The 501 refusals are still pinned live in
+	// TestDashboardM10_11bSettingsPatchRoundTrip and a9_dash4_test.go.)
 	for _, want := range []string{
 		`id="m10_11bSettingsModeSel"`,
 		`value="hard"`, `value="soft-demote"`,
@@ -101,13 +109,19 @@ func TestDashboardM10_11bSectionsRender(t *testing.T) {
 		`id="m10_11bSettingsLoadBtn"`, "Load settings",
 		`id="m10_11bSettingsStatus"`, `id="m10_11bSettingsPersisted"`,
 		`id="m10_11bSettingsUnsupported"`,
-		"breaker_threshold", "breaker_open_for_seconds", "cooldown_seconds",
-		"answer 501 naming the field",
-		"change them in config and restart",
-		"no global cooldown-duration knob",
+		"stay unbuilt and are not offered as controls",
 	} {
 		if !strings.Contains(resilience, want) {
 			t.Errorf("dashboard Resilience section missing %q", want)
+		}
+	}
+	// The unbacked fields are gone from the copy entirely (A9.4 §12).
+	for _, gone := range []string{
+		"breaker_threshold", "breaker_open_for_seconds", "cooldown_seconds",
+		"answer 501 naming the field", "no global cooldown-duration knob",
+	} {
+		if strings.Contains(resilience, gone) {
+			t.Errorf("dashboard Resilience section still names the unbacked setting %q (A9.4 §12 removed it)", gone)
 		}
 	}
 	// (c) Per-model cooldown override: model id + mode, set via
@@ -407,14 +421,15 @@ func TestDashboardM10_11bNitFixesStatic(t *testing.T) {
 		}
 	}
 
-	// Nit 2: the rendered unsupported line keeps the 501 wording
-	// alongside the per-field reasons.
+	// Nit 2 (A9.4 §12): the rendered unsupported line keeps the recorded
+	// decision and never renders the unbacked fields as settings — the
+	// feed's unsupported list is read, but the fields are not echoed.
 	render := m10_11bFuncBody(t, js, "m10_11bRenderSettings")
-	if !strings.Contains(render, "answer 501 naming the field") {
-		t.Errorf("m10_11bRenderSettings drops the %q wording once the feed loads", "answer 501 naming the field")
+	if !strings.Contains(render, "stay unbuilt and are not offered as controls") {
+		t.Error("m10_11bRenderSettings drops the A9.4 §12 decision wording once the feed loads")
 	}
-	if !strings.Contains(render, `u.field + " — " + u.reason`) {
-		t.Errorf("m10_11bRenderSettings no longer renders the per-field reasons")
+	if strings.Contains(render, `u.field + " — " + u.reason`) {
+		t.Error("m10_11bRenderSettings still renders the per-field reasons (A9.4 §12 removed them)")
 	}
 
 	// Nit 3: the helper itself disables, re-enables, and refuses
@@ -494,8 +509,8 @@ function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
   var out = {};
   m10_11bRenderSettings({cooldown_mode: "hard", persisted: true, reset_supported: true, unsupported: [{field: "breaker_threshold", reason: "no runtime backing"}, {field: "cooldown_seconds", reason: "no runtime backing"}], chains: []});
   var unsup = $("#m10_11bSettingsUnsupported").textContent;
-  out.unsupKeeps501 = unsup.indexOf("answer 501 naming the field") >= 0;
-  out.unsupKeepsFieldReason = unsup.indexOf("breaker_threshold") >= 0 && unsup.indexOf("no runtime backing") >= 0;
+  out.unsupKeepsDecision = unsup.indexOf("stay unbuilt and are not offered as controls") >= 0;
+  out.unsupDropsFields = unsup.indexOf("breaker_threshold") < 0 && unsup.indexOf("cooldown_seconds") < 0;
   var rowBtn = {disabled: false};
   m10_11ResilienceKeyed = false; loadCalls.length = 0;
   m10_11bResetBreaker("openai", rowBtn);
@@ -569,8 +584,8 @@ function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 	}
 	var got struct {
 		DriverError             string `json:"driverError"`
-		UnsupKeeps501           bool   `json:"unsupKeeps501"`
-		UnsupKeepsFieldReason   bool   `json:"unsupKeepsFieldReason"`
+		UnsupKeepsDecision      bool   `json:"unsupKeepsDecision"`
+		UnsupDropsFields        bool   `json:"unsupDropsFields"`
 		RowBtnDisabledDuring    bool   `json:"rowBtnDisabledDuring"`
 		RowBtnDisabledAfter     bool   `json:"rowBtnDisabledAfter"`
 		KeyedAfterRowReset      bool   `json:"keyedAfterRowReset"`
@@ -601,29 +616,29 @@ function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 		t.Fatalf("node nit-fix driver error: %s", got.DriverError)
 	}
 	for name, ok := range map[string]bool{
-		"rendered unsupported keeps 501 wording":         got.UnsupKeeps501,
-		"rendered unsupported keeps field + reason":      got.UnsupKeepsFieldReason,
-		"per-row reset button disabled in flight":        got.RowBtnDisabledDuring,
-		"per-row reset button re-enabled after success":  got.RowBtnDisabledAfter,
-		"keyed flag set after per-row reset":             got.KeyedAfterRowReset,
-		"reload after per-row reset goes out keyed":      got.LoadKeyedAfterRowReset,
-		"reset-all button disabled in flight":            got.AllBtnDisabledDuring,
-		"reset-all button re-enabled after success":      got.AllBtnDisabledAfter,
-		"keyed flag set after reset-all":                 got.KeyedAfterResetAll,
-		"settings save button disabled in flight":        got.SaveBtnDisabledDuring,
-		"settings save button re-enabled after success":  got.SaveBtnDisabledAfter,
-		"keyed flag set after settings save":             got.KeyedAfterSave,
-		"cooldown set button disabled in flight":         got.SetBtnDisabledDuring,
-		"cooldown set button re-enabled after success":   got.SetBtnDisabledAfter,
-		"keyed flag set after cooldown set":              got.KeyedAfterSet,
-		"cooldown clear button disabled in flight":       got.ClearBtnDisabledDuring,
-		"cooldown clear button re-enabled after success": got.ClearBtnDisabledAfter,
-		"keyed flag set after cooldown clear":            got.KeyedAfterClear,
-		"reset-all button disabled in flight (failure)":  got.FailBtnDisabledDuring,
-		"reset-all button re-enabled after failure":      got.FailBtnDisabledAfter,
-		"keyed flag stays false after failed write":      got.KeyedAfterFail,
-		"reset guard keeps unsupported button disabled":  got.ResetGuardKeepsDisabled,
-		"non-reset button re-enables":                    got.PlainReenable,
+		"rendered unsupported keeps the A9.4 §12 decision": got.UnsupKeepsDecision,
+		"rendered unsupported never names the fields":      got.UnsupDropsFields,
+		"per-row reset button disabled in flight":          got.RowBtnDisabledDuring,
+		"per-row reset button re-enabled after success":    got.RowBtnDisabledAfter,
+		"keyed flag set after per-row reset":               got.KeyedAfterRowReset,
+		"reload after per-row reset goes out keyed":        got.LoadKeyedAfterRowReset,
+		"reset-all button disabled in flight":              got.AllBtnDisabledDuring,
+		"reset-all button re-enabled after success":        got.AllBtnDisabledAfter,
+		"keyed flag set after reset-all":                   got.KeyedAfterResetAll,
+		"settings save button disabled in flight":          got.SaveBtnDisabledDuring,
+		"settings save button re-enabled after success":    got.SaveBtnDisabledAfter,
+		"keyed flag set after settings save":               got.KeyedAfterSave,
+		"cooldown set button disabled in flight":           got.SetBtnDisabledDuring,
+		"cooldown set button re-enabled after success":     got.SetBtnDisabledAfter,
+		"keyed flag set after cooldown set":                got.KeyedAfterSet,
+		"cooldown clear button disabled in flight":         got.ClearBtnDisabledDuring,
+		"cooldown clear button re-enabled after success":   got.ClearBtnDisabledAfter,
+		"keyed flag set after cooldown clear":              got.KeyedAfterClear,
+		"reset-all button disabled in flight (failure)":    got.FailBtnDisabledDuring,
+		"reset-all button re-enabled after failure":        got.FailBtnDisabledAfter,
+		"keyed flag stays false after failed write":        got.KeyedAfterFail,
+		"reset guard keeps unsupported button disabled":    got.ResetGuardKeepsDisabled,
+		"non-reset button re-enables":                      got.PlainReenable,
 	} {
 		if !ok {
 			t.Errorf("node nit-fix driver: %s = false", name)

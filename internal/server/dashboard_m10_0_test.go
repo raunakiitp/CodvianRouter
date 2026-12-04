@@ -42,6 +42,8 @@ var m10_0NewNavViews = []string{
 	"cost-estimation",
 	// A9.2 Organization / Team actions
 	"org-actions",
+	// A9.4 DASH-4: operator accounts, translators, price book, compression
+	"operators", "translators", "prices", "compression",
 }
 
 // m10_0AdminDashboardPOSTs are the dashboard POST paths that sent no
@@ -130,9 +132,10 @@ func TestDashboardM10_0NavSlots(t *testing.T) {
 	// (Activity is not a slot — its section never landed; see above).
 	// Minus 1 duplicate batch button removed (P2-UI-02). Plus 1 P1.1
 	// Quota Intelligence entry, plus 1 A9.2 Organization / Team actions
-	// entry = 33.
-	if got := strings.Count(body, "data-view="); got != 33 {
-		t.Errorf("nav data-view count = %d, want 33 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions)", got)
+	// entry, plus the four A9.4 DASH-4 entries (operators, translators,
+	// prices, compression) = 37.
+	if got := strings.Count(body, "data-view="); got != 37 {
+		t.Errorf("nav data-view count = %d, want 37 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4)", got)
 	}
 	// No nav button may point at a missing section: every data-view
 	// value must have a matching id="view-<name>" section, so no dead
