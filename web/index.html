@@ -670,6 +670,12 @@
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
               Analytics
             </button>
+            <!-- A9.4 item 8: compression analytics (its own view — the
+                 M10-15 Analytics section is pinned to its four feeds). -->
+            <button class="nav-item" data-view="compression">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5h16v4M4 15v4h16v-4M9 12h6"/></svg>
+              Compression
+            </button>
             <button class="nav-item" data-view="batch">
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
               Batch
@@ -706,6 +712,19 @@
       <button class="nav-item" data-view="audit">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>
         Audit
+      </button>
+      <!-- A9.4 items 6/7/10: operator accounts, translators, price book. -->
+      <button class="nav-item" data-view="operators">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87"/></svg>
+        Operator accounts
+      </button>
+      <button class="nav-item" data-view="translators">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h7M7 3v2c0 4-2 7-5 8"/><path d="M9 20l5-14 5 14M11.5 15h5"/></svg>
+        Translators
+      </button>
+      <button class="nav-item" data-view="prices">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13V7a2 2 0 00-2-2H7l-4 7 4 7h11a2 2 0 002-2v-3"/><path d="M16 10h.01M16 14h.01"/></svg>
+        Price book
       </button>
       <a class="nav-item" href="/dashboard/tryit">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-14 9V3z"/></svg>
@@ -1390,7 +1409,7 @@ resp = client.chat.completions.create(
           </div>
           <div class="card-body" id="modelFitSummary" style="color:var(--text-2)">No fit check yet — the context fit for the last request appears here after the first request.</div>
           <div class="card-body" id="modelSyncStatus" style="color:var(--text-2)">Live price/context sync: checking…</div>
-          <div class="card-body" style="color:var(--text-2)">Capabilities, max output and free-tier marking are not carried by the live models feed, so those columns are not shown — never guessed. Health is the provider's last probe result (a provider-level probe, not a per-model probe). Per-pair prices: <a href="/dashboard/prices">/dashboard/prices</a>.</div>
+          <div class="card-body" style="color:var(--text-2)">Capabilities, max output and free-tier marking are not carried by the live models feed, so those columns are not shown — never guessed. Health is the provider's last probe result (a provider-level probe, not a per-model probe). Per-pair prices: <button class="link-btn" data-goto="prices">Price book view</button> — the same rates GET /dashboard/prices serves, by model and provider.</div>
           <div class="card-body" id="modelEmpty" style="display:none; color:var(--text-2)">No models yet — connect a provider first. <button class="btn small primary" data-goto="providers" style="margin-left:8px">Add a provider</button></div>
         </div>
         </div>
@@ -2036,7 +2055,30 @@ resp = client.chat.completions.create(
           <div class="card-head"><h3>Agent card</h3></div>
           <div class="card-body" style="font-size:13.5px; color:var(--text-2)">
             <p style="margin-top:0">Protocol version <span class="mono" style="color:var(--text)" id="a2aProtoVer">—</span> — the agent card other agents read is at <a class="mono" style="color:var(--text)" href="/.well-known/agent.json" target="_blank" rel="noopener">/.well-known/agent.json</a>.</p>
-            <p style="margin-bottom:0">Remote agents submit tasks over JSON-RPC at <span class="mono" style="color:var(--text)">/a2a</span> — this page only reads the status feed, it never submits a task.</p>
+            <p style="margin-bottom:0">Remote agents submit tasks over JSON-RPC at <span class="mono" style="color:var(--text)">/a2a</span> — the controls below submit, inspect and cancel tasks through that same JSON-RPC endpoint with your gateway key.</p>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><h3>Task controls</h3><div class="right"><span class="sub">Live — POST /a2a (JSON-RPC 2.0, gateway key)</span></div></div>
+          <div class="card-body" style="font-size:13.5px; color:var(--text-2)">
+            Submit, inspect and cancel A2A tasks over the real JSON-RPC endpoint remote agents use. Your gateway key is read from the sidebar Operator key field once per action — an admin-scoped key implies the chat scope this endpoint needs — and is never stored. Tasks are owner-scoped to that key, so the operator-wide counts above and these per-task results can differ by design.
+            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-top:12px">
+              <div class="field grow" style="min-width:220px">
+                <label for="a2aSubmitText">Message</label>
+                <input id="a2aSubmitText" type="text" autocomplete="off" placeholder="e.g. run the smart-routing skill" style="width:100%; height:40px; border:0; border-radius:13px; padding:0 13px; font-size:13.5px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+              </div>
+              <button class="btn primary" id="a2aSubmitBtn">Submit task</button>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-top:12px">
+              <div class="field grow" style="min-width:220px">
+                <label for="a2aInspectId">Task id</label>
+                <input id="a2aInspectId" type="text" autocomplete="off" placeholder="task id from a submit result" style="width:100%; height:40px; border:0; border-radius:13px; padding:0 13px; font-size:13.5px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+              </div>
+              <button class="btn" id="a2aInspectBtn">Inspect task</button>
+              <button class="btn danger" id="a2aCancelBtn">Cancel task</button>
+            </div>
+            <div id="a2aTaskOut" style="display:none; margin-top:12px; padding:12px 14px; border-radius:14px; background:var(--surface); box-shadow:inset 0 0 0 1px var(--ring); font-size:12.5px; white-space:pre-wrap; word-break:break-word"></div>
           </div>
         </div>
       </section>
@@ -2657,6 +2699,21 @@ resp = client.chat.completions.create(
           </div>
           <div class="card-body" id="sseEmpty" style="display:none; color:var(--text-2)">No streaming run recorded yet — run <span class="mono">scripts/bench-sse.sh</span> with <span class="mono">CODVIAN_SSE_OUT=&lt;data-dir&gt;/streaming.json</span> and the last measured run will appear here.</div>
           <div class="card-body" id="sseNote" style="font-size:13.5px; color:var(--text-2)"></div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Per-model latency</h3><div class="right"><span class="sub">Live — from GET /api/telemetry/model-latency-stats</span><span class="sub" id="mlMeta">Loading live data…</span></div></div>
+          <div class="card-body">
+            <button class="btn small" id="mlRefreshBtn">Refresh</button>
+            <div class="table-wrap" style="margin-top:10px">
+              <table>
+                <thead><tr><th>Provider</th><th>Model</th><th class="num">p50 ms</th><th class="num">p95 ms</th><th class="num">p99 ms</th><th class="num">Samples</th></tr></thead>
+                <tbody id="mlBody"></tbody>
+              </table>
+            </div>
+            <div id="mlEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No latency data yet — percentiles appear here once the request path has recorded samples.</div>
+            <div id="mlNote" style="display:none; font-size:13.5px; color:var(--text-2); padding-top:8px"></div>
+          </div>
         </div>
 
         <div class="card">
@@ -3522,7 +3579,7 @@ resp = client.chat.completions.create(
             </div>
             <div id="m10_11bSettingsStatus" style="display:none; margin-top:10px; font-weight:600"></div>
             <div id="m10_11bSettingsPersisted" style="margin-top:10px">Settings are not loaded yet — press Load settings. A gateway key is needed (admin scope).</div>
-            <div id="m10_11bSettingsUnsupported" style="margin-top:10px">These settings have no runtime backing, so they cannot be changed here: breaker_threshold, breaker_open_for_seconds and cooldown_seconds are range-validated and then answer 501 naming the field. Breaker threshold and open-for are read when the engine is built — change them in config and restart. Cooldown lengths come from the upstream Retry-After hint, so there is no global cooldown-duration knob.</div>
+            <div id="m10_11bSettingsUnsupported" style="margin-top:10px">Decision (A9.4 §12): resilience settings with no runtime backing stay unbuilt and are not offered as controls in this view — the engine reads those values when it is built and exposes no runtime setter, so change them in the config file and restart. Only settings the backend genuinely applies and persists are editable here.</div>
           </div>
         </div>
 
@@ -3802,6 +3859,7 @@ resp = client.chat.completions.create(
             <div id="m10_15ModelEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No data yet — no usage rows in this window.</div>
           </div>
         </div>
+
 
         <div class="card">
           <div class="card-head"><h3>Costs</h3><div class="right"><span class="sub">Live — from GET /api/analytics/costs</span></div></div>
@@ -4573,6 +4631,214 @@ resp = client.chat.completions.create(
         </div>
       </section>
 
+      <!-- A9.4 item 6: Operator accounts. Wired to the live operator store:
+           GET /api/operators lists the accounts, POST /api/operators creates,
+           and the per-account buttons disable/enable/reset-password. Disabling
+           or resetting ends that operator's dashboard sessions server-side. -->
+      <section class="view" id="view-operators">
+        <div class="page-head">
+          <div>
+            <h1>Operator accounts</h1>
+            <p>Named dashboard identities: every account holds its own password and role, and every dashboard session is bound to one.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="opListBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh list
+            </button>
+          </div>
+        </div>
+
+        <div class="card" id="opKeyCard" style="display:none; margin-bottom:14px">
+          <div class="card-body" style="color:var(--text-2)">Operator accounts need an admin gateway key — the <span class="mono" style="color:var(--text)">/api/operators</span> feed is admin-scoped. Type your key in the sidebar Operator key field, then press the button below. The key is read once and never stored.
+            <div style="margin-top:10px"><button class="btn small primary" id="opLoadBtn">Load with admin key</button></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Accounts</h3><span class="sub">The login form names the operator it signs in</span><div class="right"><span class="sub" id="opListMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Operator</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody id="opListBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="opListEmpty" style="display:none; color:var(--text-2)">No operator accounts yet — the first <span class="mono">POST /api/operators</span> bootstraps the first one as owner.</div>
+          <div class="card-body" style="font-size:13.5px; color:var(--text-2); border-top:1px solid var(--line)">Disable ends the account's dashboard sessions at once and blocks future logins; re-enable restores it. Reset password replaces the stored hash and also ends that operator's sessions. The router exposes no separate browser-session list — an operator account is the identity its sessions carry, so revoking here is revoking that account's sessions.</div>
+          <div class="card-body" id="opListMsg" style="display:none; font-size:13.5px; font-weight:600"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>Create operator</h3><span class="sub">Owner-only after the first bootstrap</span></div>
+          <div class="card-body">
+            <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end">
+              <div class="field grow" style="min-width:180px">
+                <label for="opCreateName">Name</label>
+                <input id="opCreateName" type="text" autocomplete="off" placeholder="e.g. ops-alice" style="width:100%; height:40px; border:0; border-radius:13px; padding:0 13px; font-size:13.5px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+              </div>
+              <div class="field grow" style="min-width:200px">
+                <label for="opCreatePassword">Password (at least 12 characters)</label>
+                <input id="opCreatePassword" type="password" autocomplete="new-password" style="width:100%; height:40px; border:0; border-radius:13px; padding:0 13px; font-size:13.5px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+              </div>
+              <div class="field grow" style="min-width:160px">
+                <label for="opCreateRole">Role</label>
+                <select class="sel" id="opCreateRole" style="width:100%">
+                  <option value="member">member</option>
+                  <option value="viewer">viewer</option>
+                  <option value="admin">admin</option>
+                  <option value="owner">owner</option>
+                </select>
+              </div>
+              <button class="btn primary" id="opCreateBtn">Create operator</button>
+            </div>
+            <div id="opCreateMsg" style="display:none; font-size:13.5px; font-weight:600; margin-top:10px"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- A9.4 item 7: Translators. The router has no translate-registry
+           endpoint, so this view surfaces the LIVE wire formats the configured
+           providers declare (GET /api/providers, auth-exempt) and derives the
+           openai <-> <wire> translation pairs they imply. The counts come from
+           the live feed at load time — never a copied number. -->
+      <section class="view" id="view-translators">
+        <div class="page-head">
+          <div>
+            <h1>Translators</h1>
+            <p>Wire formats in use and the translation pairs they imply, read live from the provider feed.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="trRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Wire formats in use</h3><div class="right"><span class="sub">Live — from GET /api/providers</span><span class="sub" id="trFormatMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Wire format</th><th class="num">Providers</th><th>Providers on this wire</th></tr></thead>
+              <tbody id="trFormatBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="trFormatEmpty" style="display:none; color:var(--text-2)">No wire formats in use — no provider is configured yet.</div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Translation pairs</h3><div class="right"><span class="sub" id="trPairMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Request</th><th>Response</th><th>Status</th><th class="num">Providers</th></tr></thead>
+              <tbody id="trPairBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="trPairEmpty" style="display:none; color:var(--text-2)">No cross-wire translation in use — every configured provider already speaks the canonical openai wire.</div>
+          <div class="card-body" style="font-size:13.5px; color:var(--text-2)">The canonical client wire is <span class="mono" style="color:var(--text)">openai</span>. A provider that speaks a different wire needs its request translated in and its response translated back, so every non-openai wire in use implies one pair — listed here from the live provider set.</div>
+        </div>
+      </section>
+
+      <!-- A9.4 item 10: Price book. The rates the Models view's price source
+           resolves through, verbatim from GET /dashboard/prices (auth-exempt):
+           per (provider, model) pair rows first, then model-level fallbacks,
+           then models.dev sync rows. Unknown is an honest dash, never $0. -->
+      <section class="view" id="view-prices">
+        <div class="page-head">
+          <div>
+            <h1>Price book</h1>
+            <p>Rates by model and provider (USD per 1M tokens), straight from the operator price book.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="pbRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Rates</h3><div class="right"><span class="sub">Live — from GET /dashboard/prices</span><span class="sub" id="pbMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Provider</th><th>Model</th><th class="num">Input / 1M</th><th class="num">Output / 1M</th><th class="num">Cached input / 1M</th><th class="num">Blended / 1M</th><th>Source</th></tr></thead>
+              <tbody id="pbBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="pbEmpty" style="display:none; color:var(--text-2)">No prices configured — a model with no price anywhere is unknown here, never $0.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>How prices resolve</h3></div>
+          <div class="card-body" style="font-size:13.5px; color:var(--text-2)">Pair rows come first (one per priced (provider, model)), then model-level fallback rows (one per model with a legacy model-only price), then models.dev sync rows (labelled with their sync time, never mistaken for operator-set prices). A pair the operator priced is never listed in the synced layer, so no pair appears twice. These are the same rates the Models view's price source resolves through.</div>
+        </div>
+      </section>
+
+      <!-- A9.4 item 8: Compression analytics. The savings roll-up is a real
+           view of its own (the Overview carries only a summary line), read
+           live from GET /api/analytics/compression — the window's totals and
+           the per-provider breakdown the feed actually returns. -->
+      <section class="view" id="view-compression">
+        <div class="page-head">
+          <div>
+            <h1>Compression</h1>
+            <p>Prompt-compression savings from the stored ledger — window totals and the per-provider breakdown.</p>
+          </div>
+          <div class="head-actions">
+            <select class="sel" id="caCompWindow" aria-label="Compression window">
+              <option value="day" selected>Today</option>
+              <option value="week">This week</option>
+              <option value="month">This month</option>
+            </select>
+            <button class="btn" id="caCompRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" id="caCompKeyCard" style="display:none; margin-bottom:14px">
+          <div class="card-body" style="color:var(--text-2)">Compression analytics need an admin-scoped gateway key — the <span class="mono" style="color:var(--text)">/api/analytics/compression</span> feed is admin-scoped. Type your key in the sidebar Operator key field, then press the button below. The key is read once and never stored.
+            <div style="margin-top:10px"><button class="btn small primary" id="caCompLoadBtn">Load with admin key</button></div>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="card kpi">
+            <div class="kpi-top"><span class="kpi-label">Requests compressed</span></div>
+            <div class="kpi-value" id="caCompRequests">—</div>
+            <div class="kpi-note">Requests that carried a compression record</div>
+          </div>
+          <div class="card kpi">
+            <div class="kpi-top"><span class="kpi-label">Prompt tokens before</span></div>
+            <div class="kpi-value" id="caCompBefore">—</div>
+            <div class="kpi-note">Local estimate before compression</div>
+          </div>
+          <div class="card kpi">
+            <div class="kpi-top"><span class="kpi-label">Tokens saved</span></div>
+            <div class="kpi-value" id="caCompSaved">—</div>
+            <div class="kpi-note">Tokens compression removed</div>
+          </div>
+          <div class="card kpi">
+            <div class="kpi-top"><span class="kpi-label">Saving rate</span></div>
+            <div class="kpi-value" id="caCompRate">—</div>
+            <div class="kpi-note">Saved ÷ prompt-before in this window</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><h3>Savings by provider</h3><div class="right"><span class="sub">Live — from GET /api/analytics/compression</span></div></div>
+          <div class="card-body">
+            <table>
+              <thead><tr><th>Provider</th><th class="num">Requests</th><th class="num">Prompt tokens before</th><th class="num">Tokens saved</th><th class="num">Saving rate</th></tr></thead>
+              <tbody id="caCompBody"></tbody>
+            </table>
+            <div id="caCompEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No compressed requests in this window.</div>
+            <div id="caCompNote" style="font-size:13.5px; color:var(--text-2); margin-top:8px">Loading live data…</div>
+          </div>
+        </div>
+      </section>
+
     </div><!-- /content -->
   </div><!-- /main -->
 </div><!-- /shell -->
@@ -4586,7 +4852,9 @@ resp = client.chat.completions.create(
 <div id="dashLoginOverlay" style="display:none; position:fixed; inset:0; z-index:9999; align-items:center; justify-content:center; background:rgba(0,0,0,0.55)">
   <div class="card" style="width:min(420px, 92vw); padding:24px">
     <h2 style="margin:0 0 6px; font-size:19px">Dashboard login</h2>
-    <p style="margin:0 0 14px; font-size:13.5px; color:var(--text-2)">This dashboard has an operator password. Log in to continue.</p>
+    <p style="margin:0 0 14px; font-size:13.5px; color:var(--text-2)">This dashboard has an operator password. Log in to continue. The session is bound to the operator you name here — an empty name falls back to the shared dashboard password.</p>
+    <label for="dashLoginOperator" style="display:block; margin-bottom:4px; font-size:13.5px">Operator name</label>
+    <input id="dashLoginOperator" type="text" autocomplete="username" placeholder="your operator name" style="width:100%; margin-bottom:10px" />
     <label for="dashLoginPw" style="display:block; margin-bottom:4px; font-size:13.5px">Operator password</label>
     <input id="dashLoginPw" type="password" autocomplete="current-password" style="width:100%; margin-bottom:8px" />
     <div id="dashLoginMsg" style="font-size:13px; color:var(--text-2); min-height:18px; margin-bottom:8px"></div>
@@ -4664,7 +4932,12 @@ resp = client.chat.completions.create(
     var pw = pwEl ? pwEl.value : "";
     if(pwEl) pwEl.value = "";
     if(!pw){ if(msg) msg.textContent = "Type the operator password first."; return; }
-    fetch("/dashboard/auth/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password: pw})}).then(function(r){
+    /* The login NAMES the operator: with a name the session binds to that
+       operator account (RBAC reads a named identity); an empty name falls
+       back to the shared dashboard password. */
+    var opEl = $("#dashLoginOperator");
+    var op = opEl ? opEl.value.trim() : "";
+    fetch("/dashboard/auth/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(op ? {operator: op, password: pw} : {password: pw})}).then(function(r){
       if(r.ok){ location.reload(); return; }
       return r.json().catch(function(){ return {}; }).then(function(d){
         if(msg) msg.textContent = (r.status === 429 ? "Too many failed logins — try again in a minute." : dashAuthErrText(d, r.status, "Login failed"));
@@ -4705,7 +4978,7 @@ resp = client.chat.completions.create(
   }
 
   /* ---------- Navigation ---------- */
-  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation", "org-actions":"Organization / Team actions" };
+  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation", "org-actions":"Organization / Team actions", "operators":"Operator accounts", "translators":"Translators", "prices":"Price book", "compression":"Compression" };
   var viewTimer = null;
   function loadQuotaIntelligence(useKey){
   /* GET /api/quota/intelligence is admin-scoped (guard.go), so the
@@ -5312,7 +5585,7 @@ function go(view){
     if(view === "logs"){ loadLogs(); }
     if(view === "costs"){ loadUsage(); a12btLoad(); }
     if(view === "quota"){ loadQuotaIntelligence(false); }
-    if(view === "benchmark"){ loadBenchmark(); loadReleaseVerify(); loadMemstats(); loadStreaming(); }
+    if(view === "benchmark"){ loadBenchmark(); loadReleaseVerify(); loadMemstats(); loadStreaming(); loadModelLatency(); }
     /* Same for verification status: the honest proven/unproven table. */
     if(view === "verification"){ loadVerification(); }
     if(view === "keys"){ loadRouterKeys(); }
@@ -5357,6 +5630,14 @@ function go(view){
        from each org row's Manage action. The forms are typed inputs, so
        opening the view runs no loader and never consumes a typed key. */
     if(view === "org-actions"){ /* forms only; nothing to preload */ }
+    /* A9.4 items 6/7/10: operator accounts (admin-scoped), translators and
+       the price book (both auth-exempt live feeds) refresh when they open. */
+    if(view === "operators"){ opLoad(false); }
+    if(view === "translators"){ loadTranslators(); }
+    if(view === "prices"){ loadPrices(); }
+    /* A9.4 item 8: compression savings, its own view (not an Overview
+       summary line), read live from GET /api/analytics/compression. */
+    if(view === "compression"){ loadCompressionAnalytics(false); }
     /* Same for Evaluation Schedules: live schedules + global run feed,
        refreshed on open (P3-B dashboard wiring). */
     if(view === "eval-schedules"){ evalSchedLoadAll(evalSchedKeyed); }
@@ -12526,10 +12807,12 @@ function go(view){
     if(persisted) persisted.textContent = d.persisted ? "Settings loaded — changes are saved to the routing config and survive a restart." : "Settings loaded — no persist function is wired, so a mode change applies now but does not survive a restart.";
     var unsup = $("#m10_11bSettingsUnsupported");
     if(unsup){
+      /* A9.4 §12 decision: settings with no runtime backing stay unbuilt and
+         are never presented as controls here. The feed's unsupported list is
+         read only to know that something is unbacked — the fields are never
+         named as if a control existed, because none does. */
       var list = Array.isArray(d.unsupported) ? d.unsupported : [];
-      if(list.length){
-        unsup.textContent = "These settings have no runtime backing, so they cannot be changed here — they answer 501 naming the field: " + list.map(function(u){ return u.field + " — " + u.reason; }).join(" ");
-      }
+      unsup.textContent = "Decision: resilience settings with no runtime backing stay unbuilt and are not offered as controls in this view — the engine reads those values when it is built and exposes no runtime setter, so change them in the config file and restart. Only settings the backend genuinely applies and persists are editable here.";
     }
     m10_11bResetSupported = (d.reset_supported === true);
     var note = $("#m10_11bResetNote");
@@ -15857,9 +16140,11 @@ function go(view){
      under a Disabled pill that says they are not live activity;
      a 503 shows the honest "store unavailable" message; a failed
      fetch shows an honest error. Skill names are derived from the
-     skills array in the response — never hardcoded here. No task
-     list: there is no per-owner task list endpoint, and this page
-     never calls POST /a2a. */
+     skills array in the response — never hardcoded here. The task
+     controls below call the real POST /a2a JSON-RPC endpoint
+     (message/send, tasks/get, tasks/cancel) with the operator's
+     gateway key; there is still no per-owner task list endpoint, so
+     the operator-wide counts above remain the only task listing. */
   var a2aStates = ["submitted", "working", "completed", "failed", "cancelled"];
   var a2aKeyed = false; /* the last successful load sent an admin key */
   var a2aNeedsKey = false; /* the last load was refused for auth */
@@ -16038,6 +16323,392 @@ function go(view){
     $("#quotaKeyId").value = "";
     loadQuotaIntelligence(false);
   }); }
+
+  /* ---------- A9.4 dashboard surfaces (DASH-4) ----------
+     Seven surfaces wired to their REAL endpoints, each rendered only from
+     the values the live handler chain returned:
+
+       6. Operator accounts — GET/POST /api/operators and the per-account
+          disable/enable/password writes (admin scope). Disabling or
+          resetting ends that operator's dashboard sessions server-side.
+          The login form names the operator (see dashAuthLogin above).
+       7. Translators       — the live wire formats from GET /api/providers
+          (auth-exempt), grouped into the openai <-> wire pairs in use.
+       8. Compression       — GET /api/analytics/compression (admin scope)
+          into the Analytics view's Compression card.
+       9. A2A task controls — POST /a2a JSON-RPC: message/send, tasks/get,
+          tasks/cancel, owner-scoped to the caller's gateway key.
+      10. Price book        — GET /dashboard/prices (auth-exempt).
+      11. Per-model latency — GET /api/telemetry/model-latency-stats
+          (auth-exempt) into the Benchmark view's Per-model latency card.
+      12. Resilience        — see the A9.4 §12 decision in the Resilience
+          view: settings with no runtime backing stay unbuilt and are
+          never offered as controls.
+
+     Every admin-scoped load reads the sidebar operator key once per
+     action through adminGetHeaders()/adminHeaders() (never stored, never
+     hardcoded); a 401/403 shows the honest needs-key card, never a red
+     error in every body. An empty feed reads as empty. */
+  var opKeyed = false;
+  function opKeyCard(show){ var c = $("#opKeyCard"); if(c) c.style.display = show ? "" : "none"; }
+  function opMsg(id, text, isErr){
+    var el = $(id); if(!el) return;
+    if(text){ el.style.display = ""; el.textContent = text; el.style.color = isErr ? "var(--red)" : ""; }
+    else { el.style.display = "none"; el.textContent = ""; }
+  }
+  function opLoadWith(headers){
+    var opts = headers ? {headers: headers} : undefined;
+    fetch("/api/operators", opts).then(function(r){
+      if(r.status === 401 || r.status === 403){ var e = new Error("needs-key"); e.needsKey = true; throw e; }
+      if(!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function(d){
+      if(headers) opKeyed = true;
+      opKeyCard(false);
+      opMsg("#opCreateMsg", "");
+      var list = (d && Array.isArray(d.operators)) ? d.operators : [];
+      var body = $("#opListBody");
+      if(body){
+        body.innerHTML = "";
+        list.forEach(function(o){
+          var name = o && o.name ? String(o.name) : "";
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(name) + '</td>' +
+            '<td>' + escHtml(o && o.role ? o.role : "—") + '</td>' +
+            '<td>' + (o && o.disabled ? '<span class="pill flat">Disabled</span>' : '<span class="pill flat">Active</span>') + '</td>';
+          var td = document.createElement("td");
+          var dis = document.createElement("button");
+          dis.type = "button"; dis.className = "btn small"; dis.style.marginRight = "6px";
+          dis.textContent = (o && o.disabled) ? "Enable" : "Disable (revokes sessions)";
+          dis.addEventListener("click", function(){ (o && o.disabled) ? opEnable(name, dis) : opDisable(name, dis); });
+          td.appendChild(dis);
+          var rst = document.createElement("button");
+          rst.type = "button"; rst.className = "btn small";
+          rst.textContent = "Reset password";
+          rst.addEventListener("click", function(){ opReset(name, rst); });
+          td.appendChild(rst);
+          tr.appendChild(td);
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#opListEmpty");
+      if(empty) empty.style.display = list.length ? "none" : "block";
+      var meta = $("#opListMeta");
+      if(meta) meta.textContent = list.length ? (fmtNum(list.length) + " operator account" + (list.length === 1 ? "" : "s")) : "No operator accounts yet";
+    }).catch(function(err){
+      if(err && err.needsKey){
+        opKeyCard(true);
+        var b = $("#opListBody"); if(b) b.innerHTML = "";
+        var e2 = $("#opListEmpty");
+        if(e2){ e2.style.display = "block"; e2.textContent = "Operator accounts are not live — the feed needs an admin gateway key."; }
+        var m2 = $("#opListMeta"); if(m2) m2.textContent = "Needs key";
+        opMsg("#opCreateMsg", "");
+        return;
+      }
+      var b3 = $("#opListBody"); if(b3) b3.innerHTML = "";
+      var e3 = $("#opListEmpty");
+      if(e3){ e3.style.display = "block"; e3.textContent = "Could not load operator accounts — the feed did not answer."; }
+      var m3 = $("#opListMeta"); if(m3) m3.textContent = "Feed did not answer";
+    });
+  }
+  function opLoad(useKey){
+    var headers = null;
+    if(useKey){ headers = adminHeaders(); if(!headers) return; }
+    else { headers = adminGetHeaders(); }
+    opLoadWith(headers);
+  }
+  function opWrite(path, body, msgId, btn){
+    var headers = adminHeaders(); if(!headers) return;
+    if(btn) btn.disabled = true;
+    fetch(path, {method: "POST", headers: headers, body: JSON.stringify(body)}).then(function(r){
+      if(!r.ok) return r.json().catch(function(){ return {}; }).then(function(d){
+        var m = d && d.error ? (typeof d.error === "string" ? d.error : d.error.message) : ("HTTP " + r.status);
+        throw new Error(m);
+      });
+      return r.json();
+    }).then(function(d){
+      opMsg(msgId, "Done.", false);
+      opLoadWith(headers);
+      return d;
+    }).catch(function(err){ opMsg(msgId, err && err.message ? err.message : "write failed", true); })
+      .then(function(){ if(btn) btn.disabled = false; });
+  }
+  function opCreate(){
+    var nameEl = $("#opCreateName");
+    var roleEl = $("#opCreateRole");
+    var pwEl = $("#opCreatePassword");
+    var name = nameEl ? nameEl.value.trim() : "";
+    var role = roleEl ? roleEl.value : "";
+    var pw = pwEl ? pwEl.value : "";
+    if(pwEl) pwEl.value = "";
+    if(!name || !pw){ opMsg("#opCreateMsg", "Operator name and password are required.", true); return; }
+    opWrite("/api/operators", {name: name, password: pw, role: role}, "#opCreateMsg", $("#opCreateBtn"));
+  }
+  function opDisable(name, btn){ opWrite("/api/operators/" + encodeURIComponent(name) + "/disable", {}, "#opListMsg", btn); }
+  function opEnable(name, btn){ opWrite("/api/operators/" + encodeURIComponent(name) + "/enable", {}, "#opListMsg", btn); }
+  function opReset(name, btn){
+    var pw = window.prompt("New password for operator " + name + " (at least 12 characters):");
+    if(!pw) return;
+    opWrite("/api/operators/" + encodeURIComponent(name) + "/password", {password: pw}, "#opListMsg", btn);
+  }
+
+  /* ---------- 7. Translators ---------- */
+  function loadTranslators(){
+    fetch("/api/providers").then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(function(d){
+      var provs = (d && Array.isArray(d.providers)) ? d.providers : [];
+      var byWire = {};
+      provs.forEach(function(p){
+        var w = (p && p.wire_format) ? String(p.wire_format) : "openai";
+        if(!byWire[w]) byWire[w] = [];
+        byWire[w].push((p && (p.name || p.id)) ? String(p.name || p.id) : "?");
+      });
+      var wires = Object.keys(byWire).sort();
+      var fbody = $("#trFormatBody");
+      if(fbody){
+        fbody.innerHTML = "";
+        wires.forEach(function(w){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px; font-weight:600">' + escHtml(w) + '</td>' +
+            '<td class="num">' + fmtNum(byWire[w].length) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(byWire[w].join(", ")) + '</td>';
+          fbody.appendChild(tr);
+        });
+      }
+      var fempty = $("#trFormatEmpty");
+      if(fempty) fempty.style.display = wires.length ? "none" : "block";
+      var fmeta = $("#trFormatMeta");
+      if(fmeta) fmeta.textContent = wires.length ? (fmtNum(wires.length) + " wire format" + (wires.length === 1 ? "" : "s") + " in use") : "No providers configured";
+      /* Every non-canonical wire present implies the openai <-> wire pair:
+         the openai request translated in, the provider wire translated
+         back. Status comes from the live provider set. */
+      var canonical = "openai";
+      var pairs = wires.filter(function(w){ return w !== canonical; });
+      var pbody = $("#trPairBody");
+      if(pbody){
+        pbody.innerHTML = "";
+        pairs.forEach(function(w){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(canonical + " \u2192 " + w) + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(w + " \u2192 " + canonical) + '</td>' +
+            '<td><span class="pill flat">Active</span></td>' +
+            '<td class="num">' + fmtNum(byWire[w].length) + '</td>';
+          pbody.appendChild(tr);
+        });
+      }
+      var pempty = $("#trPairEmpty");
+      if(pempty) pempty.style.display = pairs.length ? "none" : "block";
+      var pmeta = $("#trPairMeta");
+      if(pmeta) pmeta.textContent = pairs.length ? (fmtNum(pairs.length) + " translation pair" + (pairs.length === 1 ? "" : "s") + " in use") : "No cross-wire translation in use";
+    }).catch(function(){
+      var fbody = $("#trFormatBody"); if(fbody) fbody.innerHTML = "";
+      var fempty = $("#trFormatEmpty");
+      if(fempty){ fempty.style.display = "block"; fempty.textContent = "Could not load the live provider feed — the wire formats are unavailable right now."; }
+      var pbody = $("#trPairBody"); if(pbody) pbody.innerHTML = "";
+      var pempty = $("#trPairEmpty"); if(pempty) pempty.style.display = "block";
+      var fmeta = $("#trFormatMeta"); if(fmeta) fmeta.textContent = "Feed did not answer";
+    });
+  }
+
+  /* ---------- 8. Compression analytics (A9.4 item 8) ----------
+     Its own view, not an Overview summary line: GET
+     /api/analytics/compression is admin-scoped, so the load reads the
+     sidebar operator key once per action (adminGetHeaders on the
+     window/Refresh load, adminHeaders on the keyed Load) and a 401/403
+     shows the view's key card, never a red error. The totals and the
+     per-provider breakdown come from the feed; an empty window reads
+     as empty. */
+  var caCompKeyed = false;
+  function caCompKeyCard(show){ var c = $("#caCompKeyCard"); if(c) c.style.display = show ? "" : "none"; }
+  function loadCompressionAnalytics(useKey){
+    var headers = null;
+    if(useKey){ headers = adminHeaders(); if(!headers) return; }
+    else { headers = adminGetHeaders(); }
+    var opts = headers ? {headers: headers} : undefined;
+    var winEl = $("#caCompWindow");
+    var win = winEl ? winEl.value : "day";
+    fetch("/api/analytics/compression?window=" + encodeURIComponent(win), opts).then(function(r){
+      if(r.status === 401 || r.status === 403){ var e = new Error("needs-key"); e.needsKey = true; throw e; }
+      if(!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function(d){
+      if(headers) caCompKeyed = true;
+      caCompKeyCard(false);
+      var rows = (d && Array.isArray(d.by_provider)) ? d.by_provider : [];
+      $("#caCompRequests").textContent = (d && d.has_data) ? fmtNum(d.requests_with_compression || 0) : "\u2014";
+      $("#caCompBefore").textContent = (d && d.has_data) ? fmtNum(d.prompt_before_tokens || 0) : "\u2014";
+      $("#caCompSaved").textContent = (d && d.has_data) ? fmtNum(d.tokens_saved || 0) : "\u2014";
+      $("#caCompRate").textContent = (d && d.has_data) ? ((100 * Number(d.saving_rate || 0)).toFixed(1) + "%") : "\u2014";
+      var body = $("#caCompBody");
+      if(body){
+        body.innerHTML = "";
+        rows.forEach(function(row){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(row && row.provider ? row.provider : "\u2014") + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + fmtNum(row && row.requests ? row.requests : 0) + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + fmtNum(row && row.prompt_before_tokens ? row.prompt_before_tokens : 0) + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + fmtNum(row && row.tokens_saved ? row.tokens_saved : 0) + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + (100 * Number(row && row.saving_rate ? row.saving_rate : 0)).toFixed(1) + '%' + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#caCompEmpty");
+      if(empty) empty.style.display = rows.length ? "none" : "block";
+      var note = $("#caCompNote");
+      if(note) note.textContent = (d && d.note) ? d.note : (rows.length ? "Savings are the share of the prompt compression removed in this window." : "");
+    }).catch(function(err){
+      if(err && err.needsKey){
+        caCompKeyCard(true);
+        var b = $("#caCompBody"); if(b) b.innerHTML = "";
+        var e2 = $("#caCompEmpty");
+        if(e2){ e2.style.display = "block"; e2.textContent = "Compression analytics are not live \u2014 the feed needs an admin gateway key."; }
+        var n2 = $("#caCompNote"); if(n2) n2.textContent = "";
+        return;
+      }
+      var b3 = $("#caCompBody"); if(b3) b3.innerHTML = "";
+      var e3 = $("#caCompEmpty");
+      if(e3){ e3.style.display = "block"; e3.textContent = "Could not load compression analytics \u2014 the feed did not answer."; }
+      var n3 = $("#caCompNote"); if(n3) n3.textContent = "";
+    });
+  }
+
+  /* ---------- 10. Price book ---------- */
+  function pbUsd(v){
+    if(v === null || v === undefined) return "—";
+    return "$" + Number(v).toFixed(4);
+  }
+  function loadPrices(){
+    fetch("/dashboard/prices").then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(function(d){
+      var rows = (d && Array.isArray(d.prices)) ? d.prices : [];
+      var body = $("#pbBody");
+      if(body){
+        body.innerHTML = "";
+        rows.forEach(function(p){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(p && p.provider ? p.provider : "—") + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(p && p.model ? p.model : "—") + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + pbUsd(p && p.input_usd_per_1m) + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + pbUsd(p && p.output_usd_per_1m) + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + pbUsd(p && p.cached_input_usd_per_1m) + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + pbUsd(p && p.blended_usd_per_1m) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(p && p.source ? p.source : "—") + (p && p.model_level ? " · model-level" : "") + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#pbEmpty");
+      if(empty) empty.style.display = rows.length ? "none" : "block";
+      var meta = $("#pbMeta");
+      if(meta) meta.textContent = rows.length ? (fmtNum(rows.length) + " priced row" + (rows.length === 1 ? "" : "s") + (d && d.has_price_file ? " · price file: " + fmtNum(d.price_file_models || 0) + " models" : "")) : "No prices configured";
+    }).catch(function(){
+      var body = $("#pbBody"); if(body) body.innerHTML = "";
+      var empty = $("#pbEmpty");
+      if(empty){ empty.style.display = "block"; empty.textContent = "Could not load the price book — the feed did not answer."; }
+    });
+  }
+
+  /* ---------- 11. Per-model latency ---------- */
+  function loadModelLatency(){
+    fetch("/api/telemetry/model-latency-stats").then(function(r){
+      if(r.status === 503){ var e = new Error("telemetry off"); e.telemetryOff = true; throw e; }
+      if(!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function(d){
+      var rows = (d && Array.isArray(d.model_latency_stats)) ? d.model_latency_stats : [];
+      var body = $("#mlBody");
+      if(body){
+        body.innerHTML = "";
+        rows.forEach(function(s){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(s && s.provider ? s.provider : "—") + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(s && s.model ? s.model : "—") + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + (s && s.p50_ms != null ? Number(s.p50_ms).toFixed(1) : "—") + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + (s && s.p95_ms != null ? Number(s.p95_ms).toFixed(1) : "—") + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + (s && s.p99_ms != null ? Number(s.p99_ms).toFixed(1) : "—") + '</td>' +
+            '<td class="num mono" style="font-size:12.5px">' + fmtNum(s && s.samples ? s.samples : 0) + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#mlEmpty");
+      if(empty) empty.style.display = rows.length ? "none" : "block";
+      var meta = $("#mlMeta");
+      if(meta) meta.textContent = rows.length ? (fmtNum(rows.length) + " model row" + (rows.length === 1 ? "" : "s")) : "No recorded samples";
+      var note = $("#mlNote");
+      if(note){ note.style.display = "none"; note.textContent = ""; }
+    }).catch(function(err){
+      var body = $("#mlBody"); if(body) body.innerHTML = "";
+      var empty = $("#mlEmpty");
+      var meta = $("#mlMeta");
+      if(err && err.telemetryOff){
+        if(empty){ empty.style.display = "none"; empty.textContent = "No latency data yet — percentiles appear here once the request path has recorded samples."; }
+        var note = $("#mlNote");
+        if(note){ note.style.display = ""; note.textContent = "Metrics are not enabled on this router (the feed answered 503) — no latency percentiles are recorded."; }
+        if(meta) meta.textContent = "Metrics not enabled";
+        return;
+      }
+      if(empty){ empty.style.display = "block"; empty.textContent = "Could not load per-model latency — the feed did not answer."; }
+      if(meta) meta.textContent = "Feed did not answer";
+    });
+  }
+
+  /* ---------- 9. A2A task controls (POST /a2a JSON-RPC) ---------- */
+  function a2aRpc(method, params, btn){
+    var headers = adminHeaders(); if(!headers) return;
+    if(btn) btn.disabled = true;
+    fetch("/a2a", {method: "POST", headers: headers, body: JSON.stringify({jsonrpc: "2.0", id: 1, method: method, params: params})}).then(function(r){
+      if(!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function(env){
+      if(env && env.error) throw new Error(env.error.message || ("JSON-RPC error " + env.error.code));
+      return env && env.result ? env.result : {};
+    }).then(function(res){
+      var out = $("#a2aTaskOut");
+      if(out){ out.style.display = "block"; out.textContent = JSON.stringify(res, null, 2); }
+      toast(method + " done");
+      return res;
+    }).catch(function(err){
+      var out = $("#a2aTaskOut");
+      if(out){ out.style.display = "block"; out.textContent = method + " failed: " + (err && err.message ? err.message : "request failed"); }
+    }).then(function(){ if(btn) btn.disabled = false; });
+  }
+  function a2aSubmitTask(){
+    var el = $("#a2aSubmitText");
+    var text = el ? el.value.trim() : "";
+    if(el) el.value = "";
+    if(!text){ toast("Type a message first."); return; }
+    a2aRpc("message/send", {messages: [{role: "user", content: text}]}, $("#a2aSubmitBtn"));
+  }
+  function a2aInspectTask(){
+    var el = $("#a2aInspectId");
+    var id = el ? el.value.trim() : "";
+    if(!id){ toast("Type a task id first."); return; }
+    a2aRpc("tasks/get", {taskId: id}, $("#a2aInspectBtn"));
+  }
+  function a2aCancelTask(){
+    var el = $("#a2aInspectId");
+    var id = el ? el.value.trim() : "";
+    if(!id){ toast("Type a task id first."); return; }
+    a2aRpc("tasks/cancel", {taskId: id}, $("#a2aCancelBtn"));
+  }
+
+  /* ---------- A9.4 wiring ---------- */
+  var opListBtn = $("#opListBtn"); if(opListBtn){ opListBtn.addEventListener("click", function(){ opLoad(false); }); }
+  var opLoadBtnEl = $("#opLoadBtn"); if(opLoadBtnEl){ opLoadBtnEl.addEventListener("click", function(){ opLoad(true); }); }
+  var opCreateBtnEl = $("#opCreateBtn"); if(opCreateBtnEl){ opCreateBtnEl.addEventListener("click", opCreate); }
+  var trRefreshBtnEl = $("#trRefreshBtn"); if(trRefreshBtnEl){ trRefreshBtnEl.addEventListener("click", loadTranslators); }
+  var pbRefreshBtnEl = $("#pbRefreshBtn"); if(pbRefreshBtnEl){ pbRefreshBtnEl.addEventListener("click", loadPrices); }
+  var mlRefreshBtnEl = $("#mlRefreshBtn"); if(mlRefreshBtnEl){ mlRefreshBtnEl.addEventListener("click", loadModelLatency); }
+  var caCompRefreshBtnEl = $("#caCompRefreshBtn"); if(caCompRefreshBtnEl){ caCompRefreshBtnEl.addEventListener("click", function(){ loadCompressionAnalytics(caCompKeyed); }); }
+  var caCompLoadBtnEl = $("#caCompLoadBtn"); if(caCompLoadBtnEl){ caCompLoadBtnEl.addEventListener("click", function(){ loadCompressionAnalytics(true); }); }
+  var caCompWindowEl = $("#caCompWindow"); if(caCompWindowEl){ caCompWindowEl.addEventListener("change", function(){ loadCompressionAnalytics(caCompKeyed); }); }
+  var a2aSubmitBtnEl = $("#a2aSubmitBtn"); if(a2aSubmitBtnEl){ a2aSubmitBtnEl.addEventListener("click", a2aSubmitTask); }
+  var a2aInspectBtnEl2 = $("#a2aInspectBtn"); if(a2aInspectBtnEl2){ a2aInspectBtnEl2.addEventListener("click", a2aInspectTask); }
+  var a2aCancelBtnEl = $("#a2aCancelBtn"); if(a2aCancelBtnEl){ a2aCancelBtnEl.addEventListener("click", a2aCancelTask); }
+
   dashAuthProbe();
 })();
 </script>
