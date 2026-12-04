@@ -634,3 +634,101 @@ func TestSetupPiDefaultPathHonoursAgentDir(t *testing.T) {
 		t.Errorf("DefaultConfigPath without PI_CODING_AGENT_DIR = %q, want %q", got, want)
 	}
 }
+
+// --- shared dry-run / revert / registration coverage for all six rows ---
+// Dry-run and revert already work through the shared runSetupIO path;
+// these tests verify that per manager, through the real entry point.
+
+func TestSetupGA2DryRunAll(t *testing.T) {
+	for _, alias := range ga2Aliases {
+		t.Run(alias, func(t *testing.T) {
+			dir := t.TempDir()
+			cfgPath := filepath.Join(dir, "cfgfile")
+			var out, errOut bytes.Buffer
+			opts := options{configPath: cfgPath, dryRun: true, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1"}
+			if code := runSetupIO(opts, []string{alias}, &out, &errOut); code != 0 {
+				t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+			}
+			if !strings.Contains(out.String(), "DRY RUN") {
+				t.Errorf("dry-run output missing DRY RUN header, got:\n%s", out.String())
+			}
+			if !strings.Contains(out.String(), "http://127.0.0.1:20128/v1") {
+				t.Errorf("dry-run output missing router endpoint, got:\n%s", out.String())
+			}
+			if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+				t.Fatalf("dry run must not create the config file on disk")
+			}
+		})
+	}
+}
+
+func TestSetupGA2RevertAll(t *testing.T) {
+	for _, alias := range ga2Aliases {
+		t.Run(alias, func(t *testing.T) {
+			dir := t.TempDir()
+			cfgPath := filepath.Join(dir, "cfgfile")
+			// Per-format original content so the JSON managers accept it.
+			original := map[string]string{
+				"grok-build": "user_setting = \"keep-me\"\n",
+				"crush":      "{\"user_setting\": \"keep-me\"}\n",
+				"openclaude": "export USER_SETTING=keep-me\n",
+				"zed":        "{\"user_setting\": \"keep-me\"}\n",
+				"whycodes":   "user_setting = \"keep-me\"\n",
+				"pi":         "{\"user_setting\": \"keep-me\"}\n",
+			}[alias]
+			if err := os.WriteFile(cfgPath, []byte(original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			opts := options{configPath: cfgPath, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1"}
+			if code := runSetupIO(opts, []string{alias}, &out, &errOut); code != 0 {
+				t.Fatalf("setup failed: %s", errOut.String())
+			}
+			if _, err := os.Stat(cfgPath + ".bak"); err != nil {
+				t.Fatalf("setup did not create a backup at %s.bak", cfgPath)
+			}
+			out.Reset()
+			errOut.Reset()
+			revertOpts := options{configPath: cfgPath, revert: true}
+			if code := runSetupIO(revertOpts, []string{alias}, &out, &errOut); code != 0 {
+				t.Fatalf("revert failed: %s", errOut.String())
+			}
+			restored, err := os.ReadFile(cfgPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(restored) != original {
+				t.Errorf("revert restored %q, want original %q", string(restored), original)
+			}
+		})
+	}
+}
+
+func TestSetupGA2RegisteredAliases(t *testing.T) {
+	for _, alias := range ga2Aliases {
+		m, err := getAgentManager(alias)
+		if err != nil {
+			t.Errorf("getAgentManager(%q) failed: %v", alias, err)
+			continue
+		}
+		if m == nil {
+			t.Errorf("getAgentManager(%q) returned nil", alias)
+			continue
+		}
+		found := false
+		for _, a := range supportedAgentList() {
+			if a == alias {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("supportedAgentList() missing registered alias %q", alias)
+		}
+	}
+	// The pi manager must not answer for the omp or prime-agent tools
+	// (rows 16/17 are different products with different home dirs).
+	if _, err := getAgentManager("omp"); err == nil {
+		t.Errorf("getAgentManager(omp) unexpectedly succeeded; pi must not answer for omp")
+	}
+}
