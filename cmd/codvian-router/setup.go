@@ -664,6 +664,9 @@ func (c *KiloCodeConfigManager) ApplyConfig(existing []byte, endpoint, model, ap
 }
 
 func getAgentManager(agentName string) (AgentConfigManager, error) {
+	if m, ok := lookupExtraAgentManager(agentName); ok {
+		return m, nil
+	}
 	switch strings.ToLower(strings.TrimSpace(agentName)) {
 	case "", "codevn":
 		return &CodeVNConfigManager{}, nil
@@ -693,7 +696,7 @@ func getAgentManager(agentName string) (AgentConfigManager, error) {
 	case "kilo", "kilo-code":
 		return &KiloCodeConfigManager{}, nil
 	default:
-		return nil, fmt.Errorf("unknown agent %q: supported agents are codevn, claude, continue, codex, opencode, cursor, cline, aider, gemini, qwen, goose, roo, kilo", agentName)
+		return nil, fmt.Errorf("unknown agent %q: supported agents are %s", agentName, strings.Join(supportedAgentList(), ", "))
 	}
 }
 
@@ -702,6 +705,11 @@ func runSetupIO(opts options, args []string, out, errOut io.Writer) int {
 	agentName := "codevn"
 	if len(args) > 0 {
 		agentName = args[0]
+	}
+
+	if reason, refused := setupRefusalFor(agentName); refused {
+		fmt.Fprintf(errOut, "codvian-router setup: %s cannot be configured by this command: %s\n", agentName, reason)
+		return 2
 	}
 
 	mgr, err := getAgentManager(agentName)
