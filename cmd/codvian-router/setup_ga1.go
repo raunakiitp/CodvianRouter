@@ -42,6 +42,7 @@ func init() {
 	registerAgentManager(&ForgeConfigManager{}, "forge", "forgecode")
 	registerAgentManager(&JcodeConfigManager{}, "jcode")
 	registerAgentManager(&CodewhaleConfigManager{}, "codewhale", "deepseek-tui")
+	registerAgentManager(&DroidConfigManager{}, "droid")
 }
 
 // --- shared TOML surgery helpers (line-based, conservative) ---
@@ -517,4 +518,81 @@ func (c *CodewhaleConfigManager) ApplyConfig(existing []byte, endpoint, model, a
 	changes["openai.base_url"] = endpoint
 	changes["openai.model"] = model
 	return []byte(out), changes, err
+}
+
+// --- Row 5: droid (Factory Droid) ---
+// ~/.factory/settings.json - customModels[] entries with model,
+// displayName, baseUrl, apiKey and provider "generic-chat-completion-api"
+// (verified against the Factory BYOK docs). apiKey supports an env-var
+// reference, so the router key is stored as ${CODVIAN_ROUTER_API_KEY}
+// unless an explicit key is given. The entry is matched by displayName
+// and replaced on re-run; every other settings key and every foreign
+// customModels entry survives untouched.
+
+type DroidConfigManager struct{}
+
+func (d *DroidConfigManager) Name() string { return "droid" }
+
+func (d *DroidConfigManager) DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".factory", "settings.json"), nil
+}
+
+// ga1DroidEntryName is the displayName that identifies the router entry.
+func ga1DroidEntryName(model string) string {
+	return "Codvian Router - " + model
+}
+
+func (d *DroidConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	cfg := map[string]any{}
+	if len(existing) > 0 {
+		if err := json.Unmarshal(existing, &cfg); err != nil {
+			return nil, nil, fmt.Errorf("invalid existing droid settings JSON: %w", err)
+		}
+	}
+	if endpoint == "" {
+		endpoint = ga1DefaultEndpoint
+	}
+	if model == "" {
+		model = ga1DefaultModel
+	}
+	changes := map[string]any{}
+
+	keyVal := "${" + ga1RouterKeyEnv + "}"
+	if apiKey != "" {
+		keyVal = apiKey
+		changes["customModels.apiKey"] = "[set]"
+	} else {
+		changes["customModels.apiKey"] = "${" + ga1RouterKeyEnv + "}"
+	}
+	entry := map[string]any{
+		"model":       model,
+		"displayName": ga1DroidEntryName(model),
+		"baseUrl":     endpoint,
+		"apiKey":      keyVal,
+		"provider":    "generic-chat-completion-api",
+	}
+
+	entries, _ := cfg["customModels"].([]any)
+	replaced := false
+	for i, e := range entries {
+		em, _ := e.(map[string]any)
+		if em == nil || em["displayName"] != ga1DroidEntryName(model) {
+			continue
+		}
+		entries[i] = entry
+		replaced = true
+		break
+	}
+	if !replaced {
+		entries = append(entries, entry)
+	}
+	cfg["customModels"] = entries
+	changes["customModels"] = ga1DroidEntryName(model) + " -> " + endpoint
+
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	return out, changes, err
 }

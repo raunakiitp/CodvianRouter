@@ -246,7 +246,7 @@ func TestSetupGA1ForgeLegacyOpenAITableMerge(t *testing.T) {
 // --- wiring: the rows answer to their aliases through the registry ---
 
 func TestSetupGA1ManagersRegistered(t *testing.T) {
-	aliases := []string{"zcode", "forge", "forgecode", "jcode", "codewhale", "deepseek-tui"}
+	aliases := []string{"zcode", "forge", "forgecode", "jcode", "codewhale", "deepseek-tui", "droid"}
 	for _, a := range aliases {
 		m, err := getAgentManager(a)
 		if err != nil || m == nil {
@@ -268,7 +268,7 @@ func TestSetupGA1ManagersRegistered(t *testing.T) {
 // --- end-to-end: dry-run prints without writing, revert restores ---
 
 func TestSetupGA1DryRunDoesNotWrite(t *testing.T) {
-	cases := []string{"zcode", "forge", "jcode", "codewhale"}
+	cases := []string{"zcode", "forge", "jcode", "codewhale", "droid"}
 	for _, agent := range cases {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "config")
@@ -287,7 +287,7 @@ func TestSetupGA1DryRunDoesNotWrite(t *testing.T) {
 }
 
 func TestSetupGA1WriteThenRevertRestoresUserConfig(t *testing.T) {
-	cases := []string{"zcode", "forge", "jcode", "codewhale"}
+	cases := []string{"zcode", "forge", "jcode", "codewhale", "droid"}
 	for _, agent := range cases {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "config")
@@ -472,5 +472,105 @@ func TestSetupGA1CodewhaleExplicitKeyWritten(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "api_key = \"sk-explicit-123\"") {
 		t.Fatalf("explicit apiKey not written to the inline slot:\n%s", out)
+	}
+}
+
+// --- Row 5: droid ---
+
+func TestSetupGA1DroidFreshWrite(t *testing.T) {
+	out, _, err := (&DroidConfigManager{}).ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig(nil) error: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, out)
+	}
+	entries, _ := cfg["customModels"].([]any)
+	if len(entries) != 1 {
+		t.Fatalf("customModels = %v, want exactly one entry", cfg["customModels"])
+	}
+	e := entries[0].(map[string]any)
+	if e["model"] != "auto/coding" {
+		t.Fatalf("entry model = %v, want auto/coding", e["model"])
+	}
+	if e["baseUrl"] != "http://127.0.0.1:20128/v1" {
+		t.Fatalf("entry baseUrl = %v, want the router endpoint", e["baseUrl"])
+	}
+	if e["apiKey"] != "${CODVIAN_ROUTER_API_KEY}" {
+		t.Fatalf("entry apiKey = %v, want the env-var reference", e["apiKey"])
+	}
+	if e["provider"] != "generic-chat-completion-api" {
+		t.Fatalf("entry provider = %v, want generic-chat-completion-api", e["provider"])
+	}
+	if e["displayName"] != "Codvian Router - auto/coding" {
+		t.Fatalf("entry displayName = %v", e["displayName"])
+	}
+}
+
+func TestSetupGA1DroidMerge(t *testing.T) {
+	existing := []byte(`{
+  "cloudSessionSync": false,
+  "customModels": [
+    {
+      "model": "glm-5.4",
+      "displayName": "GLM [Z.AI Coding Plan] - Openai",
+      "baseUrl": "https://api.z.ai/api/coding/paas/v4",
+      "apiKey": "user-key",
+      "provider": "generic-chat-completion-api"
+    }
+  ]
+}`)
+	out, _, err := (&DroidConfigManager{}).ApplyConfig(existing, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig(existing) error: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatalf("merged output is not valid JSON: %v", err)
+	}
+	if cfg["cloudSessionSync"] != false {
+		t.Fatalf("user cloudSessionSync did not survive: %v", cfg["cloudSessionSync"])
+	}
+	entries, _ := cfg["customModels"].([]any)
+	if len(entries) != 2 {
+		t.Fatalf("customModels = %v, want 2 entries (user + router)", cfg["customModels"])
+	}
+	user := entries[0].(map[string]any)
+	if user["apiKey"] != "user-key" || user["baseUrl"] != "https://api.z.ai/api/coding/paas/v4" {
+		t.Fatalf("user customModels entry did not survive: %v", user)
+	}
+	ours := entries[1].(map[string]any)
+	if ours["provider"] != "generic-chat-completion-api" || ours["baseUrl"] != "http://127.0.0.1:20128/v1" {
+		t.Fatalf("router entry wrong: %v", ours)
+	}
+}
+
+func TestSetupGA1DroidReapplyReplacesOwnEntry(t *testing.T) {
+	once, _, err := (&DroidConfigManager{}).ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("first ApplyConfig error: %v", err)
+	}
+	twice, _, err := (&DroidConfigManager{}).ApplyConfig(once, "", "", "")
+	if err != nil {
+		t.Fatalf("second ApplyConfig error: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(twice, &cfg); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	entries, _ := cfg["customModels"].([]any)
+	if len(entries) != 1 {
+		t.Fatalf("re-apply duplicated the router entry: %v", cfg["customModels"])
+	}
+}
+
+func TestSetupGA1DroidExplicitKeyWritten(t *testing.T) {
+	out, _, err := (&DroidConfigManager{}).ApplyConfig(nil, "", "", "sk-explicit-123")
+	if err != nil {
+		t.Fatalf("ApplyConfig error: %v", err)
+	}
+	if !strings.Contains(string(out), "sk-explicit-123") {
+		t.Fatalf("explicit apiKey not written:\n%s", out)
 	}
 }
