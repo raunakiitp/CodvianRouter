@@ -234,9 +234,12 @@ func TestA11AuditOperatorAndSchedule(t *testing.T) {
 			t.Fatalf("audit missing action %q (have %v)", want, got)
 		}
 	}
-	// The operator mutations must be attributed to the acting admin key.
-	if got["operator.create"] != adminID {
-		t.Fatalf("operator.create actor = %q, want %q", got["operator.create"], adminID)
+	// Every mutation must be attributed to the acting admin key, not just
+	// operator.create: enable and the PATCH rebind are checked too.
+	for _, action := range []string{"operator.create", "operator.enable", "schedule.team.bind"} {
+		if got[action] != adminID {
+			t.Fatalf("%s actor = %q, want acting admin key %q", action, got[action], adminID)
+		}
 	}
 	// Newest first: the schedule binding happened last, so it leads.
 	if len(out) == 0 || out[0].Action != "schedule.team.bind" {
