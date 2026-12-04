@@ -6841,7 +6841,7 @@ function go(view){
     return d.toLocaleString("en-GB", { day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit", second:"2-digit" });
   }
   function renderModelsDevStatus(){
-    var el = $("modelSyncStatus");
+    var el = $("#modelSyncStatus");
     if(!el) return;
     if(!modelsDev){
       el.textContent = "Live price/context sync is off — enable models_dev in the config.";
@@ -6878,7 +6878,7 @@ function go(view){
     return "—";
   }
   function renderFitSummary(){
-    var el = $("modelFitSummary");
+    var el = $("#modelFitSummary");
     if(!el) return;
     if(!contextFit){
       el.textContent = "No fit check yet — it appears here after the first request.";
@@ -7026,7 +7026,7 @@ function go(view){
   };
   var catalogAuditKindOrder = ["verified_base_unreachable", "base_url_unreachable", "website_unreachable", "base_url_differs", "renamed", "possible_rename", "base_url_missing_in_catalog", "base_url_path_differs", "base_url_missing_in_modelsdev", "missing_in_catalog", "missing_in_modelsdev"];
   function loadCatalogAudit(){
-    var el = $("catalogAuditBody");
+    var el = $("#catalogAuditBody");
     if(!el) return;
     fetch("/dashboard/catalog-audit").then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(function(d){
       if(!d || d.available === false){
@@ -7476,7 +7476,7 @@ function go(view){
     }).catch(function(){
       modelsState = "unavailable";
       renderModels();
-      var syncEl = $("modelSyncStatus");
+      var syncEl = $("#modelSyncStatus");
       if(syncEl) syncEl.textContent = "Price/context sync status unavailable.";
     });
   }
@@ -7570,7 +7570,7 @@ function go(view){
     return '<span class="status-chip ok"><span class="dot green"></span> ' + Math.round(m.success_rate * 100) + '% · ' + fmtNum(m.attempts) + ' attempts</span>';
   }
   function renderGroups(){
-    var body = $("groupsBody");
+    var body = $("#groupsBody");
     if(!body) return;
     if(groupsState === "loading"){ body.textContent = "Loading routing groups…"; return; }
     if(groupsState === "unavailable"){ body.textContent = "Routing-groups feed unreachable — check the router and reload."; return; }
@@ -8437,7 +8437,7 @@ function go(view){
      disabled cap reports honestly as disabled, never as a 30-minute
      cap that is not enforced. */
   function loadStreamLifetime(){
-    var host = $("streamLifetimeLine"); if(!host) return;
+    var host = $("#streamLifetimeLine"); if(!host) return;
     fetch("/dashboard/stream-lifetime").then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(function(d){
       if(!d || !d.enabled){ host.textContent = "Stream lifetime cap: disabled."; return; }
       host.textContent = "Stream lifetime cap: " + (d.max_lifetime || "—") + " · killed at cap: " + fmtNum(d.killed_total || 0);

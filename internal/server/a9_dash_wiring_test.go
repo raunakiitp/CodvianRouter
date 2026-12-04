@@ -19,6 +19,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -128,5 +129,51 @@ func TestA9DashQuotaLoadSendsAdminKey(t *testing.T) {
 	}
 	if _, ok := d["pools"]; !ok {
 		t.Error("/api/quota/intelligence response has no pools field")
+	}
+}
+
+// TestA9DashBareIdSelectorsFixed (A9.3 item 2): every bare-id selector
+// is a real querySelector. $ is document.querySelector, so $("id")
+// matched nothing — the six known calls are now $("#id"), and the
+// served script contains NO string argument to $( ...) that does not
+// start with "#", "." or "[".
+func TestA9DashBareIdSelectorsFixed(t *testing.T) {
+	script := a9DashScript(t)
+	for _, want := range []string{
+		`$("#modelSyncStatus")`,
+		`$("#modelFitSummary")`,
+		`$("#catalogAuditBody")`,
+		`$("#groupsBody")`,
+		`$("#streamLifetimeLine")`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("served script missing fixed selector %q", want)
+		}
+	}
+	bare := regexp.MustCompile(`\$\("(?:[^#.\["])`)
+	for _, m := range bare.FindAllString(script, -1) {
+		t.Errorf("bare-id selector remains in the served script: %q...", m)
+	}
+}
+
+// TestA9DashCatalogAuditFeedLive (A9.3 item 2): loadCatalogAudit now
+// targets a real element (so the fetch is not dead code) and the
+// /dashboard/catalog-audit feed answers through the real handler chain.
+func TestA9DashCatalogAuditFeedLive(t *testing.T) {
+	script := a9DashScript(t)
+	if !strings.Contains(script, `fetch("/dashboard/catalog-audit")`) {
+		t.Error(`served script never fetches "/dashboard/catalog-audit"`)
+	}
+	start := strings.Index(script, "function loadCatalogAudit(){")
+	if start < 0 {
+		t.Fatal("served script has no loadCatalogAudit")
+	}
+	if !strings.Contains(script[start:start+80], `$("#catalogAuditBody")`) {
+		t.Error(`loadCatalogAudit does not reference $("#catalogAuditBody")`)
+	}
+	srv := newTestServer(t, &fakeEngine{})
+	rec := doReq(t, srv, http.MethodGet, "/dashboard/catalog-audit", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /dashboard/catalog-audit status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 }
