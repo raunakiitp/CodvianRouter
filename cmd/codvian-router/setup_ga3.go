@@ -44,6 +44,7 @@ func init() {
 	registerAgentManager(&HermesConfigManager{}, "hermes", "hermes-agent")
 	registerAgentManager(&OpenClawConfigManager{}, "openclaw")
 	registerAgentManager(&InterpreterConfigManager{}, "interpreter")
+	registerAgentManager(&OmpConfigManager{}, "omp")
 }
 
 const (
@@ -848,4 +849,104 @@ func ga3ApplyInterpreterTOML(existing []byte, endpoint, model string) []byte {
 		)
 	}
 	return ga3YAMLFinish(lines)
+}
+
+// --- row 16: omp -----------------------------------------------------------------
+
+// OmpConfigManager manages ~/.omp/agent/models.yml for Oh My Pi (a pi fork
+// with its OWN home directory; this manager never writes ~/.pi/agent/).
+// No directory env override is documented for omp, so none is honoured.
+type OmpConfigManager struct{}
+
+func (o *OmpConfigManager) Name() string { return "omp" }
+
+func (o *OmpConfigManager) DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".omp", "agent", "models.yml"), nil
+}
+
+func (o *OmpConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = ga3DefaultEndpoint
+	}
+	if model == "" {
+		model = ga3DefaultModel
+	}
+	out, err := ga3ApplyOmpYAML(existing, endpoint, model)
+	if err != nil {
+		return nil, nil, err
+	}
+	changes := map[string]any{
+		"providers." + ga3ProviderName + ".baseUrl": endpoint,
+		"providers." + ga3ProviderName + ".api":     ga3WireOpenAI,
+		"providers." + ga3ProviderName + ".apiKey":  ga3KeyEnvVar + " (env-var name)",
+		"providers." + ga3ProviderName + ".models":  "ensured id " + model,
+	}
+	if apiKey != "" {
+		changes["api_key"] = "[ignored: omp models.json stores the env-var name in apiKey]"
+	}
+	return out, changes, nil
+}
+
+func ga3ApplyOmpYAML(existing []byte, endpoint, model string) ([]byte, error) {
+	if len(strings.TrimSpace(string(existing))) == 0 {
+		return []byte(ga3OmpFreshYAML(endpoint, model)), nil
+	}
+	lines := ga3YAMLLines(existing)
+
+	bodyRel := []string{
+		"baseUrl: " + ga3Quote(endpoint),
+		"api: " + ga3WireOpenAI,
+		"apiKey: " + ga3Quote(ga3KeyEnvVar),
+		"models:",
+		"  - id: " + ga3Quote(model),
+	}
+
+	pstart, pend, pfound := ga3YAMLTopBlock(lines, "providers")
+	if pfound {
+		blockLines := append([]string{ga3ProviderName + ":"}, ga3YAMLIndentAll(bodyRel, 2)...)
+		var cstart, cend, cind int
+		var inserted bool
+		lines, cstart, cend, cind, inserted = ga3YAMLPlaceChild(lines, pstart, pend, 0, ga3ProviderName, blockLines)
+		if !inserted {
+			lines, cend = ga3YAMLSetKey(lines, cstart, cend, cind, "baseUrl", ga3Quote(endpoint))
+			lines, cend = ga3YAMLSetKey(lines, cstart, cend, cind, "api", ga3WireOpenAI)
+			lines, cend = ga3YAMLSetKey(lines, cstart, cend, cind, "apiKey", ga3Quote(ga3KeyEnvVar))
+			mBlock := []string{"models:", "  - id: " + ga3Quote(model)}
+			var mstart, mend, mind int
+			var mInserted bool
+			lines, mstart, mend, mind, mInserted = ga3YAMLPlaceChild(lines, cstart, cend, cind, "models", mBlock)
+			if !mInserted {
+				present := false
+				for j := mstart + 1; j <= mend; j++ {
+					if ga3YAMLListIDOf(lines[j]) == model {
+						present = true
+						break
+					}
+				}
+				if !present {
+					lines = ga3YAMLInsertAt(lines, mend+1, strings.Repeat(" ", mind+2)+"- id: "+ga3Quote(model))
+				}
+			}
+		}
+	} else {
+		top := append([]string{"providers:", "  " + ga3ProviderName + ":"}, ga3YAMLIndentAll(bodyRel, 4)...)
+		lines = ga3YAMLAppendTop(lines, top)
+	}
+	return ga3YAMLFinish(lines), nil
+}
+
+func ga3OmpFreshYAML(endpoint, model string) string {
+	return strings.Join([]string{
+		"providers:",
+		"  " + ga3ProviderName + ":",
+		"    baseUrl: " + ga3Quote(endpoint),
+		"    api: " + ga3WireOpenAI,
+		"    apiKey: " + ga3Quote(ga3KeyEnvVar),
+		"    models:",
+		"      - id: " + ga3Quote(model),
+	}, "\n") + "\n"
 }

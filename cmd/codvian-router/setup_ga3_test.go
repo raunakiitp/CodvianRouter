@@ -49,6 +49,7 @@ func TestSetupGA3Registrations(t *testing.T) {
 		{"hermes-agent", "hermes"},
 		{"openclaw", "openclaw"},
 		{"interpreter", "interpreter"},
+		{"omp", "omp"},
 	}
 	for _, tc := range cases {
 		m, err := getAgentManager(tc.alias)
@@ -61,7 +62,7 @@ func TestSetupGA3Registrations(t *testing.T) {
 	}
 	list := supportedAgentList()
 	pos := -1
-	for _, w := range []string{"hermes", "hermes-agent", "openclaw", "interpreter"} {
+	for _, w := range []string{"hermes", "hermes-agent", "openclaw", "interpreter", "omp"} {
 		idx := -1
 		for i, a := range list {
 			if a == w {
@@ -350,10 +351,138 @@ func TestSetupGA3InterpreterMergeKeepsUserTOML(t *testing.T) {
 	}
 }
 
+// --- row 16: omp -----------------------------------------------------------------
+
+func TestSetupGA3OmpFreshWrite(t *testing.T) {
+	m := ga3ManagerFor(t, "omp")
+	out, changes, err := m.ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	ga3MustContain(t, string(out),
+		"providers:\n",
+		"  codvian:\n",
+		"    baseUrl: \"http://127.0.0.1:20128/v1\"\n",
+		"    api: openai-completions\n",
+		"    apiKey: \"CODVIAN_ROUTER_API_KEY\"\n",
+		"      - id: \"auto/coding\"\n",
+	)
+	if _, ok := changes["providers.codvian.apiKey"]; !ok {
+		t.Fatalf("changes missing providers.codvian.apiKey: %v", changes)
+	}
+}
+
+func TestSetupGA3OmpMergeKeepsUserProviders(t *testing.T) {
+	m := ga3ManagerFor(t, "omp")
+	existing := strings.Join([]string{
+		"providers:",
+		"  acme:",
+		"    baseUrl: \"https://acme.example/v1\"",
+		"    apiKey: \"ACME_KEY\"",
+		"    models:",
+		"      - id: \"acme-large\"",
+		"        contextWindow: 128000",
+		"        maxTokens: 8192",
+		"",
+	}, "\n")
+	out, _, err := m.ApplyConfig([]byte(existing), "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	s := string(out)
+	ga3MustContain(t, s,
+		"  acme:",
+		"    baseUrl: \"https://acme.example/v1\"",
+		"    apiKey: \"ACME_KEY\"",
+		"      - id: \"acme-large\"",
+		"        contextWindow: 128000",
+		"        maxTokens: 8192",
+		"  codvian:",
+		"    baseUrl: \"http://127.0.0.1:20128/v1\"",
+	)
+	if n := ga3CountLine(s, "providers:"); n != 1 {
+		t.Fatalf("providers: appears %d times, want 1:\n%s", n, s)
+	}
+	if strings.Count(s, "- id: \"auto/coding\"") != 1 {
+		t.Fatalf("router model id not present exactly once:\n%s", s)
+	}
+}
+
+func TestSetupGA3OmpExistingRouterProviderMerged(t *testing.T) {
+	m := ga3ManagerFor(t, "omp")
+	existing := strings.Join([]string{
+		"providers:",
+		"  codvian:",
+		"    baseUrl: \"https://old.example/v1\"",
+		"    models:",
+		"      - id: \"old-model\"",
+		"        contextWindow: 4096",
+		"",
+	}, "\n")
+	out, _, err := m.ApplyConfig([]byte(existing), "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	s := string(out)
+	ga3MustContain(t, s,
+		"    baseUrl: \"http://127.0.0.1:20128/v1\"",
+		"    api: openai-completions",
+		"    apiKey: \"CODVIAN_ROUTER_API_KEY\"",
+		"      - id: \"old-model\"",
+		"        contextWindow: 4096",
+		"- id: \"auto/coding\"",
+	)
+	if strings.Count(s, "baseUrl:") != 1 {
+		t.Fatalf("baseUrl duplicated:\n%s", s)
+	}
+}
+
+func TestSetupGA3OmpDefaultPath(t *testing.T) {
+	home := isolateUserDirs(t)
+	m := ga3ManagerFor(t, "omp")
+	p, err := m.DefaultConfigPath()
+	if err != nil {
+		t.Fatalf("DefaultConfigPath: %v", err)
+	}
+	want := filepath.Join(home, ".omp", "agent", "models.yml")
+	if p != want {
+		t.Fatalf("DefaultConfigPath = %q, want %q", p, want)
+	}
+}
+
+// --- cross-cutting: pi fork managers must never touch ~/.pi/agent/ ----------------
+
+func TestSetupGA3PiForksNeverWritePiDir(t *testing.T) {
+	for _, alias := range []string{"omp"} {
+		t.Run(alias, func(t *testing.T) {
+			home := isolateUserDirs(t)
+			t.Setenv("PRIME_AGENT_CODING_AGENT_DIR", "")
+			var out, errOut bytes.Buffer
+			if code := runSetupIO(options{}, []string{alias}, &out, &errOut); code != 0 {
+				t.Fatalf("runSetupIO(%s) exit %d: %s", alias, code, errOut.String())
+			}
+			piDir := filepath.Join(home, ".pi", "agent")
+			if _, err := os.Stat(piDir); !os.IsNotExist(err) {
+				t.Fatalf("%s setup touched %s", alias, piDir)
+			}
+			p, err := ga3ManagerFor(t, alias).DefaultConfigPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(p, home) {
+				t.Fatalf("%s config path %q escapes the isolated home %q", alias, p, home)
+			}
+			if _, err := os.Stat(p); err != nil {
+				t.Fatalf("%s setup did not write %s: %v", alias, p, err)
+			}
+		})
+	}
+}
+
 // --- shared entry-point checks: dry-run writes nothing, revert restores ----------
 
 func TestSetupGA3DryRunWritesNothing(t *testing.T) {
-	for _, alias := range []string{"hermes", "openclaw", "interpreter"} {
+	for _, alias := range []string{"hermes", "openclaw", "interpreter", "omp"} {
 		t.Run(alias, func(t *testing.T) {
 			home := isolateUserDirs(t)
 			t.Setenv("LOCALAPPDATA", filepath.Join(home, "lapp"))
@@ -381,6 +510,7 @@ func TestSetupGA3RevertRestoresBackup(t *testing.T) {
 		"hermes":      "# user config\nproviders:\n  acme:\n    base_url: \"https://acme.example/v1\"\n    key_env: \"ACME_KEY\"\n",
 		"openclaw":    "{\n  // user config\n  models: { providers: { acme: { baseUrl: \"https://acme.example/v1\" }, }, },\n}\n",
 		"interpreter": "# user config\nmodel_provider = \"acme\"\n\n[model_providers.acme]\nbase_url = \"https://acme.example/v1\"\n",
+		"omp":         "providers:\n  acme:\n    baseUrl: \"https://acme.example/v1\"\n    models:\n      - id: \"acme-large\"\n",
 	}
 	for alias, seed := range seeds {
 		t.Run(alias, func(t *testing.T) {
