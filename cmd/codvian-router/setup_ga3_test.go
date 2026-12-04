@@ -1,0 +1,281 @@
+package main
+
+// Tests for the Group A rows 13-17 setup managers (setup_ga3.go). Fresh-write
+// and merge tests obtain each manager through the registry seam
+// (getAgentManager), so removing a manager from the init() registration makes
+// its test fail (recorded removal runs).
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func ga3ManagerFor(t *testing.T, alias string) AgentConfigManager {
+	t.Helper()
+	m, err := getAgentManager(alias)
+	if err != nil {
+		t.Fatalf("getAgentManager(%q): %v", alias, err)
+	}
+	return m
+}
+
+func ga3CountLine(s, line string) int {
+	n := 0
+	for _, l := range strings.Split(s, "\n") {
+		if l == line {
+			n++
+		}
+	}
+	return n
+}
+
+func ga3MustContain(t *testing.T, got string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(got, w) {
+			t.Fatalf("output missing %q:\n%s", w, got)
+		}
+	}
+}
+
+func TestSetupGA3Registrations(t *testing.T) {
+	cases := []struct{ alias, name string }{
+		{"hermes", "hermes"},
+		{"hermes-agent", "hermes"},
+	}
+	for _, tc := range cases {
+		m, err := getAgentManager(tc.alias)
+		if err != nil {
+			t.Fatalf("getAgentManager(%q): %v", tc.alias, err)
+		}
+		if m.Name() != tc.name {
+			t.Fatalf("alias %q manager Name() = %q, want %q", tc.alias, m.Name(), tc.name)
+		}
+	}
+	list := supportedAgentList()
+	pos := -1
+	for _, w := range []string{"hermes", "hermes-agent"} {
+		idx := -1
+		for i, a := range list {
+			if a == w {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			t.Fatalf("supportedAgentList() missing %q: %v", w, list)
+		}
+		if idx <= pos {
+			t.Fatalf("alias %q out of registration order: %v", w, list)
+		}
+		pos = idx
+	}
+}
+
+// --- row 13: hermes -----------------------------------------------------------
+
+func TestSetupGA3HermesFreshWrite(t *testing.T) {
+	m := ga3ManagerFor(t, "hermes")
+	out, changes, err := m.ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	ga3MustContain(t, string(out),
+		"providers:\n",
+		"  codvian:\n",
+		"    base_url: \"http://127.0.0.1:20128/v1\"\n",
+		"    key_env: \"CODVIAN_ROUTER_API_KEY\"\n",
+		"    model: \"auto/coding\"\n",
+		"    discover_models: true\n",
+		"      \"auto/coding\": {}\n",
+		"model:\n",
+		"  default: \"auto/coding\"\n",
+		"  api_mode: chat_completions\n",
+		"  provider: codvian\n",
+	)
+	if strings.Contains(string(out), "api_key:") {
+		t.Fatalf("hermes config must not carry an inline api_key field:\n%s", out)
+	}
+	if _, ok := changes["providers.codvian.key_env"]; !ok {
+		t.Fatalf("changes missing providers.codvian.key_env: %v", changes)
+	}
+	if _, ok := changes["model.default"]; !ok {
+		t.Fatalf("changes missing model.default: %v", changes)
+	}
+}
+
+func TestSetupGA3HermesInlineKeyNeverWritten(t *testing.T) {
+	m := ga3ManagerFor(t, "hermes")
+	out, changes, err := m.ApplyConfig(nil, "http://127.0.0.1:9/v1", "glm-x", "sk-SECRET-INLINE")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	s := string(out)
+	if strings.Contains(s, "sk-SECRET-INLINE") {
+		t.Fatalf("inline key leaked into the config:\n%s", s)
+	}
+	if strings.Contains(s, "api_key:") {
+		t.Fatalf("inline api_key field written:\n%s", s)
+	}
+	ga3MustContain(t, s,
+		"    base_url: \"http://127.0.0.1:9/v1\"\n",
+		"    model: \"glm-x\"\n",
+		"    key_env: \"CODVIAN_ROUTER_API_KEY\"\n",
+	)
+	if note, ok := changes["api_key"]; !ok {
+		t.Fatalf("inline key must be recorded as ignored: %v", changes)
+	} else if !strings.Contains(note.(string), "ignored") {
+		t.Fatalf("ignored note malformed: %v", note)
+	}
+}
+
+func TestSetupGA3HermesMergeKeepsUserSettings(t *testing.T) {
+	m := ga3ManagerFor(t, "hermes")
+	existing := strings.Join([]string{
+		"# user config",
+		"providers:",
+		"  acme:",
+		"    name: Acme Cloud",
+		"    base_url: \"https://acme.example/v1\"",
+		"    key_env: \"ACME_KEY\"",
+		"    models:",
+		"      \"acme-large\": {}",
+		"model:",
+		"  default: \"acme-large\"",
+		"  base_url: \"https://keep.example/v1\"",
+		"",
+	}, "\n")
+	out, _, err := m.ApplyConfig([]byte(existing), "http://127.0.0.1:20128/v1", "auto/coding", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	s := string(out)
+	ga3MustContain(t, s,
+		"# user config",
+		"  acme:",
+		"    name: Acme Cloud",
+		"    base_url: \"https://acme.example/v1\"",
+		"    key_env: \"ACME_KEY\"",
+		"      \"acme-large\": {}",
+		"  base_url: \"https://keep.example/v1\"",
+		"  codvian:",
+		"    base_url: \"http://127.0.0.1:20128/v1\"",
+		"    key_env: \"CODVIAN_ROUTER_API_KEY\"",
+		"  default: \"auto/coding\"",
+		"  api_mode: chat_completions",
+		"  provider: codvian",
+	)
+	if n := ga3CountLine(s, "providers:"); n != 1 {
+		t.Fatalf("providers: appears %d times, want 1:\n%s", n, s)
+	}
+	if n := ga3CountLine(s, "model:"); n != 1 {
+		t.Fatalf("model: appears %d times, want 1:\n%s", n, s)
+	}
+	if n := ga3CountLine(s, "  default: \"acme-large\""); n != 0 {
+		t.Fatalf("old default model survived the setup overwrite:\n%s", s)
+	}
+}
+
+func TestSetupGA3HermesDefaultPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "lapp"))
+	m := ga3ManagerFor(t, "hermes")
+	p, err := m.DefaultConfigPath()
+	if err != nil {
+		t.Fatalf("DefaultConfigPath: %v", err)
+	}
+	want := filepath.Join(dir, ".hermes", "config.yaml")
+	if runtime.GOOS == "windows" {
+		want = filepath.Join(dir, "lapp", "hermes", "config.yaml")
+	}
+	if p != want {
+		t.Fatalf("DefaultConfigPath = %q, want %q", p, want)
+	}
+}
+
+// --- shared entry-point checks: dry-run writes nothing, revert restores ----------
+
+func TestSetupGA3DryRunWritesNothing(t *testing.T) {
+	for _, alias := range []string{"hermes"} {
+		t.Run(alias, func(t *testing.T) {
+			home := isolateUserDirs(t)
+			t.Setenv("LOCALAPPDATA", filepath.Join(home, "lapp"))
+			t.Setenv("PRIME_AGENT_CODING_AGENT_DIR", "")
+			var out, errOut bytes.Buffer
+			if code := runSetupIO(options{dryRun: true}, []string{alias}, &out, &errOut); code != 0 {
+				t.Fatalf("dry-run exit %d: %s", code, errOut.String())
+			}
+			if !strings.Contains(out.String(), "DRY RUN") {
+				t.Fatalf("dry-run banner missing:\n%s", out.String())
+			}
+			p, err := ga3ManagerFor(t, alias).DefaultConfigPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Fatalf("dry-run wrote %s", p)
+			}
+		})
+	}
+}
+
+func TestSetupGA3RevertRestoresBackup(t *testing.T) {
+	seeds := map[string]string{
+		"hermes": "# user config\nproviders:\n  acme:\n    base_url: \"https://acme.example/v1\"\n    key_env: \"ACME_KEY\"\n",
+	}
+	for alias, seed := range seeds {
+		t.Run(alias, func(t *testing.T) {
+			home := isolateUserDirs(t)
+			t.Setenv("LOCALAPPDATA", filepath.Join(home, "lapp"))
+			t.Setenv("PRIME_AGENT_CODING_AGENT_DIR", "")
+			p, err := ga3ManagerFor(t, alias).DefaultConfigPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(seed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			var out, errOut bytes.Buffer
+			if code := runSetupIO(options{}, []string{alias}, &out, &errOut); code != 0 {
+				t.Fatalf("setup exit %d: %s", code, errOut.String())
+			}
+			got, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) == seed {
+				t.Fatalf("setup changed nothing in %s", p)
+			}
+			bak, err := os.ReadFile(p + ".bak")
+			if err != nil {
+				t.Fatalf("backup missing: %v", err)
+			}
+			if string(bak) != seed {
+				t.Fatalf("backup mismatch:\n%s", bak)
+			}
+
+			out.Reset()
+			errOut.Reset()
+			if code := runSetupIO(options{revert: true}, []string{alias}, &out, &errOut); code != 0 {
+				t.Fatalf("revert exit %d: %s", code, errOut.String())
+			}
+			got, err = os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != seed {
+				t.Fatalf("revert did not restore the user config:\n%s", got)
+			}
+		})
+	}
+}

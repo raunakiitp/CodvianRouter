@@ -1,0 +1,437 @@
+package main
+
+// Group A rows 13-17 (setup breadth): config-file managers registered
+// through the extra-manager registry seam (setup_registry.go). setup.go and
+// setup_registry.go are NOT touched; each manager registers itself in init().
+//
+// Row 13 hermes       — ~/.hermes/config.yaml (Windows: %LOCALAPPDATA%\hermes\config.yaml)
+//                       Providers entries (base_url, key_env, model, discover_models,
+//                       models map) plus the top-level model block (default, api_mode
+//                       chat_completions, provider). Schema verified against the config
+//                       written by the installed Hermes binary, which has no inline
+//                       api_key field — provider keys are read through key_env only.
+// Row 14 openclaw     — ~/.openclaw/openclaw.json (JSON5: comments, trailing
+//                       commas, single-quoted strings and unquoted keys are
+//                       tolerated on read); models.providers.<name> with
+//                       apiKey stored as ${VAR} and agents.defaults.model.primary.
+// Row 15 interpreter  — ~/.openinterpreter/config.toml (Rust build):
+//                       [model_providers.<name>] (base_url, env_key, wire_api="chat")
+//                       plus top-level model_provider and model.
+// Row 16 omp          — ~/.omp/agent/models.yml (pi fork, OWN dir; never
+//                       ~/.pi/agent/): providers.<name> (baseUrl, api, apiKey
+//                       as env-var NAME, models[] list).
+// Row 17 prime-agent  — ~/.prime/agent/models.json (pi fork, OWN dir;
+//                       PRIME_AGENT_CODING_AGENT_DIR overrides the dir):
+//                       same provider shape as pi.
+//
+// Every ApplyConfig MERGES: user settings in `existing` survive untouched
+// except for the router keys listed in the returned changes map. Keys are
+// stored as env-var NAMES wherever the tool supports one (hermes, openclaw,
+// interpreter, omp, prime-agent all do), never inline.
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+func init() {
+	registerAgentManager(&HermesConfigManager{}, "hermes", "hermes-agent")
+}
+
+const (
+	ga3DefaultEndpoint = "http://127.0.0.1:20128/v1"
+	ga3DefaultModel    = "auto/coding"
+	ga3KeyEnvVar       = "CODVIAN_ROUTER_API_KEY"
+	ga3ProviderName    = "codvian"
+	ga3WireOpenAI      = "openai-completions"
+)
+
+// ga3Quote renders s as a double-quoted scalar for YAML/TOML output.
+func ga3Quote(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString("\\\"")
+		case '\\':
+			b.WriteString("\\\\")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// --- shared JSON map helpers -------------------------------------------------
+
+func ga3AsMap(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+// --- row 13: hermes -----------------------------------------------------------
+
+// HermesConfigManager manages ~/.hermes/config.yaml for the Hermes Agent
+// (one product answering to the catalog aliases hermes and hermes-agent).
+// Windows path is %LOCALAPPDATA%\hermes\config.yaml per the installed binary.
+type HermesConfigManager struct{}
+
+func (h *HermesConfigManager) Name() string { return "hermes" }
+
+func (h *HermesConfigManager) DefaultConfigPath() (string, error) {
+	if runtime.GOOS == "windows" {
+		base := os.Getenv("LOCALAPPDATA")
+		if base == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return "", err
+			}
+			base = filepath.Join(home, "AppData", "Local")
+		}
+		return filepath.Join(base, "hermes", "config.yaml"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".hermes", "config.yaml"), nil
+}
+
+func (h *HermesConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = ga3DefaultEndpoint
+	}
+	if model == "" {
+		model = ga3DefaultModel
+	}
+	out, err := ga3ApplyHermesYAML(existing, endpoint, model)
+	if err != nil {
+		return nil, nil, err
+	}
+	changes := map[string]any{
+		"providers." + ga3ProviderName + ".base_url": endpoint,
+		"providers." + ga3ProviderName + ".key_env":  ga3KeyEnvVar,
+		"providers." + ga3ProviderName + ".model":    model,
+		"model.default":  model,
+		"model.api_mode": "chat_completions",
+		"model.provider": ga3ProviderName,
+	}
+	if apiKey != "" {
+		// Hermes reads provider keys only through key_env (the installed
+		// binary's config has no inline api_key field), so an inline key is
+		// never written; it must go into the key env var instead.
+		changes["api_key"] = "[ignored: hermes reads provider keys through key_env only]"
+	}
+	return out, changes, nil
+}
+
+// --- shared YAML line-editing helpers (no yaml dependency in this tree) -------
+//
+// The editors below work line-by-line and surgically: they locate top-level
+// and child mapping blocks by indentation, replace only the values of the
+// router keys, and insert missing blocks — every other line of the user's
+// file (comments, blank lines, unknown keys) is preserved verbatim.
+
+func ga3YAMLLines(existing []byte) []string {
+	raw := strings.Split(string(existing), "\n")
+	lines := make([]string, len(raw))
+	for i, l := range raw {
+		lines[i] = strings.TrimSuffix(l, "\r")
+	}
+	return lines
+}
+
+// ga3YAMLIndent returns the column of the first non-space byte, or -1 when
+// the line is blank/whitespace-only.
+func ga3YAMLIndent(line string) int {
+	n := 0
+	for n < len(line) && line[n] == ' ' {
+		n++
+	}
+	if n == len(line) {
+		return -1
+	}
+	return n
+}
+
+func ga3YAMLIndentAll(lines []string, n int) []string {
+	pad := strings.Repeat(" ", n)
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = pad + l
+	}
+	return out
+}
+
+// ga3YAMLBlockEndFrom returns the last line of the mapping block that starts
+// at `start` (a `key:` line at some indent), never extending past maxEnd.
+// A later non-blank line at indent <= the start line's indent ends the block.
+func ga3YAMLBlockEndFrom(lines []string, start, maxEnd int) int {
+	startIndent := ga3YAMLIndent(lines[start])
+	end := maxEnd
+	for j := start + 1; j <= maxEnd; j++ {
+		ind := ga3YAMLIndent(lines[j])
+		if ind < 0 {
+			continue
+		}
+		if ind <= startIndent {
+			end = j - 1
+			break
+		}
+	}
+	for end > start && strings.TrimSpace(lines[end]) == "" {
+		end--
+	}
+	return end
+}
+
+// ga3YAMLTopBlock finds the top-level `key:` block. found=true with
+// start==end marks either an inline scalar (`key: value`) or an empty block.
+func ga3YAMLTopBlock(lines []string, key string) (start, end int, found bool) {
+	prefix := key + ":"
+	for i, l := range lines {
+		if !strings.HasPrefix(l, prefix) || ga3YAMLIndent(l) != 0 {
+			continue
+		}
+		rest := strings.TrimSpace(l[len(prefix):])
+		if rest != "" {
+			return i, i, true
+		}
+		return i, ga3YAMLBlockEndFrom(lines, i, len(lines)-1), true
+	}
+	return 0, 0, false
+}
+
+// ga3YAMLPlaceChild ensures the mapping block lines[bstart..bend] (keys at
+// bindent) contains a child mapping named `name`.
+//   - child exists as a mapping      -> returns its bounds (inserted=false)
+//   - child missing                  -> blockLines are inserted (relative
+//     indented, first line at the child indent) and its bounds returned
+//   - child exists inline (`n: val`) -> the line is replaced by blockLines
+func ga3YAMLPlaceChild(lines []string, bstart, bend, bindent int, name string, blockLines []string) (out []string, cstart, cend, cindent int, inserted bool) {
+	childIndent := -1
+	for j := bstart + 1; j <= bend; j++ {
+		ind := ga3YAMLIndent(lines[j])
+		if ind > bindent {
+			childIndent = ind
+			break
+		}
+	}
+	if childIndent < 0 {
+		childIndent = bindent + 2
+	}
+	prefix := name + ":"
+	for j := bstart + 1; j <= bend; j++ {
+		ind := ga3YAMLIndent(lines[j])
+		if ind != childIndent {
+			continue
+		}
+		t := strings.TrimSpace(lines[j])
+		if t != prefix && !strings.HasPrefix(t, prefix+" ") {
+			continue
+		}
+		if strings.TrimSpace(t[len(prefix):]) != "" {
+			// inline child: replace the single line with the block
+			repl := ga3YAMLIndentAll(blockLines, childIndent)
+			out = make([]string, 0, len(lines)+len(repl)-1)
+			out = append(out, lines[:j]...)
+			out = append(out, repl...)
+			out = append(out, lines[j+1:]...)
+			return out, j, j + len(repl) - 1, childIndent, true
+		}
+		return lines, j, ga3YAMLBlockEndFrom(lines, j, bend), childIndent, false
+	}
+	repl := ga3YAMLIndentAll(blockLines, childIndent)
+	out = make([]string, 0, len(lines)+len(repl))
+	out = append(out, lines[:bend+1]...)
+	out = append(out, repl...)
+	out = append(out, lines[bend+1:]...)
+	return out, bend + 1, bend + len(repl), childIndent, true
+}
+
+// ga3YAMLSetKey sets `key: value` inside the mapping block
+// lines[bstart..bend] (keys at bindent). The key's own indent is taken from
+// the block's first child, falling back to bindent+2. Missing keys are
+// appended at the end of the block. Returns the new block end.
+func ga3YAMLSetKey(lines []string, bstart, bend, bindent int, key, value string) ([]string, int) {
+	keyIndent := -1
+	for j := bstart + 1; j <= bend; j++ {
+		ind := ga3YAMLIndent(lines[j])
+		if ind > bindent {
+			keyIndent = ind
+			break
+		}
+	}
+	if keyIndent < 0 {
+		keyIndent = bindent + 2
+	}
+	line := strings.Repeat(" ", keyIndent) + key + ": " + value
+	// Replace an existing key line, or remember the position after the last
+	// scalar key of the block so a missing key is inserted next to its
+	// siblings (never after a nested block header, which would break the
+	// child block).
+	insertAt := bstart + 1
+	for j := bstart + 1; j <= bend; j++ {
+		if ga3YAMLIndent(lines[j]) != keyIndent {
+			continue
+		}
+		t := strings.TrimSpace(lines[j])
+		if t == key+":" || strings.HasPrefix(t, key+": ") {
+			lines[j] = line
+			return lines, bend
+		}
+		if ci := strings.Index(t, ":"); ci >= 0 && strings.TrimSpace(t[ci+1:]) != "" {
+			insertAt = j + 1
+		}
+	}
+	return ga3YAMLInsertAt(lines, insertAt, line), bend + 1
+}
+
+func ga3YAMLInsertAt(lines []string, pos int, line string) []string {
+	out := make([]string, 0, len(lines)+1)
+	out = append(out, lines[:pos]...)
+	out = append(out, line)
+	out = append(out, lines[pos:]...)
+	return out
+}
+
+func ga3YAMLAppendTop(lines []string, blockLines []string) []string {
+	if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) != "" {
+		lines = append(lines, "")
+	}
+	return append(lines, blockLines...)
+}
+
+func ga3YAMLFinish(lines []string) []byte {
+	out := strings.Join(lines, "\n")
+	if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return []byte(out)
+}
+
+// ga3YAMLMapKeyOf normalizes a mapping-entry line inside a `models:` map
+// block to its bare key (`"auto/coding": {}` -> `auto/coding`).
+func ga3YAMLMapKeyOf(line string) string {
+	s := strings.TrimSpace(line)
+	if strings.HasPrefix(s, "- ") {
+		return ""
+	}
+	s = strings.TrimSuffix(s, ": {}")
+	s = strings.TrimSuffix(s, ":")
+	return strings.Trim(strings.TrimSpace(s), `"`)
+}
+
+// ga3YAMLListIDOf returns the `id:` value of a `- id: x` list item line.
+func ga3YAMLListIDOf(line string) string {
+	s := strings.TrimSpace(line)
+	if !strings.HasPrefix(s, "- ") {
+		return ""
+	}
+	rest := strings.TrimSpace(s[2:])
+	if !strings.HasPrefix(rest, "id:") {
+		return ""
+	}
+	return strings.Trim(strings.TrimSpace(rest[len("id:"):]), `"`)
+}
+
+func ga3ApplyHermesYAML(existing []byte, endpoint, model string) ([]byte, error) {
+	if len(strings.TrimSpace(string(existing))) == 0 {
+		return []byte(ga3HermesFreshYAML(endpoint, model)), nil
+	}
+	lines := ga3YAMLLines(existing)
+
+	// Provider body, relative to the provider name line.
+	bodyRel := []string{
+		"name: Codvian Router",
+		"base_url: " + ga3Quote(endpoint),
+		"key_env: " + ga3Quote(ga3KeyEnvVar),
+		"model: " + ga3Quote(model),
+		"discover_models: true",
+		"models:",
+		"  " + ga3Quote(model) + ": {}",
+	}
+
+	pstart, pend, pfound := ga3YAMLTopBlock(lines, "providers")
+	if pfound {
+		blockLines := append([]string{ga3ProviderName + ":"}, ga3YAMLIndentAll(bodyRel, 2)...)
+		var cstart, cend, cind int
+		var inserted bool
+		lines, cstart, cend, cind, inserted = ga3YAMLPlaceChild(lines, pstart, pend, 0, ga3ProviderName, blockLines)
+		if !inserted {
+			// Existing codvian provider: overwrite only the router keys.
+			lines, cend = ga3YAMLSetKey(lines, cstart, cend, cind, "name", ga3Quote("Codvian Router"))
+			lines, cend = ga3YAMLSetKey(lines, cstart, cend, cind, "base_url", ga3Quote(endpoint))
+			lines, cend = ga3YAMLSetKey(lines, cstart, cend, cind, "key_env", ga3Quote(ga3KeyEnvVar))
+			lines, cend = ga3YAMLSetKey(lines, cstart, cend, cind, "model", ga3Quote(model))
+			lines, cend = ga3YAMLSetKey(lines, cstart, cend, cind, "discover_models", "true")
+			mBlock := []string{"models:", "  " + ga3Quote(model) + ": {}"}
+			var mstart, mend, mind int
+			var mInserted bool
+			lines, mstart, mend, mind, mInserted = ga3YAMLPlaceChild(lines, cstart, cend, cind, "models", mBlock)
+			if !mInserted {
+				present := false
+				for j := mstart + 1; j <= mend; j++ {
+					if ga3YAMLMapKeyOf(lines[j]) == model {
+						present = true
+						break
+					}
+				}
+				if !present {
+					lines = ga3YAMLInsertAt(lines, mend+1, strings.Repeat(" ", mind+2)+ga3Quote(model)+": {}")
+				}
+			}
+		}
+	} else {
+		top := append([]string{"providers:", "  " + ga3ProviderName + ":"}, ga3YAMLIndentAll(bodyRel, 4)...)
+		lines = ga3YAMLAppendTop(lines, top)
+	}
+
+	// Top-level model block: default model, chat_completions wire, provider.
+	mstart, mend, mfound := ga3YAMLTopBlock(lines, "model")
+	mBlock := []string{
+		"model:",
+		"  default: " + ga3Quote(model),
+		"  api_mode: chat_completions",
+		"  provider: " + ga3ProviderName,
+	}
+	if mfound {
+		if mstart == mend {
+			// inline scalar (`model: name`): replace with the mapping block
+			out := make([]string, 0, len(lines)+len(mBlock)-1)
+			out = append(out, lines[:mstart]...)
+			out = append(out, mBlock...)
+			out = append(out, lines[mstart+1:]...)
+			lines = out
+		} else {
+			lines, _ = ga3YAMLSetKey(lines, mstart, mend, 0, "default", ga3Quote(model))
+			lines, _ = ga3YAMLSetKey(lines, mstart, mend, 0, "api_mode", "chat_completions")
+			lines, _ = ga3YAMLSetKey(lines, mstart, mend, 0, "provider", ga3ProviderName)
+		}
+	} else {
+		lines = ga3YAMLAppendTop(lines, mBlock)
+	}
+	return ga3YAMLFinish(lines), nil
+}
+
+func ga3HermesFreshYAML(endpoint, model string) string {
+	return strings.Join([]string{
+		"providers:",
+		"  " + ga3ProviderName + ":",
+		"    name: Codvian Router",
+		"    base_url: " + ga3Quote(endpoint),
+		"    key_env: " + ga3Quote(ga3KeyEnvVar),
+		"    model: " + ga3Quote(model),
+		"    discover_models: true",
+		"    models:",
+		"      " + ga3Quote(model) + ": {}",
+		"model:",
+		"  default: " + ga3Quote(model),
+		"  api_mode: chat_completions",
+		"  provider: " + ga3ProviderName,
+	}, "\n") + "\n"
+}
