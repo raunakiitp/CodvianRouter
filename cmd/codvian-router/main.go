@@ -20,6 +20,7 @@
 //	codvian-router release verify <tag> [--dir DIR]  # verify a published release: cosign signature + checksums + SBOM + provenance (see docs/RELEASE-CHECKLIST.md)
 //	codvian-router [--config PATH] db import <export-file> [--confirm IMPORT]  # merge an export file's usage history into the ledger (never resets it)
 //	codvian-router [--config PATH] eval-feedback [--feedback-db PATH] [--cutoff RFC3339]  # A/B: feedback heuristic vs no-feedback baseline on recorded traffic
+//	codvian-router [--config PATH] service install|uninstall|status  # boot-start service (systemd user unit / launchd agent; not on Windows)
 //
 // The router is local-only by default: it binds 127.0.0.1 only, and auth
 // is ON — requests must present a gateway key issued by `init` (or added
@@ -767,6 +768,8 @@ func run(args []string) int {
 		return runConfigure(opts)
 	case "setup":
 		return runSetup(opts, positional[1:])
+	case "service":
+		return runService(opts, positional[1:])
 	case "mcp":
 		if len(positional) > 1 {
 			return runMCPControl(opts, positional[1:])
@@ -835,6 +838,13 @@ Usage:
                                                 stop the gateway: locally, signals the tray supervisor first so the child stops gracefully; remotely, POST /admin/shutdown with the gateway key
   codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] restart
                                                 restart the gateway: locally, stop then start a detached supervised gateway (output to <config-dir>/router.log); remotely, POST /admin/restart with the gateway key
+  codvian-router [--config PATH] [--port PORT] service install | uninstall | status
+                                                install the gateway as a boot-start service: a systemd user unit on
+                                                linux (WantedBy=default.target; enable lingering for a boot start without
+                                                login) or a launchd agent on macOS (RunAtLoad + KeepAlive); the service
+                                                starts the tray supervisor, which runs the gateway in the foreground.
+                                                uninstall removes the unit and refuses when not installed. NOT implemented
+                                                on Windows (the command fails with an explicit error).
   codvian-router [--config PATH] [--remote HOST[:PORT]] logs [--lines N] [--follow]
                                                 show the gateway log: locally <config-dir>/router.log (written only when the gateway was started by restart/update; a gateway started by hand logs to its terminal); remotely GET /api/logs with the gateway key (--follow is local-only)
   codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] health
