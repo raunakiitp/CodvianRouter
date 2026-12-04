@@ -177,3 +177,61 @@ func TestA9DashCatalogAuditFeedLive(t *testing.T) {
 		t.Fatalf("GET /dashboard/catalog-audit status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 }
+
+// TestA9DashEvalSchedulesSingleLoader (A9.3 item 3): the eval-schedules
+// view has ONE loader — go() dispatches it exactly once, the A12
+// suites/comparisons/trends ride the same call via a12EvalLoadWith,
+// and each Refresh/Load button is wired exactly once.
+func TestA9DashEvalSchedulesSingleLoader(t *testing.T) {
+	script := a9DashScript(t)
+	if n := strings.Count(script, `if(view === "eval-schedules")`); n != 1 {
+		t.Errorf("go() dispatches eval-schedules %d times, want exactly 1", n)
+	}
+	if strings.Contains(script, "a12EvalLoad(false); a12EvalLoad(true)") {
+		t.Error("the old double wiring (a12EvalLoad(false); a12EvalLoad(true)) survives in the served script")
+	}
+	start := strings.Index(script, "function evalSchedLoadAll(")
+	if start < 0 {
+		t.Fatal("served script has no evalSchedLoadAll")
+	}
+	fn := script[start : start+900]
+	for _, want := range []string{"evalSchedLoadRuns(", "evalSchedLoadSchedulesWith(", "a12EvalLoadWith("} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("evalSchedLoadAll does not load %q — the A12 feeds are not in the single loader", want)
+		}
+	}
+	for _, sel := range []string{`$("#evalSchedRefreshBtn")`, `$("#evalSchedLoadBtn")`} {
+		if n := strings.Count(script, sel); n != 1 {
+			t.Errorf("%s is wired %d times in the served script, want exactly 1", sel, n)
+		}
+	}
+	if !strings.Contains(script, `if(loadBtn) loadBtn.addEventListener("click", function(){ evalSchedLoadAll(true); })`) {
+		t.Error("the Load-schedules button is not wired to the single keyed loader")
+	}
+}
+
+// TestA9DashEvalSchedulesKeyedFeedsLive (A9.3 item 3): every feed the
+// single loader opens — schedules, runs, suites, comparisons, both
+// trends — answers 200 with the admin key and 401/403 without, through
+// the real HTTP handler chain (ServeHTTP), so the view's needs-key
+// path is real and the keyed path has no spurious error.
+func TestA9DashEvalSchedulesKeyedFeedsLive(t *testing.T) {
+	srv := newTestServer(t, &fakeEngine{})
+	for _, path := range []string{
+		"/api/eval/schedules",
+		"/api/eval/runs?limit=100",
+		"/api/eval/suites",
+		"/api/eval/comparisons?limit=20",
+		"/api/eval/trends/models?limit=20",
+		"/api/eval/trends/cost?limit=50",
+	} {
+		rec := doReq(t, srv, http.MethodGet, path, "", "")
+		if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
+			t.Errorf("GET %s without key status = %d, want 401/403", path, rec.Code)
+		}
+		rec = doReq(t, srv, http.MethodGet, path, "", "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s with admin key status = %d, want 200 (body %q)", path, rec.Code, rec.Body.String())
+		}
+	}
+}

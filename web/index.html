@@ -4882,9 +4882,9 @@ function go(view){
     if(view === "batch"){ m10_16LoadBatch(m10_16BatchKeyed); }
     /* Same for Responses: identifiers + chains, refreshed on open. */
     if(view === "responses"){ m10_16LoadResponses(); }
-    /* Same for Eval Schedules: suites, comparisons/scorecard, and the
-       per-model + cost trends, all live from the eval API. */
-    if(view === "eval-schedules"){ a12EvalLoad(false); }
+    /* Same for Eval Schedules: one loader loads the schedules, the
+       run feed AND the A12 suites/comparisons/trends (see
+       evalSchedLoadAll) — never two loaders on the same view. */
     /* Same for Audit: the live audit feed, refreshed on open. */
     if(view === "audit"){ m10_9LoadAudit(m10_9Keyed); }
     /* Same for Organizations & Teams: live orgs + teams from /api/org. */
@@ -4952,15 +4952,20 @@ function go(view){
     });
   }
   function evalSchedLoadAll(useKey){
-    /* Both feeds require the admin key when one is set, so a keyed load
-       reads the key ONCE (adminHeaders clears the field after each use)
-       and sends the same headers to both the schedule list and the run
-       feed. An unkeyed load sends none and lets the server decide. */
+    /* EVERY feed on this view is admin-scoped (schedules, runs, and
+       the A12 suites/comparisons/trends), so this is the view's ONE
+       loader: a keyed load reads the key ONCE (adminHeaders clears
+       the field after each use) and sends the same headers to all of
+       them; an unkeyed load sends the key when the sidebar field
+       holds one (adminGetHeaders) and lets the server decide. There
+       is no second loader wired to the same buttons. */
     var headers = null;
     if(useKey){ headers = evalSchedHeaders(); if(!headers) return; }
+    else { headers = adminGetHeaders(); }
     var opts = headers ? {headers: headers} : undefined;
     evalSchedLoadRuns(opts);
     evalSchedLoadSchedulesWith(headers);
+    a12EvalLoadWith(opts);
   }
   function evalSchedLoadRuns(opts){
     evalSchedFetchJSON("/api/eval/runs?limit=100", opts).then(function(res){
@@ -14106,13 +14111,13 @@ function go(view){
     }
   }
   /* A12-S3-PURE-END */
-  function a12EvalLoad(useKey){
-    var headers = null;
-    if(useKey){
-      headers = adminHeaders();
-      if(!headers) return;
-    }
-    var opts = headers ? {headers: headers} : undefined;
+  /* a12EvalLoadWith(opts) is the A12 suites/comparisons/trends loader
+     core: it takes ready-made fetch options (undefined sends no key,
+     {headers} sends the operator key read ONCE by the caller —
+     adminHeaders clears the field, so a second read would find it
+     empty). a12EvalLoad(useKey) stays as the keyed wrapper for
+     callers outside the eval-schedules view. */
+  function a12EvalLoadWith(opts){
     var keyCard = $("#evalSchedKeyCard");
     var errCard = $("#evalSchedErrorCard");
     var errText = $("#evalSchedError");
@@ -14143,12 +14148,14 @@ function go(view){
       }
     });
   }
-  (function(){
-    var btn = $("#evalSchedRefreshBtn");
-    if(btn) btn.addEventListener("click", function(){ a12EvalLoad(false); a12EvalLoad(true); });
-    var loadBtn = $("#evalSchedLoadBtn");
-    if(loadBtn) loadBtn.addEventListener("click", function(){ a12EvalLoad(true); });
-  })();
+  function a12EvalLoad(useKey){
+    var headers = null;
+    if(useKey){
+      headers = adminHeaders();
+      if(!headers) return;
+    }
+    return a12EvalLoadWith(headers ? {headers: headers} : undefined);
+  }
   /* ---------- Guardrails ---------- */
   /* Last per-type toggle state from the feed (B3-17): the
      click handler computes the POSTed disabled_types list
