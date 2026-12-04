@@ -307,3 +307,26 @@ func TestA9DashConsoleEmptyStateHonest(t *testing.T) {
 		t.Errorf("newest-first violated: first line = %q", d.Lines[0].Line)
 	}
 }
+
+// TestA9DashBreadcrumbTitlesMap (A9.5 item 2): the breadcrumb titles
+// map names every view added here — org-teams, eval-schedules,
+// guardrails, cost-estimation — with the same title the section's own
+// <h1> carries, so the topbar crumb never falls back to a raw view id.
+func TestA9DashBreadcrumbTitlesMap(t *testing.T) {
+	body := a9DashServedBody(t)
+	script := a9DashScript(t)
+	for _, e := range []struct{ view, title, h1 string }{
+		{"org-teams", "Organizations & Teams", "<h1>Organizations & Teams</h1>"},
+		{"eval-schedules", "Evaluation Schedules", "<h1>Evaluation Schedules</h1>"},
+		{"guardrails", "Guardrails", "<h1>Guardrails</h1>"},
+		{"cost-estimation", "Cost Estimation", "<h1>Cost Estimation</h1>"},
+	} {
+		entry := e.view + `:"` + e.title + `"`
+		if !strings.Contains(script, entry) {
+			t.Errorf("titles map missing %s", entry)
+		}
+		if !strings.Contains(body, e.h1) {
+			t.Errorf("view %s h1 is not %q — the breadcrumb must match the heading", e.view, e.title)
+		}
+	}
+}
