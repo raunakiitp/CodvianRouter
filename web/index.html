@@ -4521,7 +4521,7 @@ resp = client.chat.completions.create(
   }
 
   /* ---------- Navigation ---------- */
-  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", org-teams:"Organizations & Teams", eval-schedules:"Evaluation Schedules", guardrails:"Guardrails", cost-estimation:"Cost Estimation" };
+  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation" };
   var viewTimer = null;
   function loadQuotaIntelligence(useKey){
   /* GET /api/quota/intelligence is admin-scoped (guard.go), so the

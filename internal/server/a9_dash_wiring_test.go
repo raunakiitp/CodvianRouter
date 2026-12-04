@@ -321,7 +321,7 @@ func TestA9DashBreadcrumbTitlesMap(t *testing.T) {
 		{"guardrails", "Guardrails", "<h1>Guardrails</h1>"},
 		{"cost-estimation", "Cost Estimation", "<h1>Cost Estimation</h1>"},
 	} {
-		entry := e.view + `:"` + e.title + `"`
+		entry := `"` + e.view + `":"` + e.title + `"` // keys must be quoted (hyphenated ids are not valid bare keys)
 		if !strings.Contains(script, entry) {
 			t.Errorf("titles map missing %s", entry)
 		}
