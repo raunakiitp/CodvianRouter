@@ -43,6 +43,7 @@ func init() {
 	registerAgentManager(&JcodeConfigManager{}, "jcode")
 	registerAgentManager(&CodewhaleConfigManager{}, "codewhale", "deepseek-tui")
 	registerAgentManager(&DroidConfigManager{}, "droid")
+	registerAgentManager(&SmeltConfigManager{}, "smelt")
 }
 
 // --- shared TOML surgery helpers (line-based, conservative) ---
@@ -595,4 +596,55 @@ func (d *DroidConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKe
 
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	return out, changes, err
+}
+
+// --- Row 6: smelt (Smelt agent) ---
+// ~/.config/smelt/init.lua - provider registrations via
+// smelt.provider.register("name", {...}). LUA file: APPEND the
+// registration block, never rewrite the rest of init.lua. A block is
+// appended only when no registration for the router provider name
+// already exists; an existing user registration for any other provider
+// is left byte-for-byte intact.
+
+type SmeltConfigManager struct{}
+
+// ga1SmeltRegisteredRe matches a registration call for the router
+// provider name, tolerating flexible whitespace and either quote char.
+var ga1SmeltRegisteredRe = regexp.MustCompile(`smelt\s*\.\s*provider\s*\.\s*register\s*\(\s*["\x27]codvian-router["\x27]`)
+
+func (s *SmeltConfigManager) Name() string { return "smelt" }
+
+func (s *SmeltConfigManager) DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "smelt", "init.lua"), nil
+}
+
+func (s *SmeltConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = ga1DefaultEndpoint
+	}
+	model = ga1ModelOrDefault(model)
+	changes := map[string]any{
+		"api_key_env": ga1RouterKeyEnv + " (smelt reads the key from an env var; never inline)",
+	}
+	src := string(existing)
+	if ga1SmeltRegisteredRe.MatchString(src) {
+		changes["provider"] = "codvian-router already registered; block left untouched"
+		return existing, changes, nil
+	}
+	block := []string{
+		"-- added by codvian-router setup (safe to remove)",
+		"smelt.provider.register(\"" + ga1ProviderID + "\", {",
+		"  type = \"openai-compatible\",",
+		"  api_base = \"" + endpoint + "\",",
+		"  api_key_env = \"" + ga1RouterKeyEnv + "\",",
+		"  models = { \"" + model + "\" },",
+		"})",
+	}
+	out := ga1TomlAppendBlock(src, block)
+	changes["provider"] = "appended smelt.provider.register(" + ga1ProviderID + ", ...) api_base=" + endpoint
+	return []byte(out), changes, nil
 }

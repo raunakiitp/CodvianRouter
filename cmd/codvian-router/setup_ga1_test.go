@@ -246,7 +246,7 @@ func TestSetupGA1ForgeLegacyOpenAITableMerge(t *testing.T) {
 // --- wiring: the rows answer to their aliases through the registry ---
 
 func TestSetupGA1ManagersRegistered(t *testing.T) {
-	aliases := []string{"zcode", "forge", "forgecode", "jcode", "codewhale", "deepseek-tui", "droid"}
+	aliases := []string{"zcode", "forge", "forgecode", "jcode", "codewhale", "deepseek-tui", "droid", "smelt"}
 	for _, a := range aliases {
 		m, err := getAgentManager(a)
 		if err != nil || m == nil {
@@ -268,7 +268,7 @@ func TestSetupGA1ManagersRegistered(t *testing.T) {
 // --- end-to-end: dry-run prints without writing, revert restores ---
 
 func TestSetupGA1DryRunDoesNotWrite(t *testing.T) {
-	cases := []string{"zcode", "forge", "jcode", "codewhale", "droid"}
+	cases := []string{"zcode", "forge", "jcode", "codewhale", "droid", "smelt"}
 	for _, agent := range cases {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "config")
@@ -287,7 +287,7 @@ func TestSetupGA1DryRunDoesNotWrite(t *testing.T) {
 }
 
 func TestSetupGA1WriteThenRevertRestoresUserConfig(t *testing.T) {
-	cases := []string{"zcode", "forge", "jcode", "codewhale", "droid"}
+	cases := []string{"zcode", "forge", "jcode", "codewhale", "droid", "smelt"}
 	for _, agent := range cases {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "config")
@@ -572,5 +572,62 @@ func TestSetupGA1DroidExplicitKeyWritten(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "sk-explicit-123") {
 		t.Fatalf("explicit apiKey not written:\n%s", out)
+	}
+}
+
+// --- Row 6: smelt ---
+
+func TestSetupGA1SmeltFreshWrite(t *testing.T) {
+	out, _, err := (&SmeltConfigManager{}).ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig(nil) error: %v", err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		"smelt.provider.register(\"codvian-router\", {",
+		"type = \"openai-compatible\"",
+		"api_base = \"http://127.0.0.1:20128/v1\"",
+		"api_key_env = \"CODVIAN_ROUTER_API_KEY\"",
+		"models = { \"auto/coding\" }",
+		"})",
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("fresh smelt block missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestSetupGA1SmeltMergeUserRegistrationSurvives(t *testing.T) {
+	user := "-- my local ollama provider\nsmelt.provider.register(\"my-local\", {\n  type = \"openai-compatible\",\n  api_base = \"http://127.0.0.1:11434/v1\",\n  models = { \"qwen3-coder\" },\n})\n"
+	out, _, err := (&SmeltConfigManager{}).ApplyConfig([]byte(user), "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig(existing) error: %v", err)
+	}
+	s := string(out)
+	if !strings.HasPrefix(s, user) {
+		t.Fatalf("user init.lua prefix was modified:\n--- want prefix ---\n%s\n--- got ---\n%s", user, s)
+	}
+	if !strings.Contains(s, "api_key_env = \"CODVIAN_ROUTER_API_KEY\"") {
+		t.Fatalf("router registration block missing after append:\n%s", s)
+	}
+	if !strings.Contains(s, "smelt.provider.register(\"my-local\"") {
+		t.Fatalf("user registration did not survive:\n%s", s)
+	}
+}
+
+func TestSetupGA1SmeltAppendOnlyOnce(t *testing.T) {
+	once, _, err := (&SmeltConfigManager{}).ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("first ApplyConfig error: %v", err)
+	}
+	twice, _, err := (&SmeltConfigManager{}).ApplyConfig(once, "", "", "")
+	if err != nil {
+		t.Fatalf("second ApplyConfig error: %v", err)
+	}
+	if got := strings.Count(string(twice), "smelt.provider.register(\"codvian-router\""); got != 1 {
+		t.Fatalf("registration count = %d, want 1:\n%s", got, twice)
+	}
+	if string(twice) != string(once) {
+		t.Fatalf("re-apply changed the file:\n%s", twice)
 	}
 }
