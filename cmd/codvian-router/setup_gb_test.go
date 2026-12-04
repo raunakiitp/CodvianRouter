@@ -308,3 +308,245 @@ func TestSetupLettaRecordMergeKeepsUserKeys(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Row 20 — 5dive
+// ---------------------------------------------------------------------------
+
+type fiveDiveFake struct {
+	argv     []string
+	stdin    []byte
+	exitCode int
+	output   string
+	execErr  error
+	lookErr  error
+}
+
+func setFiveDiveFake(t *testing.T, fake *fiveDiveFake) {
+	t.Helper()
+	origLook, origRun := fiveDiveLookPath, fiveDiveRunner
+	fiveDiveLookPath = func(name string) (string, error) {
+		if fake.lookErr != nil {
+			return "", fake.lookErr
+		}
+		return "C:/fake-bin/" + name, nil
+	}
+	fiveDiveRunner = func(argv []string, stdin []byte) (int, string, error) {
+		fake.argv = argv
+		fake.stdin = append([]byte(nil), stdin...)
+		return fake.exitCode, fake.output, fake.execErr
+	}
+	t.Cleanup(func() { fiveDiveLookPath, fiveDiveRunner = origLook, origRun })
+}
+
+func TestSetupFiveDiveShellsOutWithSudoAndStdinKey(t *testing.T) {
+	fake := &fiveDiveFake{exitCode: 0, output: `{"ok": true, "data": {"profile": "codvian-router"}}`}
+	setFiveDiveFake(t, fake)
+	dir := t.TempDir()
+
+	var out, errOut bytes.Buffer
+	opts := options{
+		configPath: filepath.Join(dir, "5dive-auth-profile.json"),
+		model:      "auto/coding",
+		endpoint:   "http://127.0.0.1:20128/v1",
+		apiKey:     "crk_fleet_key_789",
+	}
+	code := runSetupIO(opts, []string{"5dive"}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("setup exit = %d: %s", code, errOut.String())
+	}
+
+	if len(fake.argv) < 8 {
+		t.Fatalf("unexpected argv: %v", fake.argv)
+	}
+	if !strings.HasSuffix(fake.argv[0], "sudo") || fake.argv[1] != "-n" {
+		t.Errorf("fleet write must go through non-interactive sudo, got %v", fake.argv[:2])
+	}
+	wantTail := []string{"agent", "auth", "set", "claude", fiveDiveAPIKeyFlag + fiveDiveFlagJoin + fiveDiveStdinDash, "--auth-profile=codvian-router"}
+	for i, want := range wantTail {
+		if fake.argv[3+i] != want {
+			t.Errorf("argv[%d] = %q, want %q (full: %v)", 3+i, fake.argv[3+i], want, fake.argv)
+		}
+	}
+	if !strings.Contains(strings.Join(fake.argv, " "), "--base-url=http://127.0.0.1:20128/v1") {
+		t.Errorf("base URL must be passed to the binary: %v", fake.argv)
+	}
+	if string(fake.stdin) != "crk_fleet_key_789\n" {
+		t.Errorf("the key must ride stdin, got %q", fake.stdin)
+	}
+
+	record, err := os.ReadFile(opts.configPath)
+	if err != nil {
+		t.Fatalf("record file not written: %v", err)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(record, &rec); err != nil {
+		t.Fatalf("record not JSON: %v", err)
+	}
+	if rec["auth_profile"] != "codvian-router" {
+		t.Errorf("profile name must be recorded, got %v", rec["auth_profile"])
+	}
+	if rec["auth_profile_path"] != "/var/lib/5dive/auth-profiles/codvian-router/combined.env" {
+		t.Errorf("record must carry the fleet path, got %v", rec["auth_profile_path"])
+	}
+	if strings.Contains(string(record), "crk_fleet_key_789") {
+		t.Errorf("the key must never be copied into the record file:\n%s", record)
+	}
+}
+
+func TestSetupFiveDiveBinaryAbsentFailsHonestly(t *testing.T) {
+	fake := &fiveDiveFake{lookErr: errFiveDiveNotFound{}}
+	setFiveDiveFake(t, fake)
+
+	m := &FiveDiveConfigManager{}
+	_, _, err := m.ApplyConfig(nil, "http://127.0.0.1:20128/v1", "", "k")
+	if err == nil {
+		t.Fatalf("absent binary must fail honestly")
+	}
+	if !strings.Contains(err.Error(), "5dive binary not found in PATH") {
+		t.Errorf("error must say the binary is missing, got: %v", err)
+	}
+
+	var out, errOut bytes.Buffer
+	code := runSetupIO(options{configPath: filepath.Join(t.TempDir(), "r.json"), apiKey: "k"}, []string{"5dive"}, &out, &errOut)
+	if code == 0 {
+		t.Fatalf("setup must exit non-zero when the fleet binary is absent")
+	}
+	if !strings.Contains(errOut.String(), "not found in PATH") {
+		t.Errorf("stderr must carry the honest reason, got: %s", errOut.String())
+	}
+}
+
+type errFiveDiveNotFound struct{}
+
+func (errFiveDiveNotFound) Error() string {
+	return "exec: \"5dive\": executable file not found in $PATH"
+}
+
+func TestSetupFiveDiveRootUnavailableFailsHonestly(t *testing.T) {
+	fake := &fiveDiveFake{
+		exitCode: 1,
+		execErr:  &fakeExitError{code: 1, msg: "exit status 1"},
+		output:   "sudo: a password is required",
+	}
+	setFiveDiveFake(t, fake)
+
+	m := &FiveDiveConfigManager{}
+	_, _, err := m.ApplyConfig(nil, "http://127.0.0.1:20128/v1", "", "k")
+	if err == nil {
+		t.Fatalf("root unavailable must fail honestly")
+	}
+	if !strings.Contains(err.Error(), "sudo: a password is required") {
+		t.Errorf("the binary/sudo output must be surfaced, got: %v", err)
+	}
+
+	var out, errOut bytes.Buffer
+	code := runSetupIO(options{configPath: filepath.Join(t.TempDir(), "r.json"), apiKey: "k"}, []string{"5dive"}, &out, &errOut)
+	if code == 0 {
+		t.Fatalf("setup must exit non-zero when root is unavailable")
+	}
+	if !strings.Contains(errOut.String(), "failed (exit 1)") {
+		t.Errorf("stderr must record the honest failure, got: %s", errOut.String())
+	}
+}
+
+type fakeExitError struct {
+	code int
+	msg  string
+}
+
+func (e *fakeExitError) Error() string { return e.msg }
+func (e *fakeExitError) ExitCode() int { return e.code }
+
+func TestSetupFiveDiveRejectsPlaintextOffBoxEndpoint(t *testing.T) {
+	fake := &fiveDiveFake{}
+	setFiveDiveFake(t, fake)
+	m := &FiveDiveConfigManager{}
+	_, _, err := m.ApplyConfig(nil, "http://10.1.2.3:20128/v1", "", "k")
+	if err == nil {
+		t.Fatalf("plaintext off-box endpoint must be refused up front")
+	}
+	if !strings.Contains(err.Error(), "plaintext off-box") {
+		t.Errorf("error must name the 5dive transport rule, got: %v", err)
+	}
+	if fake.argv != nil {
+		t.Errorf("the binary must not run for a refused endpoint, argv was %v", fake.argv)
+	}
+}
+
+func TestSetupFiveDiveNoKeyFailsHonestly(t *testing.T) {
+	fake := &fiveDiveFake{}
+	setFiveDiveFake(t, fake)
+	t.Setenv("CODVIAN_ROUTER_API_KEY", "")
+	m := &FiveDiveConfigManager{}
+	_, _, err := m.ApplyConfig(nil, "http://127.0.0.1:20128/v1", "", "")
+	if err == nil {
+		t.Fatalf("missing key must fail honestly")
+	}
+	if !strings.Contains(err.Error(), "no API key available") {
+		t.Errorf("error must explain the key requirement, got: %v", err)
+	}
+	if fake.argv != nil {
+		t.Errorf("the binary must not run without a key, argv was %v", fake.argv)
+	}
+}
+
+func TestSetupFiveDiveRecordMergeKeepsUserKeys(t *testing.T) {
+	fake := &fiveDiveFake{exitCode: 0, output: ""}
+	setFiveDiveFake(t, fake)
+	m := &FiveDiveConfigManager{}
+	existing := []byte(`{"note":"from the last fleet run","host":"fleet-01"}`)
+	out, _, err := m.ApplyConfig(existing, "http://127.0.0.1:20128/v1", "", "k")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(out, &rec); err != nil {
+		t.Fatalf("record not JSON: %v", err)
+	}
+	if rec["note"] != "from the last fleet run" || rec["host"] != "fleet-01" {
+		t.Errorf("existing record keys must survive the merge, got %v", rec)
+	}
+	if rec["auth_profile"] != "codvian-router" {
+		t.Errorf("record must be updated with the profile, got %v", rec["auth_profile"])
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Registry wiring
+// ---------------------------------------------------------------------------
+
+func TestSetupGBAliasesRegistered(t *testing.T) {
+	for _, alias := range []string{"copilot", "github-copilot", "copilot-cli", "letta", "5dive", "fivedive"} {
+		m, ok := lookupExtraAgentManager(alias)
+		if !ok {
+			t.Errorf("alias %q not registered in the setup registry", alias)
+			continue
+		}
+		switch alias {
+		case "copilot", "github-copilot", "copilot-cli":
+			if _, ok := m.(*CopilotConfigManager); !ok {
+				t.Errorf("alias %q resolved to %T, want *CopilotConfigManager", alias, m)
+			}
+		case "letta":
+			if _, ok := m.(*LettaConfigManager); !ok {
+				t.Errorf("alias letta resolved to %T, want *LettaConfigManager", m)
+			}
+		case "5dive", "fivedive":
+			if _, ok := m.(*FiveDiveConfigManager); !ok {
+				t.Errorf("alias %q resolved to %T, want *FiveDiveConfigManager", alias, m)
+			}
+		}
+	}
+	list := supportedAgentList()
+	for _, alias := range []string{"copilot", "letta", "5dive"} {
+		found := false
+		for _, a := range list {
+			if a == alias {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("supportedAgentList() missing %q: %v", alias, list)
+		}
+	}
+}

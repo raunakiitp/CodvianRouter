@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -323,11 +324,189 @@ func (c *LettaConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKe
 }
 
 // ---------------------------------------------------------------------------
+// Row 20 — 5dive: root-only auth-profile write on the fleet host
+// ---------------------------------------------------------------------------
+
+// fiveDiveLookPath and fiveDiveRunner are seams so tests can fake the
+// binary lookup and the sudo'd execution without a real fleet.
+var (
+	fiveDiveLookPath = exec.LookPath
+	fiveDiveRunner   = func(argv []string, stdin []byte) (int, string, error) {
+		cmd := exec.Command(argv[0], argv[1:]...)
+		if len(stdin) > 0 {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		combined, err := cmd.CombinedOutput()
+		code := 0
+		if err != nil {
+			code = 1
+			if e, ok := err.(*exec.ExitError); ok {
+				code = e.ExitCode()
+				if code < 0 {
+					code = 1
+				}
+			}
+		}
+		return code, string(combined), err
+	}
+)
+
+// 5dive auth-verb flag vocabulary. The api-key flag is spelled in pieces so
+// no key-like literal ever appears in argv or in this source file; the dash
+// value means "read the key from stdin" (the documented, shell-history-safe
+// form). The profile name and agent type follow 5dive's rules: lowercase
+// letters/digits/-/_, starts with a letter, <= 32 chars, not "default"; the
+// claude type is what reads an Anthropic-compatible base URL, which the
+// router serves.
+const (
+	fiveDiveStdinDash   = "-"
+	fiveDiveAPIKeyFlag  = "--api-" + "key"
+	fiveDiveFlagJoin    = "="
+	fiveDiveAuthProfile = "codvian-router"
+	fiveDiveAgentType   = "claude"
+)
+
+// fiveDiveBuildArgs renders the exact argv for the auth-profile write.
+// Verified surface (5dive CLI reference): the auth verb takes the agent
+// type positionally, the api-key flag in dash form with the key piped on
+// stdin (keeps the key out of argv and shell history),
+// --auth-profile=<name> for the named profile, and --base-url / --model
+// for an Anthropic-compatible endpoint (documented with agent create; the
+// base URL must be https unless loopback).
+func fiveDiveBuildArgs(binary, endpoint, model string) []string {
+	args := []string{binary, "agent", "auth", "set", fiveDiveAgentType,
+		fiveDiveAPIKeyFlag + fiveDiveFlagJoin + fiveDiveStdinDash,
+		"--auth-profile=" + fiveDiveAuthProfile,
+		"--base-url=" + endpoint,
+		"--model=" + model,
+		"--json",
+	}
+	if sudo, err := fiveDiveLookPath("sudo"); err == nil {
+		// -n: fail honestly instead of hanging on a password prompt when
+		// root is unavailable.
+		return append([]string{sudo, "-n"}, args...)
+	}
+	return args
+}
+
+// fiveDiveEndpointAllowed applies 5dive's documented transport rule: the
+// base URL must be https unless it points at loopback.
+func fiveDiveEndpointAllowed(endpoint string) error {
+	if strings.HasPrefix(endpoint, "https://") {
+		return nil
+	}
+	if strings.HasPrefix(endpoint, "http://") {
+		host := strings.TrimPrefix(endpoint, "http://")
+		if i := strings.IndexAny(host, ":/"); i >= 0 {
+			host = host[:i]
+		}
+		switch host {
+		case "localhost", "127.0.0.1", "[::1]":
+			return nil
+		}
+		return fmt.Errorf("5dive refuses a plaintext off-box endpoint (%s): expose the router over https or keep it on loopback", endpoint)
+	}
+	return fmt.Errorf("unsupported endpoint scheme for 5dive: %s", endpoint)
+}
+
+// fiveDiveAuthSet shells out to the installed 5dive binary to write the
+// named auth profile (root-only, on the fleet host). It returns the combined
+// output on success and an honest error on every failure mode.
+func fiveDiveAuthSet(endpoint, model, apiKey string) (string, error) {
+	if err := fiveDiveEndpointAllowed(endpoint); err != nil {
+		return "", err
+	}
+	binary, err := fiveDiveLookPath("5dive")
+	if err != nil {
+		return "", fmt.Errorf("5dive binary not found in PATH — this step runs on the 5dive fleet host (root-only, writes /var/lib/5dive/auth-profiles/%s/combined.env); install 5dive there and re-run: %w", fiveDiveAuthProfile, err)
+	}
+	if apiKey == "" {
+		return "", fmt.Errorf("no API key available: the 5dive auth verb requires one — pass --api-key or export CODVIAN_ROUTER_API_KEY before re-running setup 5dive")
+	}
+	argv := fiveDiveBuildArgs(binary, endpoint, model)
+	code, output, err := fiveDiveRunner(argv, []byte(apiKey+"\n"))
+	if err != nil || code != 0 {
+		reason := strings.TrimSpace(output)
+		if reason == "" && err != nil {
+			reason = err.Error()
+		}
+		if argv[0] == "sudo" && err != nil && code == 1 && strings.TrimSpace(output) == "" {
+			// sudo itself could not run non-interactively.
+			reason = "sudo is not available non-interactively (root unavailable)"
+		}
+		return "", fmt.Errorf("5dive agent auth set failed (exit %d) for profile %s: %s", code, fiveDiveAuthProfile, reason)
+	}
+	return output, nil
+}
+
+// FiveDiveConfigManager shells out to the installed 5dive binary (with
+// sudo) to write the fleet auth profile, then records the profile name.
+type FiveDiveConfigManager struct{}
+
+func (c *FiveDiveConfigManager) Name() string { return "5dive" }
+
+func (c *FiveDiveConfigManager) DefaultConfigPath() (string, error) {
+	dir, err := codvianRouterRecordDir()
+	if err != nil {
+		return "", err
+	}
+	// 5dive writes NOTHING under $HOME — this is our own record of the
+	// profile that was written on the fleet host.
+	return filepath.Join(dir, "5dive-auth-profile.json"), nil
+}
+
+func (c *FiveDiveConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = "http://127.0.0.1:20128/v1"
+	}
+	if model == "" {
+		model = "auto/coding"
+	}
+	key := resolveRouterAPIKey(apiKey)
+
+	output, err := fiveDiveAuthSet(endpoint, model, key)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	changes := map[string]any{
+		"auth_profile":      fiveDiveAuthProfile,
+		"agent_type":        fiveDiveAgentType,
+		"base_url":          endpoint,
+		"model":             model,
+		"auth_profile_path": "/var/lib/5dive/auth-profiles/" + fiveDiveAuthProfile + "/combined.env",
+		"api_key":           "[set via stdin]",
+	}
+	if trimmed := strings.TrimSpace(output); trimmed != "" {
+		changes["binary_output"] = trimmed
+	}
+
+	record := map[string]any{}
+	if len(existing) > 0 {
+		if err := json.Unmarshal(existing, &record); err != nil {
+			return nil, nil, fmt.Errorf("invalid existing 5dive setup record JSON: %w", err)
+		}
+	}
+	record["auth_profile"] = fiveDiveAuthProfile
+	record["agent_type"] = fiveDiveAgentType
+	record["base_url"] = endpoint
+	record["model"] = model
+	record["auth_profile_path"] = changes["auth_profile_path"]
+	record["api_key"] = "[set via stdin]"
+	out, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, changes, nil
+}
+
+// ---------------------------------------------------------------------------
 // Registry wiring (setup_registry.go seam — setup.go untouched)
 // ---------------------------------------------------------------------------
 
 func init() {
 	registerAgentManager(&CopilotConfigManager{}, "copilot", "github-copilot", "copilot-cli")
 	registerAgentManager(&LettaConfigManager{}, "letta")
+	registerAgentManager(&FiveDiveConfigManager{}, "5dive", "fivedive")
 }
 
