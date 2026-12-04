@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -98,6 +99,13 @@ func TestEvalMockScorecardArtifact(t *testing.T) {
 	if path == "" {
 		t.Skip("CODVIAN_EVAL_SCORECARD not set; the scorecard artifact job runs in CI")
 	}
+	// go test runs the test binary with CWD = the package directory
+	// (internal/eval), not the workspace root where the artifact step looks,
+	// so resolve a relative path against the repository root (the dir holding
+	// go.mod). An absolute path is used as-is.
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repoRoot(), path)
+	}
 	h := &Harness{Engine: localMockEngine{}, Timeout: 30 * time.Second}
 	sc := scorecard{GeneratedAt: time.Now().UTC(), Engine: "mock (never spends provider credits)"}
 	for _, name := range builtInSuites() {
@@ -120,4 +128,25 @@ func TestEvalMockScorecardArtifact(t *testing.T) {
 		t.Fatalf("write scorecard: %v", err)
 	}
 	t.Logf("scorecard written to %s (%d bytes)", path, len(b))
+}
+
+// repoRoot walks up from the current working directory to the directory that
+// contains go.mod (the repository root), falling back to the CWD if none is
+// found.
+func repoRoot() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return dir
 }

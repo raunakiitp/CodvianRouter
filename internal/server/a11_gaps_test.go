@@ -159,16 +159,20 @@ func TestA11AuditOperatorAndSchedule(t *testing.T) {
 		t.Fatalf("AddTeam: %v", err)
 	}
 
+	// Bootstrap the operator under the admin key's own id, so adminRaw is
+	// both an admin-scoped gateway key and an owner operator (gateway key
+	// id == operator name). All operator mutations are then attributed to
+	// adminID.
 	rec := a11Do(t, srv, http.MethodPost, "/api/operators",
-		`{"name":"ops-audit","password":"audit-password-123","role":"viewer"}`, adminRaw)
+		`{"name":"` + adminID + `","password":"audit-password-123","role":"owner"}`, adminRaw)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create operator = %d: %s", rec.Code, rec.Body.String())
 	}
-	rec = a11Do(t, srv, http.MethodPost, "/api/operators/ops-audit/disable", "", adminRaw)
+	rec = a11Do(t, srv, http.MethodPost, "/api/operators/"+adminID+"/disable", "", adminRaw)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("disable = %d: %s", rec.Code, rec.Body.String())
 	}
-	rec = a11Do(t, srv, http.MethodPost, "/api/operators/ops-audit/password",
+	rec = a11Do(t, srv, http.MethodPost, "/api/operators/"+adminID+"/password",
 		`{"password":"audit-password-456"}`, adminRaw)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("password reset = %d: %s", rec.Code, rec.Body.String())
@@ -177,6 +181,25 @@ func TestA11AuditOperatorAndSchedule(t *testing.T) {
 		`{"id":"s-audit","suite":"general-quality","model":"m","every":"1h","team_id":"t1"}`, adminRaw)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("schedule create = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Enable the operator: operator.enable must be audited.
+	rec = a11Do(t, srv, http.MethodPost, "/api/operators/"+adminID+"/enable", "", adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("enable = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// PATCH rebind: clear the team binding, then rebind it. Each explicit
+	// team_id change emits schedule.team.bind.
+	rec = a11Do(t, srv, http.MethodPatch, "/api/eval/schedules/s-audit",
+		`{"team_id":""}`, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("schedule clear team = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = a11Do(t, srv, http.MethodPatch, "/api/eval/schedules/s-audit",
+		`{"team_id":"t1"}`, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("schedule rebind team = %d: %s", rec.Code, rec.Body.String())
 	}
 
 	rec = a11Do(t, srv, http.MethodGet, "/api/org/audit?limit=50", "", adminRaw)
@@ -197,7 +220,7 @@ func TestA11AuditOperatorAndSchedule(t *testing.T) {
 			got[e.Action] = e.Actor
 		}
 	}
-	for _, want := range []string{"operator.create", "operator.disable", "operator.password.reset", "schedule.team.bind"} {
+	for _, want := range []string{"operator.create", "operator.disable", "operator.enable", "operator.password.reset", "schedule.team.bind"} {
 		if _, ok := got[want]; !ok {
 			t.Fatalf("audit missing action %q (have %v)", want, got)
 		}
