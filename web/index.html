@@ -739,7 +739,7 @@
 
     <div class="side-foot">
       <div class="instance">
-        <div class="instance-row"><span class="dot green" id="instDot"></span> Router running</div>
+        <div class="instance-row"><span class="dot green"></span> Router running</div>
         <div class="instance-meta">
           <span class="mono">local instance</span><br/>
           <span id="instProvCount">0</span> providers live
@@ -841,7 +841,7 @@
           <div class="card-head">
             <div><h3>Quick start</h3><div class="sub">Four steps from zero to first request</div></div>
             <div class="right">
-              <a class="link-btn" href="https://github.com/raunakiitp/CodvianRouter" target="_blank" rel="noopener" id="fullDocsLink">Full Docs →</a>
+              <a class="link-btn" href="https://github.com/raunakiitp/CodvianRouter" target="_blank" rel="noopener">Full Docs →</a>
               <button class="btn small" id="qsToggle" aria-expanded="true" aria-controls="quickStartBody">Hide</button>
             </div>
           </div>
@@ -944,9 +944,9 @@ resp = client.chat.completions.create(
                   <text x="59" y="72" text-anchor="middle" font-size="10" fill="var(--text-3)" font-family="Plus Jakarta Sans">tokens</text>
                 </svg>
                 <div class="donut-legend" id="donutLegend">
-                  <div class="row"><i class="sq" style="background:#65A30D"></i> Prompt <b id="donutPromptVal">—</b><span class="pct" id="donutPromptPct"></span></div>
-                  <div class="row"><i class="sq" style="background:#84CC16"></i> Split unknown <b id="donutUnknownVal">—</b><span class="pct" id="donutUnknownPct"></span></div>
-                  <div class="row"><i class="sq" style="background:#737373"></i> Completion <b id="donutCompletionVal">—</b><span class="pct" id="donutCompletionPct"></span></div>
+                  <div class="row"><i class="sq" style="background:#65A30D"></i> Prompt <b id="donutPromptVal">—</b><span class="pct"></span></div>
+                  <div class="row"><i class="sq" style="background:#84CC16"></i> Split unknown <b id="donutUnknownVal">—</b><span class="pct"></span></div>
+                  <div class="row"><i class="sq" style="background:#737373"></i> Completion <b id="donutCompletionVal">—</b><span class="pct"></span></div>
                 </div>
               </div>
               <div class="cache-row">
@@ -1042,7 +1042,7 @@ resp = client.chat.completions.create(
             <div class="card-body" style="font-size:13.5px; color:var(--text-2)">
               <div style="display:flex; justify-content:space-between; gap:12px; padding:6px 0"><span>CPU (GC share of process CPU)</span><b id="sysCpuVal" style="color:var(--text)">—</b></div>
               <div style="display:flex; justify-content:space-between; gap:12px; padding:6px 0"><span>Memory (process heap / RSS)</span><b id="sysMemVal" style="color:var(--text)">—</b></div>
-              <div style="display:flex; justify-content:space-between; gap:12px; padding:6px 0"><span>Host CPU / memory</span><b id="sysHostVal" style="color:var(--text)">No data yet — no live host feed</b></div>
+              <div style="display:flex; justify-content:space-between; gap:12px; padding:6px 0"><span>Host CPU / memory</span><b style="color:var(--text)">No data yet — no live host feed</b></div>
               <div style="display:flex; justify-content:space-between; gap:12px; padding:6px 0"><span>Process</span><b id="sysProcVal" style="color:var(--text)">—</b></div>
               <div style="padding:6px 0" id="sysBenchVal">Loading benchmark…</div>
             </div>
@@ -2262,7 +2262,7 @@ resp = client.chat.completions.create(
           <div>
             <h1>Costs</h1>
             <p>Where tokens and money actually go, per provider and per model.</p>
-            <span class="sub" id="usageNote">Spend is an estimate — a model with no configured price records $0, so totals are a lower bound, never exact billing.</span>
+            <span class="sub">Spend is an estimate — a model with no configured price records $0, so totals are a lower bound, never exact billing.</span>
           </div>
           <div class="head-actions">
             <div class="seg" role="tablist" aria-label="Time range" id="usageRangeSeg">
@@ -2316,7 +2316,7 @@ resp = client.chat.completions.create(
             </table>
           </div>
           <div class="card-body" id="costExplorerEmpty" style="display:none; color:var(--text-2)">No usage in this range yet — serve a request through the router and its cost will appear here.</div>
-          <div class="card-body" id="costExplorerNote" style="border-top:1px solid var(--line); color:var(--text-2); font-size:12.5px">Costs are priced spend only — a row with no configured price records $0, so totals are a lower bound. Per-key breakdown is in Cost by key below, from the same admin-scoped costs feed that loads avg cost.</div>
+          <div class="card-body" style="border-top:1px solid var(--line); color:var(--text-2); font-size:12.5px">Costs are priced spend only — a row with no configured price records $0, so totals are a lower bound. Per-key breakdown is in Cost by key below, from the same admin-scoped costs feed that loads avg cost.</div>
           <div class="card-body" id="costExplorerTotal" style="border-top:1px solid var(--line); color:var(--text-2); font-size:12.5px">Loading live data…</div>
         </div>
         <div class="card" style="margin-top:14px">
@@ -2328,7 +2328,7 @@ resp = client.chat.completions.create(
             </table>
           </div>
           <div class="card-body" id="costByKeyEmpty" style="display:none; color:var(--text-2)">No key usage in this window</div>
-          <div class="card-body" id="costByKeyNote" style="border-top:1px solid var(--line); color:var(--text-2); font-size:12.5px">Priced cost is a lower bound where unpriced requests exist — a key with unpriced requests has unknown true cost, so no combined figure is shown here. Loads with avg cost from the same admin-scoped costs feed: type your gateway key in the sidebar Operator key field, then press Load per-key costs.</div>
+          <div class="card-body" style="border-top:1px solid var(--line); color:var(--text-2); font-size:12.5px">Priced cost is a lower bound where unpriced requests exist — a key with unpriced requests has unknown true cost, so no combined figure is shown here. Loads with avg cost from the same admin-scoped costs feed: type your gateway key in the sidebar Operator key field, then press Load per-key costs.</div>
         </div>
         <div class="card" style="margin-top:14px">
           <div class="card-head"><h3>Monthly forecast</h3><span class="pill flat">estimate</span></div>
@@ -2611,7 +2611,7 @@ resp = client.chat.completions.create(
               <div class="kpi-note" id="memGoNote">Loading live data…</div>
             </div>
           </div>
-          <div class="card-body" id="memLiveNote" style="font-size:13.5px; color:var(--text-2)">Live values from GET /dashboard/memstats — this process, right now.</div>
+          <div class="card-body" style="font-size:13.5px; color:var(--text-2)">Live values from GET /dashboard/memstats — this process, right now.</div>
         </div>
 
         <div class="card" style="margin-bottom:14px">
@@ -3000,7 +3000,7 @@ resp = client.chat.completions.create(
                  one line per guardrail: name + one-line effect + on/off.
                  Log redaction is always on, whatever the toggles say. -->
             <div class="card" style="margin-bottom:14px">
-              <div class="card-head"><h3>PII &amp; content</h3><div class="right"><span class="pill flat" id="grPill">Log redaction always on</span><button class="btn" id="guardrailsRefreshBtn" style="margin-left:8px">Refresh</button></div></div>
+              <div class="card-head"><h3>PII &amp; content</h3><div class="right"><span class="pill flat">Log redaction always on</span><button class="btn" id="guardrailsRefreshBtn" style="margin-left:8px">Refresh</button></div></div>
               <div class="card-body" style="padding-top:8px; font-size:13.5px; color:var(--text-2)">
                 <p style="margin-top:0">Toggle off: requests flow, only logs are redacted.</p>
                 <p style="margin:4px 0 0">Toggle on: matching requests refused with <span class="mono">403</span> / <span class="mono">-32001</span>.</p>
@@ -3315,7 +3315,7 @@ resp = client.chat.completions.create(
         <div class="card" style="margin-bottom:14px">
           <div class="card-head"><h3>Cache-write cost</h3></div>
           <div class="card-body" style="font-size:13.5px; color:var(--text-2)">
-            <div id="cachePageTierNote">Cache writes are costed per tier from the prices the backend recorded — the exact number where the feed provides it, else the 1.25×–2.5× input-price band — a band the dashboard estimates, not a measured saving. The backend accounts each write tier separately: Anthropic 5-minute writes at 1.25× and 1-hour writes at 2×. That is per-tier accounting in the backend, not savings measured by this dashboard.</div>
+            <div>Cache writes are costed per tier from the prices the backend recorded — the exact number where the feed provides it, else the 1.25×–2.5× input-price band — a band the dashboard estimates, not a measured saving. The backend accounts each write tier separately: Anthropic 5-minute writes at 1.25× and 1-hour writes at 2×. That is per-tier accounting in the backend, not savings measured by this dashboard.</div>
           </div>
         </div>
 
@@ -3509,7 +3509,7 @@ resp = client.chat.completions.create(
           <div class="card kpi">
             <div class="kpi-top"><span class="kpi-label">Cooldown mode</span><span class="pill flat">Live</span></div>
             <div class="kpi-value" id="m10_11ResilienceMode">—</div>
-            <div class="kpi-note" id="m10_11ResilienceModeNote">Global mode, from the live feed</div>
+            <div class="kpi-note">Global mode, from the live feed</div>
           </div>
         </div>
 
@@ -3629,17 +3629,17 @@ resp = client.chat.completions.create(
           <div class="card kpi">
             <div class="kpi-top"><span class="kpi-label">Uptime</span><span class="pill flat">Live</span></div>
             <div class="kpi-value" id="m10_11HealthUptime">—</div>
-            <div class="kpi-note" id="m10_11HealthUptimeNote">Since this process started</div>
+            <div class="kpi-note">Since this process started</div>
           </div>
           <div class="card kpi">
             <div class="kpi-top"><span class="kpi-label">Heap allocated</span><span class="pill flat">Live</span></div>
             <div class="kpi-value" id="m10_11HealthHeap">—</div>
-            <div class="kpi-note" id="m10_11HealthHeapNote">Live heap objects</div>
+            <div class="kpi-note">Live heap objects</div>
           </div>
           <div class="card kpi">
             <div class="kpi-top"><span class="kpi-label">Resident memory</span><span class="pill flat">Live</span></div>
             <div class="kpi-value" id="m10_11HealthRSS">—</div>
-            <div class="kpi-note" id="m10_11HealthRSSNote">From /proc/self/status, when available</div>
+            <div class="kpi-note">From /proc/self/status, when available</div>
           </div>
         </div>
 
@@ -4063,7 +4063,7 @@ resp = client.chat.completions.create(
                       <input id="oeOrgName" type="text" placeholder="new name (blank = keep)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
                       <input id="oeOrgBudget" type="number" step="any" placeholder="default_budget_usd (blank = keep)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
                       <button class="btn small" id="oeOrgUpdateBtn" type="button" style="margin-top:6px">Save org</button>
-                      <button class="btn small ghost" id="oeOrgDeleteBtn" type="button" style="margin-top:6px">Delete org</button>
+                      <button class="btn small ghost" id="oeOrgDeleteBtn" type="button" style="margin-top:6px" aria-describedby="oeDeleteRuleNote">Delete org</button>
                       <div id="oeOrgMsg" style="font-size:12px; color:var(--text-2); margin-top:6px"></div>
                     </div>
                     <div style="flex:1; min-width:300px">
@@ -4075,7 +4075,7 @@ resp = client.chat.completions.create(
                       <input id="oeTeamStrategies" type="text" placeholder="allowed_strategies (comma separated)" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
                       <input id="oeTeamMinEval" type="number" step="any" placeholder="min_eval_quality" style="width:100%; margin-top:6px; font-size:12.5px; padding:6px 10px; border-radius:999px; border:0; box-shadow:inset 0 0 0 1px var(--ring); background:var(--surface); color:var(--text)"/>
                       <button class="btn small" id="oeTeamUpdateBtn" type="button" style="margin-top:6px">Save team</button>
-                      <button class="btn small ghost" id="oeTeamDeleteBtn" type="button" style="margin-top:6px">Delete team</button>
+                      <button class="btn small ghost" id="oeTeamDeleteBtn" type="button" style="margin-top:6px" aria-describedby="oeDeleteRuleNote">Delete team</button>
                       <div id="oeTeamMsg" style="font-size:12px; color:var(--text-2); margin-top:6px"></div>
                     </div>
                   </div>
@@ -4221,7 +4221,7 @@ resp = client.chat.completions.create(
                 <div class="card kpi">
                   <div class="kpi-top"><span class="kpi-label">Regression flags</span></div>
                   <div class="kpi-value" id="evalScoreRegressions">0</div>
-                  <div class="kpi-note" id="evalScoreRegressionsNote">Across recorded runs</div>
+                  <div class="kpi-note">Across recorded runs</div>
                 </div>
               </div>
 
@@ -12384,7 +12384,7 @@ function go(view){
         }
       }
       var se = d.semantic_embeddings;
-      var ne = $("#cachePageNeuralEmbeds"); var bw = $("#cachePageBagOfWordsEmbeds"); var fb = $("#cachePageNeuralFallbacks"); var note = $("#cachePageEmbeddingNote");
+      var ne = $("#cachePageNeuralEmbeds"); var bw = $("#cachePageBagOfWordsEmbeds"); var fb = $("#cachePageNeuralFallbacks"); var note = $("#cachePageEmbeddingNote"); var emeta = $("#cachePageEmbeddingMeta");
       if(se){
         if(ne) ne.textContent = fmtNum(se.neural_embeds || 0);
         if(bw) bw.textContent = fmtNum(se.bag_of_words_embeds || 0);
@@ -12393,16 +12393,20 @@ function go(view){
           var configured = se.neural_configured ? "neural embeddings configured (" + (se.neural_model || "—") + ")" : "no neural embedding provider configured";
           note.textContent = configured + " · " + fmtNum(se.neural_embeds || 0) + " neural · " + fmtNum(se.bag_of_words_embeds || 0) + " bag-of-words · " + fmtNum(se.neural_fallbacks || 0) + " fallbacks";
         }
+        if(emeta) emeta.textContent = fmtNum(se.neural_embeds || 0) + " neural · " + fmtNum(se.bag_of_words_embeds || 0) + " bag-of-words · " + fmtNum(se.neural_fallbacks || 0) + " fallbacks";
       } else {
         if(ne) ne.textContent = "—";
         if(bw) bw.textContent = "—";
         if(fb) fb.textContent = "—";
         if(note) note.textContent = "No vector-source split reported — semantic cache layer not reporting embeddings.";
+        if(emeta) emeta.textContent = "No vector-source split reported.";
       }
       var st = $("#cachePageStatus"); if(st) st.style.display = "none";
     }).catch(function(){
       var st = $("#cachePageStatus");
       if(st){ st.style.display = "block"; st.textContent = "Could not load cache stats — the feed did not answer. Values above are stale or empty, not measured."; }
+      var em = $("#cachePageEmbeddingMeta");
+      if(em) em.textContent = "Vector-source split unavailable — the stats feed did not answer.";
     });
   }
   /* Flush: confirmed, admin-keyed via the shared helper, per-layer

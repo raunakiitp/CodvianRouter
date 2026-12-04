@@ -92,7 +92,6 @@ func TestDashboardM10_10CacheRenders(t *testing.T) {
 		`id="cachePageSavingsNote"`,
 		// Tier economics: labelled estimate band + Anthropic tiers
 		// as backend per-tier accounting, not measured savings.
-		`id="cachePageTierNote"`,
 		"1.25×–2.5×",
 		"a band the dashboard estimates, not a measured saving",
 		"Anthropic 5-minute writes at 1.25× and 1-hour writes at 2×",

@@ -422,9 +422,19 @@ comparable baseline exists.
 A local dashboard at `http://127.0.0.1:20128/dashboard` covers providers,
 models, keys, usage and forecasts, budgets, logs, health, resilience
 state, webhooks, verifications, MCP/A2A controls and routing
-configuration. Every view is wired to a live endpoint — a static audit
-(`scripts/audit-fake.sh`) fails the build if a control without a working
-backend is reintroduced. The UI uses native interactive elements with
+configuration. Every view is reachable from the navigation and reads only
+live endpoints — the page ships no mock feeds and no hard-coded stats;
+empty feeds render honest empty states. The static audit
+(`scripts/audit-fake.sh`) fails the build when any of the following is
+reintroduced: a UI path the router does not serve (or one that only
+answers 501 feature_unavailable), a toast-only control that persists
+nothing, a settings switch or input with no handler, a `.view` section
+that no navigation can open (no `go()` dispatch case and no nav button
+targeting it), an element id in the HTML that nothing references (no
+script lookup, no dynamic or composed script literal, no inline handler,
+no form-scoped read, no label/`aria`/`href` target, and no referenced
+descendant — dead markup), or a removed Phase 0 backend fake in
+production code. The UI uses native interactive elements with
 `:focus-visible` focus styling, modal focus trapping and
 Escape-to-close.
 

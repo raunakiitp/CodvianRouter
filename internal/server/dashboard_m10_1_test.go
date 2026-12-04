@@ -52,7 +52,6 @@ func TestDashboardM10_1OverviewRenders(t *testing.T) {
 		`id="qsToggle"`,
 		`aria-expanded="true"`,
 		`id="quickStartBody"`,
-		`id="fullDocsLink"`,
 		`href="https://github.com/raunakiitp/CodvianRouter"`,
 		// The four steps, in order.
 		"Create a router key",
@@ -80,7 +79,6 @@ func TestDashboardM10_1OverviewRenders(t *testing.T) {
 		`id="systemMetricsCard"`,
 		`id="sysCpuVal"`,
 		`id="sysMemVal"`,
-		`id="sysHostVal"`,
 		`id="sysProcVal"`,
 		`id="sysBenchVal"`,
 		// Host line is honestly empty: no live host feed exists.

@@ -751,7 +751,7 @@ func TestDashboardM10_6ByKeyRenders(t *testing.T) {
 
 	for _, want := range []string{
 		`id="costByKeyBody"`, `id="costByKeyEmpty"`, `id="costByKeyLoadBtn"`,
-		`id="costByKeyPeriod"`, `id="costByKeyNote"`,
+		`id="costByKeyPeriod"`,
 		"Cost by key", "Load per-key costs",
 		"Priced cost (lower bound where unpriced requests exist)",
 		"lower bound where unpriced requests exist",
