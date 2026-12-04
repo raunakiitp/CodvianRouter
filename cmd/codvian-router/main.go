@@ -35,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -95,105 +96,105 @@ func main() {
 
 // options holds the global flags shared by all subcommands.
 type options struct {
-	configPath string
-	port       int // 0 = use the port from the config file
-	listen     string
-	model      string
+	configPath string `flag:"--config"`
+	port       int    `flag:"--port"` // 0 = use the port from the config file
+	listen     string `flag:"--listen"`
+	model      string `flag:"--model"`
 	// jsonOut requests machine-readable JSON output for the commands
 	// that support it (currently `clients`). P1.3.
-	jsonOut bool
+	jsonOut bool `flag:"--json"`
 	// lowEnd enables the low-end GC profile for serve: GOGC=off plus a
 	// memory limit (see internal/gctune). Same as CODVIAN_ROUTER_LOWEND=1.
-	lowEnd bool
+	lowEnd bool `flag:"--low-end"`
 	// pprofAddr is the loopback listener address for net/http/pprof (e.g. 127.0.0.1:6060).
-	pprofAddr string
+	pprofAddr string `flag:"--pprof"`
 	// headless enables serve --headless (CHECKLIST 197-198): the
 	// gateway as a pure API process — no dashboard server — and it
 	// refuses to start without a gateway key configured.
-	headless bool
+	headless bool `flag:"--headless"`
 	// wizard enables init --wizard (CHECKLIST 197-198): the
 	// interactive first-run walkthrough.
-	wizard bool
+	wizard bool `flag:"--wizard"`
 	// provider add-catalog flags.
-	endpoint string
-	variant  string
-	baseURL  string
-	name     string
+	endpoint string `flag:"--endpoint"`
+	variant  string `flag:"--variant"`
+	baseURL  string `flag:"--base-url"`
+	name     string `flag:"--name"`
 	// keyFile is the --key-file path for init: write the once-only
 	// gateway key to this file (0600) instead of stdout.
-	keyFile string
+	keyFile string `flag:"--key-file"`
 	// configure flags.
-	providerID string
-	apiKey     string
-	apiKeyEnv  string
+	providerID string `flag:"--provider"`
+	apiKey     string `flag:"--api-key"`
+	apiKeyEnv  string `flag:"--api-key-env"`
 	// confirm is the --confirm phrase for destructive CLI actions
 	// (db import takes "IMPORT"); without the flag the command
 	// prompts interactively for the phrase instead.
-	confirm string
+	confirm string `flag:"--confirm"`
 	// release verify flags (CHECKLIST 261-262): the global parser
 	// consumes every --flag before the subcommand sees the args, so
 	// a subcommand flag only works when registered here — the
 	// provider add-catalog flags above are the precedent.
-	releaseDir                string
-	releaseRepo               string
-	releaseKey                string
-	releaseImage              string
-	releaseSkipImage          bool
-	releaseSkipAttestation    bool
-	releaseRequireAttestation bool
-	releaseDownloadBaseURL    string
+	releaseDir                string `flag:"--dir"`
+	releaseRepo               string `flag:"--repo"`
+	releaseKey                string `flag:"--key"`
+	releaseImage              string `flag:"--image"`
+	releaseSkipImage          bool   `flag:"--skip-image"`
+	releaseSkipAttestation    bool   `flag:"--skip-attestation"`
+	releaseRequireAttestation bool   `flag:"--require-attestation"`
+	releaseDownloadBaseURL    string `flag:"--download-base-url"`
 	// catalog audit flags (CHECKLIST 271-272): same precedent —
 	// `catalog audit --out-dir` used to be rejected as "unknown
 	// flag" because the handler parsed its own flags after the
 	// global parser had already refused them.
-	catalogOutDir           string
-	catalogWebJSON          string
-	catalogWebJSONSet       bool // --web-json= (empty) disables the dashboard JSON write
-	catalogModelsDevURL     string
-	catalogSkipReachability bool
-	catalogConcurrency      int // 0 = default (16)
-	catalogProbeTimeoutSec  int // 0 = default (15)
-	catalogTriageSummary    string
-	catalogTriageSummarySet bool // --triage-summary= (empty) disables embedding
+	catalogOutDir           string `flag:"--out-dir"`
+	catalogWebJSON          string `flag:"--web-json"`
+	catalogWebJSONSet       bool   `flag:"-"` // --web-json= (empty) disables the dashboard JSON write
+	catalogModelsDevURL     string `flag:"--models-dev-url"`
+	catalogSkipReachability bool   `flag:"--skip-reachability"`
+	catalogConcurrency      int    `flag:"--concurrency"`   // 0 = default (16)
+	catalogProbeTimeoutSec  int    `flag:"--probe-timeout"` // 0 = default (15)
+	catalogTriageSummary    string `flag:"--triage-summary"`
+	catalogTriageSummarySet bool   `flag:"-"` // --triage-summary= (empty) disables embedding
 	// eval-feedback flags (CHECKLIST 271-272): same precedent.
-	evalFeedbackDB string
-	evalCutoff     time.Time // zero = default 70/30 split
+	evalFeedbackDB string    `flag:"--feedback-db"`
+	evalCutoff     time.Time `flag:"--cutoff"` // zero = default 70/30 split
 	// lifecycle flags (status/stop/restart/logs/health/update):
 	// same precedent — the global parser consumes every --flag
 	// before the subcommand sees the args.
-	logsLines    int
-	logsLinesSet bool // --lines= (0) means the whole log file
-	logsFollow   bool
-	updateTag    string
-	updateCheck  bool
-	updateYes    bool
+	logsLines    int    `flag:"--lines"`
+	logsLinesSet bool   `flag:"-"` // --lines= (0) means the whole log file
+	logsFollow   bool   `flag:"--follow"`
+	updateTag    string `flag:"--tag"`
+	updateCheck  bool   `flag:"--check"`
+	updateYes    bool   `flag:"--yes"`
 	// setup flags.
-	dryRun bool
-	revert bool
+	dryRun bool `flag:"--dry-run"`
+	revert bool `flag:"--revert,--rollback"`
 	// MCP cardinality (A5.3 #1): --mcp-tool-allow / --mcp-tool-deny
 	// (comma-separated tool names) and --mcp-max-tools (int).
 	// Empty string / zero means "use config file value".
-	mcpToolAllow string
-	mcpToolDeny  string
-	mcpMaxTools  int
+	mcpToolAllow string `flag:"--mcp-tool-allow"`
+	mcpToolDeny  string `flag:"--mcp-tool-deny"`
+	mcpMaxTools  int    `flag:"--mcp-max-tools"`
 	// MCP listing scope filter (A5-C3): --mcp-scope-filter-list opts
 	// the stdio MCP server into announcing, per caller, only the
 	// tools that caller's scopes permit calling. Off by default;
 	// manage/admin scopes never expand into MCP tool scopes either way.
-	mcpScopeFilterList bool
+	mcpScopeFilterList bool `flag:"--mcp-scope-filter-list"`
 	// MCP catalog description compression (A5-C4):
 	// --mcp-compress-descriptions[=true|false] turns on the lossless
 	// description/schema compressor for the advertised tool catalog.
 	// mcpCompressDescSet records whether the flag was passed at all,
 	// so an unset flag falls through to CODVIAN_MCP_COMPRESS_DESCRIPTIONS
 	// and then to the config file's mcp.compress_descriptions.
-	mcpCompressDesc    bool
-	mcpCompressDescSet bool
+	mcpCompressDesc    bool `flag:"--mcp-compress-descriptions"`
+	mcpCompressDescSet bool `flag:"-"`
 	// remoteHost is the --remote/--host target for the lifecycle
 	// commands (status/stop/restart/logs/health) and the mcp control
 	// commands (A10.4.1): host[:port], or a bare host (standard port).
 	// Empty means the local gateway — the previous, only behaviour.
-	remoteHost string
+	remoteHost string `flag:"--remote,--host"`
 }
 
 // parseArgs extracts every registered --flag (in "--flag value"
@@ -808,7 +809,7 @@ func run(args []string) int {
 	}
 }
 
-func usage(w *os.File) {
+func usage(w io.Writer) {
 	fmt.Fprintf(w, `codvian-router v%s — local LLM router (Phase 1 MVP)
 
 Usage:
@@ -924,6 +925,35 @@ Flags:
                   its own admin policy (loopback-only admin tier): a
                   refused admin call is reported as the gateway answered.
   --host HOST[:PORT]  alias for --remote
+  --dir DIR       release verify: the release directory to verify
+  --repo REPO     release verify: source repository (owner/name)
+  --image IMAGE   release verify: container image to verify
+  --skip-image    release verify: skip the container image check
+  --skip-attestation  release verify: skip the provenance attestation check
+  --require-attestation  release verify: fail when the provenance attestation is missing
+  --download-base-url URL  release verify: base URL to download from (default: the release assets on GitHub)
+  --key KEY       gateway key for the remote lifecycle actions (stop/
+                  restart/logs) and mcp enable/disable/restart; prefer
+                  CODVIAN_ROUTER_GATEWAY_KEY — a key on the command line
+                  lands in shell history. (release verify --key is the
+                  cosign public key, a different thing.)
+  --pprof [ADDR]  serve: net/http/pprof listener for profiling
+                  (default 127.0.0.1:6060)
+  --json          machine-readable JSON output for the commands that
+                  support it (currently clients)
+  --dry-run       setup: print the planned changes without applying them
+  --revert | --rollback  setup: undo the last setup change
+  --mcp-tool-allow LIST  MCP tool allowlist, comma-separated tool names
+                  (overrides the config file's mcp controls)
+  --mcp-tool-deny LIST   MCP tool denylist, comma-separated tool names
+                  (overrides the config file's mcp controls)
+  --mcp-max-tools N      cap the advertised MCP tool count
+                  (overrides the config file's mcp.max_tools)
+  --mcp-compress-descriptions[=true|false]  compress the advertised MCP
+                  tool descriptions and schemas (lossless; overrides
+                  CODVIAN_MCP_COMPRESS_DESCRIPTIONS and the config file)
+  --mcp-scope-filter-list[=true|false]  MCP stdio: announce, per caller,
+                  only the tools that caller's scopes permit calling
 
   run <cli> reads the gateway key from CODVIAN_ROUTER_API_KEY only when a
   gateway is already running (a stored key's raw value cannot be
