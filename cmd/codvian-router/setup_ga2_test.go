@@ -410,3 +410,101 @@ func TestSetupZedMerge(t *testing.T) {
 		t.Errorf("zed merged model name = %v, want gpt-5", m0["name"])
 	}
 }
+
+func TestSetupWhyCodesFreshWrite(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, model: "gpt-5", endpoint: "http://127.0.0.1:20128/v1"}
+	if code := runSetupIO(opts, []string{"whycodes"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("reading config: %v", err)
+	}
+	content := string(data)
+	for _, want := range []string{
+		"[providers.codvian]",
+		"base_url = \"http://127.0.0.1:20128/v1\"",
+		"[default_model]",
+		"provider_id = \"codvian\"",
+		"model_id = \"gpt-5\"",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("whycodes config missing %q, got:\n%s", want, content)
+		}
+	}
+	if strings.Contains(content, "api_key") {
+		t.Errorf("whycodes config must not write an inline api_key, got:\n%s", content)
+	}
+}
+
+func TestSetupWhyCodesMerge(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	existing := "[providers.openrouter]\napi_key = \"sk-user-openrouter\"\nbase_url = \"https://openrouter.ai/api/v1\"\n\n[default_model]\nprovider_id = \"openrouter\"\nmodel_id = \"anthropic/claude-sonnet-4.5\"\n"
+	if err := os.WriteFile(cfgPath, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	opts := options{configPath: cfgPath, endpoint: "http://127.0.0.1:20128/v1"}
+	if code := runSetupIO(opts, []string{"whycodes"}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	// User provider and its key survive.
+	for _, want := range []string{
+		"[providers.openrouter]",
+		"api_key = \"sk-user-openrouter\"",
+		"base_url = \"https://openrouter.ai/api/v1\"",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("whycodes merge lost user setting %q, got:\n%s", want, content)
+		}
+	}
+	// Router provider and default land; only one default_model table.
+	for _, want := range []string{
+		"[providers.codvian]",
+		"base_url = \"http://127.0.0.1:20128/v1\"",
+		"provider_id = \"codvian\"",
+		"model_id = \"gpt-5\"",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("whycodes merge missing %q, got:\n%s", want, content)
+		}
+	}
+	if n := strings.Count(content, "[default_model]"); n != 1 {
+		t.Errorf("whycodes merge produced %d [default_model] tables, want 1:\n%s", n, content)
+	}
+	if strings.Contains(content, "sk-user-openrouter\"\n\n[default_model]\nprovider_id = \"openrouter\"") {
+		t.Errorf("whycodes merge left a stale duplicate default_model block, got:\n%s", content)
+	}
+}
+
+func TestSetupWhyCodesDefaultPathHonoursHome(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("WHYCODES_HOME", dir)
+	m := &WhyCodesConfigManager{}
+	got, err := m.DefaultConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "config.toml"); got != want {
+		t.Errorf("DefaultConfigPath with WHYCODES_HOME = %q, want %q", got, want)
+	}
+	fallback := t.TempDir()
+	ga2IsolateHome(t, fallback)
+	t.Setenv("WHYCODES_HOME", "")
+	got, err = m.DefaultConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(fallback, ".whycodes", "config.toml"); got != want {
+		t.Errorf("DefaultConfigPath without WHYCODES_HOME = %q, want %q", got, want)
+	}
+}

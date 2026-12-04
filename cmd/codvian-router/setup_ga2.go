@@ -57,6 +57,7 @@ func init() {
 	registerAgentManager(&CrushConfigManager{}, "crush")
 	registerAgentManager(&OpenClaudeConfigManager{}, "openclaude")
 	registerAgentManager(&ZedConfigManager{}, "zed")
+	registerAgentManager(&WhyCodesConfigManager{}, "whycodes")
 }
 
 // --- shared TOML helpers for the two TOML managers (grok-build,
@@ -475,4 +476,53 @@ func (z *ZedConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey 
 	changes["language_models.openai_compatible."+slot+".api_url"] = endpoint
 	changes["key_env"] = "set " + ga2KeyEnvVar + " in the Zed process environment; Zed reads <PROVIDER>_API_KEY for slot " + slot
 	return jsonMarshalSettings(cfgMap), changes, nil
+}
+
+// --- row 11: whycodes (WhyCodes agent) ---
+
+// WhyCodesConfigManager manages $WHYCODES_HOME/config.toml or
+// ~/.whycodes/config.toml: one [providers.codvian] block with
+// base_url pointing at the router plus a [default_model] table
+// (provider_id, model_id). api_key is intentionally left unset —
+// whycodes reads <NAME>_API_KEY from the environment when api_key is
+// missing, so the key travels via the CODVIAN_API_KEY env var, never
+// inline. TOML edits are line-wise: everything outside the
+// [providers.codvian] and [default_model] blocks passes through
+// untouched.
+type WhyCodesConfigManager struct{}
+
+func (w *WhyCodesConfigManager) Name() string { return "whycodes" }
+
+func (w *WhyCodesConfigManager) DefaultConfigPath() (string, error) {
+	if custom := os.Getenv("WHYCODES_HOME"); custom != "" {
+		return filepath.Join(custom, "config.toml"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".whycodes", "config.toml"), nil
+}
+
+func (w *WhyCodesConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	changes := make(map[string]any)
+	if endpoint == "" {
+		endpoint = ga2RouterEndpoint
+	}
+	if model == "" {
+		model = ga2DefaultModel
+	}
+	_ = apiKey // whycodes reads the key from the <PROVIDER>_API_KEY env var when api_key is unset
+
+	const slot = "codvian"
+	provBlock := fmt.Sprintf("[providers.%s]\nbase_url = %q\n", slot, endpoint)
+	out := tomlBlockSplice(existing, "[providers."+slot+"]", provBlock)
+	dmBlock := fmt.Sprintf("[default_model]\nprovider_id = %q\nmodel_id = %q\n", slot, model)
+	out = tomlBlockSplice(out, "[default_model]", dmBlock)
+
+	changes["providers."+slot+".base_url"] = endpoint
+	changes["default_model.provider_id"] = slot
+	changes["default_model.model_id"] = model
+	changes["key_env"] = "set CODVIAN_API_KEY in the environment; whycodes reads <PROVIDER>_API_KEY when api_key is unset"
+	return out, changes, nil
 }
