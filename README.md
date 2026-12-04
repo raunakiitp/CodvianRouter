@@ -493,6 +493,13 @@ claude setup-token
 
 Browse what the catalog offers with `./codvian-router catalog`.
 
+`--remote HOST[:PORT]` (alias `--host`) points the lifecycle commands
+(`status`, `stop`, `restart`, `logs`, `health`) and the `mcp` control
+commands at another gateway; `stop`/`restart`/`logs` and
+`mcp enable|disable|restart` take the gateway key from `--key` or
+`CODVIAN_ROUTER_GATEWAY_KEY`, while `status`/`health` probe the
+auth-exempt `/healthz` unauthenticated.
+
 ## CLI commands
 
 27 subcommands, including `serve`, `init`, `run`, `doctor`, `tray`,
@@ -510,8 +517,13 @@ Browse what the catalog offers with `./codvian-router catalog`.
   tell "process up" from "ready to serve".
 - Graceful shutdown drains in-flight work; `restart`/`tray` manage a
   supervised child process.
-- System-service installation (systemd / launchd / Windows service) is
-  **not** supported yet and answers `501`.
+- System-service installation is available from the CLI —
+  `codvian-router service install|uninstall|status` writes a systemd user
+  unit (Linux, `WantedBy=default.target`) or a launchd agent (macOS,
+  `RunAtLoad` + `KeepAlive`) that starts the tray supervisor; `uninstall`
+  removes the unit and refuses when it is not installed; Windows is not
+  implemented and fails with an explicit error. The gateway's in-process
+  `POST /admin/service/install` endpoint remains unbuilt and answers `501`.
 
 ## Evaluations (A12)
 
