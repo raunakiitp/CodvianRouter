@@ -235,3 +235,33 @@ func TestA9DashEvalSchedulesKeyedFeedsLive(t *testing.T) {
 		}
 	}
 }
+
+// TestA9DashBudgetTemplatesListSendsKey (A9.3 item 4): the budget
+// templates list load carries the operator key when one is typed, and
+// the feed answers through the real handler chain.
+func TestA9DashBudgetTemplatesListSendsKey(t *testing.T) {
+	script := a9DashScript(t)
+	start := strings.Index(script, "function a12btLoad(")
+	if start < 0 {
+		t.Fatal("served script has no a12btLoad")
+	}
+	fn := script[start : start+700]
+	if !strings.Contains(fn, "adminGetHeaders()") {
+		t.Error("a12btLoad does not send the operator key on the list load")
+	}
+	if !strings.Contains(fn, `a12btFetch("/admin/budget-templates", opts)`) {
+		t.Error(`a12btFetch("/admin/budget-templates", undefined) still sends no key`)
+	}
+	if n := strings.Count(script, "a12btLoad(headers)"); n < 2 {
+		t.Errorf("save/delete reload the list with the reused headers %d times, want >= 2", n)
+	}
+	srv := newTestServer(t, &fakeEngine{})
+	rec := doReq(t, srv, http.MethodGet, "/admin/budget-templates", "", "")
+	if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
+		t.Errorf("GET /admin/budget-templates without key status = %d, want 401/403", rec.Code)
+	}
+	rec = doReq(t, srv, http.MethodGet, "/admin/budget-templates", "", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET /admin/budget-templates with admin key status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+}
