@@ -30,6 +30,9 @@ package main
 // interpreter, omp, prime-agent all do), never inline.
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,6 +41,7 @@ import (
 
 func init() {
 	registerAgentManager(&HermesConfigManager{}, "hermes", "hermes-agent")
+	registerAgentManager(&OpenClawConfigManager{}, "openclaw")
 }
 
 const (
@@ -434,4 +438,270 @@ func ga3HermesFreshYAML(endpoint, model string) string {
 		"  api_mode: chat_completions",
 		"  provider: " + ga3ProviderName,
 	}, "\n") + "\n"
+}
+
+// --- row 14: openclaw ----------------------------------------------------------
+
+// OpenClawConfigManager manages ~/.openclaw/openclaw.json. The file is
+// JSON5: comments, trailing commas, single-quoted strings and unquoted keys
+// are tolerated on read (converted before json.Unmarshal). On write the
+// merged config is emitted as strict JSON (still valid JSON5); comments from
+// the source file are not carried over.
+type OpenClawConfigManager struct{}
+
+func (o *OpenClawConfigManager) Name() string { return "openclaw" }
+
+func (o *OpenClawConfigManager) DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".openclaw", "openclaw.json"), nil
+}
+
+func (o *OpenClawConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+	if endpoint == "" {
+		endpoint = ga3DefaultEndpoint
+	}
+	if model == "" {
+		model = ga3DefaultModel
+	}
+	cfg, err := ga3UnmarshalJSON5(existing)
+	if err != nil {
+		return nil, nil, err
+	}
+	modelsMap := ga3AsMap(cfg["models"])
+	if modelsMap == nil {
+		modelsMap = map[string]any{}
+		cfg["models"] = modelsMap
+	}
+	providers := ga3AsMap(modelsMap["providers"])
+	if providers == nil {
+		providers = map[string]any{}
+		modelsMap["providers"] = providers
+	}
+	entry := ga3AsMap(providers[ga3ProviderName])
+	if entry == nil {
+		entry = map[string]any{}
+	}
+	entry["baseUrl"] = endpoint
+	// openclaw stores the key reference as ${VAR} — never an inline key.
+	entry["apiKey"] = "${" + ga3KeyEnvVar + "}"
+	entry["auth"] = "api-key"
+	entry["api"] = ga3WireOpenAI
+	mlist, _ := entry["models"].([]any)
+	ours := map[string]any{"id": model}
+	replaced := false
+	for idx, it := range mlist {
+		if im := ga3AsMap(it); im != nil && im["id"] == model {
+			mlist[idx] = ours
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		mlist = append([]any{ours}, mlist...)
+	}
+	entry["models"] = mlist
+	providers[ga3ProviderName] = entry
+
+	agents := ga3AsMap(cfg["agents"])
+	if agents == nil {
+		agents = map[string]any{}
+		cfg["agents"] = agents
+	}
+	defaults := ga3AsMap(agents["defaults"])
+	if defaults == nil {
+		defaults = map[string]any{}
+		agents["defaults"] = defaults
+	}
+	modelSel := ga3AsMap(defaults["model"])
+	if modelSel == nil {
+		modelSel = map[string]any{}
+		defaults["model"] = modelSel
+	}
+	modelSel["primary"] = ga3ProviderName + "/" + model
+
+	changes := map[string]any{
+		"models.providers." + ga3ProviderName: "configured " + endpoint + " (key via ${" + ga3KeyEnvVar + "})",
+		"agents.defaults.model.primary":       ga3ProviderName + "/" + model,
+	}
+	if apiKey != "" {
+		changes["api_key"] = "[ignored: openclaw stores the key reference as ${" + ga3KeyEnvVar + "}]"
+	}
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, changes, nil
+}
+
+// ga3UnmarshalJSON5 parses `existing` as JSON5 (comments, trailing commas,
+// single-quoted strings, unquoted object keys) into a generic map.
+func ga3UnmarshalJSON5(existing []byte) (map[string]any, error) {
+	cfg := map[string]any{}
+	if len(strings.TrimSpace(string(existing))) == 0 {
+		return cfg, nil
+	}
+	js, err := ga3StripJSON5(string(existing))
+	if err != nil {
+		return nil, fmt.Errorf("invalid existing openclaw JSON5 config: %w", err)
+	}
+	if err := json.Unmarshal([]byte(js), &cfg); err != nil {
+		return nil, fmt.Errorf("invalid existing openclaw JSON5 config: %w", err)
+	}
+	return cfg, nil
+}
+
+func ga3JSON5IsIdentStart(c byte) bool {
+	return c == '_' || c == '$' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func ga3JSON5IsIdentChar(c byte) bool {
+	return ga3JSON5IsIdentStart(c) || (c >= '0' && c <= '9')
+}
+
+// ga3StripJSON5 converts a JSON5 document to strict JSON text. It removes
+// // and /* */ comments, drops trailing commas, converts single-quoted
+// strings to double-quoted, and quotes unquoted object keys. Bare literals
+// true/false/null are passed through; any other bare word is an error.
+func ga3StripJSON5(src string) (string, error) {
+	var b strings.Builder
+	n := len(src)
+	i := 0
+	lastSig := byte(0) // last significant char seen outside whitespace/comments
+
+	// peekNS returns the next non-whitespace, non-comment byte at/after j
+	// without consuming (0 at end of input).
+	peekNS := func(j int) byte {
+		for j < n {
+			c := src[j]
+			if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+				j++
+				continue
+			}
+			if c == '/' && j+1 < n && src[j+1] == '/' {
+				for j < n && src[j] != '\n' {
+					j++
+				}
+				continue
+			}
+			if c == '/' && j+1 < n && src[j+1] == '*' {
+				j += 2
+				for j+1 < n && !(src[j] == '*' && src[j+1] == '/') {
+					j++
+				}
+				if j+1 >= n {
+					return 0
+				}
+				j += 2
+				continue
+			}
+			return c
+		}
+		return 0
+	}
+
+	for i < n {
+		c := src[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			b.WriteByte(c)
+			i++
+		case c == '/' && i+1 < n && src[i+1] == '/':
+			for i < n && src[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < n && src[i+1] == '*':
+			j := i + 2
+			for j+1 < n && !(src[j] == '*' && src[j+1] == '/') {
+				j++
+			}
+			if j+1 >= n {
+				return "", errors.New("unterminated block comment")
+			}
+			i = j + 2
+		case c == '"' || c == '\'':
+			quote := c
+			b.WriteByte('"')
+			i++
+			closed := false
+			for i < n {
+				ch := src[i]
+				if ch == '\\' && i+1 < n {
+					nx := src[i+1]
+					switch nx {
+					case '\'':
+						b.WriteByte('\'')
+					case '"':
+						b.WriteString("\\\"")
+					case '\n':
+						// line continuation: drop the escape and the newline
+					default:
+						b.WriteByte(ch)
+						b.WriteByte(nx)
+					}
+					if nx != '\n' {
+						i += 2
+					} else {
+						i += 2
+					}
+					continue
+				}
+				if ch == '\n' {
+					return "", errors.New("raw newline inside JSON5 string")
+				}
+				if ch == quote {
+					closed = true
+					i++
+					break
+				}
+				if ch == '"' {
+					b.WriteString("\\\"")
+					i++
+					continue
+				}
+				b.WriteByte(ch)
+				i++
+			}
+			if !closed {
+				return "", errors.New("unterminated string")
+			}
+			b.WriteByte('"')
+			lastSig = '"'
+		default:
+			if ga3JSON5IsIdentStart(c) {
+				j := i
+				for j < n && ga3JSON5IsIdentChar(src[j]) {
+					j++
+				}
+				ident := src[i:j]
+				switch {
+				case ident == "true" || ident == "false" || ident == "null":
+					b.WriteString(ident)
+				case lastSig == '{' || lastSig == ',':
+					if peekNS(j) != ':' {
+						return "", fmt.Errorf("unexpected bare word %q", ident)
+					}
+					b.WriteString(ga3Quote(ident))
+				default:
+					return "", fmt.Errorf("unexpected bare word %q", ident)
+				}
+				lastSig = 'v'
+				i = j
+				continue
+			}
+			if c == ',' {
+				if nx := peekNS(i + 1); nx == '}' || nx == ']' {
+					// trailing comma: drop it
+					i++
+					continue
+				}
+			}
+			b.WriteByte(c)
+			lastSig = c
+			i++
+		}
+	}
+	return b.String(), nil
 }

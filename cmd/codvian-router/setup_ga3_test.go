@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,6 +47,7 @@ func TestSetupGA3Registrations(t *testing.T) {
 	cases := []struct{ alias, name string }{
 		{"hermes", "hermes"},
 		{"hermes-agent", "hermes"},
+		{"openclaw", "openclaw"},
 	}
 	for _, tc := range cases {
 		m, err := getAgentManager(tc.alias)
@@ -58,7 +60,7 @@ func TestSetupGA3Registrations(t *testing.T) {
 	}
 	list := supportedAgentList()
 	pos := -1
-	for _, w := range []string{"hermes", "hermes-agent"} {
+	for _, w := range []string{"hermes", "hermes-agent", "openclaw"} {
 		idx := -1
 		for i, a := range list {
 			if a == w {
@@ -199,10 +201,99 @@ func TestSetupGA3HermesDefaultPath(t *testing.T) {
 	}
 }
 
+// --- row 14: openclaw ---------------------------------------------------------
+
+func TestSetupGA3OpenClawFreshWrite(t *testing.T) {
+	m := ga3ManagerFor(t, "openclaw")
+	out, changes, err := m.ApplyConfig(nil, "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatalf("openclaw output is not valid JSON/JSON5: %v\n%s", err, out)
+	}
+	prov := ga3AsMap(ga3AsMap(ga3AsMap(cfg["models"])["providers"])["codvian"])
+	if prov == nil {
+		t.Fatalf("models.providers.codvian missing: %s", out)
+	}
+	checks := map[string]string{
+		"baseUrl": "http://127.0.0.1:20128/v1",
+		"apiKey":  "${CODVIAN_ROUTER_API_KEY}",
+		"auth":    "api-key",
+		"api":     "openai-completions",
+	}
+	for k, want := range checks {
+		if prov[k] != want {
+			t.Fatalf("models.providers.codvian.%s = %v, want %q", k, prov[k], want)
+		}
+	}
+	ms, _ := prov["models"].([]any)
+	if len(ms) != 1 || ga3AsMap(ms[0])["id"] != "auto/coding" {
+		t.Fatalf("codvian models list = %v, want one entry id auto/coding", prov["models"])
+	}
+	prim := ga3AsMap(ga3AsMap(ga3AsMap(cfg["agents"])["defaults"])["model"])["primary"]
+	if prim != "codvian/auto/coding" {
+		t.Fatalf("agents.defaults.model.primary = %v, want codvian/auto/coding", prim)
+	}
+	if _, ok := changes["agents.defaults.model.primary"]; !ok {
+		t.Fatalf("changes missing agents.defaults.model.primary: %v", changes)
+	}
+}
+
+func TestSetupGA3OpenClawMergeJSON5KeepsUserSettings(t *testing.T) {
+	m := ga3ManagerFor(t, "openclaw")
+	existing := strings.Join([]string{
+		"{",
+		"  // user config",
+		"  models: {",
+		"    providers: {",
+		"      acme: {",
+		"        baseUrl: 'https://acme.example/v1', // user provider",
+		"        apiKey: \"ACME\",",
+		"        api: \"openai-completions\",",
+		"        models: [{ id: 'acme-large', contextWindow: 128000, maxTokens: 8192 },],",
+		"      },",
+		"    },",
+		"  },",
+		"}",
+	}, "\n")
+	out, _, err := m.ApplyConfig([]byte(existing), "", "", "")
+	if err != nil {
+		t.Fatalf("ApplyConfig on JSON5 input: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatalf("merged output is not valid JSON/JSON5: %v\n%s", err, out)
+	}
+	providers := ga3AsMap(ga3AsMap(cfg["models"])["providers"])
+	acme := ga3AsMap(providers["acme"])
+	if acme == nil {
+		t.Fatalf("user provider acme was destroyed: %s", out)
+	}
+	if acme["baseUrl"] != "https://acme.example/v1" {
+		t.Fatalf("user baseUrl lost: %v", acme["baseUrl"])
+	}
+	am, _ := acme["models"].([]any)
+	if len(am) != 1 || ga3AsMap(am[0])["contextWindow"] != float64(128000) {
+		t.Fatalf("user model entry lost: %v", acme["models"])
+	}
+	if providers["codvian"] == nil {
+		t.Fatalf("codvian provider missing after merge: %s", out)
+	}
+}
+
+func TestSetupGA3OpenClawRejectsBrokenJSON5(t *testing.T) {
+	m := ga3ManagerFor(t, "openclaw")
+	if _, _, err := m.ApplyConfig([]byte("{ not json5 "), "", "", ""); err == nil {
+		t.Fatal("expected an error for unparseable existing config")
+	}
+}
+
 // --- shared entry-point checks: dry-run writes nothing, revert restores ----------
 
 func TestSetupGA3DryRunWritesNothing(t *testing.T) {
-	for _, alias := range []string{"hermes"} {
+	for _, alias := range []string{"hermes", "openclaw"} {
 		t.Run(alias, func(t *testing.T) {
 			home := isolateUserDirs(t)
 			t.Setenv("LOCALAPPDATA", filepath.Join(home, "lapp"))
@@ -227,7 +318,8 @@ func TestSetupGA3DryRunWritesNothing(t *testing.T) {
 
 func TestSetupGA3RevertRestoresBackup(t *testing.T) {
 	seeds := map[string]string{
-		"hermes": "# user config\nproviders:\n  acme:\n    base_url: \"https://acme.example/v1\"\n    key_env: \"ACME_KEY\"\n",
+		"hermes":   "# user config\nproviders:\n  acme:\n    base_url: \"https://acme.example/v1\"\n    key_env: \"ACME_KEY\"\n",
+		"openclaw": "{\n  // user config\n  models: { providers: { acme: { baseUrl: \"https://acme.example/v1\" }, }, },\n}\n",
 	}
 	for alias, seed := range seeds {
 		t.Run(alias, func(t *testing.T) {
