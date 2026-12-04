@@ -83,4 +83,22 @@ func TestDashboardOrgViewWired(t *testing.T) {
 			t.Errorf("org view script does not reference %q", w)
 		}
 	}
+
+	// §A9.2 reachability: a wired view that is not OPENABLE is dead UI.
+	// This must prove the view can actually be reached — a nav button,
+	// a go("org-actions") dispatch, and a per-org Manage action in the
+	// Organizations list that opens it with that org selected. Markup
+	// ids and fetch strings alone do not prove reachability.
+	if !strings.Contains(body, `data-view="org-actions"`) {
+		t.Error("org view has no nav button (data-view=\"org-actions\") — unreachable from the nav")
+	}
+	if !strings.Contains(script, `if(view === "org-actions")`) {
+		t.Error("go() has no org-actions case — the view is unreachable")
+	}
+	if !strings.Contains(script, "data-org-manage") || !strings.Contains(script, `go("org-actions")`) {
+		t.Error("the Organizations list carries no Manage action that opens org-actions")
+	}
+	if !strings.Contains(section, `id="orgActionsSelected"`) {
+		t.Error("org-actions view has no selected-org line for the Manage action to update")
+	}
 }

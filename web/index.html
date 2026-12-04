@@ -679,6 +679,11 @@
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               Organizations
             </button>
+            <!-- A9.2 Organization / Team actions (wired, now reachable) -->
+            <button class="nav-item" data-view="org-actions">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+              Org actions
+            </button>
             <!-- P3-B Evaluation Schedules -->
             <button class="nav-item" data-view="eval-schedules">
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
@@ -702,6 +707,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>
         Audit
       </button>
+      <a class="nav-item" href="/dashboard/tryit">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-14 9V3z"/></svg>
+        API Try-It
+      </a>
       <a class="nav-item" href="https://github.com/raunakiitp/CodvianRouter" target="_blank" rel="noopener" style="text-decoration:none">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6M9 13h6M9 17h6"/></svg>
         Documentation
@@ -3834,7 +3843,7 @@ resp = client.chat.completions.create(
                 <div class="card-head"><h3>Organizations</h3><div class="right"><span class="sub" id="orgsMeta">Loading live data…</span></div></div>
                 <div class="card-body">
                   <table>
-                    <thead><tr><th>Organization</th><th class="num">Teams</th><th class="num">Total Budget</th><th>Default Budget</th><th>Created</th></tr></thead>
+                    <thead><tr><th>Organization</th><th class="num">Teams</th><th class="num">Total Budget</th><th>Default Budget</th><th>Created</th><th>Actions</th></tr></thead>
                     <tbody id="orgsBody"></tbody>
                   </table>
                   <div id="orgsEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No organizations yet — create one to get started.</div>
@@ -3859,6 +3868,7 @@ resp = client.chat.completions.create(
                 <div>
                   <h1>Organization / Team actions</h1>
                   <p>Create orgs and teams, bind/unbind gateway keys, and set member roles — live against POST /api/org and POST /api/org/teams/* (admin key).</p>
+                  <div id="orgActionsSelected" style="margin-top:6px; font-size:13px; color:var(--text-2)">No organization selected — pick one from Organizations, or type ids below.</div>
                 </div>
               </div>
               <div class="card" style="margin-bottom:14px">
@@ -4087,7 +4097,7 @@ resp = client.chat.completions.create(
               <div class="page-head">
                 <div>
                   <h1>Guardrails</h1>
-                  <p>PII redaction, secret redaction, and prompt-injection pattern detection — live from GET /dashboard/guardrails and GET /dashboard/guard.</p>
+                  <p>PII redaction, secret redaction, and prompt-injection pattern detection — live from GET /dashboard/guardrails.</p>
                 </div>
                 <div class="head-actions">
                   <button class="btn" id="gvGuardrailsRefreshBtn">
@@ -4145,8 +4155,10 @@ resp = client.chat.completions.create(
               <div class="card" style="margin-top:14px">
                 <div class="card-head"><h3>Failover — pins escape, delivered calls never replay</h3><div class="right"><span class="sub">Live, since this process started</span></div></div>
                 <div class="card-body" style="font-size:13.5px; color:var(--text-2)">
-                  <p style="margin-top:0">Pinned deployments still escape on retryable failure.</            <div id="gvGrFailover243">
-                    <p style="color:var(--text-2); margin:0">No pin escapes yet.</            </div>
+                  <p style="margin-top:0">Pinned deployments still escape on retryable failure.</p>
+                  <div id="gvGrFailover243">
+                    <p style="color:var(--text-2); margin:0">No pin escapes yet.</p>
+                  </div>
                 </div>
               </div>
 
@@ -4155,7 +4167,8 @@ resp = client.chat.completions.create(
                 <div class="card-body" style="font-size:13.5px; color:var(--text-2)">
                   <p style="margin-top:0">Failover: same model, another region — then equivalent, then self-hosted.</p>
                   <div id="gvGrFailover257">
-                    <p style="color:var(--text-2); margin:0">No region-aware failovers yet.</            </div>
+                    <p style="color:var(--text-2); margin:0">No region-aware failovers yet.</p>
+                  </div>
                 </div>
               </div>
 
@@ -4185,7 +4198,7 @@ resp = client.chat.completions.create(
                 <div class="card-body" style="font-size:13.5px; color:var(--text-2)">
                   <div id="gvGrAsyncEmpty" style="color:var(--text-2); margin:0">No async guardrails configured.</div>
                   <table id="gvGrAsyncTable" style="display:none; margin-top:12px">
-                    <thead><tr><th>Name</th><th>Kind</th><th>Timeout</th><th>Mode</th><th>Status</th></tr></thead>
+                    <thead><tr><th>Name</th><th>Kind</th><th>Endpoint</th><th>Mode</th><th>Status</th></tr></thead>
                     <tbody id="gvGrAsyncBody"></tbody>
                   </table>
                 </div>
@@ -4208,7 +4221,7 @@ resp = client.chat.completions.create(
               </div>
 
               <div class="card" style="margin-bottom:14px">
-                <div class="card-head"><h3>Estimate Request Cost</h3></div>
+                <div class="card-head"><h3>Estimate Request Cost</h3><div class="right"><span class="sub">Live — POST /api/cost/estimate</span></div></div>
                 <div class="card-body">
                   <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px">
                     <div>
@@ -4247,9 +4260,36 @@ resp = client.chat.completions.create(
               </div>
 
               <div class="card" style="margin-top:14px">
-                <div class="card-head"><h3>Cost Reconciliation (Estimate vs Actual)</h3><div class="right"><span class="sub">Live — from GET /api/cost/reconciliation (when implemented)</span></div></div>
+                <div class="card-head"><h3>Cost Reconciliation (Estimate vs Actual)</h3><div class="right"><span class="sub">Live — POST /api/cost/reconcile</span></div></div>
                 <div class="card-body">
-                  <p style="color:var(--text-2); margin-top:0">Estimated vs actual cost tracking for completed requests. Requires cost estimation to be run before the request and actual cost recorded after.</            <div id="costReconciliationEmpty" style="color:var(--text-2); font-size:13.5px">Cost reconciliation requires integration with the chat completion flow — not yet implemented.</div>
+                  <p style="color:var(--text-2); margin-top:0">Compare a past estimate with the usage a provider actually reported. The server prices the actual legs from the price book; a variance is shown only when both sides are priced — never a fabricated number.</p>
+                  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; align-items:end">
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Model
+                      <input id="costReconModel" type="text" autocomplete="off" placeholder="e.g., gpt-4o" style="height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Estimated cost (USD)
+                      <input id="costReconEstCost" type="number" step="any" placeholder="0.01" style="height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Prompt tokens
+                      <input id="costReconPromptTokens" type="number" min="0" placeholder="0" style="height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Completion tokens
+                      <input id="costReconCompletionTokens" type="number" min="0" placeholder="0" style="height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                  </div>
+                  <div class="row" style="gap:14px; align-items:center; margin-top:10px">
+                    <label style="display:flex; gap:6px; align-items:center; font-size:12.5px; color:var(--text-2)"><input id="costReconEstKnown" type="checkbox" /> Estimate was priced</label>
+                    <label style="display:flex; gap:6px; align-items:center; font-size:12.5px; color:var(--text-2)"><input id="costReconSplitKnown" type="checkbox" /> Provider reported a token split</label>
+                    <button class="btn" id="costReconBtn" type="button">Reconcile</button>
+                  </div>
+                  <div id="costReconError" style="color:var(--red); font-weight:600; font-size:12.5px; margin-top:8px"></div>
+                  <div id="costReconResult" style="margin-top:14px; display:none">
+                    <div class="score-row"><span class="t">Status</span><span class="v mono" id="costReconOutStatus">—</span></div>
+                    <div class="score-row"><span class="t">Estimated cost</span><span class="v mono" id="costReconOutEst">—</span></div>
+                    <div class="score-row"><span class="t">Actual cost</span><span class="v mono" id="costReconOutActual">—</span></div>
+                    <div class="score-row"><span class="t">Variance</span><span class="v mono" id="costReconOutVariance">—</span></div>
+                    <div id="costReconOutNote" style="font-size:13px; color:var(--text-2); margin-top:8px"></div>
+                  </div>
                 </div>
               </div>
               </section>
@@ -4521,7 +4561,7 @@ resp = client.chat.completions.create(
   }
 
   /* ---------- Navigation ---------- */
-  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation" };
+  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation", "org-actions":"Organization / Team actions" };
   var viewTimer = null;
   function loadQuotaIntelligence(useKey){
   /* GET /api/quota/intelligence is admin-scoped (guard.go), so the
@@ -4662,7 +4702,7 @@ function orgTeamsRender(orgs, teams){
           "<td class=\"num\">"+o.team_count+"</td>"+
           "<td class=\"num\">"+(o.default_budget_usd>0? "$"+o.default_budget_usd.toFixed(2): "\u2014")+"</td>"+
           "<td style=\"font-size:12px; color:var(--text-3)\">"+escHtmlOrg(o.created_at? new Date(o.created_at).toLocaleDateString(): "\u2014")+"</td>"+
-          "<td class=\"num\">"+roles+"</td></tr>";
+          "<td class=\"num\">"+roles+"</td>"+"<td><button class='btn small' data-org-manage='"+escHtmlOrg(o.id||"")+"'>Manage</button></td></tr>";
       }).join("");
       ob.innerHTML = rows;
     }
@@ -4889,6 +4929,13 @@ function go(view){
     if(view === "audit"){ m10_9LoadAudit(m10_9Keyed); }
     /* Same for Organizations & Teams: live orgs + teams from /api/org. */
     if(view === "org-teams"){ orgTeamsLoad(); }
+    /* A9.1.1: the dedicated Guardrails view reads the live guardrails feed
+       on open (the same feed the Settings → Security section reads). */
+    if(view === "guardrails"){ gvLoadGuardrails(false); }
+    /* A9.2: Organization / Team actions — reachable from the nav button and
+       from each org row's Manage action. The forms are typed inputs, so
+       opening the view runs no loader and never consumes a typed key. */
+    if(view === "org-actions"){ /* forms only; nothing to preload */ }
     /* Same for Evaluation Schedules: live schedules + global run feed,
        refreshed on open (P3-B dashboard wiring). */
     if(view === "eval-schedules"){ evalSchedLoadAll(evalSchedKeyed); }
@@ -14535,6 +14582,286 @@ function go(view){
     var v = $("#view-settings");
     if(v && v.classList.contains("on")) loadGuardrails();
   }, 5000);
+
+  /* ---------- A9.1.1 Guardrails (dedicated P3-D view) ----------
+     Reads the same live feed the Settings → Security section reads
+     (GET /dashboard/guardrails): blocking config, redaction counts,
+     the refusal chain, failover accounts, per-key scoping and the
+     async guardrails. Every figure is a value the server returned;
+     an empty feed keeps an honest empty state, never a fake zero. */
+  function gvLoadGuardrails(useKey){
+    var headers = useKey ? adminHeaders() : adminGetHeaders();
+    if(useKey && !headers) return; /* adminHeaders already toasted */
+    var opts = headers ? {headers: headers} : undefined;
+    fetch("/dashboard/guardrails", opts).then(function(r){
+      if(r.status === 401 || r.status === 403){
+        var kc = $("#gvGuardrailsKeyCard"); if(kc) kc.style.display = "block";
+        throw new Error("needs-key");
+      }
+      if(!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function(d){
+      if(!d) return;
+      var kc = $("#gvGuardrailsKeyCard"); if(kc) kc.style.display = "none";
+      var ec = $("#gvGuardrailsErrorCard"); if(ec) ec.style.display = "none";
+      var cfg = d.config || {};
+      var c = $("#gvGrChecked"); if(c) c.textContent = fmtNum(d.checked || 0);
+      var rd = $("#gvGrRedacted"); if(rd) rd.textContent = fmtNum(d.redacted || 0);
+      var b = $("#gvGrBlocked"); if(b) b.textContent = fmtNum(d.blocked || 0);
+      var pr = $("#gvGrPolicyRefusals"); if(pr) pr.textContent = fmtNum(d.blocked || 0);
+      var uf = $("#gvGrUpstreamFailures"); if(uf) uf.textContent = fmtNum(d.upstream_failures || 0);
+      var sr = d.security_refusals || {};
+      var sv = $("#gvGrSecurityVertex"); if(sv) sv.textContent = fmtNum(sr["vertex-override"] || 0);
+      var sg = $("#gvGrSecurityGuardrail"); if(sg) sg.textContent = fmtNum(sr["unknown-guardrail"] || 0);
+      var rcEl = $("#gvGrRefusalChain");
+      if(rcEl){
+        var rc = d.refusal_chain || null;
+        if(!rc || Number(rc.refusals || 0) === 0){
+          rcEl.innerHTML = '<p style="color:var(--text-2); margin:0">No upstream content refusals yet.</p>';
+        } else {
+          var last = (rc.last_provider || rc.last_model)
+            ? escHtml((rc.last_provider || "—") + " / " + (rc.last_model || "—")) + (rc.last_at ? " · " + escHtml(new Date(rc.last_at).toLocaleTimeString()) : "")
+            : "—";
+          rcEl.innerHTML =
+            '<div class="score-row"><span class="t">Content refusals seen</span><span class="v">' + fmtNum(rc.refusals || 0) + '</span></div>' +
+            '<div class="score-row"><span class="t">Served by a refusal-chain hop</span><span class="v">' + fmtNum(rc.served_via_refusal || 0) + '</span></div>' +
+            '<div class="score-row"><span class="t">Honest refusals (chain exhausted, 403 / -32001)</span><span class="v">' + fmtNum(rc.exhausted || 0) + '</span></div>' +
+            '<div class="score-row"><span class="t">Most recent refusing target</span><span class="v" style="font-size:12.5px">' + last + '</span></div>';
+        }
+      }
+      var foEl = $("#gvGrFailover243");
+      if(foEl){
+        var fo = d.failover_243 || null;
+        var escapes = fo ? Number(fo.pin_escapes || 0) : 0;
+        var replays = fo ? Number(fo.tool_replays_suppressed || 0) : 0;
+        var early = Number(d.early_refusals || 0);
+        var named = Number(d.stream_errors_named || 0);
+        if(escapes === 0 && replays === 0 && early === 0 && named === 0){
+          foEl.innerHTML = '<p style="color:var(--text-2); margin:0">No pin escapes yet.</p>';
+        } else {
+          var lastPin = (fo && fo.last_pin) ? escHtml(fo.last_pin + " → " + (fo.last_escaped_to || "—")) + (fo.last_escape_at ? " · " + escHtml(new Date(fo.last_escape_at).toLocaleTimeString()) : "") : "—";
+          foEl.innerHTML =
+            '<div class="score-row"><span class="t">Pin escapes (pinned deployment failed, next target served)</span><span class="v">' + fmtNum(escapes) + '</span></div>' +
+            '<div class="score-row"><span class="t">Most recent escape</span><span class="v" style="font-size:12.5px">' + lastPin + '</span></div>' +
+            '<div class="score-row"><span class="t">Delivered tool calls suppressed on fallback (never replayed)</span><span class="v">' + fmtNum(replays) + '</span></div>' +
+            '<div class="score-row"><span class="t">Keys refused before the body was read (over budget / over traffic)</span><span class="v">' + fmtNum(early) + '</span></div>' +
+            '<div class="score-row"><span class="t">Stream errors that named their deployment</span><span class="v">' + fmtNum(named) + '</span></div>';
+        }
+      }
+      var frEl = $("#gvGrFailover257");
+      if(frEl){
+        var fr = d.failover_257 || null;
+        var cross = fr ? Number(fr.cross_region || 0) : 0;
+        var equiv = fr ? Number(fr.equivalent_model || 0) : 0;
+        var host = fr ? Number(fr.self_hosted || 0) : 0;
+        if(cross === 0 && equiv === 0 && host === 0){
+          frEl.innerHTML = '<p style="color:var(--text-2); margin:0">No region-aware failovers yet.</p>';
+        } else {
+          var lastStep = (fr && fr.last_step) ? escHtml(fr.last_step + (fr.last_provider ? " → " + fr.last_provider : "") + (fr.last_model ? " / " + fr.last_model : "")) + (fr.last_at ? " · " + escHtml(new Date(fr.last_at).toLocaleTimeString()) : "") : "—";
+          frEl.innerHTML =
+            '<div class="score-row"><span class="t">Same model, another region (cross-region failover)</span><span class="v">' + fmtNum(cross) + '</span></div>' +
+            '<div class="score-row"><span class="t">Equivalent model from another provider</span><span class="v">' + fmtNum(equiv) + '</span></div>' +
+            '<div class="score-row"><span class="t">Self-hosted open-weight model (last resort)</span><span class="v">' + fmtNum(host) + '</span></div>' +
+            '<div class="score-row"><span class="t">Most recent region step</span><span class="v" style="font-size:12.5px">' + lastStep + '</span></div>';
+        }
+      }
+      var ksEl = $("#gvGrKeyScoping");
+      if(ksEl){
+        var ks = d.key_scoping || null;
+        var scoped = ks ? Number(ks.scoped_keys || 0) : 0;
+        var total = ks ? Number(ks.total_keys || 0) : 0;
+        var evals = ks ? Number(ks.scoped_evals || 0) : 0;
+        if(!ks || scoped === 0){
+          ksEl.innerHTML = '<p style="color:var(--text-2); margin:0">No key scopes a list — every key runs global config.</p>';
+        } else {
+          var ksRows = (ks.keys || []).map(function(k){
+            var names = (k.guardrails || []).map(function(g){ return escHtml(g); }).join(", ");
+            return '<div class="score-row"><span class="t">' + escHtml(k.name || k.id || "") + ' <span class="mono">' + escHtml(k.id || "") + '</span></span><span class="v" style="font-size:12.5px">' + names + '</span></div>';
+          }).join("");
+          ksEl.innerHTML =
+            '<div class="score-row"><span class="t">Keys running only their listed guardrails</span><span class="v">' + fmtNum(scoped) + ' of ' + fmtNum(total) + '</span></div>' +
+            '<div class="score-row"><span class="t">Request-stage evaluations under a scope (since start)</span><span class="v">' + fmtNum(evals) + '</span></div>' + ksRows;
+        }
+      }
+      var pill = $("#gvGrPill");
+      if(pill){
+        var blocks = [];
+        if(cfg.block_pii) blocks.push("PII");
+        if(cfg.block_secrets) blocks.push("secrets");
+        if(cfg.block_injection) blocks.push("injection");
+        pill.textContent = blocks.length ? "Blocking: " + blocks.join(", ") : "Log redaction always on";
+      }
+      var cfgTable = $("#gvGrConfigTable"), cfgBody = $("#gvGrConfigBody"), cfgEmpty = $("#gvGrConfigEmpty");
+      if(cfgTable && cfgBody && cfgEmpty){
+        var types = d.types || [];
+        if(types.length === 0){
+          cfgTable.style.display = "none";
+          cfgEmpty.textContent = "No guardrail types reported.";
+          cfgEmpty.style.display = "";
+        } else {
+          cfgEmpty.style.display = "none";
+          cfgTable.style.display = "";
+          cfgBody.innerHTML = types.map(function(t){
+            var kind = t.kind || "custom";
+            var blocking = (kind === "pii" && cfg.block_pii) || (kind === "secret" && cfg.block_secrets) || (kind === "injection" && cfg.block_injection);
+            var action = blocking ? "block (403)" : "redact in logs";
+            var custom = (kind === "custom") ? "yes" : "—";
+            return '<tr><td class="mono">' + escHtml(t.pattern) + '</td><td>' + action + '</td><td>' + custom + '</td><td>' + (t.enabled ? "on" : "off") + '</td></tr>';
+          }).join("");
+        }
+      }
+      var asyncTable = $("#gvGrAsyncTable"), asyncBody = $("#gvGrAsyncBody"), asyncEmpty = $("#gvGrAsyncEmpty");
+      if(asyncTable && asyncBody && asyncEmpty){
+        var asyncList = d.async || [];
+        if(asyncList.length === 0){
+          asyncTable.style.display = "none";
+          asyncEmpty.textContent = "No async guardrails configured.";
+          asyncEmpty.style.display = "";
+        } else {
+          asyncEmpty.style.display = "none";
+          asyncTable.style.display = "";
+          asyncBody.innerHTML = asyncList.map(function(a){
+            var status = a.has_checker ? "checker registered" : "no checker (config only)";
+            return '<tr><td><b style="color:var(--text)">' + escHtml(a.name || "") + '</b></td><td class="mono">' + escHtml(a.kind || "") + '</td><td class="mono">' + escHtml(a.endpoint || "—") + '</td><td>' + escHtml(a.mode || "sync") + '</td><td>' + status + '</td></tr>';
+          }).join("");
+        }
+      }
+    }).catch(function(err){
+      if(err && err.message === "needs-key") return; /* key card already shown */
+      var ec = $("#gvGuardrailsErrorCard"), el = $("#gvGuardrailsError");
+      if(ec && el){ el.textContent = "Could not load guardrails: " + (err && err.message ? err.message : "fetch failed"); ec.style.display = "block"; }
+    });
+  }
+  if($("#gvGuardrailsRefreshBtn")){ $("#gvGuardrailsRefreshBtn").addEventListener("click", function(){ gvLoadGuardrails(false); }); }
+  if($("#gvGuardrailsLoadBtn")){ $("#gvGuardrailsLoadBtn").addEventListener("click", function(){ gvLoadGuardrails(true); }); }
+  if($("#guardrailsRefreshConfigBtn")){ $("#guardrailsRefreshConfigBtn").addEventListener("click", function(){ gvLoadGuardrails(false); }); }
+
+  /* ---------- A9.1.2 Cost Estimation (P3-C) ----------
+     POST /api/cost/estimate prices a request locally (no provider
+     call): the server counts the prompt tokens, estimates the
+     completion leg and prices both from the price book.
+     POST /api/cost/reconcile compares a past estimate with the usage
+     a provider actually reported. Both are admin-scoped, so the
+     operator key is sent via adminHeaders() and never stored. Every
+     figure shown is the server's; an unpriced model reads as
+     unknown, never $0. */
+  function costEstShowResult(d){
+    var box = $("#costEstResult"); if(!box) return;
+    box.style.display = "block";
+    var set = function(id, v){ var el = $("#" + id); if(el) el.textContent = v; };
+    set("costEstOutModel", d.model || "—");
+    set("costEstOutPromptTokens", d.prompt_tokens != null ? (fmtNum(d.prompt_tokens) + (d.prompt_tokens_source ? " (" + d.prompt_tokens_source + ")" : "")) : "—");
+    set("costEstOutEstCompletion", d.estimated_completion_tokens != null ? (fmtNum(d.estimated_completion_tokens) + (d.completion_tokens_source ? " (" + d.completion_tokens_source + ")" : "")) : "—");
+    set("costEstOutCost", d.cost_known ? ("$" + Number(d.estimated_cost_usd || 0).toFixed(6)) : "unknown");
+    set("costEstOutCostKnown", d.cost_known ? "yes" : "no");
+    set("costEstOutPriceSource", d.price_source || "unknown");
+    var bd = d.breakdown || {};
+    var bdEl = $("#costEstOutBreakdown");
+    if(bdEl){
+      var rows = [];
+      rows.push('<div class="score-row"><span class="t">Input leg</span><span class="v">' + (bd.input_price_per_1m != null ? "$" + Number(bd.input_cost_usd || 0).toFixed(6) : "unpriced") + '</span></div>');
+      rows.push('<div class="score-row"><span class="t">Output leg</span><span class="v">' + (bd.output_price_per_1m != null ? "$" + Number(bd.output_cost_usd || 0).toFixed(6) : "unpriced") + '</span></div>');
+      if(bd.cached_input_price_per_1m != null) rows.push('<div class="score-row"><span class="t">Cached-input rate (per 1M)</span><span class="v">$' + Number(bd.cached_input_price_per_1m).toFixed(4) + '</span></div>');
+      bdEl.innerHTML = rows.join("");
+    }
+    var warnEl = $("#costEstOutWarning");
+    if(warnEl) warnEl.textContent = d.warning || d.estimate_note || "";
+  }
+  function costEstimateRun(){
+    var errEl = $("#costEstError");
+    var model = ($("#costEstModel") || {value:""}).value.trim();
+    var msgsRaw = ($("#costEstMessages") || {value:""}).value.trim();
+    if(!model){ if(errEl) errEl.textContent = "Model is required."; return; }
+    var messages;
+    try { messages = msgsRaw ? JSON.parse(msgsRaw) : []; }
+    catch(e){ if(errEl) errEl.textContent = "Messages must be a JSON array: " + e.message; return; }
+    if(!Array.isArray(messages) || messages.length === 0){ if(errEl) errEl.textContent = "Messages must be a non-empty JSON array."; return; }
+    if(errEl) errEl.textContent = "";
+    var maxTok = parseInt(($("#costEstMaxTokens") || {value:""}).value, 10);
+    var body = {model: model, messages: messages};
+    if(maxTok > 0) body.max_tokens = maxTok;
+    var headers = adminHeaders();
+    if(!headers) return;
+    fetch("/api/cost/estimate", {method: "POST", headers: headers, body: JSON.stringify(body)}).then(function(r){
+      if(r.status === 401 || r.status === 403){ var kc = $("#costEstKeyCard"); if(kc) kc.style.display = "block"; throw new Error("needs-key"); }
+      if(!r.ok) return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); });
+      return r.json();
+    }).then(function(d){
+      var kc = $("#costEstKeyCard"); if(kc) kc.style.display = "none";
+      var ec = $("#costEstErrorCard"); if(ec) ec.style.display = "none";
+      costEstShowResult(d);
+    }).catch(function(err){
+      if(err && err.message === "needs-key") return;
+      var ec = $("#costEstErrorCard"), el = $("#costEstError");
+      if(el) el.textContent = "Could not estimate: " + (err && err.message ? err.message : "fetch failed");
+      if(ec) ec.style.display = "block";
+    });
+  }
+  if($("#costEstimateBtn")){ $("#costEstimateBtn").addEventListener("click", costEstimateRun); }
+  if($("#costEstLoadBtn")){ $("#costEstLoadBtn").addEventListener("click", costEstimateRun); }
+  if($("#costEstimateClearBtn")){ $("#costEstimateClearBtn").addEventListener("click", function(){
+    ["costEstModel", "costEstMaxTokens", "costEstMessages"].forEach(function(id){ var el = $("#" + id); if(el) el.value = ""; });
+    var box = $("#costEstResult"); if(box) box.style.display = "none";
+    var ec = $("#costEstErrorCard"); if(ec) ec.style.display = "none";
+  }); }
+  function costReconcileRun(){
+    var errEl = $("#costReconError");
+    var get = function(id){ return ($("#" + id) || {value:""}).value.trim(); };
+    var model = get("costReconModel");
+    if(!model){ if(errEl) errEl.textContent = "Model is required."; return; }
+    if(errEl) errEl.textContent = "";
+    var body = {
+      model: model,
+      estimated_cost_usd: parseFloat(get("costReconEstCost") || "0") || 0,
+      estimate_known: !!($("#costReconEstKnown") && $("#costReconEstKnown").checked),
+      usage: {
+        prompt_tokens: parseInt(get("costReconPromptTokens") || "0", 10) || 0,
+        completion_tokens: parseInt(get("costReconCompletionTokens") || "0", 10) || 0
+      },
+      split_known: !!($("#costReconSplitKnown") && $("#costReconSplitKnown").checked)
+    };
+    var headers = adminHeaders();
+    if(!headers) return;
+    fetch("/api/cost/reconcile", {method: "POST", headers: headers, body: JSON.stringify(body)}).then(function(r){
+      if(r.status === 401 || r.status === 403){ var kc = $("#costEstKeyCard"); if(kc) kc.style.display = "block"; throw new Error("needs-key"); }
+      if(!r.ok) return r.json().then(function(j){ throw new Error("HTTP " + r.status + (j && j.error && j.error.message ? ": " + j.error.message : "")); });
+      return r.json();
+    }).then(function(d){
+      var kc = $("#costEstKeyCard"); if(kc) kc.style.display = "none";
+      var out = $("#costReconResult"); if(out) out.style.display = "block";
+      var set = function(id, v){ var el = $("#" + id); if(el) el.textContent = v; };
+      set("costReconOutStatus", d.status || "—");
+      set("costReconOutEst", "$" + Number(d.estimated_cost_usd || 0).toFixed(6));
+      var actualKnown = (d.status === "reconciled" || d.status === "estimate_unknown");
+      set("costReconOutActual", actualKnown ? ("$" + Number(d.actual_cost_usd || 0).toFixed(6)) : "unknown");
+      set("costReconOutVariance", d.status === "reconciled"
+        ? ("$" + Number(d.variance_usd || 0).toFixed(6) + (d.variance_pct != null ? " (" + Number(d.variance_pct).toFixed(2) + "%)" : ""))
+        : "— (shown only when both sides are priced)");
+      set("costReconOutNote", d.note || "");
+    }).catch(function(err){
+      if(err && err.message === "needs-key") return;
+      var ec = $("#costEstErrorCard"), el = $("#costEstError");
+      if(el) el.textContent = "Could not reconcile: " + (err && err.message ? err.message : "fetch failed");
+      if(ec) ec.style.display = "block";
+    });
+  }
+  if($("#costReconBtn")){ $("#costReconBtn").addEventListener("click", costReconcileRun); }
+
+  /* ---------- A9.2 Organization / Team actions: Manage row action ----------
+     The Organizations table gains a Manage action per row; it opens the
+     Organization / Team actions view with that org pre-selected in the
+     create-team and set-role forms, so the operator never retypes the id. */
+  document.addEventListener("click", function(e){
+    var b = e.target && e.target.closest ? e.target.closest("[data-org-manage]") : null;
+    if(!b) return;
+    var orgId = b.getAttribute("data-org-manage") || "";
+    var sel = $("#orgActionsSelected");
+    if(sel) sel.textContent = orgId ? ("Managing organization " + orgId) : "No organization selected — pick one from Organizations, or type ids below.";
+    var orgInput = $("#teamCreateOrgId"); if(orgInput) orgInput.value = orgId;
+    var roleOrg = $("#roleOrgId"); if(roleOrg) roleOrg.value = orgId;
+    go("org-actions");
+  });
+
 
   /* ---------- Plugins: live registry + counts ---------- */
   /* Everything comes from GET /dashboard/plugins — one row per

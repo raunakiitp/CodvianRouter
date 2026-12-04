@@ -1,13 +1,15 @@
-// Package web embeds the approved Codvian Router dashboard (a single
-// self-contained HTML file, web/index.html) so the binary serves it
-// with no runtime file dependency. Provider data is live from
-// GET /api/providers (an unauthenticated feed — it carries no secrets);
-// the remaining sections still show sample data, labelled "Demo data"
-// in the page, until their live feeds land.
-// Design source of truth: the exported artifact at
-// ~/workspace/your_files/codvian-router-dashboard/codvian-router-dashboard.html
-// (pure black / pure white themes, lime palette, borderless curved
-// cards, smooth section transitions, no Playground section).
+// Package web embeds the approved Codvian Router dashboard and the
+// try-it explorer so the binary serves both with no runtime file
+// dependency. The dashboard is the operator UI at GET /dashboard; the
+// try-it explorer is a static client at GET /dashboard/tryit that sends
+// its requests back to the router it was served from.
+//
+// Both pages read live feeds (GET /api/providers, GET /dashboard/*); the
+// dashboard holds no sample or demo data — every section renders live
+// values or an honest empty state. Design source of truth: the dashboard's
+// own design tokens in web/index.html (pure black / pure white themes,
+// lime palette, borderless curved cards, smooth section transitions, no
+// Playground section).
 package web
 
 import _ "embed"
@@ -16,6 +18,13 @@ import _ "embed"
 var (
 	//go:embed index.html
 	IndexHTML []byte
+
+	// TryItHTML is the standalone try-it explorer page served at
+	// GET /dashboard/tryit. It is generated from the guard route table
+	// (scripts/gen-api-docs.py) and sends its requests only to the
+	// router it was served from.
+	//go:embed tryit.html
+	TryItHTML []byte
 
 	// CatalogAuditJSON is the last committed catalog freshness
 	// audit (docs/catalog-audit-<date>.json, produced by
