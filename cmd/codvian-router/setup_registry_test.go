@@ -11,7 +11,7 @@ import (
 )
 
 func TestSetupRegistryRegisterAndLookup(t *testing.T) {
-	m := &CodeVNConfigManager{}
+	m := &CodvianConfigManager{}
 	registerAgentManager(m, "regtest", "regtest-alias")
 	defer func() {
 		delete(extraAgentManagers, "regtest")
@@ -32,8 +32,8 @@ func TestSetupRegistryRegisterAndLookup(t *testing.T) {
 	if found != 2 {
 		t.Fatalf("supportedAgentList() missing registered aliases (found %d): %v", found, list)
 	}
-	if list[0] != "codevn" {
-		t.Fatalf("supportedAgentList()[0] = %q, want codevn first", list[0])
+	if list[0] != "codvian" {
+		t.Fatalf("supportedAgentList()[0] = %q, want codvian first", list[0])
 	}
 }
 

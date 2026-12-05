@@ -205,25 +205,25 @@ func runDoctorTo(opts options, out io.Writer) int {
 		}
 	}
 
-	// Agent integration check (CodeVN)
-	codevnConfigPath := os.Getenv("CODEVN_CONFIG_PATH")
-	if codevnConfigPath == "" {
+	// Agent integration check (Codvian)
+	codvianConfigPath := os.Getenv("CODVIAN_CONFIG_PATH")
+	if codvianConfigPath == "" {
 		if home, err := os.UserHomeDir(); err == nil {
-			codevnConfigPath = filepath.Join(home, ".codevn", "config.json")
+			codvianConfigPath = filepath.Join(home, ".codvian", "config.json")
 		}
 	}
-	if codevnConfigPath != "" {
-		if data, err := os.ReadFile(codevnConfigPath); err == nil {
+	if codvianConfigPath != "" {
+		if data, err := os.ReadFile(codvianConfigPath); err == nil {
 			var cvn map[string]any
 			if json.Unmarshal(data, &cvn) == nil {
 				endpoint, _ := cvn["api_endpoint"].(string)
 				model, _ := cvn["model"].(string)
-				add("PASS", "agent integration (CodeVN)", fmt.Sprintf("configured at %s (endpoint: %s, model: %s)", codevnConfigPath, endpoint, model))
+				add("PASS", "agent integration (Codvian)", fmt.Sprintf("configured at %s (endpoint: %s, model: %s)", codvianConfigPath, endpoint, model))
 			} else {
-				add("WARN", "agent integration (CodeVN)", fmt.Sprintf("%s exists but has invalid JSON", codevnConfigPath))
+				add("WARN", "agent integration (Codvian)", fmt.Sprintf("%s exists but has invalid JSON", codvianConfigPath))
 			}
 		} else {
-			add("WARN", "agent integration (CodeVN)", "not configured yet (run `codvian-router setup codevn` to integrate)")
+			add("WARN", "agent integration (Codvian)", "not configured yet (run `codvian-router setup codvian` to integrate)")
 		}
 	}
 

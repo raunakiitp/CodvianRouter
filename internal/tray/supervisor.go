@@ -477,12 +477,12 @@ func (s *Supervisor) monitor() {
 			// Unexpected exit.
 			s.lastErr = err
 			if s.autoRestarts >= maxAutoRestarts {
+				s.removePIDFile()
 				s.state = "stopped"
 				s.cmd = nil
 				doneCh := s.doneCh
 				s.mu.Unlock()
 				close(doneCh)
-				s.removePIDFile()
 				return
 			}
 			s.autoRestarts++

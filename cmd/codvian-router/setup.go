@@ -24,27 +24,27 @@ type AgentConfigManager interface {
 	ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error)
 }
 
-// CodeVNConfigManager manages configuration for CodeVN.
-type CodeVNConfigManager struct{}
+// CodvianConfigManager manages configuration for Codvian.
+type CodvianConfigManager struct{}
 
-func (c *CodeVNConfigManager) Name() string { return "CodeVN" }
+func (c *CodvianConfigManager) Name() string { return "Codvian" }
 
-func (c *CodeVNConfigManager) DefaultConfigPath() (string, error) {
-	if custom := os.Getenv("CODEVN_CONFIG_PATH"); custom != "" {
+func (c *CodvianConfigManager) DefaultConfigPath() (string, error) {
+	if custom := os.Getenv("CODVIAN_CONFIG_PATH"); custom != "" {
 		return custom, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".codevn", "config.json"), nil
+	return filepath.Join(home, ".codvian", "config.json"), nil
 }
 
-func (c *CodeVNConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
+func (c *CodvianConfigManager) ApplyConfig(existing []byte, endpoint, model, apiKey string) ([]byte, map[string]any, error) {
 	cfgMap := make(map[string]any)
 	if len(existing) > 0 {
 		if err := json.Unmarshal(existing, &cfgMap); err != nil {
-			return nil, nil, fmt.Errorf("invalid existing CodeVN config JSON: %w", err)
+			return nil, nil, fmt.Errorf("invalid existing Codvian config JSON: %w", err)
 		}
 	}
 	changes := make(map[string]any)
@@ -895,8 +895,8 @@ func getAgentManager(agentName string) (AgentConfigManager, error) {
 		return m, nil
 	}
 	switch strings.ToLower(strings.TrimSpace(agentName)) {
-	case "", "codevn":
-		return &CodeVNConfigManager{}, nil
+	case "", "codvian":
+		return &CodvianConfigManager{}, nil
 	case "claude", "claude-code":
 		return &ClaudeConfigManager{}, nil
 	case "continue":
@@ -929,9 +929,17 @@ func getAgentManager(agentName string) (AgentConfigManager, error) {
 
 // runSetupIO executes the agent setup workflow with testable streams.
 func runSetupIO(opts options, args []string, out, errOut io.Writer) int {
-	agentName := "codevn"
+	agentName := "codvian"
 	if len(args) > 0 {
 		agentName = args[0]
+	}
+
+	if agentName == "--list" || agentName == "list" {
+		fmt.Fprintln(out, "Supported agents:")
+		for _, name := range supportedAgentList() {
+			fmt.Fprintf(out, "  %s\n", name)
+		}
+		return 0
 	}
 
 	if reason, refused := setupRefusalFor(agentName); refused {
@@ -1057,10 +1065,10 @@ func runSetupIO(opts options, args []string, out, errOut io.Writer) int {
 		fmt.Fprintf(out, "  - %s: %v\n", k, v)
 	}
 	fmt.Fprintf(out, "\nTo launch %s:\n", mgr.Name())
-	if agentName == "codevn" {
-		fmt.Fprintf(out, "  codevn\n")
+	if agentName == "codvian" {
+		fmt.Fprintf(out, "  codvian\n")
 		fmt.Fprintf(out, "or run through router:\n")
-		fmt.Fprintf(out, "  codvian-router run codevn --model %s\n", opts.model)
+		fmt.Fprintf(out, "  codvian-router run codvian --model %s\n", opts.model)
 	} else if agentName == "codex" || agentName == "codex-cli" || agentName == "openai-codex" {
 		fmt.Fprintf(out, "  codex\n")
 		fmt.Fprintf(out, "or run through router:\n")

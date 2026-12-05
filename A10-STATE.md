@@ -42,11 +42,11 @@ keys (list/add/rotate/revoke; secret shown once, 0600 --key-file), budgets (show
 - The `tray` GUI icon is NOT built (honest decision recorded above).
 - `eval` leaves the reasoning-cache handle open no longer (#261 fixed it), but the in-process eval test still cannot clean a temp HOME on Windows without the subprocess guard used by the tests.
 - `status` for a directly-started (non-supervised) gateway reports the pid-file absence — honest, but it does not describe a running serve process.
-- `doctor` MCP check covers CodeVN only (`doctor_configure_mcp.go:209-226`); it is NOT extended to all 43 supported agents — extending it would require per-agent config discovery that does not exist, so it is recorded honestly as CodeVN-only.
+- `doctor` MCP check covers Codvian only (`doctor_configure_mcp.go:209-226`); it is NOT extended to all 43 supported agents — extending it would require per-agent config discovery that does not exist, so it is recorded honestly as Codvian-only.
 
 - Operator session listing: NOT BUILT — no endpoint or dashboard view exists; disable/reset only force 401. A session-list endpoint + dashboard view would require session-store listing that is not implemented.
-- Translators view: NOT BUILT — currently derived from /api/providers, not the translate registry; no per-pair status. Wiring to the translate registry with per-pair status is not implemented.
-- Compression analytics: NOT BUILT — per-provider only, no per-mode/time series; adding per-mode/time series requires a ledger dimension that does not exist.
+- Translators view: HALF-BUILT — live from /api/providers with real wire formats and derived pairs (10 formats / 9 pairs, test-pinned), but no per-pair status. Wiring to the translate registry with per-pair status is not implemented.
+- Compression analytics: HALF-BUILT — live with window totals + per-provider savings table (test-pinned), but no per-mode/time-series breakdown; the ledger has no per-mode dimension (`CompressionByProvider` is by provider). Adding per-mode/time-series requires a ledger dimension that does not exist.
 
 ## Final counts (recounted on merged main `47371748`, fresh clone; this file lags the follow-up docs PR by one commit by design)
 - **67 leaf CLI commands** (36 top-level words) — test-pinned by `TestCLIDocsReadmeCountMatches`.

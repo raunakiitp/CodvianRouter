@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestSetupCodeVNDryRun(t *testing.T) {
+func TestSetupCodvianDryRun(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
 
@@ -21,7 +21,7 @@ func TestSetupCodeVNDryRun(t *testing.T) {
 		endpoint:   "http://127.0.0.1:20128/v1",
 	}
 
-	exitCode := runSetupIO(opts, []string{"codevn"}, &out, &errOut)
+	exitCode := runSetupIO(opts, []string{"codvian"}, &out, &errOut)
 	if exitCode != 0 {
 		t.Fatalf("expected exit 0, got %d: %s", exitCode, errOut.String())
 	}
@@ -43,7 +43,7 @@ func TestSetupCodeVNDryRun(t *testing.T) {
 	}
 }
 
-func TestSetupCodeVNFreshWrite(t *testing.T) {
+func TestSetupCodvianFreshWrite(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "sub", "config.json")
 
@@ -55,7 +55,7 @@ func TestSetupCodeVNFreshWrite(t *testing.T) {
 		apiKey:     "crk_test_key_123",
 	}
 
-	exitCode := runSetupIO(opts, []string{"codevn"}, &out, &errOut)
+	exitCode := runSetupIO(opts, []string{"codvian"}, &out, &errOut)
 	if exitCode != 0 {
 		t.Fatalf("expected exit 0, got %d: %s", exitCode, errOut.String())
 	}
@@ -87,7 +87,7 @@ func TestSetupCodeVNFreshWrite(t *testing.T) {
 	}
 }
 
-func TestSetupCodeVNMergePreservesUserSettings(t *testing.T) {
+func TestSetupCodvianMergePreservesUserSettings(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
 
@@ -108,7 +108,7 @@ func TestSetupCodeVNMergePreservesUserSettings(t *testing.T) {
 		endpoint:   "http://127.0.0.1:20128/v1",
 	}
 
-	exitCode := runSetupIO(opts, []string{"codevn"}, &out, &errOut)
+	exitCode := runSetupIO(opts, []string{"codvian"}, &out, &errOut)
 	if exitCode != 0 {
 		t.Fatalf("expected exit 0, got %d: %s", exitCode, errOut.String())
 	}
@@ -150,7 +150,7 @@ func TestSetupCodeVNMergePreservesUserSettings(t *testing.T) {
 	}
 }
 
-func TestSetupCodeVNRevert(t *testing.T) {
+func TestSetupCodvianRevert(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
 	bakPath := cfgPath + ".bak"
@@ -171,7 +171,7 @@ func TestSetupCodeVNRevert(t *testing.T) {
 		revert:     true,
 	}
 
-	exitCode := runSetupIO(opts, []string{"codevn"}, &out, &errOut)
+	exitCode := runSetupIO(opts, []string{"codvian"}, &out, &errOut)
 	if exitCode != 0 {
 		t.Fatalf("expected exit 0, got %d: %s", exitCode, errOut.String())
 	}

@@ -23,7 +23,7 @@ var setupRefusals = map[string]string{}
 func registerAgentManager(mgr AgentConfigManager, aliases ...string) {
 	for _, a := range aliases {
 		key := strings.ToLower(strings.TrimSpace(a))
-		if key == "" || key == "codevn" {
+		if key == "" || key == "codvian" {
 			continue
 		}
 		if _, dup := extraAgentManagers[key]; !dup {
@@ -43,7 +43,7 @@ func lookupExtraAgentManager(agentName string) (AgentConfigManager, bool) {
 // supportedAgentList returns every agent alias setup answers to: the 13
 // built-ins first, then registered extras in registration order.
 func supportedAgentList() []string {
-	builtIn := []string{"codevn", "claude", "continue", "codex", "opencode", "cursor", "cline", "aider", "gemini", "qwen", "goose", "roo", "kilo"}
+	builtIn := []string{"codvian", "claude", "continue", "codex", "opencode", "cursor", "cline", "aider", "gemini", "qwen", "goose", "roo", "kilo"}
 	return append(builtIn, extraAgentAliases...)
 }
 

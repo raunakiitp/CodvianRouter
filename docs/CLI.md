@@ -231,8 +231,8 @@ First-run setup, interactive or non-interactive. Prefer `--api-key-env` over
 codvian-router [--config PATH] setup [agent] [--model M] [--endpoint E] [--dry-run] [--revert|--rollback]
 ```
 
-One-command guided setup for an AI coding agent (default `codevn`). 43 agent
-aliases are supported — the 13 built-ins (`codevn`, `claude`, `continue`,
+One-command guided setup for an AI coding agent (default `codvian`). 43 agent
+aliases are supported — the 13 built-ins (`codvian`, `claude`, `continue`,
 `codex`, `opencode`, `cursor`, `cline`, `aider`, `gemini`, `qwen`, `goose`,
 `roo`, `kilo`) plus 30 registered aliases (`zcode`, `forge`/`forgecode`,
 `jcode`, `codewhale`/`deepseek-tui`, `droid`, `smelt`, `grok-build`, `crush`,
