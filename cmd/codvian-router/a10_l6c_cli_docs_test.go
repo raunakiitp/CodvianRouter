@@ -18,6 +18,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -270,6 +271,13 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmeNum != want {
 		t.Errorf("README.md says %d test functions, but the tree has %d (%d standard func TestX(t *testing.T) + TestMain)", readmeNum, want, want)
 	}
+
+	// Package count.
+	readmePkgs := readmePackageCount(text)
+	wantPkgs := countPackages(filepath.Join("..", ".."))
+	if readmePkgs != wantPkgs {
+		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
+	}
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
@@ -308,6 +316,38 @@ func countTestFuncs(root string) int {
 	}
 	walk(root)
 	return standard
+}
+
+func countPackages(root string) int {
+	cmd := exec.Command("go", "list", "./...")
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	return len(strings.Fields(string(out)))
+}
+
+func readmePackageCount(text string) int {
+	marker := " packages"
+	idx := strings.LastIndex(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	before := text[:idx]
+	start := strings.LastIndex(before, "**")
+	if start < 0 {
+		return -1
+	}
+	end := strings.LastIndex(before[:start], "**")
+	if end < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[end+2:start], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 func isStandardTestFunc(line string) bool {

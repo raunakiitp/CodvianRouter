@@ -59,3 +59,8 @@ Each item names the file(s), the test(s) that prove it, and the removal run that
 - Fresh clone: `go build -buildvcs=false ./...` clean; `go vet -buildvcs=false ./...` clean; full suite green.
 - Node-driver dashboard tests (`TestDashboardM10_*` / `TestDashboardT5*`) fail locally only with "node.exe Access is denied" (Hermes-bundled node cannot exec on this host — documented infra limitation; they pass in CI).
 - `go test -race` cannot run locally (no gcc on this Windows host); CI runs it.
+
+## Nightly-eval (scheduled) watch
+- Schedule: cron `0 2 * * *` (02:00 UTC = 07:30 IST daily), job `eval-scorecard`, mock engine only — `.github/workflows/nightly-eval.yml`.
+- Runs observed: `47254759387` (2026-12-04, failure) and `47508064715` (2026-12-05, success — the expected ~07:30 IST run, delayed to 10:11 UTC / 15:41 IST by runner scheduling, completed green).
+- Per §4: no `nightly-eval passes` claim except from this real scheduled green run — run id **47508064715**, conclusion **success**.
