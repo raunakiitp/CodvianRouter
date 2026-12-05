@@ -53,6 +53,6 @@ Baseline: main `dfe4388`. This file lags main by the follow-up docs PR by design
 - Headless mode 404s `/dashboard*` by design (the dashboard needs a non-headless server).
 
 ## Final counts (recounted on merged main `47371748`, fresh clone; this file lags the follow-up docs PR by one commit by design)
-- 64 packages (62 with tests), 5,934 test functions (5,933 standard `func TestX(t *testing.T)` + 1 `TestMain`), 2,074 tracked files, 404 guard-table route rows, naming gate PASS.
+- 64 packages (62 with tests), 5,934 test functions (5,933 standard `func TestX(t *testing.T)` + 1 `TestMain`), 2,074 tracked files, 404 guard-table route rows, naming gate PASS (python3 scripts/check-naming.py over `git ls-files` → exit 0, 2074 tracked files; bash scripts/check-naming.sh prints its header `=== Scanning for prohibited competitor references ===` then does not complete on this machine — hangs, no exit code, recorded as not-completed, not PASS).
 - Fresh clone: `go build ./...` OK, `go vet ./...` OK, full `go test ./...` 62 ok / 0 FAIL (node-backed dashboard tests included, no skips).
 - Live binary smoke: /healthz 200, /api/mcp/tools 200, /api/mcp/status 200, dashboard 404 in headless (documented), dashboard-ON server serves all new views' feeds.
