@@ -319,8 +319,9 @@ func countTestFuncs(root string) int {
 }
 
 func countPackages(root string) int {
-	cmd := exec.Command("go", "list", "./...")
+	cmd := exec.Command("go", "list", "-buildvcs=false", "./...")
 	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
 	out, err := cmd.Output()
 	if err != nil {
 		return -1
