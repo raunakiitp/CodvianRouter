@@ -242,3 +242,75 @@ func TestCatalogListVerb(t *testing.T) {
 		t.Errorf("catalog bogus action: exit = %d stderr %q; want 2 + unknown catalog action", code, errOut)
 	}
 }
+
+
+// TestCLIDocsReadmeTestFuncCount pins the README's test-function count to
+// the real count: every standard-signature func TestX(t *testing.T) plus
+// the single non-standard TestMain (cmd/codvian-router/main_testmain_test.go),
+// stated separately. It walks the whole repo so the number cannot rot.
+func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatalf("reading README.md: %v", err)
+	}
+	text := string(raw)
+	marker := " test functions**"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		t.Fatalf("README.md does not state the test-function count as **N test functions**")
+	}
+	start := strings.LastIndex(text[:idx], "**")
+	if start < 0 {
+		t.Fatalf("README.md test-function count is not wrapped in **N**")
+	}
+	readmeNum, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
+	if err != nil {
+		t.Fatalf("README.md test-function count %q is not a number", text[start+2:idx])
+	}
+	want := countTestFuncs(filepath.Join("..", ".."))
+	if readmeNum != want {
+		t.Errorf("README.md says %d test functions, but the tree has %d (%d standard func TestX(t *testing.T) + TestMain)", readmeNum, want, want)
+	}
+}
+
+// countTestFuncs walks root (the repo root) and returns the number of
+// standard-signature func TestX(t *testing.T) test functions across the
+// whole repo. TestMain is counted separately by the caller.
+func countTestFuncs(root string) int {
+	standard := 0
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				name := e.Name()
+				if name == ".git" || name == "node_modules" {
+					continue
+				}
+				walk(filepath.Join(dir, name))
+				continue
+			}
+			if !strings.HasSuffix(e.Name(), "_test.go") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			for _, line := range strings.Split(string(data), "\n") {
+				if isStandardTestFunc(line) {
+					standard++
+				}
+			}
+		}
+	}
+	walk(root)
+	return standard
+}
+
+func isStandardTestFunc(line string) bool {
+	return strings.HasPrefix(line, "func Test") && strings.Contains(line, "(t *testing.T)")
+}
