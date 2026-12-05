@@ -66,6 +66,14 @@ mkdir -p "$WORK/logs"
 LIMITER_MODE="${CODVIAN_BENCH_LIMITER:-on}"
 case "$LIMITER_MODE" in on|off) ;; *) echo "bench-geekflare: CODVIAN_BENCH_LIMITER must be on|off, got $LIMITER_MODE" >&2; exit 2;; esac
 if [ "$LIMITER_MODE" = "off" ]; then export CODVIAN_ROUTER_NO_ADAPTIVE_LIMITER=1; fi
+# Bench rig only: the two upstreams are loopback mocks (127.0.0.1:$MOCK_PORT,
+# 127.0.0.1:$MOCK_PORT2). The SSRF guard rejects private destinations by
+# default; this opts this bench process and its children (provider add and
+# serve) into them for the mocks. Bench-only, loopback mocks only:
+# internal/provider/provider.go (ValidateBaseURL :579) and the registry
+# default (internal/provider/registry.go :214) are untouched — production
+# stays default-off, no new bypass in production code.
+export CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1
 LOADAVG_START="$(cat /proc/loadavg)"
 echo "limiter: $LIMITER_MODE (CODVIAN_BENCH_LIMITER), loadavg at start: $LOADAVG_START"
 echo "work dir: $WORK"
@@ -81,7 +89,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
-rss_kb() { grep '^VmRSS:' "/proc/$1/status" 2>/dev/null | awk '{print $2}'; }
+rss_kb() {
+  local val
+  # MSYS /proc only carries MSYS processes; the router under test is a native
+  # Windows process, so /proc/$1/status has no VmRSS for it on this host.
+  # Fall back to tasklist "Mem Usage" (same KiB unit, same working-set
+  # meaning) so idle/peak RSS still report here. The /proc path still runs
+  # first and is unchanged on Linux/CI.
+  val="$(grep '^VmRSS:' "/proc/$1/status" 2>/dev/null | awk '{print $2}')"
+  if [ -z "$val" ]; then
+    val="$(tasklist /fi "PID eq $1" /fo csv /nh 2>/dev/null \
+      | awk -F, '{gsub(/"/,"",$5); print $5}' | tr -d ', K
+')"
+  fi
+  printf '%s\n' "$val"
+}
+
 
 # poll URL until HTTP 200 (or timeout_s); prints elapsed ms since
 # $START_NS (nanosecond epoch passed as $3). $2 is an optional
@@ -124,6 +147,14 @@ echo "mock upstreams up on 127.0.0.1:$MOCK_PORT and 127.0.0.1:$MOCK_PORT2"
 
 HOME_DIR="$WORK/home"
 mkdir -p "$HOME_DIR"
+# Windows host compat: the router resolves its config from %APPDATA%
+# (internal/server + cmd/codvian-router resolve %APPDATA%\codvian-router\,
+# not $HOME). Redirect APPDATA into the same fresh per-run dir so init,
+# provider add and serve never touch the operator's real config and never
+# fail on a pre-existing one. No effect on Linux (APPDATA is meaningless
+# there); every other path in the rig already uses $WORK.
+export APPDATA="$HOME_DIR"
+export USERPROFILE="$HOME_DIR"
 HOME="$HOME_DIR" "$WORK/codvian-router" init >"$WORK/logs/init.txt" 2>&1
 KEY="$(awk '/Gateway key \(shown ONCE/{getline; print; exit}' "$WORK/logs/init.txt")"
 [ -n "$KEY" ] || { echo "init failed"; cat "$WORK/logs/init.txt"; exit 1; }
