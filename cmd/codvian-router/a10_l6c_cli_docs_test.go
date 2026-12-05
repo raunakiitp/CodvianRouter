@@ -243,7 +243,6 @@ func TestCatalogListVerb(t *testing.T) {
 	}
 }
 
-
 // TestCLIDocsReadmeTestFuncCount pins the README's test-function count to
 // the real count: every standard-signature func TestX(t *testing.T) plus
 // the single non-standard TestMain (cmd/codvian-router/main_testmain_test.go),
