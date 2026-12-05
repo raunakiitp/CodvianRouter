@@ -88,7 +88,7 @@ type CopilotConfigManager struct{}
 func (c *CopilotConfigManager) Name() string { return "copilot" }
 
 func (c *CopilotConfigManager) DefaultConfigPath() (string, error) {
-	if custom := os.Getenv("CODEVN_COPILOT_ENV_FILE"); custom != "" {
+	if custom := os.Getenv("CODVIAN_COPILOT_ENV_FILE"); custom != "" {
 		return custom, nil
 	}
 	home, err := os.UserHomeDir()

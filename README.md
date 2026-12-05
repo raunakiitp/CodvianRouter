@@ -326,7 +326,7 @@ swallowed.
 
 Agent setup is one command: `codvian-router setup <agent>`, and **43 agents
 are supported** — every alias the registry answers to: the 13 built-ins
-(`codevn` (the default), `claude`, `continue`, `codex`, `opencode`, `cursor`,
+(`codvian` (the default), `claude`, `continue`, `codex`, `opencode`, `cursor`,
 `cline`, `aider`, `gemini`, `qwen`, `goose`, `roo`, `kilo`) plus 30 registered
 aliases (`zcode`, `forge`/`forgecode`, `jcode`, `codewhale`/`deepseek-tui`,
 `droid`, `smelt`, `grok-build`, `crush`, `openclaude`, `zed`, `whycodes`, `pi`,

@@ -868,6 +868,8 @@ func parseArgs(args []string) (options, []string, error) {
 			positional = append(positional, "version")
 		case a == "--json":
 			opts.jsonOut = true
+		case a == "--list":
+			positional = append(positional, a)
 		case strings.HasPrefix(a, "-"):
 			return opts, nil, fmt.Errorf("unknown flag %q", a)
 		default:
@@ -1033,7 +1035,7 @@ Usage:
   codvian-router [--config PATH] [--port PORT] configure
                                                 first-run setup (interactive, or --provider ID --api-key KEY)
   codvian-router [--config PATH] setup [agent] [--model M] [--endpoint E] [--dry-run] [--revert]
-                                                one-command guided setup for AI coding agents (default: codevn; also claude, continue)
+                                                one-command guided setup for AI coding agents (agents listed by setup --list; 43 supported)
   codvian-router [--config PATH] mcp                MCP server on stdio (tools: router_status, provider_list, model_list)
   codvian-router [--config PATH] [--port PORT] mcp status     show MCP remote-transport toggles + live session counts (GET /api/mcp/status)
   codvian-router [--config PATH] [--port PORT] mcp enable <transport>   enable one MCP remote transport (sse/streamable; --key or CODVIAN_ROUTER_GATEWAY_KEY)

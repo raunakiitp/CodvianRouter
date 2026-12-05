@@ -1,7 +1,7 @@
 package main
 
 // A10.2 RUN LIMITATION (item 4): buildRunEnv used to set only the
-// OpenAI-wire, Anthropic and CODVIAN/CODEVN variables — a launched
+// OpenAI-wire, Anthropic and CODVIAN/CODVIAN variables — a launched
 // Gemini-native CLI was never routed. It now also sets the
 // Gemini-native pair (GOOGLE_GEMINI_BASE_URL + GEMINI_API_KEY), the
 // same pattern as Anthropic.
