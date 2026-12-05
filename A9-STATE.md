@@ -52,7 +52,7 @@ Baseline: main `dfe4388`. This file lags main by the follow-up docs PR by design
 - `logs_api.go:14-15` still cites "wired in main.go:3763" (now main.go:5904) — stale line number, reported not touched; `unavailable_routes.go:68` keeps the 501 body wording (a behavioural change, out of the comment-only scope).
 - Headless mode 404s `/dashboard*` by design (the dashboard needs a non-headless server).
 
-## Final counts (recounted on merged main `b5da466`, fresh clone)
-- 63 packages, 5,933 test functions, 2,072 tracked files, 404 guard-table route rows, naming gate PASS.
+## Final counts (recounted on merged main `47371748`, fresh clone; this file lags the follow-up docs PR by one commit by design)
+- 64 packages (62 with tests), 5,934 test functions (5,933 standard `func TestX(t *testing.T)` + 1 `TestMain`), 2,074 tracked files, 404 guard-table route rows, naming gate PASS.
 - Fresh clone: `go build ./...` OK, `go vet ./...` OK, full `go test ./...` 62 ok / 0 FAIL (node-backed dashboard tests included, no skips).
 - Live binary smoke: /healthz 200, /api/mcp/tools 200, /api/mcp/status 200, dashboard 404 in headless (documented), dashboard-ON server serves all new views' feeds.

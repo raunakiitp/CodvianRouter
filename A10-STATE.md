@@ -43,8 +43,8 @@ keys (list/add/rotate/revoke; secret shown once, 0600 --key-file), budgets (show
 - `eval` leaves the reasoning-cache handle open no longer (#261 fixed it), but the in-process eval test still cannot clean a temp HOME on Windows without the subprocess guard used by the tests.
 - `status` for a directly-started (non-supervised) gateway reports the pid-file absence — honest, but it does not describe a running serve process.
 
-## Final counts (recounted on merged main `b5da466`, fresh clone)
+## Final counts (recounted on merged main `47371748`, fresh clone; this file lags the follow-up docs PR by one commit by design)
 - **67 leaf CLI commands** (36 top-level words) — test-pinned by `TestCLIDocsReadmeCountMatches`.
 - **43 supported setup agents** — test-pinned by the same test against `supportedAgentList()`.
-- 63 packages, 5,933 test functions, 2,072 tracked files, naming gate PASS.
+- 64 packages (62 with tests), 5,934 test functions (5,933 standard `func TestX(t *testing.T)` + 1 `TestMain`), 2,074 tracked files, naming gate PASS.
 - Fresh clone: build OK, vet OK, full `go test ./...` 62 ok / 0 FAIL; live smoke: `catalog list`, `provider list`, `keys list`, `cache stats`, `guardrails status`, `strategies list`, `orgs list`, `webhooks list`, `mcp status`, `models`, `db export` (0600 file) all rc=0 against a live gateway; headless honestly disables the dashboard-tier routes and says so.
