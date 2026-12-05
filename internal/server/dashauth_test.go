@@ -202,14 +202,18 @@ func signRawJWT(key []byte, header map[string]string, payload map[string]any) st
 	return unsigned + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// totpCode6 returns the standard 6-digit TOTP code for secret (base32)
-// at the current 30s step (SHA-1, dynamic truncation, RFC 6238).
-func totpCode6(t *testing.T, secret string) string {
+
+
+// totpCodeForStep returns the 6-digit TOTP code for secret at the given
+// 30-second step. Tests use it to avoid real-time sleeps: instead of
+// sleeping until the next step boundary, generate the code for the next
+// step directly.
+func totpCodeForStep(t *testing.T, secret string, step uint64) string {
+	t.Helper()
 	sb, err := base32.StdEncoding.DecodeString(secret)
 	if err != nil {
 		t.Fatalf("base32 decode secret: %v", err)
 	}
-	step := uint64(time.Now().Unix() / 30)
 	var cb [8]byte
 	binary.BigEndian.PutUint64(cb[:], step)
 	mac := hmac.New(sha1.New, sb)
@@ -222,14 +226,29 @@ func totpCode6(t *testing.T, secret string) string {
 		uint32(hash[offset+3])&0xFF
 	return fmt.Sprintf("%06d", bin%1000000)
 }
-
-// sleepUntilNextStep waits until the next TOTP 30s step boundary so a
-// freshly computed code is not a replay of one already used.
-func sleepUntilNextStep() {
-	now := time.Now()
-	next := time.Unix((now.Unix()/30+1)*30, 0)
-	time.Sleep(time.Until(next))
+// clearUsedCodes clears the TOTP replay cache so a freshly generated code
+// for the current step is not rejected as a replay of the enrollment code.
+func clearUsedCodes(t *testing.T, srv *Server) {
+	t.Helper()
+	tst, err := srv.totpStoreFor()
+	if err != nil || tst == nil {
+		t.Fatalf("totpStoreFor: %v", err)
+	}
+	tst.mu.Lock()
+	tst.usedCodes = map[string]time.Time{}
+	tst.mu.Unlock()
 }
+
+
+
+
+
+
+
+
+
+
+
 
 func TestDashSetupFlow(t *testing.T) {
 	srv, adminKey, userKey := newDashAuthServer(t, "")
@@ -725,8 +744,11 @@ func TestLockoutLoginAndRecovery(t *testing.T) {
 		dashJSONBody(t, map[string]string{"password": dashJWTTestPassword}), "", "198.51.100.56"); rec.Code != http.StatusOK {
 		t.Fatalf("login from another peer status = %d, want 200", rec.Code)
 	}
-	// After 60s the lockout releases.
-	time.Sleep(60 * time.Second)
+	// Lockout released: expire the peer's lockout entry directly (no real-time sleep).
+	st, _ := srv.dashboardAuth()
+	st.mu.Lock()
+	st.lockedUntil[peer] = time.Now().Add(-time.Second)
+	st.mu.Unlock()
 	c := dashLoginOK(t, srv, dashJWTTestPassword) // same peer, now allowed
 	if rec := feedWithCookie(t, srv, c); rec.Code != http.StatusOK {
 		t.Fatalf("feed after lockout recovery status = %d, want 200", rec.Code)
@@ -744,8 +766,7 @@ func enableTOTP(t *testing.T, srv *Server) (string, []string) {
 	if err != nil || !strings.HasPrefix(uri, "otpauth://totp/") {
 		t.Fatalf("StartEnrollment: secret=%q uri=%q err=%v", secret, uri, err)
 	}
-	sleepUntilNextStep()
-	code := totpCode6(t, secret)
+	code := totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))
 	backup, err := tst.ConfirmEnrollment(code)
 	if err != nil {
 		t.Fatalf("ConfirmEnrollment: %v", err)
@@ -760,6 +781,7 @@ func TestTOTPFlow(t *testing.T) {
 	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
 	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
 	secret, _ := enableTOTP(t, srv)
+	clearUsedCodes(t, srv)
 
 	// Step 1: correct password -> 202 totp_required, NO cookie.
 	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
@@ -777,7 +799,6 @@ func TestTOTPFlow(t *testing.T) {
 	}
 
 	// Wrong code: 401.
-	sleepUntilNextStep()
 	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
 		dashJSONBody(t, map[string]string{"code": "000000"}), adminKey, "")
 	if rec.Code != http.StatusUnauthorized {
@@ -785,9 +806,8 @@ func TestTOTPFlow(t *testing.T) {
 	}
 
 	// Right code: JWT cookie + feed 200.
-	sleepUntilNextStep()
 	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
-		dashJSONBody(t, map[string]string{"code": totpCode6(t, secret)}), adminKey, "")
+		dashJSONBody(t, map[string]string{"code": totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))}), adminKey, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("right TOTP code status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -834,9 +854,9 @@ func TestTOTPVerifyLockoutAndRecovery(t *testing.T) {
 	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
 	secret, _ := enableTOTP(t, srv)
 	peer := "198.51.100.77"
+	clearUsedCodes(t, srv)
 
-	sleepUntilNextStep()
-	goodCode := totpCode6(t, secret)
+	goodCode := totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))
 
 	for i := 0; i < 5; i++ {
 		rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
@@ -851,8 +871,13 @@ func TestTOTPVerifyLockoutAndRecovery(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("6th verify (correct code) status = %d, want 429", rec.Code)
 	}
-	time.Sleep(60 * time.Second)
-	goodCode = totpCode6(t, secret)
+	// Lockout released: expire the peer's lockout entry directly (no real-time sleep).
+	st, _ := srv.dashboardAuth()
+	st.mu.Lock()
+	st.lockedUntil[peer] = time.Now().Add(-time.Second)
+	st.mu.Unlock()
+	clearUsedCodes(t, srv)
+	goodCode = totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))
 	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
 		dashJSONBody(t, map[string]string{"code": goodCode}), adminKey, peer)
 	if rec.Code != http.StatusOK {
