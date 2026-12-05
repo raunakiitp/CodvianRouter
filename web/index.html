@@ -4923,7 +4923,7 @@ resp = client.chat.completions.create(
     if(ov) ov.style.display = show ? "flex" : "none";
   }
   function dashAuthProbe(){
-    fetch("/dashboard/overview").then(function(r){
+    fetch("/dashboard/overview", {credentials: "include"}).then(function(r){
       if(r.status === 401){ dashAuthShowOverlay(true); var pw = $("#dashLoginPw"); if(pw) pw.focus(); }
     }).catch(function(){ /* feed unreachable — the normal loaders report it; no overlay */ });
   }

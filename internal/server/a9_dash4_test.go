@@ -187,6 +187,14 @@ func TestA9Dash4OperatorsRoundTripLive(t *testing.T) {
 		t.Fatalf("second create status = %d, want 201: %s", rec.Code, rec.Body.String())
 	}
 
+	// Gate a real feed with the dashboard password so the session matters.
+	dash, derr := srv.dashboardAuth()
+	if derr != nil {
+		t.Fatalf("dashboardAuth: %v", derr)
+	}
+	if err := dash.SetPassword("d4-feed-password-123456"); err != nil {
+		t.Fatalf("SetPassword: %v", err)
+	}
 	// The named account logs in by name and its session is a live identity.
 	rec = doReq(t, srv, http.MethodPost, "/dashboard/auth/login",
 		`{"operator":"d4-op","password":"`+opPass+`"}`, "")
@@ -197,14 +205,6 @@ func TestA9Dash4OperatorsRoundTripLive(t *testing.T) {
 		t.Errorf("login response does not name the operator: %s", rec.Body.String())
 	}
 	ck := dashSessionCookieFrom(t, rec)
-	// Gate a real feed with the dashboard password so the session matters.
-	dash, derr := srv.dashboardAuth()
-	if derr != nil {
-		t.Fatalf("dashboardAuth: %v", derr)
-	}
-	if err := dash.SetPassword("d4-feed-password-123456"); err != nil {
-		t.Fatalf("SetPassword: %v", err)
-	}
 	readFeed := func() int {
 		req := httptest.NewRequest(http.MethodGet, "/dashboard/overview", nil)
 		req.AddCookie(ck)
