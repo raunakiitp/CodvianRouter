@@ -47,6 +47,8 @@ keys (list/add/rotate/revoke; secret shown once, 0600 --key-file), budgets (show
 - **67 leaf CLI commands** (36 top-level words) — test-pinned by `TestCLIDocsReadmeCountMatches`.
 - **43 supported setup agents** — test-pinned by the same test against `supportedAgentList()`.
 - 64 packages (62 with tests), 5,934 test functions (5,933 standard `func TestX(t *testing.T)` + 1 `TestMain`), 2,074 tracked files, naming gate PASS (python3 scripts/check-naming.py over `git ls-files` → exit 0, 2074 tracked files; bash scripts/check-naming.sh prints its header `=== Scanning for prohibited competitor references ===` then hangs with no exit code on this Windows 11/MSYS host (timed out at 150s, and again at 300s in an earlier run), recorded as not-completed — NOT as PASS; on the checking machine it passes: exit 0, "PASS: No prohibited references found", 25.5s and 30.6s).
-- Fresh clone: build OK, vet OK, full `go test ./...` 62 ok / 0 FAIL; live smoke re-proven against a live gateway started from a throwaway home/config, all throwaway config/key/data deleted after (no key committed):
+- Fresh clone: build OK, vet OK, full `go test ./...` 62 ok / 0 FAIL; live smoke re-proven against a live gateway started from a throwaway home/config (all throwaway config/key/data deleted after; no key committed):
   - Endpoints: `/healthz` → 200; `/api/mcp/tools` → HTTP 200; `/api/mcp/status` → HTTP 200
-  - Verbs (each via the live gateway with the gateway key): `provider list` → rc=0; `keys list` → rc=0; `cache stats` → rc=0; `guardrails status` → rc=0; `orgs list` → rc=0; `mcp status` → rc=0; `models` → rc=0; `strategies list` → rc=0; `webhooks list` → rc=0; `db export` → rc=0 (0600 file); `catalog list` → rc=0
+  - Verbs (each rc=0 against the live gateway): `provider list`, `keys list`, `cache stats`, `guardrails status`, `orgs list`, `mcp status`, `models`, `strategies list`, `webhooks list`, `db export` (0600 file), `catalog list`
+  - Mode note: on a headless gateway, `keys list`, `guardrails status`, `strategies list` return 404 `"dashboard disabled in headless mode"`; they return rc=0 only on a non-headless gateway with the dashboard up.
+

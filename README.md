@@ -158,7 +158,7 @@ The catalog is data, and it is explicit about what each entry can do:
 | Active catalog entries | **607** (7 retired — the retired inference service by owner decision plus the Item-6 anyscale/kluster shutdown retirements, 2026-11-27) |
 | With a base URL the router can call | **487** (472 routable + 15 template-only) |
 | Metadata-only (no base URL) | **120** |
-| Docs-verified | 172 |
+| Docs-verified | 177 (catalog.All() entries with Verification==VerificationDocs, per internal/catalog/verified.go; standalone verifiedProviders list = 150) |
 | By category | api-key 473 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
 
 The ten no-auth entries carry their connection mechanisms in
