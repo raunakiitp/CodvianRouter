@@ -156,10 +156,12 @@ The catalog is data, and it is explicit about what each entry can do:
 | Metric | Count (audit 2026-11-21; A1 base-URL batches 1-17, 2026-11-27) |
 |---|---|
 | Active catalog entries | **607** (7 retired — the retired inference service by owner decision plus the Item-6 anyscale/kluster shutdown retirements, 2026-11-27) |
-| With a base URL the router can call | **487** (472 routable + 15 template-only) |
+| With a base URL the router can call | **487** (473 routable + 14 template-only) |
 | Metadata-only (no base URL) | **120** |
-| Docs-verified | 172 |
+| Docs-verified | 177 |
 | By category | api-key 473 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
+
+Docs-verified counts catalog entries whose `Verification` is `VerificationDocs`: base URL, auth scheme, and required headers verified against the provider's own documentation (live count 177).
 
 The ten no-auth entries carry their connection mechanisms in
 `internal/noauth` — keyless endpoints with the provider's own
@@ -576,7 +578,7 @@ command and lists the offline ones.
 
 ## Testing and CI
 
-- **62 packages with tests** (of **64** packages), **5,933 test functions** (5,933 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **62 packages with tests** (of **63** packages), **5,933 test functions** (5,933 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
