@@ -109,7 +109,7 @@ flowchart LR
     B --> R[Routing engine]
     R --> P1[Provider A]
     R --> P2[Provider B]
-    R --> P3[Provider C / +600 catalog entries]
+    R --> P3[Provider C / 607 catalog entries]
     B --> L[(Local SQLite ledger)]
     B --> D[Local dashboard]
     B --> M[MCP / A2A for agents]
@@ -156,7 +156,7 @@ The catalog is data, and it is explicit about what each entry can do:
 | Metric | Count (audit 2026-11-21; A1 base-URL batches 1-17, 2026-11-27) |
 |---|---|
 | Active catalog entries | **607** (7 retired — the retired inference service by owner decision plus the Item-6 anyscale/kluster shutdown retirements, 2026-11-27) |
-| With a base URL the router can call | **474** (460 routable + 14 template-only) |
+| With a base URL the router can call | **487** (472 routable + 15 template-only) |
 | Metadata-only (no base URL) | **120** |
 | Docs-verified | 172 |
 | By category | api-key 473 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
@@ -576,7 +576,7 @@ command and lists the offline ones.
 
 ## Testing and CI
 
-- **62 packages with tests** (of 63 packages), **5,707 test functions**,
+- **62 packages with tests** (of **64** packages), **5,933 test functions** (5,933 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
@@ -612,7 +612,7 @@ success, a fixed metric or an undocumented `501` fails the audit.
   input, submit a new batch.
 - Added latency and throughput targets are **not met** (see
   [Cache and performance](#cache-and-performance)).
-- 218 catalog entries are metadata only (down from 231 across the A1 base-URL batches
+- 120 catalog entries are metadata only (down from 231 across the A1 base-URL batches
   A1 base-URL batch); interactive subscription sign-in
   (device code / browser cookie) is not built.
 - Dynamic (loadable) plugins are not supported; built-in capabilities are
