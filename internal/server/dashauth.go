@@ -127,9 +127,9 @@ type dashAuthState struct {
 // pruned on every write; the whole set is cleared on every epoch
 // bump (a password change invalidates every token).
 type dashJWTState struct {
-	Version int                 `json:"version"`
-	Epoch   int64               `json:"epoch"`
-	Revoked []dashRevokedEntry  `json:"revoked"`
+	Version int                `json:"version"`
+	Epoch   int64              `json:"epoch"`
+	Revoked []dashRevokedEntry `json:"revoked"`
 }
 
 type dashRevokedEntry struct {
@@ -152,17 +152,17 @@ const (
 // binding and org-selection sidecars. All methods are safe for
 // concurrent use.
 type dashAuthStore struct {
-	mu          sync.Mutex
-	file        string // dashboard_password.json ("" = in-memory only)
-	jwtFile     string // dashboard_jwt.json
-	stateFile   string // dashboard_jwt_state.json
-	hash        string // "" = no password set
-	jwtKey      []byte // signing key; generated once, persisted when a file exists
-	epoch       int64  // current token epoch; password change bumps it
+	mu        sync.Mutex
+	file      string // dashboard_password.json ("" = in-memory only)
+	jwtFile   string // dashboard_jwt.json
+	stateFile string // dashboard_jwt_state.json
+	hash      string // "" = no password set
+	jwtKey    []byte // signing key; generated once, persisted when a file exists
+	epoch     int64  // current token epoch; password change bumps it
 	// tokens binds each issued dashboard JWT (keyed by jti) to the
 	// operator account it was minted for ("" = shared password).
 	tokens        map[string]string
-	orgSelections map[string]string // jti -> operator's selected org (in-memory sidecar)
+	orgSelections map[string]string    // jti -> operator's selected org (in-memory sidecar)
 	revoked       map[string]time.Time // jti -> revoked at (single-token revocation)
 	failures      map[string]int
 	lockedUntil   map[string]time.Time

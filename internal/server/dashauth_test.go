@@ -116,7 +116,6 @@ func dashAuthCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cook
 	return nil
 }
 
-
 // dashSessionCookieFrom is the legacy helper name, kept for
 // a11_gaps_test.go and a9_dash4_test.go.
 func dashSessionCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
@@ -220,7 +219,7 @@ func totpCode6(t *testing.T, secret string) string {
 	bin := (uint32(hash[offset])&0x7F)<<24 |
 		(uint32(hash[offset+1])&0xFF)<<16 |
 		(uint32(hash[offset+2])&0xFF)<<8 |
-		uint32(hash[offset+3]) & 0xFF
+		uint32(hash[offset+3])&0xFF
 	return fmt.Sprintf("%06d", bin%1000000)
 }
 
@@ -867,7 +866,6 @@ func TestTOTPVerifyLockoutAndRecovery(t *testing.T) {
 		t.Fatalf("feed with TOTP cookie status = %d, want 200", rec.Code)
 	}
 }
-
 
 func TestOperatorDisableKillAndNoResurrect(t *testing.T) {
 	dir := t.TempDir()
