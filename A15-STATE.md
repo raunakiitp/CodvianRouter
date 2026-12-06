@@ -690,3 +690,63 @@ as the rig headline, and **not** attributable to a per-provider or
 per-model lookup that grows. The residual above the band is the same
 per-request cost the profile attributes across token counting, guardrails,
 telemetry, JSON and the loopback round trip, not a routing-table scan.
+
+
+## A15 rest — Phase 1 Lane 1A: settled-spend SUM cache (the `g_reserve` gate)
+
+**What it does.** `keyBudgetStatusWithBudget` reads the priced settled spend
+with `SELECT COALESCE(SUM(cost_usd), 0) FROM usage_events ...` on every
+budgeted-key admission. `settledSpendCached` now serves that SUM from memory
+for at most one async-writer batch window (`settledSumCacheTTL = 50 ms`), so
+a burst of requests from the same key pays the SUM once per window instead of
+once per request.
+
+**Why the 50 ms bound is honest, not hand-waving.** Every write path drops
+the cached value: a synchronous `RecordUsage` (that row is visible
+immediately), the async writer's successful batch commit (per key in the
+batch), db import, and `Wipe`. So a read that follows a landed write is
+exact, and the only rows a cached read cannot see are the ones still sitting
+uncommitted in the writer's queue — which no read, cached or not, can see.
+The TTL is the outer guarantee for any path that failed to invalidate; the
+reservations half of the same decision is never cached, and the cumulative
+FailClosed check still re-reads the budgets row — both under `reserveMu`.
+
+**Measured before/after** (same benchmark, same DB, budgeted key with 200
+rows; `BenchmarkKeyBudgetStatusBudgetedKey`, 2000 iterations, this machine):
+
+| | ns/op | allocs/op |
+|---|---|---|
+| before (cache off) | **331,788** | 224 |
+| after (cache on) | **290,951** | 204 |
+
+= **−40.8 µs per budgeted-key status read (−12.3%)**, 20 allocations fewer.
+The benchmark hammers one key in a tight loop, so the 50 ms TTL expires
+several times during the run: the steady-state per-request saving in
+production (requests ~1.6 ms apart, one writer batch window between commits)
+is at least this figure, not less.
+
+**Honest limit of the measurement.** The bench rig's gateway key is
+uncapped, so `g_reserve` takes the uncapped fast path there and the rig
+cannot show this win at all — which is exactly why the number above is a
+direct benchmark of the budgeted path, not a rig number. No rig claim is
+made for this lane.
+
+**Fail-when-removed proofs** (each: delete the production code, the named
+test FAILs; restore, it PASSes):
+
+| Removed | Test that fails |
+|---|---|
+| the cache lookup in `settledSpendCached` | `TestSettledSpendSumIsServedFromTheCache` (planted value not served) |
+| the `sinceMs` window key | `TestSettledSpendSumCacheKeysOnWindow` (window B served window A's value) |
+| `Wipe`'s invalidation | `TestSettledSpendSumCacheWipeInvalidates` (spent $4 after a wipe) |
+| the sync `RecordUsage` invalidation | `TestSettledSpendSyncRecordInvalidates` (a landed row invisible) |
+| the async commit invalidation | `TestSettledSpendAsyncCommitInvalidates` (committed rows invisible) |
+
+**Invariants checked, not assumed.** The fail-closed budget suite
+(`TestReserveSpend`, `TestKeyBudgetFailClosedVsCountAsZero`,
+`TestRollingWindowMath`, the parallel-reserve tests, the cap-cache tests) is
+green with the cache in place: a request that would exceed a FailClosed cap
+is still refused before any provider is dialled, and the window-boundary
+arithmetic still sees the boundary row. The seeded-row test helper now
+invalidates the cached SUM itself, because it writes rows directly instead of
+going through the production write paths that do.

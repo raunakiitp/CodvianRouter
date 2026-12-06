@@ -27,6 +27,12 @@ func seedUsageRow(t *testing.T, l *Ledger, ts time.Time, key, provider, model st
 	if err != nil {
 		t.Fatalf("seed usage row: %v", err)
 	}
+	// This helper writes the row itself, exactly as a landed write
+	// does; the production write paths (RecordUsage, the async
+	// writer's batch commit, db import) drop the cached settled-spend
+	// SUM for the key, so the helper does the same or every seeded
+	// row would sit behind a cache it never invalidated.
+	l.invalidateSettledSum(key)
 }
 
 func openKeyBudgetLedger(t *testing.T) *Ledger {

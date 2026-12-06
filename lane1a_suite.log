@@ -1,0 +1,15 @@
+--- FAIL: TestRollingWindowMath (0.09s)
+    keybudget_test.go:83: spent = $2.5000, want $2.75 (boundary row in, older row out)
+--- FAIL: TestKeyBudgetFailClosedVsCountAsZero (0.09s)
+    keybudget_test.go:134: over-cap check: err = <nil>, want *BudgetExceededError
+ledger: async batch prepare update failed (1 rows, will retry): SQL logic error: no such table: budgets (1)
+ledger: async batch prepare update failed (1 rows, will retry): SQL logic error: no such table: budgets (1)
+ledger: async batch prepare update failed (1 rows, will retry): SQL logic error: no such table: budgets (1)
+ledger: async batch begin failed (2 rows, will retry): sql: database is closed
+ledger: async batch begin failed (2 rows, will retry): sql: database is closed
+ledger: async batch begin failed (2 rows, will retry): sql: database is closed
+--- FAIL: TestReserveSpend (0.15s)
+    reservation_test.go:62: reserve $0.60 over $0.50 settled: err=<nil>, want *BudgetExceededError
+    reservation_test.go:65: reserve $0.40 over $0.50 settled: budget exceeded for key "k1" (5h window): spent $1.0000 of $1.0000 cap (remaining $0.0000); request refused — enable a higher cap or disable fail-closed mode to continue, want nil (0.90 < 1.00)
+FAIL
+FAIL	github.com/raunakiitp/codvian-router/internal/ledger	15.862s

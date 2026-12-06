@@ -649,6 +649,70 @@ func addReservedToWindow(w *KeyBudgetWindowStatus, reserved float64) {
 	}
 }
 
+// settledSumCacheTTL bounds how stale a cached settled-spend SUM may
+// be: the async ledger writer's batch window (50 ms), the longest a
+// committed usage row can wait before it is visible in aggregate. The
+// bound is honest rather than free: a request admitted on a SUM up to
+// this stale can exceed its key's cap by at most one batch window of
+// spend. The reservation path is the backstop that bounds the damage -
+// reservedSpendLocked reads the reservations table live on every call,
+// the cumulative FailClosed check re-reads the budgets row, and both
+// run under reserveMu, so parallel requests still cannot jointly slip
+// a whole window past the cap unnoticed.
+const settledSumCacheTTL = 50 * time.Millisecond
+
+// settledSumEntry is one cached settled-spend SUM: the window it was
+// read for (sinceMs), when it was read, and the value. Keying on
+// sinceMs means a window rollover (a new day/week/month) always reads
+// fresh.
+type settledSumEntry struct {
+	sinceMs int64
+	at      time.Time
+	val     float64
+}
+
+// settledSpendCached returns the priced settled spend for one key in
+// the window starting at sinceMs. A value younger than
+// settledSumCacheTTL for the same window is served from memory; every
+// other case reads the table. Callers that decide admission hold
+// reserveMu, which is what keeps the reservation half of the same
+// decision exact.
+func (l *Ledger) settledSpendCached(ctx context.Context, keyID string, sinceMs int64, now time.Time) (float64, error) {
+	l.spentSumMu.Lock()
+	if e, ok := l.settledSumCache[keyID]; ok && e.sinceMs == sinceMs && now.Sub(e.at) < settledSumCacheTTL {
+		l.spentSumMu.Unlock()
+		return e.val, nil
+	}
+	l.spentSumMu.Unlock()
+	var v float64
+	if err := l.rdb.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(cost_usd), 0) FROM usage_events
+		WHERE gateway_key_id = ? AND ts >= ? AND shared = 0`,
+		keyID, sinceMs).Scan(&v); err != nil {
+		return 0, fmt.Errorf("ledger: key budget status spend: %w", err)
+	}
+	l.spentSumMu.Lock()
+	if l.settledSumCache == nil {
+		l.settledSumCache = make(map[string]settledSumEntry)
+	}
+	l.settledSumCache[keyID] = settledSumEntry{sinceMs: sinceMs, at: now, val: v}
+	l.spentSumMu.Unlock()
+	return v, nil
+}
+
+// invalidateSettledSum drops one key's cached SUM, or every key's when
+// keyID is "". Called by the paths that change settled spend without
+// appending a usage row (Wipe).
+func (l *Ledger) invalidateSettledSum(keyID string) {
+	l.spentSumMu.Lock()
+	if keyID == "" {
+		l.settledSumCache = nil
+	} else {
+		delete(l.settledSumCache, keyID)
+	}
+	l.spentSumMu.Unlock()
+}
+
 // keyBudgetStatusWithBudget is KeyBudgetStatus given the row the
 // caller already read: b is the budget row, found=false means
 // the key has no row (unlimited). CheckKeyBudget passes the row
@@ -673,12 +737,11 @@ func (l *Ledger) keyBudgetStatusWithBudget(ctx context.Context, keyID string, no
 	// Priced spend in the window: successful or failed, the cost
 	// column already holds the priced cost (failed attempts and
 	// shared rows record 0 — fallback attempts consume no quota).
-	if err := l.rdb.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(cost_usd), 0) FROM usage_events
-		WHERE gateway_key_id = ? AND ts >= ? AND shared = 0`,
-		keyID, sinceMs).Scan(&st.SpentUSD); err != nil {
-		return st, fmt.Errorf("ledger: key budget status spend: %w", err)
+	spent, err := l.settledSpendCached(ctx, keyID, sinceMs, now)
+	if err != nil {
+		return st, err
 	}
+	st.SpentUSD = spent
 	// M5.8: committed spend counts like settled spend — the
 	// gate and the reporting both see what is already promised
 	// to in-flight requests, not just what has landed. The

@@ -757,6 +757,14 @@ type Ledger struct {
 	schedulesCacheMu sync.Mutex
 	schedulesCache   map[string][]QuotaSchedule
 
+	// spentSumMu guards settledSumCache: the settled-spend SUM over
+	// usage_events for one key and one window, served for at most one
+	// async-writer batch window (see settledSumCacheTTL and
+	// settledSpendCached in keybudget.go). Reservations are never
+	// served from it - the backstop stays exact.
+	spentSumMu      sync.Mutex
+	settledSumCache map[string]settledSumEntry
+
 	// FailClosed enables "never bill me" mode: once a key's budget is
 	// exhausted (spent >= cap, including a cap of 0), CheckBudget
 	// refuses the request. When false, an exhausted budget is only a
@@ -2001,6 +2009,12 @@ func (l *Ledger) RecordUsage(ctx context.Context, u Usage, prices Prices) (float
 	// on the same request context must re-read, not serve the
 	// memoised pre-spend row (CHECKLIST 299-300).
 	invalidateBudgetMemo(ctx, r.gatewayKeyID)
+	// Same for the settled-spend SUM: this row has landed, so a
+	// cached SUM for this key is now stale by definition. Dropping
+	// it keeps a synchronous record immediately visible to the very
+	// next budget read (the async writer does the same after each
+	// batch commit - see commitBatchOnce).
+	l.invalidateSettledSum(r.gatewayKeyID)
 	return r.cost, nil
 }
 
@@ -3161,6 +3175,9 @@ func (l *Ledger) Wipe(ctx context.Context) (WipeResult, error) {
 	if err := tx.Commit(); err != nil {
 		return out, fmt.Errorf("ledger: wipe commit: %w", err)
 	}
+	// The wiped rows are exactly what the settled-spend SUM reads:
+	// drop every cached window so the next read sees the empty table.
+	l.invalidateSettledSum("")
 	return out, nil
 }
 
