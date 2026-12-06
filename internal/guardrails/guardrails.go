@@ -317,6 +317,35 @@ const (
 	// 4 digits separated by exactly one whitespace char each:
 	// three consecutive runs of ≥4 digits with gaps ≤1.
 	digitShapeAadhaar = 3
+	// digitShapeSSN: a match is three maximal digit runs of >=3/>=2/>=4
+	// digits with exact "-" gaps (\d{3}-\d{2}-\d{4}).
+	digitShapeSSN = 4
+	// digitShapeIPV4: four digit runs with exact "." gaps (the
+	// dotted-quad shape; a version number and an address are
+	// indistinguishable at the shape level - the regex decides).
+	digitShapeIPV4 = 5
+	// digitShapeDots: the text holds at least two "." bytes
+	// (discord-token carries two literal dots in its pattern).
+	digitShapeDots = 6
+	// digitShapeCF: a maximal uppercase-letter run of >= 6
+	// (it-codice-fiscale needs [A-Z]{6}).
+	digitShapeCF = 7
+	// digitShapeVAT: a strict-alnum run of >= 10 chars holding >= 2
+	// uppercase letters (eu-vat is [A-Z]{2} + 8-12 [A-Z0-9]).
+	digitShapeVAT = 8
+	// digitShapeIBAN: a >=2-letter run immediately followed by a
+	// digit run (iban starts with 2 letters + 2 digits, adjacent).
+	digitShapeIBAN = 9
+	// digitShapeCPF: consecutive digit runs with "."/"-" gaps
+	// summing to >= 11 digits (cpf is 11 digits with optional
+	// "."/"."/"-" separators).
+	digitShapeCPF = 10
+	// digitShapeCNPJ: consecutive runs with "."/"/"-" gaps summing
+	// to >= 14 digits (cnpj is 14 digits with optional separators).
+	digitShapeCNPJ = 11
+	// digitShapeZAPHONE: three runs (>=2,>=3,>=4) with single
+	// space/dash gaps, or a >=9-digit run (the international forms).
+	digitShapeZAPHONE = 12
 )
 
 // digitShapes is the digit-run summary of one text, computed once
@@ -335,7 +364,27 @@ type digitShapes struct {
 	card         bool
 	aadhaar      bool
 	longTokenRun bool
-	maxRun       int // length of the longest maximal ASCII digit run in the text
+	// 2026-12-06 continuation (per-stage table: the request-log line
+	// still paid ~150 us of regexes per line — its timestamp gives
+	// maxRun 4 and its request_id is a 32+ char token run, so the
+	// minRun and generic-token gates fired for every log line). Each
+	// new shape is a NECESSARY condition of its rule's regex matching,
+	// derived the same way as the digit-run shapes: the match's run
+	// pattern and separators are fixed by the pattern, and redaction
+	// placeholders never add dots, uppercase letters or long runs, so
+	// the shapes of the progressively redacted text never grow past
+	// the shapes computed here.
+	ssnShape       bool // \d{3}-\d{2}-\d{4}: three runs (>=3,>=2,>=4) with exact "-" gaps
+	dottedQuad     bool // four digit runs with exact "." gaps (ipv4)
+	dotPairs       bool // at least two "." bytes (discord-token needs two literal dots)
+	cfShape        bool // a run of >= 6 uppercase letters (it-codice-fiscale needs [A-Z]{6})
+	vatShape       bool // a strict-alnum run >= 10 chars holding >= 2 uppercase (eu-vat: [A-Z]{2}[A-Z0-9]{8,12})
+	ibanShape      bool // a >=2-letter run immediately followed by a digit run (iban: 2 letters + 2 digits adjacent)
+	cpfShape       bool // consecutive digit runs with "."/"-" gaps summing >= 11 digits (cpf)
+	zaPhoneShape   bool // 3 runs (>=2,>=3,>=4) with space/dash gaps, or a run >= 9 (za-phone)
+	cnpjShape      bool // 2..5 consecutive runs with "."/"/"-" gaps summing >= 14 digits (cnpj)
+	longTokenMixed bool // implied by longTokenRun; kept for clarity in tests
+	maxRun         int  // length of the longest maximal ASCII digit run in the text
 }
 
 // minGenericTokenLen is the shortest run the generic-token shape
@@ -355,22 +404,45 @@ const minGenericTokenLen = 32
 // the separator length the regex would see.
 func scanDigitShapes(text string) digitShapes {
 	var out digitShapes
-	// Rolling window of the last three runs: their lengths and the
-	// gaps before runs 2 and 3 (gap[i] = bytes between run i and
-	// run i+1, for the runs currently in the window).
-	var lens [3]int
-	var gaps [2]int
-	n := 0 // runs seen so far (window holds the last min(n,3))
+	// Rolling window of the last five runs: their lengths and the
+	// gaps before each (gap[i] = the bytes between run i and run
+	// i+1, for the runs currently in the window). gapByte[i] is the
+	// last byte of gap i — meaningful only when gapLens[i] == 1
+	// (a single-byte separator); a longer gap fails every
+	// exact-separator shape below, which is what those shapes
+	// require.
+	var lens [5]int
+	var gapLens [4]int
+	var gapBytes [4]byte
+	n := 0 // runs seen so far (window holds the last min(n,5))
 	runLen := 0
-	gapLen := 0   // non-digit bytes since the last run ended
+	gapLen := 0 // bytes since the last digit run ended (or since the start)
+	var gapByte byte
 	tokenRun := 0 // current run of [A-Za-z0-9_-] chars (generic-token gate)
+	tokenDigit, tokenLower, tokenUpper := 0, 0, 0
+	letterRun := 0 // current run of ASCII letters
+	upperRun := 0  // current run of ASCII uppercase letters
+	strictRun := 0 // current run of [A-Za-z0-9] (no -/_) — eu-vat gate
+	strictUpper := 0
+	dots := 0
 	inRun := false
 	flush := func() {
+		// Window convention: lens[4] is the MOST RECENT run,
+		// gapLens[3] the single-byte gap between lens[3] and
+		// lens[4]. Each flush shifts the window left (the oldest
+		// run and its trailing gap fall out) and the new run plus
+		// the gap before it enter at the right end.
 		if n > 0 {
-			gaps[0], gaps[1] = gaps[1], gapLen
-			lens[0], lens[1], lens[2] = lens[1], lens[2], runLen
+			gapLens[0], gapLens[1], gapLens[2] = gapLens[1], gapLens[2], gapLens[3]
+			gapLens[3] = gapLen
+			gapBytes[0], gapBytes[1], gapBytes[2] = gapBytes[1], gapBytes[2], gapBytes[3]
+			gapBytes[3] = gapByte
+			lens[0], lens[1], lens[2], lens[3] = lens[1], lens[2], lens[3], lens[4]
+			lens[4] = runLen
 		} else {
-			lens[2] = runLen
+			// First run: the text prefix before it is not the gap
+			// between two runs; the gap slots stay zeroed.
+			lens[4] = runLen
 		}
 		n++
 		out.hasDigit = true
@@ -378,9 +450,9 @@ func scanDigitShapes(text string) digitShapes {
 			out.maxRun = runLen
 		}
 		// Evaluate the shapes against the window (runs are
-		// maximal, so a longer run can only help a ≥ test).
-		// ≥15, not ≥16: a bare 15-digit Amex run must reach the
-		// card rule — the regex + Luhn validator still decide
+		// maximal, so a longer run can only help a >= test).
+		// >=15, not >=16: a bare 15-digit Amex run must reach the
+		// card rule - the regex + Luhn validator still decide
 		// whether it is a card, so a shorter run costs only one
 		// regex run, never a false redaction.
 		if runLen >= 15 {
@@ -389,54 +461,209 @@ func scanDigitShapes(text string) digitShapes {
 		if runLen >= 10 {
 			out.phone = true
 		}
+		// cpf bare form: all separators empty puts the match's 11
+		// digits inside one maximal run (checked at flush, where
+		// runLen is final).
+		if runLen >= 11 {
+			out.cpfShape = true
+		}
+		// za-phone bare international form: +27987654321 etc. leave
+		// one >=9-digit run after the "+" prefix (checked at flush,
+		// where runLen is final).
+		if runLen >= 9 {
+			out.zaPhoneShape = true
+		}
+		// cnpj bare form: every separator empty is one 14-digit run.
+		if runLen >= 14 {
+			out.cnpjShape = true
+		}
 		if n >= 2 {
-			a, b := lens[1], lens[2]
-			g := gaps[1]
+			a, b := lens[3], lens[4]
+			g := gapLens[3]
 			if a >= 4 && b >= 4 && g <= 1 {
 				out.card = true
 			}
 			if a >= 3 && b >= 7 && g <= 2 {
 				out.phone = true
 			}
+			// cpf merged form: two runs with one separator holding
+			// all 11 digits (e.g. 111444.77735).
+			if g == 1 && (gapBytes[3] == '.' || gapBytes[3] == '-') && a+b >= 11 {
+				out.cpfShape = true
+			}
+			// cnpj: two runs with one in-class separator summing to
+			// all 14 digits (bare-ish forms).
+			if g == 1 && cnpjSep(gapBytes[3]) && a+b >= 14 {
+				out.cnpjShape = true
+			}
+			// iban: 2 uppercase letters immediately followed by
+			// digits — handled in the main loop (prevUpper at run
+			// start).
 		}
 		if n >= 3 {
-			a, b, c := lens[0], lens[1], lens[2]
-			g1, g2 := gaps[0], gaps[1]
+			a, b, c := lens[2], lens[3], lens[4]
+			g1, g2 := gapLens[2], gapLens[3]
 			if a >= 4 && b >= 4 && c >= 4 && g1 <= 1 && g2 <= 1 {
 				out.aadhaar = true
 			}
 			if a >= 3 && b >= 3 && c >= 4 && g1 <= 2 && g2 <= 2 {
 				out.phone = true
 			}
+			// ssn: \d{3}-\d{2}-\d{4} - every match is three
+			// maximal digit runs of >=3, >=2, >=4 digits whose two
+			// gaps are exactly one "-" byte. The window slides over
+			// every consecutive run triple, so a match's triple is
+			// observed.
+			if a >= 3 && b >= 2 && c >= 4 && g1 == 1 && g2 == 1 && gapBytes[2] == '-' && gapBytes[3] == '-' {
+				out.ssnShape = true
+			}
+			// cpf merged form: three runs, two separators.
+			if g1 == 1 && g2 == 1 && (gapBytes[2] == '.' || gapBytes[2] == '-') && (gapBytes[3] == '.' || gapBytes[3] == '-') && a+b+c >= 11 {
+				out.cpfShape = true
+			}
+			// za-phone grouped branch: runs >=2,>=3,>=4 with single
+			// space/dash gaps ("012 345 6789", "27 98 765 4321").
+			if a >= 2 && b >= 3 && c >= 4 && g1 == 1 && g2 == 1 && (gapBytes[2] == ' ' || gapBytes[2] == '-') && (gapBytes[3] == ' ' || gapBytes[3] == '-') {
+				out.zaPhoneShape = true
+			}
+			// cnpj: three runs, two in-class separators.
+			if g1 == 1 && g2 == 1 && cnpjSep(gapBytes[2]) && cnpjSep(gapBytes[3]) && a+b+c >= 14 {
+				out.cnpjShape = true
+			}
+		}
+		if n >= 4 {
+			// cpf: \d{3}.?\d{3}.?\d{3}-?\d{2} - 11 digits split
+			// into consecutive maximal runs whose gaps are exactly
+			// one "." or "-" byte (a missing separator merges the
+			// runs, so a match appears as a 2-, 3- or 4-run window
+			// with separator-class gaps summing to >= 11 digits).
+			g1, g2, g3 := gapLens[1], gapLens[2], gapLens[3]
+			sep := func(g int, b byte) bool { return g == 1 && (b == '.' || b == '-') }
+			if sep(g3, gapBytes[3]) && lens[3]+lens[4] >= 11 {
+				out.cpfShape = true
+			}
+			if sep(g2, gapBytes[2]) && sep(g3, gapBytes[3]) && lens[2]+lens[3]+lens[4] >= 11 {
+				out.cpfShape = true
+			}
+			if sep(g1, gapBytes[1]) && sep(g2, gapBytes[2]) && sep(g3, gapBytes[3]) && lens[1]+lens[2]+lens[3]+lens[4] >= 11 {
+				out.cpfShape = true
+			}
+			// cnpj: four runs, three in-class separators.
+			if cnpjSep(gapBytes[1]) && cnpjSep(gapBytes[2]) && cnpjSep(gapBytes[3]) && lens[1]+lens[2]+lens[3]+lens[4] >= 14 {
+				out.cnpjShape = true
+			}
+		}
+		if n >= 5 {
+			// cnpj all-separator form: five runs (2,3,3,4,2) with
+			// ".", ".", "/", "-" gaps.
+			if lens[0] >= 2 && lens[1] >= 3 && lens[2] >= 3 && lens[3] >= 4 && lens[4] >= 2 &&
+				cnpjSep(gapBytes[0]) && cnpjSep(gapBytes[1]) && cnpjSep(gapBytes[2]) && cnpjSep(gapBytes[3]) {
+				out.cnpjShape = true
+			}
+		}
+		if n >= 4 {
+			a, b, c, d := lens[1], lens[2], lens[3], lens[4]
+			g1, g2, g3 := gapLens[1], gapLens[2], gapLens[3]
+			// ipv4: every match is four maximal digit runs (the
+			// octets, 1-3 digits each) whose three gaps are exactly
+			// one "." byte ("1.2.3.4" is a match candidate; a
+			// version number and an address are indistinguishable
+			// at the shape level and the regex decides).
+			if a >= 1 && b >= 1 && c >= 1 && d >= 1 && g1 == 1 && g2 == 1 && g3 == 1 && gapBytes[1] == '.' && gapBytes[2] == '.' && gapBytes[3] == '.' {
+				out.dottedQuad = true
+			}
 		}
 		runLen = 0
 		gapLen = 0
+		gapByte = 0
 	}
 	for i := 0; i < len(text); i++ {
 		c := text[i]
+		if c == '.' {
+			dots++
+			if dots >= 2 {
+				out.dotPairs = true
+			}
+		}
+		// prevUpper is the uppercase-run length as of the END of the
+		// previous byte - the iban gate needs it because the digit
+		// itself must not reset the run before the run-start check
+		// sees it.
+		prevUpper := upperRun
 		// Generic-token shape gate: track runs of token chars
-		// ([A-Za-z0-9_-]). A run of >= minGenericTokenLen is the
-		// precondition for the generic-token rule. This rides on
-		// the same single pass as the digit shapes, so the gate
-		// costs nothing extra. A token run always contains a
-		// digit (the rule requires one), so the gate is only
-		// consulted when the digit pass ran at all.
+		// ([A-Za-z0-9_-]). The rule masks 32+ chars containing a
+		// digit, a lowercase and an uppercase letter, so the gate
+		// fires only when the current run has all three - a pure
+		// lowercase-hex request id (every access-log line has one)
+		// never fires it. This rides on the same single pass as
+		// the digit shapes, so the gate costs nothing extra.
 		if isTokenChar(c) {
+			if tokenRun == 0 {
+				tokenDigit, tokenLower, tokenUpper = 0, 0, 0
+			}
 			tokenRun++
-			if tokenRun >= minGenericTokenLen {
+			switch {
+			case c >= '0' && c <= '9':
+				tokenDigit = 1
+			case c >= 'a' && c <= 'z':
+				tokenLower = 1
+			case c >= 'A' && c <= 'Z':
+				tokenUpper = 1
+				// '-' and '_' are token chars but neither a digit
+				// nor a letter - they set no class flag.
+			}
+			if tokenRun >= minGenericTokenLen && tokenDigit+tokenLower+tokenUpper == 3 {
 				out.longTokenRun = true
+				out.longTokenMixed = true
 			}
 		} else {
 			tokenRun = 0
 		}
+		// Letter / uppercase runs (it-codice-fiscale gate: a match
+		// contains [A-Z]{6}, so a maximal uppercase run must reach
+		// 6 for the regex to possibly match).
+		if c >= 'A' && c <= 'Z' {
+			upperRun++
+			letterRun++
+			if upperRun >= 6 {
+				out.cfShape = true
+			}
+		} else if c >= 'a' && c <= 'z' {
+			upperRun = 0
+			letterRun++
+		} else {
+			upperRun = 0
+			letterRun = 0
+		}
+		// Strict-alnum runs ([A-Za-z0-9], no -/_) - eu-vat gate:
+		// every match is one such run of >= 10 chars holding >= 2
+		// uppercase letters (the country code + the 8-12 alnum).
+		if c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+			if strictRun == 0 {
+				strictUpper = 0
+			}
+			strictRun++
+			if c >= 'A' && c <= 'Z' {
+				strictUpper++
+			}
+		} else {
+			if strictRun >= 10 && strictUpper >= 2 {
+				out.vatShape = true
+			}
+			strictRun = 0
+		}
 		if c >= '0' && c <= '9' {
 			if !inRun {
 				inRun = true
-				// A run starts: gapLen already holds the
-				// non-digit bytes since the previous run
-				// ended — that IS the gap, so it is left
-				// alone here and consumed by flush().
+				// iban gate: the pattern opens with [A-Z]{2}\d{2},
+				// so a match needs a >=2-uppercase-letter run ending
+				// exactly at this digit run (prevUpper > 0 means
+				// text[i-1] is an uppercase letter - adjacency).
+				if prevUpper >= 2 {
+					out.ibanShape = true
+				}
 			}
+
 			runLen++
 			continue
 		}
@@ -455,20 +682,28 @@ func scanDigitShapes(text string) digitShapes {
 			out.hasPlus1 = true
 			out.phone = true
 		}
-		if n > 0 {
-			gapLen++
+		gapLen++
+		if gapLen == 1 {
+			gapByte = c
 		}
 	}
 	if inRun {
 		flush()
 	}
+	if strictRun >= 10 && strictUpper >= 2 {
+		out.vatShape = true
+	}
 	return out
 }
 
-// isTokenChar reports whether c can appear in a token-shaped
-// value: ASCII letters, digits, underscore or hyphen. Dots,
-// slashes, colons and brackets break a run — a URL or a dotted
-// identifier never forms one long token run.
+// cnpjSep reports whether b is a byte cnpj's pattern may place
+// between digit groups: ".", "/" or "-".
+func cnpjSep(b byte) bool { return b == '.' || b == '/' || b == '-' }
+
+// isTokenChar reports whether c can appear in a token-shaped value:
+// ASCII letters, digits, underscore or hyphen. Dots, slashes, colons
+// and brackets break a run — a URL or a dotted identifier never
+// forms one long token run.
 func isTokenChar(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '-'
 }
@@ -637,9 +872,62 @@ var injectionRules = []injectionRule{
 // [REDACTED:INJECTION]. It never consults any toggle: log redaction
 // is the default, not a setting the operator has to discover. A text
 // with no matches is returned unchanged.
+//
+// A one-pass aggregate prefilter (the 2026-12-06 continuation run's
+// stage table: log_redaction 906 us/call serialized behind the log
+// mutex — every request log line paid a full scan) runs the same
+// gates scanVault applies per rule — needle bitset, digit shapes,
+// the PEM whole-block gate and the generic-token run gate, all
+// computed ONCE on the original text exactly as scanVault computes
+// them — and returns the text unchanged when no rule can match.
+// Sound by the same argument the generic-token gate records: the
+// gates are computed on the original text, and redaction never
+// introduces new needle or shape matches (placeholders are
+// "[REDACTED:*]"), so a text no rule's prefilter accepts is returned
+// byte-identical by the full scan. Proven per-corpus by
+// TestRedactPrefilterEquivalence.
 func Redact(text string) string {
+	if !redactCouldChange(text) {
+		return text
+	}
 	redacted, _ := scan(text)
 	return redacted
+}
+
+// redactCouldChange reports whether any redaction rule's prefilter
+// — or the PEM whole-block gate, or the generic-token run gate —
+// passes for text, i.e. whether scanVault could possibly change it.
+// The gates are the exact ones scanVault applies (same bitset, same
+// shapes, computed once on the original text), so a false here means
+// the full scan returns the input unchanged.
+func redactCouldChange(text string) bool {
+	folded := foldLower(text)
+	var shapes digitShapes
+	if strings.IndexAny(text, "0123456789") >= 0 {
+		shapes = scanDigitShapes(text)
+	}
+	found := needlePresence(folded)
+	// Whole-block PEM redaction (M1.7) is gated on the literal
+	// folded header, outside the per-rule table.
+	if strings.Contains(folded, "-----begin") {
+		return true
+	}
+	for i := range redactRules {
+		if prefilterRules[i].matches(found, shapes) {
+			return true
+		}
+	}
+	// Generic-token shape rule (CHECKLIST 245): gated on the text's
+	// longest [A-Za-z0-9_-] run.
+	if shapes.longTokenRun {
+		return true
+	}
+	for i := range injectionRules {
+		if prefilterRules[len(redactRules)+i].matches(found, shapes) {
+			return true
+		}
+	}
+	return false
 }
 
 // Findings returns the patterns that match text, without rewriting
@@ -714,6 +1002,24 @@ func digitShapeFor(pattern string) int {
 		return digitShapeCard
 	case "aadhaar":
 		return digitShapeAadhaar
+	case "ssn":
+		return digitShapeSSN
+	case "ipv4":
+		return digitShapeIPV4
+	case "discord-token":
+		return digitShapeDots
+	case "it-codice-fiscale":
+		return digitShapeCF
+	case "eu-vat":
+		return digitShapeVAT
+	case "iban":
+		return digitShapeIBAN
+	case "cpf":
+		return digitShapeCPF
+	case "cnpj":
+		return digitShapeCNPJ
+	case "za-phone":
+		return digitShapeZAPHONE
 	}
 	return 0
 }
@@ -740,10 +1046,16 @@ func digitShapeFor(pattern string) int {
 //	it-codice-fiscale 6L 2 1L 2 1L 3 1L->3, iban 2L 2 +4-alnum
 //	runs->2 (weak: alnum runs may be letters), phone-intl weakest
 //	branch (+33 single digits)->2.
-//	Ungated (a branch can match with no digit run at all): eu-vat
-//	([A-Z0-9]{8,12} may be all letters), email, ipv4 ("1.2.3.4" —
-//	every octet may be a single digit), ipv6, and every needle-gated
-//	secret rule (0 — their needles already gate them).
+//	Ungated (a branch can match with no digit run at all): email,
+//	ipv6, and every needle-gated secret rule (0 — their needles
+//	already gate them).
+//
+//	2026-12-06 continuation: the remaining always-run regexes got
+//	structure gates (see digitShapes) — ssn/ssnShape, ipv4/dottedQuad,
+//	discord-token/dotPairs, it-codice-fiscale/cfShape, eu-vat/vatShape,
+//	iban/ibanShape, cpf/cpfShape — each a necessary condition derived
+//	from the pattern's fixed run/separator structure and proven sound
+//	by TestGuardrailsShapeGatesSound.
 func minRunFor(pattern string) int {
 	switch pattern {
 	case "nl-bsn":
@@ -891,7 +1203,7 @@ func (r prefilterRule) matches(found [2]uint64, shapes digitShapes) bool {
 	// Digit-shape gate (see digitShapes): a digit rule's regex
 	// runs only when the text contains the digit-run pattern
 	// every match of that rule must exhibit.
-	if r.digit && r.shape != 0 {
+	if r.shape != 0 {
 		switch r.shape {
 		case digitShapePhone:
 			if !shapes.phone {
@@ -903,6 +1215,42 @@ func (r prefilterRule) matches(found [2]uint64, shapes digitShapes) bool {
 			}
 		case digitShapeAadhaar:
 			if !shapes.aadhaar {
+				return false
+			}
+		case digitShapeSSN:
+			if !shapes.ssnShape {
+				return false
+			}
+		case digitShapeIPV4:
+			if !shapes.dottedQuad {
+				return false
+			}
+		case digitShapeDots:
+			if !shapes.dotPairs {
+				return false
+			}
+		case digitShapeCF:
+			if !shapes.cfShape {
+				return false
+			}
+		case digitShapeVAT:
+			if !shapes.vatShape {
+				return false
+			}
+		case digitShapeIBAN:
+			if !shapes.ibanShape {
+				return false
+			}
+		case digitShapeCPF:
+			if !shapes.cpfShape {
+				return false
+			}
+		case digitShapeCNPJ:
+			if !shapes.cnpjShape {
+				return false
+			}
+		case digitShapeZAPHONE:
+			if !shapes.zaPhoneShape {
 				return false
 			}
 		}
