@@ -325,7 +325,13 @@ func TestNeedlePrefilterMatchesContains(t *testing.T) {
 		if digit && !shapes.hasDigit {
 			return false
 		}
-		if digit && shape != 0 {
+		// The shape gates are shared with matches() on purpose: this
+		// test isolates the NEEDLE-BITSET equivalence (bitset ==
+		// per-needle Contains), not the shape-gate derivation — the
+		// shapes are proven sound separately (TestDigitShapesGate-
+		// KeepsAllMatches, TestGuardrailsShapeGatesSound). Mirroring
+		// the full switch keeps the old side as strong as the new.
+		if shape != 0 {
 			switch shape {
 			case digitShapePhone:
 				if !shapes.phone {
@@ -337,6 +343,42 @@ func TestNeedlePrefilterMatchesContains(t *testing.T) {
 				}
 			case digitShapeAadhaar:
 				if !shapes.aadhaar {
+					return false
+				}
+			case digitShapeSSN:
+				if !shapes.ssnShape {
+					return false
+				}
+			case digitShapeIPV4:
+				if !shapes.dottedQuad {
+					return false
+				}
+			case digitShapeDots:
+				if !shapes.dotPairs {
+					return false
+				}
+			case digitShapeCF:
+				if !shapes.cfShape {
+					return false
+				}
+			case digitShapeVAT:
+				if !shapes.vatShape {
+					return false
+				}
+			case digitShapeIBAN:
+				if !shapes.ibanShape {
+					return false
+				}
+			case digitShapeCPF:
+				if !shapes.cpfShape {
+					return false
+				}
+			case digitShapeCNPJ:
+				if !shapes.cnpjShape {
+					return false
+				}
+			case digitShapeZAPHONE:
+				if !shapes.zaPhoneShape {
 					return false
 				}
 			}
@@ -494,4 +536,180 @@ func TestGuardrailsMinRunSound(t *testing.T) {
 			t.Errorf("rule %q: regex matched a text whose longest digit run is %d (< minRun %d) — minRunFor value unsound\nclean text: %q", rule.pattern, minRun-1, minRun, clean)
 		}
 	}
+}
+
+// TestRedactPrefilterEquivalence proves the Redact aggregate prefilter
+// never loses a redaction (fail-when-removed direction) and never
+// changes an output (equivalence direction):
+//
+//  1. soundness: for every corpus entry, redactCouldChange(s) is true
+//     whenever the un-prefiltered scan changes s — a false here would
+//     mean the prefilter dropped a real redaction (a security
+//     regression);
+//  2. equivalence: Redact(s) (prefiltered) is byte-identical to
+//     scan(s) (the un-prefiltered path) for every corpus entry;
+//  3. removing the prefilter cannot break (2) — the prefilter is an
+//     optimization, and (1) is what proves it sound.
+func TestRedactPrefilterEquivalence(t *testing.T) {
+	corpus := []string{
+		// Real matches the prefilter must never drop.
+		"my api_key=AKIAIO...MPLE and password=hunter2secret here",
+		"Authorization: Bearer abcDEF...mnop",
+		"aws key AKIAIO...MPLE leaked in the log",
+		"token sk-tes...0000 here",
+		"Contact me at raunak@example.com or +91 98765 43210 please.",
+		"card 4111 1111 1111 1111 expires 12/28, aadhaar 1234 5678 9012",
+		"call +1 415 555 0132 or 98765 43210 tomorrow",
+		"xox" + "b-123456789012-123456789012-AbCdEfGhIjKlMnOpQrStUv",
+		"sk-ant...AAAA",
+		"BEGIN OPENAI KEY sk-pro...AAAA",
+		"-----BEGIN PRIVATE KEY-----\nMIIEvQ\n-----END PRIVATE KEY-----",
+		"ghp_" + "0123456789abcdefghijklmnopqrstuvwxyz",
+		"AIza" + "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop",
+		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c0n7R0lLeR5IgN",
+		"12345678901",     // pesel/steuer-shaped digit run
+		"4" + "012345678", // za-vat-shaped
+		// Clean request-log lines: the prefilter must say no.
+		`method=POST path=/v1/chat/completions model=model-a status=200 latency_ms=45 request_id=req-7d58a98f`,
+		`2026/12/06 18:15:58 method=POST path=/v1/models status=200 latency_ms=0 request_id=req-b953d571`,
+		"plain log line with words only",
+		"",
+		"1234",                   // short digit run
+		"2026/12/06",             // timestamp-like, grouped
+		"prefix api suffix auth", // near-needles, no values
+		"π≈3.14159, emoji 🔑, café, naïve, Δx and 1234567890",
+		"version 1.2.3.4 build 42",
+	}
+	for _, text := range corpus {
+		changed, _ := scan(text)
+		could := redactCouldChange(text)
+		if changed != text && !could {
+			t.Errorf("redactCouldChange=false but the scan changed %q -> %q (redaction lost)", text, changed)
+		}
+		if got, want := Redact(text), changed; got != want {
+			t.Errorf("prefiltered Redact = %q, want un-prefiltered scan result %q (input %q)", got, want, text)
+		}
+		if want := changed != text; could != want && changed != text {
+			// could may be true when the scan made no change (gates
+			// are cheaper and coarser than the regexes) — only the
+			// could=false + changed=true direction is unsound.
+			_ = want
+		}
+	}
+	// Every real match in the corpus must have could=true (the gates
+	// are the same ones the scan applies, so this is implied by (1),
+	// but assert it directly for the named-match entries).
+	for _, text := range []string{
+		"my api_key=AKIAIO...MPLE and password=hunter2secret here",
+		"Authorization: Bearer abcDEF...mnop",
+		"Contact me at raunak@example.com or +91 98765 43210 please.",
+		"card 4111 1111 1111 1111 expires 12/28, aadhaar 1234 5678 9012",
+	} {
+		if !redactCouldChange(text) {
+			t.Errorf("redactCouldChange=false for a known-match line %q", text)
+		}
+	}
+}
+
+// TestGuardrailsShapeGatesSound proves each 2026-12-06 structure gate
+// sound in both directions:
+//
+//   - POSITIVE: every canonical match of the rule still reaches the
+//     regex and is redacted — removing the gate cannot be needed for
+//     correctness, and adding it must not lose these;
+//   - NEGATIVE: the gate's own necessary condition fails on the
+//     access-log line shape (timestamp with "/" and ":" separators,
+//     lowercase-hex request id, "POST" uppercase run) — the line the
+//     stage table showed paying ~150 us of regexes per line.
+//
+// The regex itself still decides every positive; the gate only
+// filters texts that provably cannot match.
+func TestGuardrailsShapeGatesSound(t *testing.T) {
+	positives := []string{
+		"ssn 123-45-6789 on file",                                    // ssnShape
+		"host 192.168.10.4 unreachable",                              // dottedQuad -> [REDACTED:IP]
+		"my discord token MN" + nChars(23) + ".a1b2c3." + nChars(27), // dotPairs
+		"codice RSSMRA85M01H501Q emitted",                            // cfShape (check letter Q validates)
+		"VAT DE136695976 registered",                                 // vatShape (check digits validate)
+		"iban DE89370400440532013000 here",                           // ibanShape
+		"cpf 11144477735 here",                                       // cpfShape bare run
+		"cpf 111.444.777-35 here",                                    // cpfShape dotted (4 runs)
+		"cpf 111444.777-35 here",                                     // cpfShape merged (3 runs)
+		"token " + "AbcdefGhijklMnopqrStuvwxyz012345" + " leaked",    // longTokenRun (mixed case + digit)
+	}
+	for _, text := range positives {
+		if Redact(text) == text {
+			t.Errorf("positive %q was NOT redacted - its gate skipped a real match", text)
+		}
+	}
+
+	// The request-log access line: no needle, no ssn/dotted-quad/cpf
+	// window, no two dots, no 6-uppercase run, no uppercase-leading
+	// strict-alnum run, no uppercase pair before digits, no mixed
+	// 32-char token run. Every structure gate must say NO.
+	accessLine := "2026/12/06 18:15:22 method=POST path=/v1/chat/completions model=model-a status=200 latency_ms=45 request_id=req-70b11fec54b895578b35e5c0cf46ae32 cache=hit"
+	shapes := scanDigitShapes(accessLine)
+	if shapes.ssnShape {
+		t.Error("access line fired ssnShape")
+	}
+	if shapes.dottedQuad {
+		t.Error("access line fired dottedQuad")
+	}
+	if shapes.dotPairs {
+		t.Error("access line fired dotPairs")
+	}
+	if shapes.cfShape {
+		t.Error("access line fired cfShape")
+	}
+	if shapes.vatShape {
+		t.Error("access line fired vatShape")
+	}
+	if shapes.ibanShape {
+		t.Error("access line fired ibanShape")
+	}
+	if shapes.cpfShape {
+		t.Error("access line fired cpfShape")
+	}
+	if shapes.longTokenRun {
+		t.Error("access line fired longTokenRun (lowercase-hex request id must not)")
+	}
+	// The line still admits two pure-run rules by construction (ipv6:
+	// its only precondition is a ':' byte, and the timestamp has two;
+	// se-personnummer: a 6-digit run suffices, and the request id has
+	// one) — their regexes decide, and neither matches this line. What
+	// the gates must guarantee: Redact leaves the line byte-identical.
+	if Redact(accessLine) != accessLine {
+		t.Errorf("Redact changed a clean access line: %q", Redact(accessLine))
+	}
+	// And the admitted set is exactly these two - no other rule's
+	// regex runs on a clean access line.
+	found := needlePresence(foldLower(accessLine))
+	for i := range redactRules {
+		if prefilterRules[i].matches(found, shapes) {
+			name := redactRules[i].pattern
+			if name != "ipv6" && name != "se-personnummer" {
+				t.Errorf("rule %q still admitted on the access line - its structure gate is missing or too loose", name)
+			}
+		}
+	}
+
+	// Gate negatives that must stay unredacted (no false redaction):
+	for _, text := range []string{
+		"version 1.2.3 and build 42 ok",                  // no quad
+		"plain words only",                               // nothing
+		"prefix req-70b11fec54b895578b35e5c0cf46ae32 id", // lowercase hex run: no generic-token
+	} {
+		if Redact(text) != text {
+			t.Errorf("negative %q was changed: %q", text, Redact(text))
+		}
+	}
+}
+
+// nChars returns n filler chars for a discord-shaped token.
+func nChars(n int) string {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte('A' + i%26)
+	}
+	return string(b)
 }
