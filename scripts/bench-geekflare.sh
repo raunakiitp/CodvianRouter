@@ -221,6 +221,7 @@ export CODVIAN_BENCH_LOADAVG="$(cat /proc/loadavg)"
 # shim (same class as the WindowsApps stubs), so hand the version over
 # from bash, where go IS on PATH and runs.
 export CODVIAN_BENCH_GO_VERSION="$(go version)"
+export CODVIAN_BENCH_DATE="$(date -Iseconds)"
 python3 - "$WORK" "$READY_HEALTHZ_MS" "$READY_MODELS_MS" "$IDLE_RSS_KB" "$LIMITER_MODE" "$LOADAVG_START" <<'PYEOF'
 import json, os, platform, subprocess, sys
 
@@ -243,7 +244,7 @@ out = {
         "go_version": os.environ.get("CODVIAN_BENCH_GO_VERSION") or subprocess.run(["go", "version"], capture_output=True, text=True).stdout.strip(),
         "loadavg": (os.environ.get("CODVIAN_BENCH_LOADAVG") or open("/proc/loadavg").read()).split()[:3],
         "loadavg_start": sys.argv[6].split()[:3],
-        "date": subprocess.run(["date", "-Iseconds"], capture_output=True, text=True).stdout.strip(),
+        "date": os.environ.get("CODVIAN_BENCH_DATE") or subprocess.run(["date", "-Iseconds"], capture_output=True, text=True).stdout.strip(),
         "note": "Shared VM (1.5 shared vCPU budget), not a dedicated 2-vCPU droplet like Geekflare's; numbers are one sample per pass, pass 2 is the stability check.",
     },
     "ready_ms": {"healthz": float(sys.argv[2]), "v1_models": float(sys.argv[3])},
