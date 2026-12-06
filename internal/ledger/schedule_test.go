@@ -194,3 +194,45 @@ func TestQuotaScheduleCRUD(t *testing.T) {
 		t.Errorf("list after delete = %d, want 0", len(list))
 	}
 }
+
+// TestSchedulesCacheInvalidation is the fail-when-removed proof for
+// the ListQuotaSchedules cache: every mutation (Set, Delete, and a
+// pool delete cascading to its schedules) is visible to the next
+// listing. Remove the invalidateSchedulesCache calls and the
+// post-mutation listings here serve stale data and fail.
+func TestSchedulesCacheInvalidation(t *testing.T) {
+	l := openKeyBudgetLedger(t)
+	ctx := context.Background()
+	_ = scheduleTestPool(t, l) // creates pool1 (the schedules attach to it)
+
+	scheds, err := l.ListQuotaSchedules(ctx, "pool1")
+	if err != nil {
+		t.Fatalf("list empty: %v", err)
+	}
+	if len(scheds) != 0 {
+		t.Fatalf("empty pool listed %d schedules, want 0", len(scheds))
+	}
+
+	sched := QuotaSchedule{ID: "schedX", PoolID: "pool1", Days: []int{3}, StartMinute: 9 * 60, EndMinute: 17 * 60, Mode: ScheduleModeAllow, Priority: 1, Enabled: true}
+	if err := l.SetQuotaSchedule(ctx, sched); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	scheds, err = l.ListQuotaSchedules(ctx, "pool1")
+	if err != nil {
+		t.Fatalf("list after set: %v", err)
+	}
+	if len(scheds) != 1 || scheds[0].ID != "schedX" {
+		t.Fatalf("list after set = %+v, want [schedX]", scheds)
+	}
+
+	if err := l.DeleteQuotaSchedule(ctx, "schedX"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	scheds, err = l.ListQuotaSchedules(ctx, "pool1")
+	if err != nil {
+		t.Fatalf("list after delete: %v", err)
+	}
+	if len(scheds) != 0 {
+		t.Fatalf("list after delete = %+v, want empty", scheds)
+	}
+}

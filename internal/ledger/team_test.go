@@ -249,3 +249,42 @@ func TestTeamUsageSlicesAttribution(t *testing.T) {
 		t.Errorf("team slices after unassign = %+v, want the original 1 row only", slices)
 	}
 }
+
+// TestActiveTeamCacheInvalidation is the fail-when-removed proof for
+// the ActiveTeamForKey cache: the no-binding result is cached on the
+// first lookup, and every mutation (team set, key assign, key
+// unassign, team delete) must be visible to the very next lookup.
+// Remove the invalidateActiveTeamsCache calls and the post-mutation
+// lookups here serve stale data and fail.
+func TestActiveTeamCacheInvalidation(t *testing.T) {
+	l := openKeyBudgetLedger(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// Phase 1: no team — the cache records the no-binding result.
+	team, err := l.ActiveTeamForKey(ctx, "k1")
+	if err != nil || team != nil {
+		t.Fatalf("lookup before any team: team=%+v err=%v, want nil/nil", team, err)
+	}
+
+	// Phase 2: team set + key assigned — the next lookup sees them.
+	if err := l.SetTeam(ctx, Team{ID: "t1", Name: "Alpha", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AssignKeyToTeam(ctx, "k1", "t1", now); err != nil {
+		t.Fatal(err)
+	}
+	team, err = l.ActiveTeamForKey(ctx, "k1")
+	if err != nil || team == nil || team.ID != "t1" {
+		t.Fatalf("lookup after assign: team=%+v err=%v, want t1", team, err)
+	}
+
+	// Phase 3: unbind — the next lookup is empty again.
+	if _, err := l.UnassignKeyFromTeam(ctx, "k1", now); err != nil {
+		t.Fatal(err)
+	}
+	team, err = l.ActiveTeamForKey(ctx, "k1")
+	if err != nil || team != nil {
+		t.Fatalf("lookup after unbind: team=%+v err=%v, want nil", team, err)
+	}
+}

@@ -154,3 +154,73 @@ func TestInternalBudgetCRUD(t *testing.T) {
 		t.Errorf("list after delete = %d, want 0", len(list))
 	}
 }
+
+// TestInternalBudgetCacheInvalidation proves the internal-budget list
+// cache serves stale-free results: every mutation (Set, Delete) is
+// visible to the next List. This is the fail-when-removed proof for
+// the cache itself — remove the invalidateInternalBudgets calls and
+// the Set/Delete steps below fail on the immediate re-list. (A
+// removed CACHE with correct invalidation is just the old
+// always-query behaviour; the removal proof for the PERFORMANCE fix
+// is that CheckInternalBudgetForProvider stops hitting sqlite —
+// covered by the benchmark, not a correctness test.)
+func TestInternalBudgetCacheInvalidation(t *testing.T) {
+	l := openTestLedger(t)
+	ctx := context.Background()
+
+	// Empty: zero budgets listed (cache miss populates the empty list).
+	bs, err := l.ListInternalBudgets(ctx)
+	if err != nil {
+		t.Fatalf("list empty: %v", err)
+	}
+	if len(bs) != 0 {
+		t.Fatalf("empty ledger listed %d budgets, want 0", len(bs))
+	}
+
+	// Set: the next list must see it (mutation invalidates the cache).
+	b := InternalBudget{ID: "p1", Scope: InternalBudgetScopeProvider, ProviderID: "openai", Period: "daily", LimitType: InternalBudgetLimitCurrency, LimitValue: 5, Enabled: true}
+	if err := l.SetInternalBudget(ctx, b); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	bs, err = l.ListInternalBudgets(ctx)
+	if err != nil {
+		t.Fatalf("list after set: %v", err)
+	}
+	if len(bs) != 1 || bs[0].ID != "p1" {
+		t.Fatalf("list after set = %+v, want [p1]", bs)
+	}
+
+	// CheckInternalBudgetForProvider sees it too (the hot-path consumer).
+	ev, err := l.CheckInternalBudgetForProvider(ctx, "openai", time.Now())
+	if err != nil {
+		t.Fatalf("check after set: %v", err)
+	}
+	if ev == nil {
+		t.Fatal("check after set = nil, want an evaluation of p1")
+	}
+
+	// Disable: the next list reflects it (upsert invalidates).
+	b.Enabled = false
+	if err := l.SetInternalBudget(ctx, b); err != nil {
+		t.Fatalf("set disabled: %v", err)
+	}
+	bs, err = l.ListInternalBudgets(ctx)
+	if err != nil {
+		t.Fatalf("list after disable: %v", err)
+	}
+	if len(bs) != 1 || bs[0].Enabled {
+		t.Fatalf("list after disable = %+v, want p1 disabled", bs)
+	}
+
+	// Delete: the next list is empty again.
+	if err := l.DeleteInternalBudget(ctx, "p1"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	bs, err = l.ListInternalBudgets(ctx)
+	if err != nil {
+		t.Fatalf("list after delete: %v", err)
+	}
+	if len(bs) != 0 {
+		t.Fatalf("list after delete = %+v, want empty", bs)
+	}
+}

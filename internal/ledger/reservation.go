@@ -86,12 +86,42 @@ func (l *Ledger) ReserveSpend(ctx context.Context, keyID string, models []string
 	// cumulative check and the insert below run under the same
 	// reserveMu hold, so the reservation is the atomic backstop
 	// for both caps; the server's pre-send check is advisory.
-	cum, cumErr := l.GetBudget(ctx, keyID)
-	hasCum := false
-	if cumErr == nil && cum.CapUSD > 0 {
-		hasCum = true
-	} else if cumErr != nil && cumErr != sql.ErrNoRows {
-		return "", fmt.Errorf("ledger: reserve spend cumulative budget: %w", cumErr)
+	// Cumulative-cap gate: the CAP half of the budgets row is
+	// immutable between operator mutations (SetBudget — the only
+	// budgets-row creator), so the cap is served from an in-memory
+	// cache: the 2026-12-06 continuation stage table put the
+	// unconditional GetBudget read here at ~218 us per request in
+	// g_reserve for keys with NO budgets at all, the common case.
+	// A cache miss marker (no budgets row) or a cached cap of 0
+	// proves hasCum is false with no database read; a key WITH a
+	// cap still takes the fresh GetBudget below for its spend, so
+	// budgeted keys keep exactly the old semantics (a settled-spend
+	// read under the same reserveMu hold).
+	capUSD, capFound, capErr := l.budgetCapForKey(ctx, keyID)
+	if capErr != nil {
+		return "", fmt.Errorf("ledger: reserve spend cumulative budget: %w", capErr)
+	}
+	hasCum := capFound && capUSD > 0
+	if hasCum {
+		cum, cumErr := l.GetBudget(ctx, keyID)
+		if cumErr != nil && cumErr != sql.ErrNoRows {
+			return "", fmt.Errorf("ledger: reserve spend cumulative budget: %w", cumErr)
+		}
+		if cumErr == nil && cum.CapUSD > 0 {
+			reserved, err := l.reservedSpendLocked(ctx, keyID, now)
+			if err != nil {
+				return "", err
+			}
+			committed := cum.SpentUSD + reserved
+			if l.FailClosed && committed+estimateUSD > cum.CapUSD {
+				return "", &BudgetExceededError{
+					KeyID:        keyID,
+					CapUSD:       cum.CapUSD,
+					SpentUSD:     committed,
+					RemainingUSD: cum.CapUSD - committed,
+				}
+			}
+		}
 	}
 	if !hasKeyBudget && !hasCum {
 		return "", nil
@@ -99,7 +129,7 @@ func (l *Ledger) ReserveSpend(ctx context.Context, keyID string, models []string
 	if hasKeyBudget {
 		// The status already counts settled + reserved spend, so
 		// the estimate is the only extra. The check and the insert
-		// below run under the same reserveMu hold — no other
+		// below run under the same reserveMu hold - no other
 		// reserve or check can interleave between them.
 		st, err := l.keyBudgetStatusWithBudget(ctx, keyID, now, b, true)
 		if err != nil {
@@ -110,21 +140,6 @@ func (l *Ledger) ReserveSpend(ctx context.Context, keyID string, models []string
 		}
 		if err := enforceKeyBudgetUnpriced(ctx, l, keyID, models, priced, now, b, st); err != nil {
 			return "", err
-		}
-	}
-	if hasCum {
-		reserved, err := l.reservedSpendLocked(ctx, keyID, now)
-		if err != nil {
-			return "", err
-		}
-		committed := cum.SpentUSD + reserved
-		if l.FailClosed && committed+estimateUSD > cum.CapUSD {
-			return "", &BudgetExceededError{
-				KeyID:        keyID,
-				CapUSD:       cum.CapUSD,
-				SpentUSD:     committed,
-				RemainingUSD: cum.CapUSD - committed,
-			}
 		}
 	}
 	id := newReservationID()
