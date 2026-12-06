@@ -59,6 +59,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/reasoning"
 	"github.com/raunakiitp/codvian-router/internal/routetrace"
+	"github.com/raunakiitp/codvian-router/internal/stage"
 	"github.com/raunakiitp/codvian-router/internal/strategytree"
 	"github.com/raunakiitp/codvian-router/internal/tokencount"
 	"github.com/raunakiitp/codvian-router/internal/wire"
@@ -4224,6 +4225,8 @@ type attemptResult struct {
 }
 
 func (e *Engine) callChat(ctx context.Context, att Attempt, req provider.ChatRequest) (res attemptResult) {
+	stopCallChat := stage.Begin("engine_callchat")
+	defer stopCallChat()
 	client, ok := e.clientForAttempt(att)
 	if !ok {
 		return attemptResult{att: att, err: fmt.Errorf("router: unknown provider %q", att.ProviderID)}
@@ -4297,7 +4300,9 @@ func (e *Engine) callChat(ctx context.Context, att Attempt, req provider.ChatReq
 		// deadline still wins when it is earlier.
 		callCtx, cancel := e.perTargetCtx(ctx)
 		defer cancel()
+		stopDial := stage.Begin("engine_dial")
 		r, err := client.Chat(callCtx, attReq)
+		stopDial()
 		if err != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 			// The per-target timeout fired while the request
 			// itself was still alive: a hung provider, not a
@@ -5163,6 +5168,7 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 			e.setLastTrace(trace)
 		}
 	}()
+	stopEnginePre := stage.Begin("engine_pre")
 	trace = &routetrace.RouteTrace{Endpoint: traceEndpointFor(req)}
 	// Reasoning continuity (CHECKLIST 163): restore captured
 	// reasoning states onto the assistant messages they belong
@@ -5354,7 +5360,10 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 	// contract, a bypass header, a non-cacheable temperature and a
 	// tool-carrying request all miss. A hit is served WITHOUT dialling a
 	// provider and is free by construction.
-	if hit, layer, ok := e.engineCacheLookup(ctx, req); ok {
+	stopCache := stage.Begin("engine_cache")
+	hit, layer, ok := e.engineCacheLookup(ctx, req)
+	stopCache()
+	if ok {
 		e.mu.Lock()
 		e.lastCacheHit = layer
 		e.mu.Unlock()
@@ -5463,6 +5472,9 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 	// handoff — see storeRelayWantIfPending in relay.go.
 	defer e.storeRelayWantIfPending(req.CallerID, relay)
 
+	stopEnginePre()
+	stopEngineAttempts := stage.Begin("engine_attempts")
+	defer stopEngineAttempts()
 	maxAttempts := e.cfg.MaxAttempts
 	attemptsUsed := 0
 	consecutive429 := 0
@@ -8013,7 +8025,9 @@ func (e *Engine) Chat(ctx context.Context, req provider.ChatRequest) (*provider.
 	// (e.g. auto/coding) matches and a client value is judged as
 	// the client sent it, not as the tier restamped it.
 	requestedModel, clientEffort := req.Model, req.ReasoningEffort
+	stopAuto := stage.Begin("engine_auto")
 	reqStrategy, req, intentEffort, autoDisp := e.resolveAutoRequest(ctx, req)
+	stopAuto()
 	if autoDisp.Err != nil {
 		// Fail-closed variant error (auto/subscription rung
 		// empty, auto/lkgp unrecorded): surface it, never fall
@@ -8026,6 +8040,7 @@ func (e *Engine) Chat(ctx context.Context, req provider.ChatRequest) (*provider.
 	// differ only in compression must not share a flight unless
 	// their compressed prompts are identical.
 	req = e.maybeCompress(req)
+	stopChain := stage.Begin("engine_chain")
 	chain := withResolvedEffort(e.chainForDispatch(req.Model, autoDisp.Ordered), intentEffort)
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
@@ -8035,6 +8050,7 @@ func (e *Engine) Chat(ctx context.Context, req provider.ChatRequest) (*provider.
 		return nil, err
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	stopChain()
 	e.recordRouting(reqStrategy, req.Model, bridge)
 	if !coalescing.Coalescable(req) {
 		resp, _, err := e.chatWithChainStrategy(ctx, chain, req, reqStrategy, autoDisp.OrderedExplicit)
@@ -8048,9 +8064,11 @@ func (e *Engine) Chat(ctx context.Context, req provider.ChatRequest) (*provider.
 		return resp, err
 	}
 	started := time.Now()
+	stopFlight := stage.Begin("engine_flight")
 	res, shared := e.flights.Do(ctx, key, func() (*provider.ChatResponse, *routetrace.RouteTrace, error) {
 		return e.chatWithChainStrategy(ctx, chain, req, reqStrategy, autoDisp.OrderedExplicit)
 	})
+	stopFlight()
 	if shared {
 		e.noteShared(req, res, time.Since(started))
 	}
@@ -8079,11 +8097,14 @@ func (e *Engine) ChatStream(ctx context.Context, req provider.ChatRequest, onDel
 	// the requested model and the client's own effort are
 	// captured before resolveAutoRequest rewrites them.
 	requestedModel, clientEffort := req.Model, req.ReasoningEffort
+	stopAuto := stage.Begin("engine_auto")
 	reqStrategy, req, intentEffort, autoDisp := e.resolveAutoRequest(ctx, req)
+	stopAuto()
 	if autoDisp.Err != nil {
 		return nil, autoDisp.Err
 	}
 	req = e.maybeCompress(req)
+	stopChain := stage.Begin("engine_chain")
 	chain := withResolvedEffort(e.chainForDispatch(req.Model, autoDisp.Ordered), intentEffort)
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
@@ -8093,6 +8114,7 @@ func (e *Engine) ChatStream(ctx context.Context, req provider.ChatRequest, onDel
 		return nil, err
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	stopChain()
 	e.recordRouting(reqStrategy, req.Model, bridge)
 	return e.chatStreamDrain(ctx, chain, req, 0, onDelta, reqStrategy, autoDisp.OrderedExplicit)
 }
@@ -8110,11 +8132,14 @@ func (e *Engine) ChatStream(ctx context.Context, req provider.ChatRequest, onDel
 func (e *Engine) ChatStreamFrom(ctx context.Context, req provider.ChatRequest, skipChars int, onDelta func(string) error) (*provider.ChatResponse, error) {
 	// Forced-reasoning policy (CHECKLIST 311-312): see Chat.
 	requestedModel, clientEffort := req.Model, req.ReasoningEffort
+	stopAuto := stage.Begin("engine_auto")
 	reqStrategy, req, intentEffort, autoDisp := e.resolveAutoRequest(ctx, req)
+	stopAuto()
 	if autoDisp.Err != nil {
 		return nil, autoDisp.Err
 	}
 	req = e.maybeCompress(req)
+	stopChain := stage.Begin("engine_chain")
 	chain := withResolvedEffort(e.chainForDispatch(req.Model, autoDisp.Ordered), intentEffort)
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
@@ -8124,6 +8149,7 @@ func (e *Engine) ChatStreamFrom(ctx context.Context, req provider.ChatRequest, s
 		return nil, err
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	stopChain()
 	e.recordRouting(reqStrategy, req.Model, bridge)
 	return e.chatStreamDrain(ctx, chain, req, skipChars, onDelta, reqStrategy, autoDisp.OrderedExplicit)
 }
@@ -8139,11 +8165,14 @@ func (e *Engine) ChatStreamFrom(ctx context.Context, req provider.ChatRequest, s
 func (e *Engine) ChatStreamChunks(ctx context.Context, req provider.ChatRequest, onChunk func(provider.StreamChunk) error) (*provider.ChatResponse, error) {
 	// Forced-reasoning policy (CHECKLIST 311-312): see Chat.
 	requestedModel, clientEffort := req.Model, req.ReasoningEffort
+	stopAuto := stage.Begin("engine_auto")
 	reqStrategy, req, intentEffort, autoDisp := e.resolveAutoRequest(ctx, req)
+	stopAuto()
 	if autoDisp.Err != nil {
 		return nil, autoDisp.Err
 	}
 	req = e.maybeCompress(req)
+	stopChain := stage.Begin("engine_chain")
 	chain := withResolvedEffort(e.chainForDispatch(req.Model, autoDisp.Ordered), intentEffort)
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
@@ -8153,6 +8182,7 @@ func (e *Engine) ChatStreamChunks(ctx context.Context, req provider.ChatRequest,
 		return nil, err
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	stopChain()
 	e.recordRouting(reqStrategy, req.Model, bridge)
 	return e.chatStreamDrainChunks(ctx, chain, req, 0, onChunk, reqStrategy, autoDisp.OrderedExplicit)
 }
@@ -8166,11 +8196,14 @@ func (e *Engine) ChatStreamChunks(ctx context.Context, req provider.ChatRequest,
 func (e *Engine) ChatStreamFromChunks(ctx context.Context, req provider.ChatRequest, skipChars int, onChunk func(provider.StreamChunk) error) (*provider.ChatResponse, error) {
 	// Forced-reasoning policy (CHECKLIST 311-312): see Chat.
 	requestedModel, clientEffort := req.Model, req.ReasoningEffort
+	stopAuto := stage.Begin("engine_auto")
 	reqStrategy, req, intentEffort, autoDisp := e.resolveAutoRequest(ctx, req)
+	stopAuto()
 	if autoDisp.Err != nil {
 		return nil, autoDisp.Err
 	}
 	req = e.maybeCompress(req)
+	stopChain := stage.Begin("engine_chain")
 	chain := withResolvedEffort(e.chainForDispatch(req.Model, autoDisp.Ordered), intentEffort)
 	// Modality bridges (B3-24): reroute an image-bearing request
 	// off a confirmed non-vision head before the effort policy
@@ -8180,6 +8213,7 @@ func (e *Engine) ChatStreamFromChunks(ctx context.Context, req provider.ChatRequ
 		return nil, err
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
+	stopChain()
 	e.recordRouting(reqStrategy, req.Model, bridge)
 	return e.chatStreamDrainChunks(ctx, chain, req, skipChars, onChunk, reqStrategy, autoDisp.OrderedExplicit)
 }

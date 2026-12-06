@@ -550,7 +550,10 @@ func (s *Server) withAudit(next http.Handler) http.Handler {
 		store := s.auditStore
 		s.auditMu.Unlock()
 		if store != nil {
-			if err := store.Record(*evt); err != nil {
+			stop := stageBegin("audit_enqueue")
+			err := store.Record(*evt)
+			stop()
+			if err != nil {
 				// Never fail the request because audit storage failed.
 				s.logger.Printf("audit: record failed: %v", err)
 			}
