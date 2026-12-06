@@ -1751,8 +1751,10 @@ func New(engine Engine, opts ...Option) *Server {
 	// second pass over the assembled line at ~150 us/request (it
 	// re-scans the timestamp and the 32-char request id for nothing).
 	// accessLogger shares the underlying writer so both loggers reach
-	// the same destination; the logs API layer updates both (see
-	// setLogOutput).
+	// the same destination. The options above have already run, so if
+	// WithAPILogCapture attached a ring, s.logger.Writer() (read
+	// here) is the MultiWriter that includes it - the capture ring
+	// receives access lines too.
 	if s.rawLogWriter == nil {
 		s.rawLogWriter = s.logger.Writer()
 	}

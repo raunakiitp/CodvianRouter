@@ -28,7 +28,7 @@ Area: a15-p0-jwt, branch `area/a15-p0-jwt`, built from origin/main @ b1e1386.
 
 - Unit tests: internal/server/dashauth_test.go — full §P0.5 suite (real handlers via ServeHTTP), including fail-when-removed removal runs (recorded below).
 - Gateway/auth regression: go test ./internal/oauth/ ./internal/server/ green.
-- §P0.6 live smoke with a real binary in a scratch data dir: pending.
+- §P0.6 live smoke with a real binary in a scratch data dir: DONE 2026-12-07 (see "Live smoke" below).
 
 ## Fail-when-removed removal runs (each: remove the check, run the targeted test, confirm FAIL, restore, confirm PASS — all five performed)
 
@@ -470,3 +470,49 @@ ok-rate, +108% / +97% on completed throughput.
 The <1.0 ms target on this rig would require removing the loopback HTTP
 round trip's in-process cost, which the evidence above attributes to the
 host's process scheduling, not to router code.
+
+## Live smoke — real binary, scratch data dir (2026-12-07)
+
+Runner: `codvian-router.exe` built from this branch
+(`go build -o codvian-router.exe ./cmd/codvian-router`); a local
+OpenAI-wire mock upstream on `127.0.0.1:7819` (answers `GET /v1/models`
+with one model and any `POST` with a fixed chat completion). Nothing
+outside `C:/Users/LOQ/AppData/Local/Temp/codvian-a15-live-smoke/` is
+touched; the data dir is redirected into that scratch dir BEFORE any key
+is sealed, so the vault, ledger and dashboard store all live there.
+`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1` is set for the smoke only
+(the loopback upstream is the point of the smoke; the SSRF guard is not
+weakened anywhere else).
+
+Commands (in order) and observed results:
+
+| # | Command | Result |
+|---|---|---|
+| 1 | `codvian-router --config config.json init --key-file gateway.key` | rc 0; first gateway key written once to `gateway.key` (36 chars, scopes chat+models+admin) |
+| 2 | edit `config.json`: `data_dir` -> `<scratch>/data` | data dir now inside the scratch dir (recorded because the provider key is sealed with the data dir's `master.key`) |
+| 3 | `codvian-router --config config.json provider add http://127.0.0.1:7819/v1 test-key-local --name smoke-mock` | rc 0: `added provider "smoke-mock" (prov_25ce0b7a4de17e92)`, base_url + `wire: openai`, `models: 1` (the CLI live-tested the key against the mock) |
+| 4 | `codvian-router --config config.json provider list` | `prov_25ce0b7a4de17e92  smoke-mock  http://127.0.0.1:7819/v1  wire=openai  models=1  enabled=true` |
+| 5 | `codvian-router --config config.json --port 7811 serve` | `listening on 127.0.0.1:7811 (auth ON)`; `providers: 1 configured, 1 with clients ready`; `GET /healthz` -> 200 |
+| 6 | `POST /dashboard/auth/setup {"password":"SmokePassphrase-1"}` with the admin key | **201** `{"password_set":true}` (first-time set; a second call answers 409) |
+| 7 | `POST /dashboard/auth/login {"password":"SmokePassphrase-1"}` | **200** `{"logged_in":true,"expires_at":"2027-01-05..."}` + `codvian_dash_session` cookie |
+| 8 | `GET /dashboard/overview` WITHOUT the cookie | **401** `dashboard login required` (the session gate is active once a password is set) |
+| 9 | `GET /dashboard/overview` WITH the session cookie | **200** (live KPI payload) |
+| 10 | `POST /v1/chat/completions {"model":"smoke-model",...}` with the admin key | **200** `"content":"pong from the local mock upstream"`, usage 3/7/10 prompt_tokens 3, completion 7 |
+| 11 | `GET /api/logs` WITHOUT auth | **401** `invalid gateway key` |
+| 12 | `GET /api/logs?limit=50` with the admin key | **200**; the capture ring holds the access lines, including `method=POST path=/v1/chat/completions model=smoke-model status=200 latency_ms=59` |
+
+Findings worth recording:
+
+- The chat call at step 10 is a genuine end-to-end request through the
+  router (auth -> admission -> chain -> provider client -> mock upstream
+  -> response), not a unit fixture; the latency line shows `latency_ms=59`.
+- Step 12 is the LIVE counterpart of the new
+  `TestAPILogRingReceivesAccessLine`: the access line reaches the
+  logs-API ring in the shipped binary too.
+- Two honest environment notes from getting here: (a) a `serve` process
+  left running from an interrupted earlier attempt kept owning the port
+  and answered with its own older key store — the smoke uses a fresh
+  port and kills stray processes first; (b) `GET /api/providers` is
+  `AuthExempt`, so it returns 200 with or without a session and proves
+  nothing about login — the session is proven on `/dashboard/overview`
+  (401 without the cookie, 200 with it).
