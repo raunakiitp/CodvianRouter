@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -628,5 +629,67 @@ func TestAuditCloseDrainsQueue(t *testing.T) {
 	}
 	if idx != -1 {
 		t.Fatalf("VerifyChain = %d, want -1", idx)
+	}
+}
+
+// --- principal dedup (F1, 2026-12-06 continuation) ---
+
+type countingVerifier struct {
+	calls int32
+}
+
+func (v *countingVerifier) VerifyKey(_ context.Context, key string) bool {
+	atomic.AddInt32(&v.calls, 1)
+	return key == "sk-count"
+}
+func (v *countingVerifier) KeyID(_ context.Context, key string) (string, bool) {
+	atomic.AddInt32(&v.calls, 1)
+	return "kid-count", true
+}
+func (v *countingVerifier) KeyScopes(_ context.Context, key string) ([]string, bool) {
+	atomic.AddInt32(&v.calls, 1)
+	return []string{"chat"}, true
+}
+
+// TestPrincipalResolvedOncePerRequest is the fail-when-removed proof for
+// the per-request principal holder: auth, scope, key-policy and audit
+// attribution all consult principalFor, and without the holder each
+// consumer re-parses and re-verifies the key (3 verifier calls per
+// resolution, 3-4 consumers = 9-12 calls per request). With the holder
+// the whole chain resolves ONCE (3 calls). The holder is per-request —
+// a second request resolves again (fresh verdict, no global cache), so
+// key disable/revocation tests keep their semantics.
+func TestPrincipalResolvedOncePerRequest(t *testing.T) {
+	srv := newTestServer(t, &fakeEngine{})
+	v := &countingVerifier{}
+	srv.verifier = v
+
+	chatBody := `{"model":"m","messages":[{"role":"user","content":"hi"}]}`
+	send := func() int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(chatBody))
+		req.Header.Set("Authorization", "Bearer sk-count")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	before := atomic.LoadInt32(&v.calls)
+	if code := send(); code != http.StatusOK {
+		t.Fatalf("first chat status = %d, want 200", code)
+	}
+	perFirst := atomic.LoadInt32(&v.calls) - before
+	if perFirst != 3 {
+		t.Errorf("verifier calls for one request = %d, want 3 (one resolution: VerifyKey+KeyID+KeyScopes); consumers are re-resolving without the holder", perFirst)
+	}
+
+	before = atomic.LoadInt32(&v.calls)
+	if code := send(); code != http.StatusOK {
+		t.Fatalf("second chat status = %d, want 200", code)
+	}
+	perSecond := atomic.LoadInt32(&v.calls) - before
+	if perSecond != 3 {
+		t.Errorf("verifier calls for the second request = %d, want 3 — the holder must be per-request, not a global cache", perSecond)
 	}
 }
