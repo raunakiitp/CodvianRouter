@@ -395,3 +395,78 @@ idle RSS 54,144 KiB; ready healthz 193.5 ms
 - No competitor naming anywhere; brand spelling Codvian only. Bench-only code
   is gated behind `CODVIAN_BENCH_STAGE_TIMING` and ships as an instrument, never
   enabled outside a bench run.
+
+## A15 latency continuation — 2026-12-06, second round (PR #291)
+
+Continuing the same run after the gate-cache/scan-gate/principal rounds
+(#286-#290). Same machine, same rig; each round measured back-to-back
+against the previous round's tree.
+
+### Fixes
+
+1. **One token count per request.** The pre-send gates (reserve, prompt
+   budget, traffic, tpm true-up) each called `CountPromptFull`; the
+   AUD-PERF-004 per-request memo was attached only inside the engine, so
+   the gates paid separate counts. The memo is now attached once in the
+   chat handler immediately after compression (token-count calls per
+   request: 4 -> 1). No verdict changes: the memo is attached after the
+   prompt is final, and a request already carrying one keeps it.
+2. **Access line redacted at the source.** The model was already
+   `Redact()`-ed at the source; the `redactWriter` then re-scanned the
+   whole assembled line (~150 us/request). The access line now goes
+   through its own logger sharing the same destination (the logs-API ring
+   still receives access lines) with BOTH user-influenced fields redacted
+   at the source (model AND path). Every other log site still passes
+   through the `redactWriter`. Fail-when-removed:
+   `TestAccessLogLineRedactedAtSource`.
+
+### Instrument findings (bench-only, internal/stage)
+
+- The stage table now reports **min/max** beside the mean. One cold
+  outlier (the BPE encoder load: a single 129 ms call) had dominated
+  several means; on this host short-duration stage timings are also
+  quantized (mins cluster at ~0 or ~510 us), so the *rig* numbers - not
+  the stage means - are the authority for sub-millisecond claims.
+- The shutdown dump adds provider connection-pool counters: a full run
+  showed **2 dials / 9,562 requests** - warm-connection reuse is proven,
+  the relay never re-dials per request.
+- The provider client's own CPU per call (translate + marshal + new
+  request + parse + rate-limit parse) is ~45 us; the HTTP round trip to
+  the zero-work loopback mock is 98 us/call when driven from a quiet
+  process with the same client (direct probe), but its in-process minimum
+  here is ~510 us - the residual is process/scheduler-level on this
+  Windows host, not app code.
+- Refuted hypotheses (recorded so they are not re-tried): `GOGC=off`
+  makes p50 *worse* (1.958 vs 1.652 ms) - GC is not the bottleneck and
+  `internal/gctune`'s default stays; compression and idempotency cost
+  <35 us each; the budget gates after the caches are also small.
+
+### Numbers (same machine, same rig, back-to-back)
+
+| Metric | Round 1 (#286-#290) | Round 2 (#291) |
+|---|---|---|
+| Added latency p50 p1/p2 | 1.774 / 1.772 ms | **1.712 / 1.664 ms** |
+| Ok throughput p1/p2 | 782 / 724 req/s | **848 / 776 req/s** |
+| Completed (20 s) p1/p2 | 30,685 / 28,280 | 33,372 / 30,208 |
+| Baseline (356eb22) | 3.165 / 2.997 ms; 456 / 442 req/s | - |
+
+Targets after round 2: added latency < 1.0 ms **MISSED** (1.712/1.664);
+ok-rate > 3,000 req/s **MISSED** (server-bound; limiter-off serves
+~1,100 req/s with zero errors). Cumulative improvement over the
+same-day baseline: **-46% / -44%** on added latency, +86% / +76% on
+ok-rate, +108% / +97% on completed throughput.
+
+### Remaining gap (attributed, from the round-2 tables)
+
+- ~510 us+ in-process loopback HTTP round trip per request (the mock's
+  service time under this host's scheduler; the same client+mock in a
+  quiet process is 98 us) - not app code.
+- ~250 us engine-side bookkeeping around the call (reasoning injection,
+  compression decision, cache lookups, singleflight, trace, response
+  post-processing).
+- ~290 us admission gates (after the caches; dominated by per-request
+  ledger reads that are now single reads) and ~140 us response handling.
+
+The <1.0 ms target on this rig would require removing the loopback HTTP
+round trip's in-process cost, which the evidence above attributes to the
+host's process scheduling, not to router code.

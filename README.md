@@ -397,9 +397,9 @@ main `356eb22` measured back-to-back on the same host the same day:
 
 | Metric | Baseline 356eb22 | Current | Target | Verdict |
 |---|---|---|---|---|
-| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **1.774 / 1.772 ms** | < 1.0 ms | Not yet met |
-| Throughput (32 concurrent, ok) | 456 / 442 req/s | **782 / 724 req/s** | > 3,000 req/s | Not yet met |
-| Completed throughput (20 s) | 16,012 / 15,327 | **30,685 / 28,280** | no regression | Met |
+| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **1.712 / 1.664 ms** | < 1.0 ms | Not yet met |
+| Throughput (32 concurrent, ok) | 456 / 442 req/s | **848 / 776 req/s** | > 3,000 req/s | Not yet met |
+| Completed throughput (20 s) | 16,012 / 15,327 | **33,372 / 30,208** | no regression | Met |
 | Idle memory | 53 MiB | 54,144 KiB | < 70 MiB | Met |
 | Ready to serve (healthz) | 414.3 ms | **193.5 ms** | < 10 s | Met |
 
