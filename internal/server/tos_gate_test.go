@@ -124,6 +124,9 @@ func TestRiskAcknowledgementAuditEntry(t *testing.T) {
 		t.Fatalf("ack: status %d, want 200 (body %s)", rec.Code, rec.Body.String())
 	}
 
+	if err := srv.auditStore.Flush(); err != nil {
+		t.Fatalf("audit flush: %v", err)
+	}
 	events, total, err := srv.auditStore.List(50, 0)
 	if err != nil {
 		t.Fatalf("audit list: %v", err)
