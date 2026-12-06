@@ -116,3 +116,87 @@ guessed at. Decision: fix 1 lands first; the post-merge re-measure
 (Lane D) is the verdict for whether 788 req/s + 3.19 ms stands or fix 2
 is required before the targets can be met. Targets remain honestly
 MISSED at this point in the run.
+
+## Lane C — fix 2: digit-run prefilter gate (PR #282, merged 5d42eea)
+
+Post-fix-1 profile: scanVault 10.8% cum, 72% of it replaceValidated
+(validated PII rules' regexes ran on every text containing any digit —
+the table's digit gate was presence-only). Fix: scanDigitShapes now
+records the text's longest digit run (maxRun, one pass, no
+allocations); prefilterRule.matches skips a rule whose minRunFor value
+exceeds it. Soundness: redaction never introduces digits (all
+placeholders are "[REDACTED:*]"), so original-text runs bound
+redacted-text runs; 18 rules gated, each gate proven against the real
+regex by TestGuardrailsMinRunSound (a text whose longest run is
+minRun-1, built with grouped patterns' separators, must not match).
+The prefilter equivalence test now asserts bitset == Contains minus the
+documented run-gate skips.
+
+Measured (same harness): scanVault cum 10.8% -> 8.1%; sequential added
+latency 3.19 -> 3.10 ms.
+
+CI fix during the run: TestTOTPFlow flaked once under -race (the 30 s
+TOTP step advanced between the test's code generation and the handler's
+time.Now() validation; race instrumentation widens the in-process gap).
+verifyTOTPWithFreshCode retries the verify endpoint up to 3 times with
+a fresh current-step code — the retry absorbs only step-boundary
+crossings; every attempt uses a genuine code and the 200 assertion is
+unchanged (commit e34fd3a). README test-function count updated with
+each lane's new tests (5,947 -> 5,949 -> 5,950).
+
+## Lane D — final re-measure on merged main (5d42eea)
+
+Full 2-pass rig (scripts/bench-geekflare.sh, limiter on, same machine:
+i5-13450HX, 16 cores, Windows 11, go1.27.4). Both passes completed; the
+rig's summary step crashed on the known /proc/meminfo Windows gap
+(native python3 cannot read MSYS virtual files) — numbers below are
+from the per-measurement JSON lines the rig echoes; the gap itself is
+fixed in PR #283.
+
+| Metric | baseline (04923c9 content) | final (5d42eea) |
+|---|---|---|
+| added latency p50, pass 1 | 4.17 ms | **2.94 ms** |
+| added latency p50, pass 2 | 4.16 ms | **2.78 ms** |
+| router ok throughput, pass 1 | 443.96 req/s | 456.26 req/s |
+| router ok throughput, pass 2 | 457.95 req/s | 428.50 req/s |
+| router completed (ok+shed), pass 1 | 8,921 | **16,169** |
+| router completed (ok+shed), pass 2 | — | 15,121 |
+| http-502 sheds (limiter), pass 1 / 2 | 21 / 25 | 7,033 / 6,532 |
+| direct mock ceiling | 19,684 / 19,919 req/s | 18,926 / 18,973 req/s |
+| ready /healthz, /v1/models | 353.7 / 648.4 ms | 627.7 / 864.4 ms |
+| idle RSS | 53 MiB | 52 MiB |
+| peak RSS during RPS | 102 / 133 MiB | 150 / 164 MiB |
+
+Reading: the two fixes cut sequential added latency by 29% and raised
+the router's total completed throughput by 81% (8,921 -> 16,169 in 20 s
+under 32 clients), but the adaptive limiter now sheds the added
+capacity (7033+6532 http-502 in the final run vs 21+25 at baseline), so
+the ok-rate is flat. Limiter-off diagnostic (single-pass harness,
+fix-2 binary): 956.7 req/s with ZERO errors — the shed policy, not raw
+capacity, binds the ok-rate at this offered load.
+
+## Targets — honest verdict
+
+- Added latency < 0.5 ms: **MISSED**. Final 2.94/2.78 ms (5.9x the
+  target). The remaining cost is the per-request middleware chain
+  (auth, scope, key-policy, agent-guard, injection scan, streaming
+  redaction) plus relay overhead; the profile's largest remaining
+  entry, runtime.osyield (34.7% flat), is Go work-stealing spin on 16
+  cores (92.8% of it from runqgrab) — scheduler behavior, not
+  application cost, with no single contended lock in the codvian frame
+  table. Cutting 2.9 ms to 0.5 ms needs a structural rework of the
+  request pipeline, not another point fix.
+- Throughput > 3,000 req/s: **MISSED**. ok-rate 428-456 req/s
+  (limiter-shed at ~808 rps completed); limiter-off 957 req/s. Both
+  are 3-7x under the target on this machine with this rig.
+
+No target was reworded and no number was rounded into a pass. The
+numbers above are the measured ones.
+
+## Merged PRs this run (all merge-commit only, author Raunak yadav)
+
+- #279 JWT dashboard login (Phase 0) -> 04923c9
+- #280 rig CRLF port pipeline -> d40b046
+- #281 async audit writer + TOTP step-boundary retry + README count -> 4c6b12e
+- #282 digit-run prefilter gate + README count -> 5d42eea
+- #283 rig /proc env handoff for the summary step (this PR)
