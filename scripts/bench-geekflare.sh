@@ -209,6 +209,14 @@ kill "$ROUTER_PID" 2>/dev/null || true
 wait "$ROUTER_PID" 2>/dev/null || true
 ROUTER_PID=""
 
+# The summary step runs under the host python3, which on Windows is a
+# native program: the MSYS virtual files (/proc/meminfo, /proc/cpuinfo,
+# /proc/loadavg) are invisible to it. Capture them here in bash (where
+# they exist) and hand them over via env vars; on Linux the env vars
+# carry the same values the files would.
+export CODVIAN_BENCH_MEM_KIB="$(grep MemTotal /proc/meminfo | awk '{print $2}')"
+export CODVIAN_BENCH_CPU_MODEL="$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)"
+export CODVIAN_BENCH_LOADAVG="$(cat /proc/loadavg)"
 python3 - "$WORK" "$READY_HEALTHZ_MS" "$READY_MODELS_MS" "$IDLE_RSS_KB" "$LIMITER_MODE" "$LOADAVG_START" <<'PYEOF'
 import json, os, platform, subprocess, sys
 
@@ -226,10 +234,10 @@ out = {
     "rig": {
         "os": platform.system() + " " + platform.release() + " " + platform.machine(),
         "cpus": os.cpu_count(),
-        "mem_total_kib": int(open("/proc/meminfo").readline().split()[1]),
-        "cpu_model": [l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")][0],
+        "mem_total_kib": int(os.environ["CODVIAN_BENCH_MEM_KIB"]) if os.environ.get("CODVIAN_BENCH_MEM_KIB") else int(open("/proc/meminfo").readline().split()[1]),
+        "cpu_model": os.environ.get("CODVIAN_BENCH_CPU_MODEL") or [l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")][0],
         "go_version": subprocess.run(["go", "version"], capture_output=True, text=True).stdout.strip(),
-        "loadavg": open("/proc/loadavg").read().split()[:3],
+        "loadavg": (os.environ.get("CODVIAN_BENCH_LOADAVG") or open("/proc/loadavg").read()).split()[:3],
         "loadavg_start": sys.argv[6].split()[:3],
         "date": subprocess.run(["date", "-Iseconds"], capture_output=True, text=True).stdout.strip(),
         "note": "Shared VM (1.5 shared vCPU budget), not a dedicated 2-vCPU droplet like Geekflare's; numbers are one sample per pass, pass 2 is the stability check.",
