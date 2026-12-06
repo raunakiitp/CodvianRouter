@@ -692,6 +692,112 @@ per-request cost the profile attributes across token counting, guardrails,
 telemetry, JSON and the loopback round trip, not a routing-table scan.
 
 
+## A15 rest — 2026-12-07, Phase 0: measure first (fresh clone of main `d9954dea`)
+
+Every number below was measured or counted in this run on a fresh clone of
+live main `d9954dea02b4709ba115ed506a9a8de3117e75b7`, same machine and rig
+as before (13th Gen i5-13450HX, 16 cores, 16 GiB, Windows 11, go1.27.4;
+`bash scripts/bench-geekflare.sh`, quiet gate). Nothing here is copied from
+an earlier report; where the prompt carried an asserted value, this run's
+recount wins.
+
+### Counts (recounted on `d9954dea`)
+
+- 2,081 tracked files; 64 Go packages of which 63 carry tests.
+- **5,961** standard `func TestX(t *testing.T)` functions + 1 `TestMain`
+  (README headline and bracket both say 5,961, and the bracket's `func
+  TestX` figure matches this recount).
+- 404 route-table rows in `internal/server/guard.go`.
+
+### Rig, 2 passes, limiter on (quiet gate)
+
+| Metric | Pass 1 | Pass 2 |
+|---|---|---|
+| Added latency p50 | **1.644 ms** | **1.600 ms** |
+| Added latency p95 / p99 | 2.173 / 3.124 ms | 2.757 / 6.465 ms |
+| Direct p50 (mock) | 0 ms | 0 ms |
+| Direct p95 / p99 | 0.556 / 0.663 ms | 0.673 / 1.241 ms |
+| Router ok-rate | 800.6 req/s (ok 16,011) | 796.2 req/s (ok 15,924) |
+| Shed by the limiter | 15,475 (http-502) | 15,300 (http-502) |
+| Completed (20 s) | 31,486 | 31,224 |
+| Direct mock rps | 18,049 | 19,859 |
+| Idle RSS | 52.0 MiB | 52.9 MiB (peak 171.9 / 178.9) |
+| Ready (`/healthz` / `/v1/models`) | 597.2 ms / 815.9 ms | - |
+
+`completed = ok + errors` holds exactly in **both** passes (31,486 = 16,011 +
+15,475; 31,224 = 15,924 + 15,300), so the "+228" discrepancy noted against
+the round-3 numbers does not reproduce here; these are the numbers of record.
+
+### TTFT (new measurement; the bench client has no streaming mode)
+
+300 streaming requests per target over one keep-alive connection, timing the
+first SSE byte; a purpose-built SSE mock stands in for the provider:
+
+| Target | p50 | p95 | p99 | mean |
+|---|---|---|---|---|
+| direct (mock) | 0.209 / 0.174 ms | 0.352 / 0.341 | 0.444 / 0.537 | 0.296 / 0.286 |
+| through the router | **0.325 / 0.348 ms** | 0.563 / 0.565 | 1.010 / 0.884 | 0.358 / 0.431 |
+
+Router-added time-to-first-token is therefore ~0.12-0.17 ms at p50 (and
+~0.35-0.57 ms at p99) — well inside the 0.5-1.0 ms band, and an order of
+magnitude below the full-response added latency (1.6 ms p50). Full-response
+latency and TTFT are different numbers and are recorded separately.
+
+### `recordTelemetry` micro-benchmark (settles the staged 74 µs)
+
+```
+BenchmarkRecordTelemetry-16   20000   5131 ns/op   938 B/op   19 allocs/op
+```
+
+That is the whole function — collector `Record`, the LKGP success record,
+the linear breaker scan, the structured request-log entry **and** its write
+to the default `os.Stderr` logger. 5.1 µs, not 74 µs: the staged figure is
+instrument/host inflation (the same conclusion the `LogRequest` benchmarks
+support: 2.0 µs to `io.Discard`, 4.9 µs to a file, 338 µs only with fsync).
+**Telemetry restructuring is not warranted**, so the optional lane that
+depended on it is correctly not built.
+
+### Three open items from the hot-path research — verified in code
+
+1. **Prompt-cache warmth in the scoring inputs: already wired for real.**
+   `cmd/codvian-router/main.go:3793` builds a 1-minute memoized snapshot over
+   `ledger.CachedTokenFraction(provider, model, last hour)` and passes it as
+   the warmth function into `strategy.HookFactoryWithCacheAffinity(...)` at
+   `main.go:3992` (`cacheWarmthSnapshot.warmth` re-reads through the ledger
+   query only after the TTL). Nothing to wire; the data is real per-pair
+   ledger data.
+2. **Lossy compression is OFF by default — by design.** `CompressionConfig`
+   has no lossy field at all (`internal/config/config.go:768-770`: lossy is a
+   per-call client opt-in, `compression.lossy_max_prompt_tokens`), and the
+   default config sets no `compression` object, so **lossless** is off by
+   default too (only the models listed in `compression.lossless_models` get
+   lossless steps). Turning compression on by default is therefore a real
+   behaviour change, not a bug fix (Phase 2).
+3. **The production request log never fsyncs per line.** No `.Sync()` call
+   exists in `internal/observability/`, `internal/server/telemetry.go` or the
+   logging wiring in `cmd/codvian-router/main.go`.
+
+### N=50 provider matrix with p99 (rig client, 1,000 sequential each)
+
+| Pass | router p50 | p95 | p99 | direct p99 | ok / errors |
+|---|---|---|---|---|---|
+| 1 | 1.060 ms | 1.752 ms | 2.511 ms | 1.039 ms | 1000 / 0 |
+| 2 | 1.606 ms | 3.408 ms | 6.094 ms | 1.001 ms | 1000 / 0 |
+
+Consistent with the earlier full matrix: the added latency does not scale
+with provider count; the p99 tail is where the 50-provider case is painful.
+
+### Limiter-off throughput run (same clone, 2 passes)
+
+| Pass | Router RPS | ok | errors | Added latency p50 |
+|---|---|---|---|---|
+| 1 | **1,151.651** | 23,054 | **0** | 1.683 ms |
+| 2 | **1,163.528** | 23,300 | **0** | 1.688 ms |
+
+So the server path — not the limiter — binds throughput: with the limiter
+off the router serves ~1,152-1,164 req/s with zero errors, and the added
+latency is unchanged (1.683/1.688 ms). The limiter only converts excess into
+shed requests; removing it does not move the ceiling materially.
 ## A15 rest — Phase 1 Lane 1A: settled-spend SUM cache (the `g_reserve` gate)
 
 **What it does.** `keyBudgetStatusWithBudget` reads the priced settled spend
