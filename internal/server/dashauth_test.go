@@ -202,8 +202,6 @@ func signRawJWT(key []byte, header map[string]string, payload map[string]any) st
 	return unsigned + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-
-
 // totpCodeForStep returns the 6-digit TOTP code for secret at the given
 // 30-second step. Tests use it to avoid real-time sleeps: instead of
 // sleeping until the next step boundary, generate the code for the next
@@ -226,6 +224,7 @@ func totpCodeForStep(t *testing.T, secret string, step uint64) string {
 		uint32(hash[offset+3])&0xFF
 	return fmt.Sprintf("%06d", bin%1000000)
 }
+
 // clearUsedCodes clears the TOTP replay cache so a freshly generated code
 // for the current step is not rejected as a replay of the enrollment code.
 func clearUsedCodes(t *testing.T, srv *Server) {
@@ -238,17 +237,6 @@ func clearUsedCodes(t *testing.T, srv *Server) {
 	tst.usedCodes = map[string]time.Time{}
 	tst.mu.Unlock()
 }
-
-
-
-
-
-
-
-
-
-
-
 
 func TestDashSetupFlow(t *testing.T) {
 	srv, adminKey, userKey := newDashAuthServer(t, "")
