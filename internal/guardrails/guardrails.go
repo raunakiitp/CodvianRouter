@@ -335,6 +335,7 @@ type digitShapes struct {
 	card         bool
 	aadhaar      bool
 	longTokenRun bool
+	maxRun       int // length of the longest maximal ASCII digit run in the text
 }
 
 // minGenericTokenLen is the shortest run the generic-token shape
@@ -373,6 +374,9 @@ func scanDigitShapes(text string) digitShapes {
 		}
 		n++
 		out.hasDigit = true
+		if runLen > out.maxRun {
+			out.maxRun = runLen
+		}
 		// Evaluate the shapes against the window (runs are
 		// maximal, so a longer run can only help a ≥ test).
 		// ≥15, not ≥16: a bare 15-digit Amex run must reach the
@@ -714,6 +718,74 @@ func digitShapeFor(pattern string) int {
 	return 0
 }
 
+// minRunFor returns, per rule, the length of the shortest longest-digit
+// run any match of that rule must contain: 0 = ungated. Each value is
+// derived from the rule's regex by taking, over every top-level
+// alternation branch, the largest digit-run any match of that branch
+// must contain, then the MINIMUM of those per-branch maxima (the rule
+// can only match when the text's longest run reaches that branch's
+// requirement, so the weakest branch sets the sound gate). A branch
+// that can match without any digit run gates at 0. Every value here is
+// proven against the actual regex by TestGuardrailsMinRunSound: a text
+// whose longest digit run is minRun-1 must not match the rule.
+//
+//	Pure-run rules: nl-bsn \d{9}->9, se-personnummer (6|8)->6,
+//	za-id \d{13}->13, za-vat 4\d{9}->10, pl-pesel \d{11}->11,
+//	de-steuer-id \d{11}->11, za-tax-ref \d{10}->10,
+//	es-dni-nie (8|7)->7.
+//	Grouped rules (runs separated by fixed non-digit separators):
+//	ssn 3-2-4->4, cpf 3.3.3-2->3, cnpj 2.3.3/4-2->4, card 4-4-4-4
+//	(or 3[47] 2-6-5)->4, aadhaar 4-4-4->4, za-phone groups->4,
+//	phone (branch [6-9]\d{9} needs 10; grouped branches 4)->4,
+//	it-codice-fiscale 6L 2 1L 2 1L 3 1L->3, iban 2L 2 +4-alnum
+//	runs->2 (weak: alnum runs may be letters), phone-intl weakest
+//	branch (+33 single digits)->2.
+//	Ungated (a branch can match with no digit run at all): eu-vat
+//	([A-Z0-9]{8,12} may be all letters), email, ipv4 ("1.2.3.4" —
+//	every octet may be a single digit), ipv6, and every needle-gated
+//	secret rule (0 — their needles already gate them).
+func minRunFor(pattern string) int {
+	switch pattern {
+	case "nl-bsn":
+		return 9
+	case "se-personnummer":
+		return 6
+	case "za-id":
+		return 13
+	case "za-vat":
+		return 10
+	case "pl-pesel":
+		return 11
+	case "de-steuer-id":
+		return 11
+	case "za-tax-ref":
+		return 10
+	case "es-dni-nie":
+		return 7
+	case "ssn":
+		return 4
+	case "cpf":
+		return 3
+	case "cnpj":
+		return 4
+	case "card":
+		return 4
+	case "aadhaar":
+		return 4
+	case "za-phone":
+		return 4
+	case "phone":
+		return 4
+	case "it-codice-fiscale":
+		return 3
+	case "iban":
+		return 2
+	case "phone-intl":
+		return 2
+	}
+	return 0
+}
+
 // ---------------------------------------------------------------------------
 // Single-pass needle prefilter (CHECKLIST 263–264, follow-up to
 // the 249–250 profile: guardrails.scan 0.97 s cum, 2.6% of router
@@ -754,6 +826,7 @@ type prefilterRule struct {
 	anyMask, allMask [2]uint64
 	digit            bool
 	shape            int
+	minRun           int // 0 = ungated; >0: every match contains a digit run of >= minRun digits
 }
 
 // needleByFirst dispatches scan positions to candidate needles
@@ -764,9 +837,9 @@ var prefilterRules []prefilterRule
 
 func init() {
 	total := 0
-	add := func(any, all []string, digit bool, shape int) {
+	add := func(any, all []string, digit bool, shape int, minRun int) {
 		var r prefilterRule
-		r.digit, r.shape = digit, shape
+		r.digit, r.shape, r.minRun = digit, shape, minRun
 		for _, w := range any {
 			if w == "" {
 				panic("guardrails: empty needle in a rule's any list — an empty needle matches everywhere, so say so explicitly")
@@ -794,10 +867,10 @@ func init() {
 		prefilterRules = append(prefilterRules, r)
 	}
 	for _, r := range redactRules {
-		add(r.any, r.all, r.digit, digitShapeFor(r.pattern))
+		add(r.any, r.all, r.digit, digitShapeFor(r.pattern), minRunFor(r.pattern))
 	}
 	for _, r := range injectionRules {
-		add(r.any, r.all, false, 0)
+		add(r.any, r.all, false, 0, 0)
 	}
 }
 
@@ -833,6 +906,17 @@ func (r prefilterRule) matches(found [2]uint64, shapes digitShapes) bool {
 				return false
 			}
 		}
+	}
+	// Digit-run gate (2026-12-06 profile: replaceValidated regexes were
+	// the top named cost after the audit writer went async). Every match
+	// of a rule with minRun > 0 contains one digit run of at least
+	// minRun digits — maxRun is the text's longest digit run — so a
+	// shorter longest-run proves no match. Sound because redaction never
+	// introduces digits (all placeholders are "[REDACTED:*]"), so runs
+	// in the progressively redacted text are never longer than the runs
+	// the shapes were computed on.
+	if shapes.maxRun < r.minRun {
+		return false
 	}
 	if found[0]&r.allMask[0] != r.allMask[0] || found[1]&r.allMask[1] != r.allMask[1] {
 		return false
