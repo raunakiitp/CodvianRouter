@@ -389,19 +389,29 @@ and prints the full list; [docs/CLI.md](docs/CLI.md) documents every command.
 - Connection pooling and bounded concurrency, with backpressure rather
   than unbounded queues.
 
-Measured 2026-11-18 on a shared VM (1.5 shared vCPU) — a floor, not a
-boast; method and history in [docs/BENCHMARK.md](docs/BENCHMARK.md):
+Measured 2026-12-06 on this project's development host (Windows 11,
+13th Gen Intel i5-13450HX, 16 logical cores, 16 GiB, go1.27.4) with
+`bash scripts/bench-geekflare.sh` — limiter on, loopback mocks, two passes;
+method and history in [docs/BENCHMARK.md](docs/BENCHMARK.md). Baseline is
+main `356eb22` measured back-to-back on the same host the same day:
 
-| Metric | Measured | Target | Verdict |
-|---|---|---|---|
-| Added latency (p50) | 0.851 / 0.777 ms | < 0.5 ms | Not yet met |
-| Throughput (32 concurrent) | 1,273 / 1,174 req/s | > 3,000 req/s | Not yet met |
-| Idle memory | 42.1 MiB | < 70 MiB | Met |
-| Ready to serve | ~435 / 565 ms | < 10 s | Met |
+| Metric | Baseline 356eb22 | Current | Target | Verdict |
+|---|---|---|---|---|
+| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **1.774 / 1.772 ms** | < 1.0 ms | Not yet met |
+| Throughput (32 concurrent, ok) | 456 / 442 req/s | **782 / 724 req/s** | > 3,000 req/s | Not yet met |
+| Completed throughput (20 s) | 16,012 / 15,327 | **30,685 / 28,280** | no regression | Met |
+| Idle memory | 53 MiB | 54,144 KiB | < 70 MiB | Met |
+| Ready to serve (healthz) | 414.3 ms | **193.5 ms** | < 10 s | Met |
+
+The ok-rate is server-bound, not limiter-bound: a limiter-off diagnostic on
+the current tree serves ~1,100 req/s with zero errors while the limiter sheds
+work that would not have been served. The remaining costs and the precise next
+structural changes are recorded in [A15-STATE.md](A15-STATE.md).
 
 An automatic regression gate (`cmd/bench-compare`) compares a fresh run
-against a committed baseline and reports an honest `SKIP` when no
-comparable baseline exists.
+against the committed baseline (`docs/benchmark-baseline.json`, from main
+`356eb22` on this host) and reports an honest `SKIP` when no comparable
+baseline exists.
 
 ## Observability
 

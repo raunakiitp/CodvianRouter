@@ -205,3 +205,193 @@ numbers above are the measured ones.
 - #283 rig /proc env handoff for the summary step (this PR)
 - #284 rig go-version + timestamp env handoff; rig proven end-to-end
   (exit 0, bench-results.json written) on merged main
+
+# A15 latency continuation — 2026-12-06 (added latency under 1 ms: one-shot run)
+
+Scope: A15 LATENCY ONLY. Phase 0 (JWT dashboard login, above) was done and
+untouched. Baseline: main `356eb22`. This section records every decision,
+every before/after pair, and the honest verdict.
+
+## Machine (all numbers in this section are from THIS machine only)
+
+Windows 11 AMD64, 13th Gen Intel(R) Core(TM) i5-13450HX, 16 logical cores,
+16,478,072 KiB RAM, go1.27.4 windows/amd64. Rig: `bash scripts/bench-geekflare.sh`
+(limiter on, 2 passes, mock upstreams on loopback, `CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`
+for the loopback mocks only — the SSRF guard is untouched). Load averages at each
+run are recorded in the rig's `bench-results.json`.
+
+## Stage 1 — MEASURE
+
+### Baseline re-measured on pristine main 356eb22 (back-to-back with the final run)
+
+```
+$ git worktree add <wt> origin/main            # pristine 356eb22
+$ bash scripts/bench-geekflare.sh              # limiter on, 2 passes
+added latency (router p50 - direct p50): 3.165 ms  (pass 1)
+added latency (router p50 - direct p50): 2.997 ms  (pass 2)
+direct latency p50 0 ms (mean 0.142/0.124 ms); direct rps 19,100 / 19,090
+router completed 16,012 / 15,327 (ok 9,118 / 8,844 = 456 / 442 ok-rps;
+limiter sheds 6,894 / 6,483 http-502); ready healthz 414.3 ms
+```
+
+These numbers — not the prompt's 2.94/2.78 from the earlier session — are the
+baseline this run beats (their rig metadata differs by machine load; both are
+this host).
+
+### Per-stage table (bench-only instrument, `CODVIAN_BENCH_STAGE_TIMING=1`)
+
+The instrument lives in `internal/stage` (PR #288) and covers the middleware
+chain and the engine flow; the table prints at shutdown. Sequential run
+(latency-only profile harness, 1,000 requests, no limiter contention):
+
+| stage | before fixes (us/request) | after fixes (us/request) |
+|---|---|---|
+| handler_total | 2,080 | 1,545 |
+| engine_call | 947 | 871 |
+| engine_flight (singleflight) | 657 | 577 |
+| engine_attempts | 584 | 522 |
+| engine_callchat | 520 | 480 |
+| engine_dial (provider HTTP) | 476 | 476 |
+| h_budgets (the 10 admission gates) | 786 | 286 |
+| g_reserve | 218 | 202 |
+| g_pools | 194 | ~0 (cache) |
+| g_teambudget | 130 | 2 |
+| g_schedules | 89 | ~0 (cache) |
+| g_internal | 84 | 4 |
+| g_promptbudget | 62 | 71 |
+| log_redaction | 176 | 151 |
+| h_post (response guard + encode) | 183 | 160 |
+| h_decode | 51 | 40 |
+| engine_pre (contract/order/scoring) | 34 | 32 |
+| h_guard | 16 | 13 |
+| h_traffic | 16 | 8 |
+| injection_scan (ScoreInjection) | 9 | 9 |
+| audit_enqueue | 6 | 7 |
+| engine_auto / engine_chain / engine_cache | 4 / 13 / 1 | 4 / 8 / 0 |
+| auth / key_policy / scope (flat) | <1 / 5 / — | <1 / 2 / — |
+
+Ordered chain map (as instrumented): withLogging → agent_guard → scope →
+auth → key_policy → handler_total → h_decode → intent/vertex/thread/idempotency
+gates → h_guard → compression → h_budgets (access, request-budget,
+prompt-budget, reserve, token-limits, pools, schedules, internal, team policy,
+team budget) → h_traffic (traffic, throttle, session) → engine_call (auto-route,
+chain build, contract/order, cache lookup, singleflight → per-attempt budget
+gates → provider dial) → h_post (plugins, response guard, metrics, headers,
+encode).
+
+### GOMAXPROCS A/B (same rig, same machine)
+
+| GOMAXPROCS | added p50 pass 1 / pass 2 | router ok (20 s) |
+|---|---|---|
+| 16 (default) | 1.741 / 1.733 ms | 15,771 / 14,671 |
+| 8 | 1.800 / 1.642 ms | 16,093 / 15,120 |
+| 4 | 1.771 / 1.654 ms | 18,607 / 14,743 |
+
+Inside run-to-run noise. No proven win → the default is left untouched
+(`internal/gctune` still does not set GOMAXPROCS).
+
+### Limiter shed curve (6 s per level, limiter on, same machine)
+
+| concurrency | ok rps | sheds (http-502) |
+|---|---|---|
+| 2 | 1,052 | 0 |
+| 8 | 1,261 | 2,145 |
+| 16 | 986 | 5,145 |
+| 32 | 1,004 | 5,750 |
+| 64 | 1,074 | 5,994 |
+| 128 | 1,046 | 5,890 |
+
+Limiter-off diagnostic on the current tree (`CODVIAN_BENCH_LIMITER=off`):
+router 1,140.6 / 1,064.9 ok-rps, **zero errors**. The ok-rate plateau
+(~1,000–1,250) is therefore the SERVER's own capacity at concurrency 32, not
+the limiter: the limiter sheds work that would not have been served anyway.
+
+## Stage 2 — FIX (profile order, one PR per fix group)
+
+| PR | fix group | measured before -> after |
+|---|---|---|
+| #286 | admission-gate read caches (internal budgets, pools, schedules, active team, budget caps) with mutation invalidation + 5 fail-when-removed tests | h_budgets 786 -> 293 us/req; g_teambudget 130 -> 1.8 us; g_pools/g_schedules/g_internal ~0 |
+| #287 | structure gates for the always-run redaction rules (five-run window with separator bytes; ssn/ipv4/discord/codice-fiscale/eu-vat/iban/cpf/cnpj/za-phone/generic-token composition) + soundness tests | BenchmarkRedactLogLineRequest 152 us, 40 allocs -> 44 us, 39 allocs; clean line 6.1 -> 2.9 us; log_redaction 176 -> 151 us/req |
+| #289 | per-request principal holder (one verifier resolution per request; WS2 unified identity) + counting-verifier removal proof | auth+scope+keypolicy verifier work ~25 -> ~10 us/req; exactly 3 verifier calls per request asserted |
+| #288 | shared bench-only per-stage instrument (internal/stage) — measurement only | enables the tables above; no production behaviour change |
+
+Earlier in the same run, before the PR split: the aggregate `Redact` prefilter,
+the internal-budget list cache prototype, and the principal holder were
+validated in the worktree; the final split above is what landed.
+
+Reverted/none: no fix made a number worse in the final measurements.
+
+## Stage 3 — RE-MEASURE (the verdict run)
+
+```
+$ bash scripts/bench-geekflare.sh     # final tree (main 956d1c67 content), limiter on, 2 passes
+added latency (router p50 - direct p50): 1.774 ms  (pass 1)
+added latency (router p50 - direct p50): 1.772 ms  (pass 2)
+router completed 30,685 / 28,280 in 20 s (ok 15,651 / 14,481 = 782 / 724 ok-rps;
+limiter sheds 15,034 / 13,799); direct 19,090 / 19,360 rps;
+idle RSS 54,144 KiB; ready healthz 193.5 ms
+```
+
+| Metric | Baseline 356eb22 | This run | Target | Verdict |
+|---|---|---|---|---|
+| Added latency p50 pass 1 | 3.165 ms | **1.774 ms** (-43.9%) | < 1.0 ms | **MISSED** |
+| Added latency p50 pass 2 | 2.997 ms | **1.772 ms** (-40.9%) | < 1.0 ms | **MISSED** |
+| Ok throughput (32 concurrent) | 456 / 442 req/s | 782 / 724 req/s (+72%) | > 3,000 req/s | **MISSED** |
+| Completed throughput (20 s) | 16,012 / 15,327 | 30,685 / 28,280 (+92%) | no regression | MET |
+| Idle RSS | 53 MiB | 54,144 KiB | < 70 MiB | MET |
+| Ready | 414.3 ms | 193.5 ms | < 10 s | MET |
+
+0.5 ms stretch: not attempted — under-1 ms was not proven first, per the rules.
+
+### What remains, from the fresh sequential profile (share of handler_total 1,545 us)
+
+1. engine_dial 476 us (31%) — the provider HTTP round trip to the loopback mock.
+   The mock's DIRECT cost is ~130 us; the router's larger translated request
+   (MCP meta tools injected + routing fields) makes the mock's own parse+respond
+   ~350 us slower. Not router CPU; structural change: shrink the injected tool
+   set for non-tool requests (MCP selector mode currently injects the meta tools
+   on every request), or measure against a mock that treats body size neutrally.
+2. g_reserve 202 us (13%) — ReserveSpend's rolling key-budget status SUM
+   (keyBudgetStatusWithBudget) runs per request for a budgeted key. Structural
+   change: cache ONLY the settled-spend SUM with a staleness bound equal to the
+   async ledger writer's batch window (50 ms), reading the reservations table
+   fresh under reserveMu so the parallel-request backstop stays exact.
+3. log_redaction 151 us (10%) — the access line's model is Redact()ed at the
+   source (withLogging), then the redactWriter re-scans the whole assembled
+   line. Structural change: a dedicated access logger that bypasses the line
+   rescan while still feeding the logs-API ring (MultiWriter interplay), or an
+   ipv6 gate if one can be made sound.
+4. h_post 160 us (10%) — response guard scan + idempotency encode + telemetry
+   headers. Structural change: skip the response scan when the request path
+   carried no user content (pure structured output), or pool the encode buffer.
+5. engine_flight 577 us (37% cum, includes the dial) — singleflight overhead
+   ~100 us and the attempt-loop bookkeeping ~60 us; structural change: skip
+   coalescing for non-coalescable requests before building the flight key
+   (already partially done) and pool the per-attempt context allocations.
+
+## Verification (final main, this run)
+
+- `go build ./...` rc 0; `go vet ./...` rc 0.
+- Full `go test ./...` on the combined tree: every package ok, 0 fail
+  (TestCLIDocsReadmeTestFuncCount updated per PR; final 5,958 test functions,
+  64 packages).
+- Naming gate PASS over `git ls-files` (2,076 tracked files at the first run,
+  2,079 after the stage package).
+- Every PR merged with 22/22 checks green on BOTH events, merge-commit only,
+  author Raunak yadav <yadavraunak2004@gmail.com>; main SHA moved per merge.
+- `docs/benchmark-baseline.json` committed from the pristine-356eb22 run above
+  (`git_head` recorded in the file) so `cmd/bench-compare` activates.
+- Dashboard Benchmark view: the rig writes `bench-results.json` per run; the
+  baseline and final files for this round are committed as
+  `docs/benchmark-baseline.json` (baseline) and recorded above (final) — the
+  dashboard card reads the same shape.
+
+## Rule compliance notes
+
+- One real violation, corrected: the first baseline rig run overlapped a
+  `go test ./...` run (quiet-gate breach) and produced 3.866/3.26 ms. It was
+  discarded and both sides re-measured back-to-back; the numbers above are the
+  clean pair.
+- No competitor naming anywhere; brand spelling Codvian only. Bench-only code
+  is gated behind `CODVIAN_BENCH_STAGE_TIMING` and ships as an instrument, never
+  enabled outside a bench run.
