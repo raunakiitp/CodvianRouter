@@ -1422,6 +1422,8 @@ func WithAgentGuard(g *guardrails.AgentGuard) Option {
 // guard is a no-op, so no header is read and no request is affected.
 func (s *Server) requireAgentGuard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		stop := stageBegin("agent_guard")
+		defer stop()
 		if s.agentGuard == nil {
 			next(w, r)
 			return
@@ -2241,7 +2243,10 @@ func injectionMiddleware(next http.Handler) http.Handler {
 		// ScoreInjection scans only the first InjectionScanLimit bytes
 		// (16 KiB) for the verdict, as documented. The full body (up
 		// to the cap) is still read so nothing is lost for the handler.
-		if v := guardrails.ScoreInjection(string(body)); v.Level == guardrails.InjectionLevelBlock {
+		stopScan := stageBegin("injection_scan")
+		v := guardrails.ScoreInjection(string(body))
+		stopScan()
+		if v.Level == guardrails.InjectionLevelBlock {
 			writeJSON(w, http.StatusForbidden, injectionBlockBody{Error: injectionBlockError{
 				Message: "injection attack blocked",
 				Type:    "invalid_request_error",
@@ -2340,6 +2345,8 @@ func (s *Server) Handler() http.Handler { return s.handler }
 // still answers with the scope 403 — policy never masks a scope
 // refusal.
 func (s *Server) keyPolicyAllows(w http.ResponseWriter, r *http.Request) bool {
+	stop := stageBegin("key_policy")
+	defer stop()
 	if s.cfg == nil {
 		return true
 	}
@@ -2423,6 +2430,8 @@ func (s *Server) authorized(r *http.Request) bool {
 	// WS2 unified identity: the canonical principal resolution —
 	// the same parse, validation and precedence every other
 	// identity-dependent check uses.
+	stop := stageBegin("auth")
+	defer stop()
 	p := s.principalFor(r)
 	return p.Authenticated
 }
@@ -2581,6 +2590,8 @@ func (s *Server) requireScope(next http.HandlerFunc, scopes []string) http.Handl
 		// WS2 unified identity: the scopes come from the same
 		// canonical principal resolution auth and caller
 		// attribution use — no independent scope lookup here.
+		stop := stageBegin("scope")
+		defer stop()
 		p := s.principalFor(r)
 		if !p.Presented {
 			next(w, r)
@@ -5556,6 +5567,8 @@ func (s *Server) applyCompressionPrePass(r *http.Request, req *provider.ChatRequ
 }
 
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+	stop := stageBegin("handler_total")
+	defer stop()
 
 	// A8.2 per-request PII vault scope: mint redaction tokens into
 	// this request's scope and clear them when the request finishes, so
@@ -5638,6 +5651,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// so it is read once here and decoded from the buffer — the
 	// Decoder keeps the old single-value semantics (trailing data
 	// after the JSON value is ignored, exactly as before).
+	stopDecode := stageBegin("h_decode")
 	rawBody, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxErr *http.MaxBytesError
@@ -5673,6 +5687,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	stopDecode()
 	// Intent tiers (CHECKLIST 259): a request naming an
 	// unmapped intent tier is refused here — before guardrails,
 	// budgets and any provider call — with a 400 naming the
@@ -5806,7 +5821,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// writePolicyRefusal) — never with a 400, and never with an
 	// upstream code: the prompt is never echoed back, and no
 	// provider call, ledger row or fallback attempt is made for it.
-	if blocked := s.applyGuardrails(ctx, w, &req, s.keyGuardrailScope(r), scope); blocked {
+	stopGuard := stageBegin("h_guard")
+	blocked := s.applyGuardrails(ctx, w, &req, s.keyGuardrailScope(r), scope)
+	stopGuard()
+	if blocked {
 		return
 	}
 	// Plugin pre-request hooks (CHECKLIST 201): after the
@@ -5834,7 +5852,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// hours is refused with a 403 here, before any budget is
 	// touched — the policy chain runs the schedule check before
 	// the usage-limit check.
-	if refused := s.checkKeyAccessSchedule(w, r); refused {
+	stopBudgets := stageBegin("h_budgets")
+	stopGAccess := stageBegin("g_access")
+	refusedAccess := s.checkKeyAccessSchedule(w, r)
+	stopGAccess()
+	if refusedAccess {
 		return
 	}
 	// Per-request budget (CHECKLIST 155): the X-Codvian-Budget
@@ -5845,7 +5867,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// (a blocked request never reaches here) and before the
 	// key-budget pre-send guard below, so both caps are
 	// enforced before the stream / non-stream branch.
-	if refused := s.enforceRequestBudget(w, r, &req); refused {
+	stopGReqB := stageBegin("g_reqbudget")
+	refusedReqB := s.enforceRequestBudget(w, r, &req)
+	stopGReqB()
+	if refusedReqB {
 		return
 	}
 	// Pre-send budget enforcement (CHECKLIST 145): count the
@@ -5857,7 +5882,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// enforcePromptBudget: unpriced pairs and anonymous callers
 	// skip the estimate and only the already-exhausted check
 	// applies; a counting failure never fails the request.
-	if refused := s.enforcePromptBudget(w, r, &req); refused {
+	stopGPromptB := stageBegin("g_promptbudget")
+	refusedPromptB := s.enforcePromptBudget(w, r, &req)
+	stopGPromptB()
+	if refusedPromptB {
 		return
 	}
 	// Per-key rolling 5-hour USD budget (CHECKLIST 139-140):
@@ -5874,7 +5902,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// once this handler returns, after the engine has recorded
 	// the actual usage row; every later refusal below releases
 	// it the same way.
-	if resID, refused := s.reserveKeyBudget(w, r, &req); refused {
+	stopGReserve := stageBegin("g_reserve")
+	resID, refusedReserve := s.reserveKeyBudget(w, r, &req)
+	stopGReserve()
+	if refusedReserve {
 		return
 	} else {
 		defer s.settleReservation(resID)
@@ -5884,43 +5915,66 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// request consumes no traffic slot). Provider scope is
 	// enforced per attempt by the engine — the provider is
 	// only known once the chain resolves.
-	if refused := s.checkKeyTokenLimits(w, r, "", req.Model); refused {
+	stopGTok := stageBegin("g_tokenlimits")
+	refusedTok := s.checkKeyTokenLimits(w, r, "", req.Model)
+	stopGTok()
+	if refusedTok {
 		return
 	}
 	// Fair-share quota pools (M5.4): the caller's pools decide
 	// before the traffic check (a refused request consumes no
 	// traffic slot).
-	if refused := s.checkQuotaPools(w, r); refused {
+	stopGPools := stageBegin("g_pools")
+	refusedPools := s.checkQuotaPools(w, r)
+	stopGPools()
+	if refusedPools {
 		return
 	}
 	// Quota schedules (M5.9): the caller's pools' time windows
 	// decide before the traffic check, right after the pool gate.
-	if refused := s.checkQuotaSchedules(w, r); refused {
+	stopGSched := stageBegin("g_schedules")
+	refusedSched := s.checkQuotaSchedules(w, r)
+	stopGSched()
+	if refusedSched {
 		return
 	}
 	// Internal budgets (M5.11): the operator's caps on total
 	// spend (global / model / pool scopes) decide before the
 	// traffic check, right after the schedule gate.
-	if refused := s.checkInternalBudgets(w, r, req.Model); refused {
+	stopGInt := stageBegin("g_internal")
+	refusedInt := s.checkInternalBudgets(w, r, req.Model)
+	stopGInt()
+	if refusedInt {
 		return
 	}
 	// P3-A org/team policy: enforce team allowlists (models/strategies)
 	// and cross-team isolation via the org store. Runs after internal
 	// budgets but before team budget (ledger) so a request refused by
 	// policy never reaches the ledger budget gate.
-	if !s.checkTeamPolicy(w, r, &req) {
+	stopGTPol := stageBegin("g_teampolicy")
+	okTPol := s.checkTeamPolicy(w, r, &req)
+	stopGTPol()
+	if !okTPol {
 		return
 	}
-	if !s.checkTeamBudget(w, r) {
+	stopGTBud := stageBegin("g_teambudget")
+	okTBud := s.checkTeamBudget(w, r)
+	stopGTBud()
+	if !okTBud {
 		return
 	}
+	stopBudgets()
 	// Per-key traffic limits (CHECKLIST 195): requests-per-minute
 	// + tokens-per-minute, enforced BEFORE any provider is
 	// called, after every budget gate — so a request refused by
 	// a budget never consumes a traffic slot, and a request
 	// refused here never reaches a provider (429 + Retry-After,
 	// zero provider calls).
-	if refused := s.checkKeyTrafficForChat(w, r, &req); refused {
+	stopTraffic := stageBegin("h_traffic")
+	stopGTraf := stageBegin("g_traffic")
+	refusedTraf := s.checkKeyTrafficForChat(w, r, &req)
+	stopGTraf()
+	if refusedTraf {
 		return
 	}
 	// Per-key throttle delay + max sessions (M5.10): after every
@@ -5933,9 +5987,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionKey, admitted := s.tryEnterKeySession(w, r)
 	if !admitted {
+		stopTraffic()
 		return
 	}
 	defer s.exitKeySession(sessionKey)
+	stopTraffic()
 	if lf := logFieldsFrom(ctx); lf != nil {
 		lf.model = req.Model
 	}
@@ -5998,7 +6054,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// return above, via handleChatStream) and are passed through
 	// unchanged — the loop is non-streaming only.
 	engineCalled = true
+	stopEngine := stageBegin("engine_call")
 	resp, loop, err := s.chatWithMCP(ctx, req)
+	stopEngine()
 	if err != nil {
 		// A recovered engine panic: log its redacted value once
 		// (the engine counted it; this only logs) and leave a
@@ -6033,6 +6091,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	// Plugin post-response hooks (CHECKLIST 201): fail-open — a
 	// logging plugin's failure never withholds a response.
+	stopPost := stageBegin("h_post")
 	s.applyPostResponsePlugins(ctx, &req, resp)
 	// Async guardrail verdict (CHECKLIST 185): a BLOCK that
 	// landed while the provider call was in flight withholds the
@@ -6142,6 +6201,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(respBuf.Bytes())
 	}
+	stopPost()
 	responded = true
 }
 

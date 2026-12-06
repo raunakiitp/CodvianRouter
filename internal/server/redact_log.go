@@ -64,6 +64,8 @@ func newRedactWriter(out io.Writer) *redactWriter {
 // A trailing partial line is held until the next Write completes
 // it; it is never written unredacted.
 func (w *redactWriter) Write(p []byte) (int, error) {
+	stop := stageBegin("log_redaction")
+	defer stop()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.buf = append(w.buf, p...)
