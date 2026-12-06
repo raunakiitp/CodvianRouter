@@ -397,8 +397,15 @@ func TestNeedlePrefilterMatchesContains(t *testing.T) {
 		found := needlePresence(folded)
 		for i, r := range redactRules {
 			old := oldMaybeMatch(folded, shapes, r.any, r.all, r.digit, digitShapeFor(r.pattern))
-			if got := prefilterRules[i].matches(found, shapes); got != old {
-				t.Errorf("redact rule %q (%q): new prefilter = %v, old Contains loop = %v", r.pattern, text, got, old)
+			// The digit-run gate (minRunFor) may additionally skip a
+			// rule the Contains loop would have run: that skip is
+			// sound (a shorter longest-run proves no match — proven
+			// per rule by TestGuardrailsMinRunSound), so the
+			// equivalence here is "bitset == Contains, minus the
+			// documented run-gate skips".
+			want := old && shapes.maxRun >= minRunFor(r.pattern)
+			if got := prefilterRules[i].matches(found, shapes); got != want {
+				t.Errorf("redact rule %q (%q): new prefilter = %v, old Contains loop (+run gate) = %v", r.pattern, text, got, want)
 			}
 		}
 		for i, r := range injectionRules {
@@ -426,6 +433,65 @@ func TestNeedlePrefilterMatchesContains(t *testing.T) {
 		}
 		if !hit {
 			t.Errorf("needle %q not found in presence bitset for %q", w, "api secret token")
+		}
+	}
+}
+
+// TestGuardrailsMinRunSound proves the digit-run gate cannot skip a
+// rule that would have matched: for every rule with minRunFor > 0, a
+// text whose longest digit run is minRun-1 (built with the separators
+// such grouped patterns use, so grouped rules are tempted at every
+// alignment) must not match the rule's regex. If a hand-assigned
+// minRunFor value were too high (unsound), the regex would find an
+// alignment in the run-short text and this test would fail. The
+// positive direction (the gate never blocks a real match) is covered
+// by the existing scan/redaction corpus, which exercises every rule
+// through scanVault with real matches.
+func TestGuardrailsMinRunSound(t *testing.T) {
+	for _, rule := range redactRules {
+		minRun := minRunFor(rule.pattern)
+		if minRun <= 0 {
+			continue
+		}
+		// Digit groups of exactly minRun-1 digits, joined by the
+		// separator characters grouped patterns use, wrapped in
+		// letters so word boundaries exist but no longer run hides
+		// anywhere in the text.
+		group := strings.Repeat("9", minRun-1)
+		sep := []string{"-", ".", " ", "/", ":"}
+		var groups []string
+		for i := 0; i < 6; i++ {
+			groups = append(groups, group)
+		}
+		var b strings.Builder
+		b.WriteString("zz")
+		for i, g := range groups {
+			b.WriteString(g)
+			if i < len(groups)-1 {
+				b.WriteString(sep[i%len(sep)])
+			}
+		}
+		b.WriteString("yy")
+		clean := b.String()
+
+		// The gate itself must skip the rule.
+		shapes := digitShapes{hasDigit: true, maxRun: minRun - 1}
+		found := needlePresence(foldLower(clean))
+		var idx int
+		for i, rr := range redactRules {
+			if rr.pattern == rule.pattern {
+				idx = i
+				break
+			}
+		}
+		if prefilterRules[idx].matches(found, shapes) {
+			t.Errorf("rule %q: prefilter matched a text whose longest digit run is %d (< minRun %d) — gate unsound", rule.pattern, minRun-1, minRun)
+		}
+		// And the regex itself must not match it either (belt and
+		// braces: catches a gate value that is higher than the regex's
+		// real requirement even if the prefilter wiring changed).
+		if rule.re.MatchString(clean) {
+			t.Errorf("rule %q: regex matched a text whose longest digit run is %d (< minRun %d) — minRunFor value unsound\nclean text: %q", rule.pattern, minRun-1, minRun, clean)
 		}
 	}
 }
