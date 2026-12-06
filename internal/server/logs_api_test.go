@@ -168,3 +168,47 @@ func TestM816LogsToggleNegative(t *testing.T) {
 		t.Fatalf("CheckResponse with assert 201 against a 200 response passed; toggle check is broken")
 	}
 }
+
+// TestAPILogRingReceivesAccessLine proves the ACCESS line reaches the
+// logs-API capture ring. The access line is written by its own logger
+// (it bypasses the redactWriter's second pass because it is redacted
+// at the source), so nothing else in the suite would notice if that
+// logger were pointed at a destination the ring cannot see. The ring
+// is attached exactly the way the shipped binary attaches it
+// (WithAPILogCapture in the main entrypoint), a real request is served
+// through the full HTTP chain, and the ring - and the public route
+// serving it - must carry the access line for that request.
+func TestAPILogRingReceivesAccessLine(t *testing.T) {
+	ring := NewAPILogRing(50)
+	srv := newTestServer(t, &fakeEngine{}, WithAPILogCapture(ring))
+
+	doReq(t, srv, http.MethodPost, "/v1/chat/completions",
+		`{"model":"model-a","messages":[{"role":"user","content":"hi"}]}`, "test-key-123")
+
+	var inRing bool
+	for _, e := range ring.lines() {
+		if strings.Contains(e.Line, "method=POST") && strings.Contains(e.Line, "path=/v1/chat/completions") {
+			inRing = true
+			break
+		}
+	}
+	if !inRing {
+		t.Fatalf("the access line never reached the capture ring; ring holds %d line(s): %#v", ring.len(), ring.lines())
+	}
+
+	// Same ring through the public route: the endpoint must serve it.
+	rec := doReq(t, srv, http.MethodGet, "/api/logs?limit=100", "", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/logs status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	var resp apiLogsResponse
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode /api/logs: %v", err)
+	}
+	for _, l := range resp.Lines {
+		if strings.Contains(l.Line, "method=POST") && strings.Contains(l.Line, "path=/v1/chat/completions") {
+			return
+		}
+	}
+	t.Fatalf("GET /api/logs does not serve the access line; it served %d line(s)", len(resp.Lines))
+}
