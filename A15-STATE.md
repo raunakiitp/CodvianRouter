@@ -148,10 +148,13 @@ each lane's new tests (5,947 -> 5,949 -> 5,950).
 
 Full 2-pass rig (scripts/bench-geekflare.sh, limiter on, same machine:
 i5-13450HX, 16 cores, Windows 11, go1.27.4). Both passes completed; the
-rig's summary step crashed on the known /proc/meminfo Windows gap
-(native python3 cannot read MSYS virtual files) — numbers below are
-from the per-measurement JSON lines the rig echoes; the gap itself is
-fixed in PR #283.
+rig's summary step crashed on Windows-host native-python gaps — the
+summary python3 cannot read the MSYS virtual /proc files (#283) and
+its subprocess.run("go"/"date") calls hit inaccessible shims (#284);
+numbers below are from the per-measurement JSON lines the rig echoes.
+Proof that the rig now completes on this host: a post-#284 run
+exited 0 and wrote a valid bench-results.json with the full rig block
+(2026-12-06T16:15:48+05:30).
 
 | Metric | baseline (04923c9 content) | final (5d42eea) |
 |---|---|---|
@@ -200,3 +203,5 @@ numbers above are the measured ones.
 - #281 async audit writer + TOTP step-boundary retry + README count -> 4c6b12e
 - #282 digit-run prefilter gate + README count -> 5d42eea
 - #283 rig /proc env handoff for the summary step (this PR)
+- #284 rig go-version + timestamp env handoff; rig proven end-to-end
+  (exit 0, bench-results.json written) on merged main
