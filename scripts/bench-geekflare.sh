@@ -54,7 +54,7 @@ for _ in range(3):
     ports.append(s.getsockname()[1])
     s.close()
 print(*ports)
-")
+" | tr -d '\r')
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/codvian-geekflare-bench.XXXXXX")"
 mkdir -p "$WORK/logs"
