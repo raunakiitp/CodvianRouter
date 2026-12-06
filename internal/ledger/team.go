@@ -194,6 +194,7 @@ func (l *Ledger) SetTeam(ctx context.Context, team Team) error {
 	if err != nil {
 		return fmt.Errorf("ledger: set team: %w", err)
 	}
+	l.invalidateActiveTeamsCache()
 	return nil
 }
 
@@ -257,6 +258,7 @@ func (l *Ledger) DeleteTeam(ctx context.Context, id string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("ledger: delete team: %w", err)
 	}
+	l.invalidateActiveTeamsCache()
 	return nil
 }
 
@@ -304,6 +306,7 @@ func (l *Ledger) AssignKeyToTeam(ctx context.Context, keyID, teamID string, now 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("ledger: assign key to team: %w", err)
 	}
+	l.invalidateActiveTeamsCache()
 	return nil
 }
 
@@ -321,12 +324,34 @@ func (l *Ledger) UnassignKeyFromTeam(ctx context.Context, keyID string, now time
 	if err != nil {
 		return false, fmt.Errorf("ledger: unassign key from team: %w", err)
 	}
+	if n > 0 {
+		l.invalidateActiveTeamsCache()
+	}
 	return n > 0, nil
 }
 
 // ActiveTeamForKey returns the key's currently active team, or
 // (nil, nil) when the key belongs to no team.
+//
+// Served from an in-memory cache: the 2026-12-06 continuation stage
+// table put this binding JOIN at ~130-200 us per request in
+// checkTeamBudget. Every mutation — team create/update (SetTeam
+// rewrites the team's fields including its budget cap and status),
+// team delete (ends all its bindings), key bind (AssignKeyToTeam
+// ends the previous binding and inserts the new one) and key unbind
+// (UnassignKeyFromTeam) — invalidates the whole cache under the same
+// lock, so a check after any mutation reads the database fresh. The
+// budget-window rollover (the only read-path write) changes only
+// budget_reset_at_ms, which the rollover recomputes from the wall
+// clock on every check, so a cached reset time is always safe to
+// serve. Callers treat the returned team as read-only.
 func (l *Ledger) ActiveTeamForKey(ctx context.Context, keyID string) (*Team, error) {
+	l.activeTeamsMu.Lock()
+	if cached, ok := l.activeTeamsCache[keyID]; ok {
+		l.activeTeamsMu.Unlock()
+		return cached.team, cached.err
+	}
+	l.activeTeamsMu.Unlock()
 	t, err := scanTeamRow(l.rdb.QueryRowContext(ctx, `
 		SELECT t.id, t.name, t.description, t.status, t.max_budget_usd, t.budget_duration,
 		       t.budget_reset_at_ms, t.created_at_ms, t.updated_at_ms, t.archived_at_ms
@@ -334,12 +359,42 @@ func (l *Ledger) ActiveTeamForKey(ctx context.Context, keyID string) (*Team, err
 		WHERE b.gateway_key_id = ? AND b.valid_to_ms IS NULL AND t.status = 'active'`,
 		keyID))
 	if err == sql.ErrNoRows {
+		l.cacheActiveTeam(keyID, nil, nil)
 		return nil, nil
 	}
 	if err != nil {
+		// Errors are not cached: the next check retries the read.
 		return nil, fmt.Errorf("ledger: active team for key: %w", err)
 	}
-	return &t, nil
+	tt := &t
+	l.cacheActiveTeam(keyID, tt, nil)
+	return tt, nil
+}
+
+// cacheActiveTeam records one key's active-team lookup result (a nil
+// team = no binding) in the cache. Errors are never cached.
+func (l *Ledger) cacheActiveTeam(keyID string, team *Team, err error) {
+	l.activeTeamsMu.Lock()
+	if l.activeTeamsCache == nil {
+		l.activeTeamsCache = make(map[string]activeTeamEntry)
+	}
+	l.activeTeamsCache[keyID] = activeTeamEntry{team: team, err: err}
+	l.activeTeamsMu.Unlock()
+}
+
+// invalidateActiveTeamsCache drops the cached per-key active teams so
+// the next check reads the tables fresh. Called by every team and
+// binding mutation.
+func (l *Ledger) invalidateActiveTeamsCache() {
+	l.activeTeamsMu.Lock()
+	l.activeTeamsCache = nil
+	l.activeTeamsMu.Unlock()
+}
+
+// activeTeamEntry is one cached ActiveTeamForKey result.
+type activeTeamEntry struct {
+	team *Team
+	err  error
 }
 
 // TeamIDForKeyAt returns the team a key belonged to at a moment in

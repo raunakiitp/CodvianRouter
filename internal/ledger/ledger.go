@@ -733,6 +733,30 @@ type Ledger struct {
 	getBudgetStmt    *sql.Stmt
 	getKeyBudgetStmt *sql.Stmt
 
+	// internalBudgets cache (2026-12-06 continuation stage table: the
+	// engine's per-attempt CheckInternalBudgetForProvider paid a
+	// ListInternalBudgets SELECT per request, ~260 us, even with zero
+	// budgets configured). Mutations invalidate under the same lock,
+	// so a check after any mutation reads the table fresh.
+	internalBudgetsMu    sync.Mutex
+	internalBudgetsCache []InternalBudget
+	internalBudgetsValid bool
+
+	// PoolsForKey + ListQuotaSchedules caches (2026-12-06
+	// continuation stage table: the per-request pool JOIN and
+	// schedule query cost ~194+87 us in the admission gates even
+	// with zero pools configured). Mutations invalidate under the
+	// same lock, so a check after any mutation reads the tables
+	// fresh.
+	budgetCapsMu     sync.Mutex
+	budgetCaps       map[string]float64
+	activeTeamsMu    sync.Mutex
+	activeTeamsCache map[string]activeTeamEntry
+	poolsCacheMu     sync.Mutex
+	poolsCache       map[string][]QuotaPool
+	schedulesCacheMu sync.Mutex
+	schedulesCache   map[string][]QuotaSchedule
+
 	// FailClosed enables "never bill me" mode: once a key's budget is
 	// exhausted (spent >= cap, including a cap of 0), CheckBudget
 	// refuses the request. When false, an exhausted budget is only a
@@ -3233,6 +3257,57 @@ type Budget struct {
 // spent_usd total is preserved when the cap changes; period is an
 // opaque label (e.g. "monthly", "2026-11") used by callers to decide
 // when to reset.
+// budgetCapForKey returns the key's cumulative cap from the
+// in-memory cap cache: found=false means the key has NO budgets row
+// (recorded, so later requests skip the read); found=true carries
+// the cap value at the time of the last read. The cache is
+// invalidated by every cap mutation (SetBudget); settled-spend
+// updates never touch the cap, so they do not invalidate. ReserveSpend
+// uses this to skip the database read for keys with no cap while
+// budgeted keys still read fresh spend.
+func (l *Ledger) budgetCapForKey(ctx context.Context, keyID string) (float64, bool, error) {
+	l.budgetCapsMu.Lock()
+	v, ok := l.budgetCaps[keyID]
+	l.budgetCapsMu.Unlock()
+	if ok {
+		return v, true, nil
+	}
+	var b Budget
+	if stmt, okStmt := l.preparedGetBudget(ctx); okStmt {
+		err := stmt.QueryRowContext(ctx, keyID).Scan(&b.KeyID, &b.CapUSD, &b.SpentUSD, &b.Period)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				l.recordBudgetCap(keyID, 0)
+				return 0, false, nil
+			}
+			return 0, false, err
+		}
+		l.recordBudgetCap(keyID, b.CapUSD)
+		return b.CapUSD, true, nil
+	}
+	err := l.rdb.QueryRowContext(ctx,
+		`SELECT key_id, cap_usd, spent_usd, period FROM budgets
+		WHERE key_id = ?`, keyID).Scan(&b.KeyID, &b.CapUSD, &b.SpentUSD, &b.Period)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			l.recordBudgetCap(keyID, 0)
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	l.recordBudgetCap(keyID, b.CapUSD)
+	return b.CapUSD, true, nil
+}
+
+func (l *Ledger) recordBudgetCap(keyID string, capUSD float64) {
+	l.budgetCapsMu.Lock()
+	if l.budgetCaps == nil {
+		l.budgetCaps = make(map[string]float64)
+	}
+	l.budgetCaps[keyID] = capUSD
+	l.budgetCapsMu.Unlock()
+}
+
 func (l *Ledger) SetBudget(ctx context.Context, keyID string, capUSD float64, period string) error {
 	_, err := l.db.ExecContext(ctx, `
 		INSERT INTO budgets (key_id, cap_usd, spent_usd, period)
@@ -3244,6 +3319,9 @@ func (l *Ledger) SetBudget(ctx context.Context, keyID string, capUSD float64, pe
 		return fmt.Errorf("ledger: set budget: %w", err)
 	}
 	invalidateBudgetMemo(ctx, keyID)
+	l.budgetCapsMu.Lock()
+	delete(l.budgetCaps, keyID)
+	l.budgetCapsMu.Unlock()
 	return nil
 }
 

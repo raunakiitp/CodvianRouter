@@ -356,6 +356,8 @@ func (l *Ledger) SetQuotaPool(ctx context.Context, pool QuotaPool) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("ledger: set quota pool: %w", err)
 	}
+	l.invalidatePoolsCache()
+	l.invalidateSchedulesCache()
 	return nil
 }
 
@@ -404,7 +406,26 @@ func (l *Ledger) ListQuotaPools(ctx context.Context) ([]QuotaPool, error) {
 }
 
 // PoolsForKey lists the pools in which keyID holds an allocation.
+//
+// The 2026-12-06 continuation stage table put this JOIN (plus
+// loadPoolChildren per pool) at ~194 us per request in
+// checkQuotaPools and ~82 us in checkInternalBudgets - one call per
+// request each, even with zero pools configured (the common case).
+// The result is served from an in-memory cache: every pool mutation
+// (SetQuotaPool rewrites a pool's dimensions AND allocations;
+// DeleteQuotaPool removes the pool) invalidates the whole cache under
+// the same lock, so a check after any mutation reads the database
+// fresh; between mutations the tables can only change through this
+// process's own writes. Callers treat the returned slice as
+// read-only.
 func (l *Ledger) PoolsForKey(ctx context.Context, keyID string) ([]QuotaPool, error) {
+	l.poolsCacheMu.Lock()
+	if cached, ok := l.poolsCache[keyID]; ok {
+		l.poolsCacheMu.Unlock()
+		return cached, nil
+	}
+	l.poolsCacheMu.Unlock()
+
 	rows, err := l.rdb.QueryContext(ctx,
 		`SELECT DISTINCT p.id, p.name, p.saturation_threshold, p.account_count FROM quota_pools p
 		 JOIN quota_pool_allocations a ON a.pool_id = p.id
@@ -429,7 +450,22 @@ func (l *Ledger) PoolsForKey(ctx context.Context, keyID string) ([]QuotaPool, er
 			return nil, err
 		}
 	}
+
+	l.poolsCacheMu.Lock()
+	if l.poolsCache == nil {
+		l.poolsCache = make(map[string][]QuotaPool)
+	}
+	l.poolsCache[keyID] = pools
+	l.poolsCacheMu.Unlock()
 	return pools, nil
+}
+
+// invalidatePoolsCache drops the cached per-key pool lists so the
+// next check reads the tables fresh. Called by every pool mutation.
+func (l *Ledger) invalidatePoolsCache() {
+	l.poolsCacheMu.Lock()
+	l.poolsCache = nil
+	l.poolsCacheMu.Unlock()
 }
 
 // DeleteQuotaPool removes a pool and its dimensions/allocations.
@@ -451,6 +487,8 @@ func (l *Ledger) DeleteQuotaPool(ctx context.Context, id string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("ledger: delete quota pool: %w", err)
 	}
+	l.invalidatePoolsCache()
+	l.invalidateSchedulesCache()
 	return nil
 }
 

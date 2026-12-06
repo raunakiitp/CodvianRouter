@@ -576,7 +576,7 @@ command and lists the offline ones.
 
 ## Testing and CI
 
-- **62 packages with tests** (of **63** packages), **5,950 test functions** (5,933 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **62 packages with tests** (of **63** packages), **5,955 test functions** (5,933 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

@@ -235,3 +235,47 @@ func TestCheckBudgetForEstimateSeesReservations(t *testing.T) {
 		t.Errorf("check with $0.60 reserved + $0.40 estimate: err=%v, want nil (0.60+0.40 = 1.00 fits)", err)
 	}
 }
+
+// TestReserveSpendCapCacheStaleFree is the fail-when-removed proof
+// for the budget-cap cache: the cache records "no budgets row" on
+// the first reserve for an uncapped key, and a SetBudget afterwards
+// (invalidating the cache) must be visible to the very next reserve —
+// the reservation refuses over the new cumulative cap. Remove the
+// invalidate in SetBudget and this test fails on the second phase.
+func TestReserveSpendCapCacheStaleFree(t *testing.T) {
+	l := openKeyBudgetLedger(t)
+	l.FailClosed = true // the cumulative cap refuses only under fail-closed
+	ctx := context.Background()
+	now := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	priced := func(string) bool { return true }
+
+	// Phase 1: uncapped key — the cache records the no-row marker.
+	id, err := l.ReserveSpend(ctx, "ghost", []string{"m"}, priced, 5.00, now)
+	if err != nil || id != "" {
+		t.Fatalf("reserve uncapped: id=%q err=%v, want \"\"/nil", id, err)
+	}
+
+	// Phase 2: the operator caps the key — SetBudget invalidates the
+	// cap cache; the next reserve must enforce the fresh cap.
+	if err := l.SetBudget(ctx, "ghost", 1.00, "rolling"); err != nil {
+		t.Fatalf("SetBudget: %v", err)
+	}
+	_, err = l.ReserveSpend(ctx, "ghost", []string{"m"}, priced, 5.00, now)
+	var be *BudgetExceededError
+	if !errors.As(err, &be) {
+		t.Fatalf("reserve over fresh $1 cap: err=%v, want *BudgetExceededError", err)
+	}
+	if be.CapUSD != 1.00 {
+		t.Errorf("cap = %v, want 1.00", be.CapUSD)
+	}
+
+	// Phase 3: the cap is zeroed — SetBudget invalidates again and a
+	// zero cap is no cap, so the next reserve is uncapped once more.
+	if err := l.SetBudget(ctx, "ghost", 0, "rolling"); err != nil {
+		t.Fatalf("SetBudget(0): %v", err)
+	}
+	id, err = l.ReserveSpend(ctx, "ghost", []string{"m"}, priced, 5.00, now)
+	if err != nil || id != "" {
+		t.Fatalf("reserve after cap removal: id=%q err=%v, want \"\"/nil", id, err)
+	}
+}

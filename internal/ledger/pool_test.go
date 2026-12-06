@@ -491,3 +491,50 @@ func TestUsageSlices(t *testing.T) {
 		t.Errorf("other key = %d rows err %v, want 0/nil", len(other), err)
 	}
 }
+
+// TestPoolsCacheInvalidation is the fail-when-removed proof for the
+// PoolsForKey cache: every mutation (Set, Delete) is visible to the
+// next PoolsForKey. Remove the invalidatePoolsCache calls and the
+// post-mutation listings here serve stale data and fail.
+func TestPoolsCacheInvalidation(t *testing.T) {
+	l := openKeyBudgetLedger(t)
+	ctx := poolCtx()
+
+	bs, err := l.PoolsForKey(ctx, "k1")
+	if err != nil {
+		t.Fatalf("list empty: %v", err)
+	}
+	if len(bs) != 0 {
+		t.Fatalf("empty ledger listed %d pools, want 0", len(bs))
+	}
+
+	pool := testPool() // allocations for k1 and k2
+	if err := l.SetQuotaPool(ctx, pool); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	bs, err = l.PoolsForKey(ctx, "k1")
+	if err != nil {
+		t.Fatalf("list after set: %v", err)
+	}
+	if len(bs) != 1 || bs[0].ID != "pool1" {
+		t.Fatalf("list after set = %+v, want [pool1]", bs)
+	}
+
+	// A key not in the pool sees nothing (the empty result is cached).
+	bs, err = l.PoolsForKey(ctx, "k9")
+	if err != nil || len(bs) != 0 {
+		t.Fatalf("list for k9 = %v (%v), want empty", bs, err)
+	}
+
+	// Delete: the next listing is empty again.
+	if err := l.DeleteQuotaPool(ctx, "pool1"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	bs, err = l.PoolsForKey(ctx, "k1")
+	if err != nil {
+		t.Fatalf("list after delete: %v", err)
+	}
+	if len(bs) != 0 {
+		t.Fatalf("list after delete = %+v, want empty", bs)
+	}
+}

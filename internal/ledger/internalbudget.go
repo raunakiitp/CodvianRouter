@@ -324,6 +324,7 @@ func (l *Ledger) SetInternalBudget(ctx context.Context, b InternalBudget) error 
 		b.ID, b.Scope, b.ProviderID, b.ModelID, b.PoolID, b.Period, b.LimitType, b.LimitValue, b.WarningThreshold, boolToInt(b.Enabled)); err != nil {
 		return fmt.Errorf("ledger: set internal budget: %w", err)
 	}
+	l.invalidateInternalBudgets()
 	return nil
 }
 
@@ -336,7 +337,25 @@ func (l *Ledger) GetInternalBudget(ctx context.Context, id string) (InternalBudg
 }
 
 // ListInternalBudgets returns all internal budgets, id order.
+//
+// The list is served from an in-memory cache: the engine consults it
+// before EVERY attempt (the provider is only known per attempt), and
+// the 2026-12-06 continuation stage table put that SELECT at ~260 us
+// per request even when zero budgets are configured — the common
+// case. Every mutation (SetInternalBudget, DeleteInternalBudget)
+// invalidates the cache under the same lock, so a check after any
+// mutation reads the database fresh; between mutations the table can
+// only change through this process's own writes (the ledger owns the
+// table). Callers treat the returned slice as read-only.
 func (l *Ledger) ListInternalBudgets(ctx context.Context) ([]InternalBudget, error) {
+	l.internalBudgetsMu.Lock()
+	if l.internalBudgetsValid {
+		out := l.internalBudgetsCache
+		l.internalBudgetsMu.Unlock()
+		return out, nil
+	}
+	l.internalBudgetsMu.Unlock()
+
 	rows, err := l.rdb.QueryContext(ctx, `
 		SELECT id, scope, provider_id, model_id, pool_id, period, limit_type, limit_value, warning_threshold, enabled
 		FROM internal_budgets ORDER BY id`)
@@ -352,7 +371,24 @@ func (l *Ledger) ListInternalBudgets(ctx context.Context) ([]InternalBudget, err
 		}
 		out = append(out, b)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	l.internalBudgetsMu.Lock()
+	l.internalBudgetsCache = out
+	l.internalBudgetsValid = true
+	l.internalBudgetsMu.Unlock()
+	return out, nil
+}
+
+// invalidateInternalBudgets drops the cached internal-budget list so
+// the next check reads the table fresh. Called by every mutation.
+func (l *Ledger) invalidateInternalBudgets() {
+	l.internalBudgetsMu.Lock()
+	l.internalBudgetsValid = false
+	l.internalBudgetsCache = nil
+	l.internalBudgetsMu.Unlock()
 }
 
 // DeleteInternalBudget removes one internal budget.
@@ -360,6 +396,7 @@ func (l *Ledger) DeleteInternalBudget(ctx context.Context, id string) error {
 	if _, err := l.db.ExecContext(ctx, `DELETE FROM internal_budgets WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("ledger: delete internal budget: %w", err)
 	}
+	l.invalidateInternalBudgets()
 	return nil
 }
 

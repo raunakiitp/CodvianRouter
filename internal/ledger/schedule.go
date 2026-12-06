@@ -420,7 +420,11 @@ func (l *Ledger) SetQuotaSchedule(ctx context.Context, s QuotaSchedule) error {
 			return fmt.Errorf("ledger: schedule reserve insert: %w", err)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("ledger: set quota schedule: %w", err)
+	}
+	l.invalidateSchedulesCache()
+	return nil
 }
 
 // GetQuotaSchedule returns one schedule by id.
@@ -442,7 +446,22 @@ func (l *Ledger) GetQuotaSchedule(ctx context.Context, id string) (QuotaSchedule
 
 // ListQuotaSchedules returns a pool's schedules, priority DESC
 // then id ASC (the resolution order).
+//
+// Served from an in-memory cache like PoolsForKey: the per-pool
+// query (plus loadScheduleReserves per schedule) costs ~87 us per
+// request in checkQuotaSchedules. Every schedule mutation
+// (SetQuotaSchedule, DeleteQuotaSchedule) and every pool mutation
+// (a pool delete cascades to its schedules) invalidates the cache
+// under the same lock, so a check after any mutation reads the
+// database fresh. Callers treat the returned slice as read-only.
 func (l *Ledger) ListQuotaSchedules(ctx context.Context, poolID string) ([]QuotaSchedule, error) {
+	l.schedulesCacheMu.Lock()
+	if cached, ok := l.schedulesCache[poolID]; ok {
+		l.schedulesCacheMu.Unlock()
+		return cached, nil
+	}
+	l.schedulesCacheMu.Unlock()
+
 	rows, err := l.rdb.QueryContext(ctx, `
 		SELECT id, pool_id, label, days, start_minute, end_minute, timezone, mode, budget_value, budget_unit, budget_window, priority, enabled
 		FROM quota_schedules WHERE pool_id = ? ORDER BY priority DESC, id ASC`, poolID)
@@ -468,7 +487,23 @@ func (l *Ledger) ListQuotaSchedules(ctx context.Context, poolID string) ([]Quota
 		}
 		out[i].Reserves = reserves
 	}
+
+	l.schedulesCacheMu.Lock()
+	if l.schedulesCache == nil {
+		l.schedulesCache = make(map[string][]QuotaSchedule)
+	}
+	l.schedulesCache[poolID] = out
+	l.schedulesCacheMu.Unlock()
 	return out, nil
+}
+
+// invalidateSchedulesCache drops the cached per-pool schedule lists
+// so the next check reads the tables fresh. Called by every schedule
+// and pool mutation.
+func (l *Ledger) invalidateSchedulesCache() {
+	l.schedulesCacheMu.Lock()
+	l.schedulesCache = nil
+	l.schedulesCacheMu.Unlock()
 }
 
 // DeleteQuotaSchedule removes one schedule and its reserves.
@@ -476,6 +511,7 @@ func (l *Ledger) DeleteQuotaSchedule(ctx context.Context, id string) error {
 	if _, err := l.db.ExecContext(ctx, `DELETE FROM quota_schedules WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("ledger: delete quota schedule: %w", err)
 	}
+	l.invalidateSchedulesCache()
 	return nil
 }
 
