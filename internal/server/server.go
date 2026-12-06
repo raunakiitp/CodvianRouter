@@ -2533,6 +2533,40 @@ type principal struct {
 // principal with the credential still marked presented, preserving
 // auth-relaxed diagnostics.
 func (s *Server) principalFor(r *http.Request) *principal {
+	// Per-request memo (2026-12-06 continuation stage table: auth,
+	// scope, key-policy and audit attribution each resolved the
+	// principal independently — ~25 us of verifier lookups per request
+	// and four store reads). The holder is installed by withLogging
+	// (the outermost wrapper) and lives exactly as long as the
+	// request: every identity-dependent check on ONE request sees the
+	// same verdict (the WS2 unified-identity contract), and a key
+	// disabled mid-request is visible to the next request, never to
+	// this one mid-flight.
+	if h, ok := r.Context().Value(ctxKeyPrincipal{}).(*principalHolder); ok && h != nil {
+		return h.get()
+	}
+	return s.resolvePrincipal(r)
+}
+
+// ctxKeyPrincipal carries the per-request principal holder.
+type ctxKeyPrincipal struct{}
+
+// principalHolder resolves the request's canonical principal lazily
+// and once per request: see principalFor.
+type principalHolder struct {
+	s    *Server
+	r    *http.Request
+	once sync.Once
+	p    *principal
+}
+
+func (h *principalHolder) get() *principal {
+	h.once.Do(func() { h.p = h.s.resolvePrincipal(h.r) })
+	return h.p
+}
+
+// resolvePrincipal is principalFor's uncached body.
+func (s *Server) resolvePrincipal(r *http.Request) *principal {
 	p := &principal{}
 	raw := requestKey(r)
 	p.Raw = raw
@@ -9028,6 +9062,10 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		lf := &logFields{}
 		r = r.WithContext(context.WithValue(r.Context(), ctxKeyLogFields{}, lf))
+		// Per-request principal holder (installed FIRST, so the
+		// caller-key carrier below resolves through it): see
+		// principalFor.
+		r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, &principalHolder{s: s, r: r}))
 		// Caller-key carrier (P1.7): a lazy holder so a handler (or a
 		// follow-up on a derived context) can recover the authenticated
 		// key ID without the request and without paying a verifier
