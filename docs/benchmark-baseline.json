@@ -1,0 +1,301 @@
+{
+  "limiter_mode": "on",
+  "rig": {
+    "os": "Windows 11 AMD64",
+    "cpus": 16,
+    "mem_total_kib": 16478072,
+    "cpu_model": "13th Gen Intel(R) Core(TM) i5-13450HX",
+    "go_version": "go version go1.27.4 windows/amd64",
+    "loadavg": [
+      "9.62",
+      "8.36",
+      "7.79"
+    ],
+    "loadavg_start": [
+      "9.62",
+      "8.36",
+      "7.79"
+    ],
+    "date": "2026-12-06T20:24:23+05:30",
+    "note": "Shared VM (1.5 shared vCPU budget), not a dedicated 2-vCPU droplet like Geekflare's; numbers are one sample per pass, pass 2 is the stability check."
+  },
+  "ready_ms": {
+    "healthz": 414.3,
+    "v1_models": 589.9
+  },
+  "idle_rss_kib": 53568,
+  "passes": {
+    "1": {
+      "direct_latency": {
+        "mode": "latency",
+        "base": "http://127.0.0.1:62091",
+        "model": "model-a",
+        "requests": 1000,
+        "ok": 1000,
+        "errors": 0,
+        "cache_hits": 0,
+        "elapsed_s": 0.146,
+        "mean_ms": 0.142,
+        "p50_ms": 0,
+        "p95_ms": 0.543,
+        "p99_ms": 0.625,
+        "min_ms": 0,
+        "max_ms": 1.533,
+        "command": "C:\\Users\\LOQ\\AppData\\Local\\Temp\\codvian-geekflare-bench.1X7dT6\\codvian-bench latency --base http://127.0.0.1:62091 --model model-a --requests 1000 --warmup 25",
+        "go_version": "go1.27.4",
+        "git_head": "unknown",
+        "loadavg_start": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end_high": false,
+        "polluted": false
+      },
+      "router_latency": {
+        "mode": "latency",
+        "base": "http://127.0.0.1:62093",
+        "model": "model-a",
+        "requests": 1000,
+        "ok": 1000,
+        "errors": 0,
+        "cache_hits": 0,
+        "elapsed_s": 3.202,
+        "mean_ms": 3.186,
+        "p50_ms": 3.165,
+        "p95_ms": 4.162,
+        "p99_ms": 5.051,
+        "min_ms": 1.54,
+        "max_ms": 11.048,
+        "command": "C:\\Users\\LOQ\\AppData\\Local\\Temp\\codvian-geekflare-bench.1X7dT6\\codvian-bench latency --base http://127.0.0.1:62093 --key crk_iZPI8Nj7Sw3zna62NxYwddHkyJE8kcpl --model model-a --requests 1000 --warmup 25",
+        "go_version": "go1.27.4",
+        "git_head": "unknown",
+        "loadavg_start": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end_high": false,
+        "polluted": false
+      },
+      "added_latency_p50_ms": 3.165,
+      "direct_rps": {
+        "mode": "rps",
+        "base": "http://127.0.0.1:62091",
+        "model": "model-a",
+        "concurrency": 32,
+        "duration_s": 20,
+        "elapsed_s": 20.001,
+        "completed": 382010,
+        "ok": 382010,
+        "errors": 0,
+        "cache_hits": 0,
+        "rps": 19099.851,
+        "upstream_rps": 19099.851,
+        "mean_ms": 0.794,
+        "p50_ms": 0.523,
+        "p95_ms": 2.778,
+        "p99_ms": 6.617,
+        "command": "C:\\Users\\LOQ\\AppData\\Local\\Temp\\codvian-geekflare-bench.1X7dT6\\codvian-bench rps --base http://127.0.0.1:62091 --model model-a --concurrency 32 --duration 20s --warmup 25",
+        "go_version": "go1.27.4",
+        "git_head": "unknown",
+        "loadavg_start": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end_high": false,
+        "polluted": false
+      },
+      "router_rps": {
+        "mode": "rps",
+        "base": "http://127.0.0.1:62093",
+        "model": "model-a",
+        "concurrency": 32,
+        "duration_s": 20,
+        "elapsed_s": 20.022,
+        "completed": 16012,
+        "ok": 9118,
+        "errors": 6894,
+        "error_kinds": {
+          "http-502": 6894
+        },
+        "cache_hits": 19,
+        "rps": 455.395,
+        "upstream_rps": 454.446,
+        "mean_ms": 42.561,
+        "p50_ms": 40,
+        "p95_ms": 70.986,
+        "p99_ms": 95.108,
+        "command": "C:\\Users\\LOQ\\AppData\\Local\\Temp\\codvian-geekflare-bench.1X7dT6\\codvian-bench rps --base http://127.0.0.1:62093 --key crk_iZPI8Nj7Sw3zna62NxYwddHkyJE8kcpl --model model-a --concurrency 32 --duration 20s --warmup 25",
+        "go_version": "go1.27.4",
+        "git_head": "unknown",
+        "loadavg_start": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end_high": false,
+        "polluted": false
+      },
+      "peak_rss_kib": 154048
+    },
+    "2": {
+      "direct_latency": {
+        "mode": "latency",
+        "base": "http://127.0.0.1:62091",
+        "model": "model-a",
+        "requests": 1000,
+        "ok": 1000,
+        "errors": 0,
+        "cache_hits": 0,
+        "elapsed_s": 0.127,
+        "mean_ms": 0.124,
+        "p50_ms": 0,
+        "p95_ms": 0.57,
+        "p99_ms": 0.642,
+        "min_ms": 0,
+        "max_ms": 0.89,
+        "command": "C:\\Users\\LOQ\\AppData\\Local\\Temp\\codvian-geekflare-bench.1X7dT6\\codvian-bench latency --base http://127.0.0.1:62091 --model model-a --requests 1000 --warmup 25",
+        "go_version": "go1.27.4",
+        "git_head": "unknown",
+        "loadavg_start": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end_high": false,
+        "polluted": false
+      },
+      "router_latency": {
+        "mode": "latency",
+        "base": "http://127.0.0.1:62093",
+        "model": "model-a",
+        "requests": 1000,
+        "ok": 1000,
+        "errors": 0,
+        "cache_hits": 8,
+        "elapsed_s": 3.043,
+        "mean_ms": 3.037,
+        "p50_ms": 2.997,
+        "p95_ms": 3.815,
+        "p99_ms": 5.684,
+        "min_ms": 1.158,
+        "max_ms": 8.377,
+        "command": "C:\\Users\\LOQ\\AppData\\Local\\Temp\\codvian-geekflare-bench.1X7dT6\\codvian-bench latency --base http://127.0.0.1:62093 --key crk_iZPI8Nj7Sw3zna62NxYwddHkyJE8kcpl --model model-a --requests 1000 --warmup 25",
+        "go_version": "go1.27.4",
+        "git_head": "unknown",
+        "loadavg_start": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end_high": false,
+        "polluted": false
+      },
+      "added_latency_p50_ms": 2.997,
+      "direct_rps": {
+        "mode": "rps",
+        "base": "http://127.0.0.1:62091",
+        "model": "model-a",
+        "concurrency": 32,
+        "duration_s": 20,
+        "elapsed_s": 20.002,
+        "completed": 381830,
+        "ok": 381830,
+        "errors": 0,
+        "cache_hits": 0,
+        "rps": 19089.971,
+        "upstream_rps": 19089.971,
+        "mean_ms": 0.761,
+        "p50_ms": 0.518,
+        "p95_ms": 3.086,
+        "p99_ms": 6.411,
+        "command": "C:\\Users\\LOQ\\AppData\\Local\\Temp\\codvian-geekflare-bench.1X7dT6\\codvian-bench rps --base http://127.0.0.1:62091 --model model-a --concurrency 32 --duration 20s --warmup 25",
+        "go_version": "go1.27.4",
+        "git_head": "unknown",
+        "loadavg_start": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end_high": false,
+        "polluted": false
+      },
+      "router_rps": {
+        "mode": "rps",
+        "base": "http://127.0.0.1:62093",
+        "model": "model-a",
+        "concurrency": 32,
+        "duration_s": 20,
+        "elapsed_s": 20.017,
+        "completed": 15327,
+        "ok": 8844,
+        "errors": 6483,
+        "error_kinds": {
+          "http-502": 6483
+        },
+        "cache_hits": 1,
+        "rps": 441.835,
+        "upstream_rps": 441.785,
+        "mean_ms": 44.744,
+        "p50_ms": 41.579,
+        "p95_ms": 78.066,
+        "p99_ms": 103.027,
+        "command": "C:\\Users\\LOQ\\AppData\\Local\\Temp\\codvian-geekflare-bench.1X7dT6\\codvian-bench rps --base http://127.0.0.1:62093 --key crk_iZPI8Nj7Sw3zna62NxYwddHkyJE8kcpl --model model-a --concurrency 32 --duration 20s --warmup 25",
+        "go_version": "go1.27.4",
+        "git_head": "unknown",
+        "loadavg_start": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end": [
+          0,
+          0,
+          0
+        ],
+        "loadavg_end_high": false,
+        "polluted": false
+      },
+      "peak_rss_kib": 159296
+    }
+  },
+  "git_head": "356eb22",
+  "recorded_by": "A15 latency continuation 2026-12-06 (same host, limiter on, 2 passes)"
+}
