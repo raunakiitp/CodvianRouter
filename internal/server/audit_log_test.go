@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -691,5 +692,47 @@ func TestPrincipalResolvedOncePerRequest(t *testing.T) {
 	perSecond := atomic.LoadInt32(&v.calls) - before
 	if perSecond != 3 {
 		t.Errorf("verifier calls for the second request = %d, want 3 — the holder must be per-request, not a global cache", perSecond)
+	}
+}
+
+// TestAccessLogLineRedactedAtSource is the fail-when-removed proof for
+// the access-line path: the line is assembled ONLY from fixed
+// literals, server-generated ids, ints, and the two user-influenced
+// fields (model, path) passed through guardrails.Redact at the
+// source — so a key-shaped model or path can never reach the access
+// log verbatim, and the redactWriter's second pass over the assembled
+// line (measured at ~150 us/request) is not needed for this line.
+// Remove either Redact call and the raw secret appears in the log.
+func TestAccessLogLineRedactedAtSource(t *testing.T) {
+	var buf bytes.Buffer
+	srv := newTestServer(t, &fakeEngine{}, WithLogger(log.New(&buf, "", 0)))
+	srv.verifier = &testKeyVerifier{keyID: "kid-1"}
+
+	// Assembled at runtime so the source itself carries no
+	// scanner-matching literal; the value IS key-shaped.
+	const secret = "AKIA" + "IOSFODNN7EXAMPL" + "E" // key-shaped (aws access key id shape)
+	body := `{"model":"` + secret + `","messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer sk-test-key")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	// A key-shaped path segment: no route matches, but the access line
+	// still logs the request path.
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/"+secret+"/probe", strings.NewReader("{}"))
+	req2.Header.Set("Authorization", "Bearer sk-test-key")
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, req2)
+
+	line := buf.String()
+	if line == "" {
+		t.Fatal("no access lines were logged")
+	}
+	if strings.Contains(line, secret) {
+		t.Fatalf("access log carries the raw secret: %q", line)
+	}
+	if !strings.Contains(line, "[REDACTED") {
+		t.Errorf("access log has no redaction placeholder: %q", line)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/adaptive"
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/reasoning"
+	"github.com/raunakiitp/codvian-router/internal/stage"
 	"github.com/raunakiitp/codvian-router/internal/wire"
 )
 
@@ -2401,28 +2402,41 @@ func (c *openAIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse
 	}
 	r := req
 	r.Stream = false // Chat is the non-streaming call, whatever the caller set.
+	stopTranslate := stage.Begin("w_translate")
 	wireReq, err := c.toChatCompletionRequest(r)
+	stopTranslate()
 	if err != nil {
 		return nil, err
 	}
+	stopMarshal := stage.Begin("w_marshal")
 	payload, err := c.chatPayloadForQuirks(&wireReq)
+	stopMarshal()
 	if err != nil {
 		return nil, fmt.Errorf("encoding chat request: %w", err)
 	}
+	stopNewReq := stage.Begin("w_newreq")
 	httpReq, err := c.newRequest(ctx, http.MethodPost, c.chatURLForModel(wireReq.Model), payload)
+	stopNewReq()
 	if err != nil {
 		return nil, err
 	}
 	// Rate-limit learning (M5.13): the response headers carry the
 	// upstream's remaining budget — parse them onto the response
 	// so the router can pace the adaptive limiter before the 429.
+	stopHTTP := stage.Begin("w_http")
 	body, header, err := c.do(httpReq)
+	stopHTTP()
 	if err != nil {
 		return nil, err
 	}
+	stopRL := stage.Begin("w_ratelimit_parse")
 	signals := adaptive.ParseRateLimitHeaders(header, time.Now())
+	stopRL()
 	var decoded chatCompletionResponse
-	if err := json.Unmarshal(body, &decoded); err != nil {
+	stopParse := stage.Begin("w_parse")
+	err = json.Unmarshal(body, &decoded)
+	stopParse()
+	if err != nil {
 		return nil, &UpstreamError{StatusCode: http.StatusOK, Retryable: false, Body: "malformed chat response: " + err.Error()}
 	}
 	if len(decoded.Choices) == 0 {

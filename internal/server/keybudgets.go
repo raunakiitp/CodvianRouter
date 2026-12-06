@@ -233,8 +233,12 @@ func (s *Server) reserveKeyBudget(w http.ResponseWriter, r *http.Request, req *p
 	if keyID == "" {
 		return "", false
 	}
+	stopEst := stageBegin("gr_estimate")
 	estimate := s.estimatePromptCost(req)
+	stopEst()
+	stopRes := stageBegin("gr_reserve")
 	id, err := s.ledger.ReserveSpend(r.Context(), keyID, s.budgetCheckModels(req), s.modelPriced, estimate, time.Now())
+	stopRes()
 	if err == nil {
 		return id, false
 	}
@@ -273,11 +277,15 @@ func (s *Server) estimatePromptCost(req *provider.ChatRequest) float64 {
 	if req == nil {
 		return 0
 	}
+	stopTok := stageBegin("gr_tokens")
 	tokens := estimatePromptTokens(req)
+	stopTok()
 	if tokens <= 0 {
 		return 0
 	}
+	stopPrice := stageBegin("gr_price")
 	price, _ := s.pairPrice("", req.Model)
+	stopPrice()
 	if price.InputUSDPer1M == nil {
 		return 0
 	}

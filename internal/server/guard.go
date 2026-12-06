@@ -1151,7 +1151,7 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "shutdown hook is not configured")
 		return
 	}
-	dumpStageTimings()
+	s.dumpStageAndPools()
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "shutting_down"})
 	// Stop the A2A retention prune loop (M9.8, Integration-B
 	// nit N2): it is the one background goroutine this server

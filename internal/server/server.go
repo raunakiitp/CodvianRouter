@@ -818,6 +818,12 @@ type Server struct {
 	// mediaTimeout. Nil (the default) means no override.
 	mediaTimeouts map[string]time.Duration
 	logger        *log.Logger
+	// accessLogger writes the access line: same destination as
+	// logger, without the redactWriter's second pass (the line is
+	// redacted at the source - see New). rawLogWriter is the
+	// unwrapped destination both share.
+	accessLogger *log.Logger
+	rawLogWriter io.Writer
 	// apiLogRing is this server's /api/logs capture ring (M8.16).
 	// Nil = no capture attached and /api/logs answers
 	// captured:false. Set once by WithAPILogCapture; attaching
@@ -1734,6 +1740,23 @@ func New(engine Engine, opts ...Option) *Server {
 	// Default-on log redaction (entries 150/152): every line this
 	// logger writes is redacted first, whatever the call sites do.
 	// There is no flag or env var that turns this off.
+	//
+	// The ACCESS line (withLogging) is the one exception, and only
+	// because it is redacted at the source instead: its two
+	// user-influenced fields (model, path) are each passed through
+	// guardrails.Redact before formatting, and every other field is a
+	// server-generated id, an int, or a fixed literal - so the
+	// assembled line provably carries no unredacted user text. The
+	// 2026-12-06 continuation stage table measured the redactWriter's
+	// second pass over the assembled line at ~150 us/request (it
+	// re-scans the timestamp and the 32-char request id for nothing).
+	// accessLogger shares the underlying writer so both loggers reach
+	// the same destination; the logs API layer updates both (see
+	// setLogOutput).
+	if s.rawLogWriter == nil {
+		s.rawLogWriter = s.logger.Writer()
+	}
+	s.accessLogger = log.New(s.rawLogWriter, "", log.LstdFlags)
 	s.logger = wrapRedactingLogger(s.logger)
 	if s.guardrails == nil {
 		s.guardrails = guardrails.NewStore()
@@ -5881,6 +5904,17 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// (session-dedup, CCR, Codex) runs first, at the same point.
 	s.applyCompressionPrePass(r, &req)
 	s.applyCompression(&req)
+	// Per-request token-count memo (AUD-PERF-004): the pre-send gates
+	// below (reserve, prompt budget, traffic, tpm true-up) each count
+	// the same prompt — the 2026-12-06 stage table measured four
+	// CountPromptWire passes per request at ~45 us each (gr_tokens
+	// ~180 us/request). The memo is attached AFTER compression so
+	// every consumer counts the prompt as it will be sent, and the
+	// engine reuses the SAME memo for its own later counts. A request
+	// that already carries a memo (engine-direct callers) keeps it.
+	if req.TokenCountMemo() == nil {
+		req.SetTokenCountMemo(tokencount.NewRequestMemo())
+	}
 	// Per-key access schedule (M5.10, the sector-typical
 	// validateKeyAccessSchedule): a key outside its allowed
 	// hours is refused with a 403 here, before any budget is
@@ -6126,7 +6160,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Plugin post-response hooks (CHECKLIST 201): fail-open — a
 	// logging plugin's failure never withholds a response.
 	stopPost := stageBegin("h_post")
+	stopPlugins := stageBegin("hp_plugins")
 	s.applyPostResponsePlugins(ctx, &req, resp)
+	stopPlugins()
 	// Async guardrail verdict (CHECKLIST 185): a BLOCK that
 	// landed while the provider call was in flight withholds the
 	// response with 403 / -32001, exactly like the response
@@ -6158,7 +6194,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// handleChatStream when response sanitization is on (B3-22),
 	// with tool-call arguments accumulated per call and checked
 	// once complete.
-	if blocked := s.applyResponseGuardrails(w, resp, &req, s.keyGuardrailScope(r)); blocked {
+	stopRGuard := stageBegin("hp_guard")
+	blockedResp := s.applyResponseGuardrails(w, resp, &req, s.keyGuardrailScope(r))
+	stopRGuard()
+	if blockedResp {
 		s.recordMetrics(ctx, req, resp, errGuardrailResponseBlocked, start)
 		// As above: withheld (403), no headers — record it
 		// server-side as a policy refusal.
@@ -6225,6 +6264,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}},
 		Usage: projectClientUsage(resp.Usage),
 	}
+	stopEncode := stageBegin("hp_encode")
 	var respBuf bytes.Buffer
 	if err := json.NewEncoder(&respBuf).Encode(chatResp); err != nil {
 		writeJSON(w, http.StatusOK, chatResp)
@@ -6235,6 +6275,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(respBuf.Bytes())
 	}
+	stopEncode()
 	stopPost()
 	responded = true
 }
@@ -9122,8 +9163,9 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 		// never reach the log verbatim (research-log entry 150). The
 		// correlation id rides the row (M2.2), so the access log
 		// joins to the response headers and the stream trailer.
-		s.logger.Printf("method=%s path=%s model=%s status=%d latency_ms=%d request_id=%s",
-			r.Method, r.URL.Path, guardrails.Redact(lf.model), rec.status, time.Since(start).Milliseconds(), reqID)
+		s.accessLogger.Printf("method=%s path=%s model=%s status=%d latency_ms=%d request_id=%s",
+			guardrails.Redact(r.Method), guardrails.Redact(r.URL.Path), guardrails.Redact(lf.model),
+			rec.status, time.Since(start).Milliseconds(), reqID)
 	})
 }
 

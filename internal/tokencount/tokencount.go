@@ -46,6 +46,7 @@ import (
 
 	tiktoken "github.com/pkoukk/tiktoken-go"
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/stage"
 )
 
 //go:embed bpe/cl100k_base.tiktoken bpe/o200k_base.tiktoken
@@ -579,18 +580,22 @@ func CountPromptWire(model, wire string, req provider.ChatRequest) (TokenCount, 
 		}
 	}
 	promptWireComputes.Add(1)
+	stopBase := stage.Begin("tc_base")
 	base, err := CountPrompt(model, req.Messages)
+	stopBase()
 	if err != nil {
 		return TokenCount{}, err
 	}
 	total := base.Tokens
 	estimated := base.Estimated
 	if len(req.Tools) > 0 {
+		stopTools := stage.Begin("tc_tools")
 		toolsJSON, err := toolsJSONForWire(wire, req)
 		if err != nil {
 			return TokenCount{}, err
 		}
 		tools, err := Count(model, toolsJSON)
+		stopTools()
 		if err != nil {
 			return TokenCount{}, err
 		}
