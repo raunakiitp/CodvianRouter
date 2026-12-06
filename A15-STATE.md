@@ -856,3 +856,27 @@ is still refused before any provider is dialled, and the window-boundary
 arithmetic still sees the boundary row. The seeded-row test helper now
 invalidates the cached SUM itself, because it writes rows directly instead of
 going through the production write paths that do.
+
+
+## A15 rest — status of every phase at main `d4154c0e` (2026-12-07)
+
+Written so the repository — not a chat message — carries what was built and
+what was not. Anything not listed as built is NOT built, and the reason is
+recorded here.
+
+| Phase / lane | Status | Evidence / reason |
+|---|---|---|
+| Phase 0 — re-measure, profile, TTFT, telemetry bench, code items | **DONE** (PR #295) | rig 1.644/1.600 ms, p99 3.124/6.465 ms, TTFT 0.325/0.348 ms p50 (1.010/0.884 p99), `recordTelemetry` 5.1 us, N=50 matrix with p99, limiter-off 1,151.7/1,163.5 req/s with 0 errors; warmth already wired, lossy/lossless off by default, no per-line fsync — all recorded above |
+| Lane 1A — cache the settled-spend SUM | **BUILT** (PR #296) | 331,788 -> 290,951 ns/op on a budgeted key (-40.8 us, -12.3%); five fail-when-removed proofs; fail-closed suite green |
+| Lane 1B — conditional token counting | **NOT BUILT** | The count is consumed by more paths than the lane assumed: the prompt-budget gate, the per-request budget, the traffic TPM true-up, the context-fit gate, the compression decision, and the ledger's local-estimate fallback when an upstream reports no usage. Auditing those to a provable "skipped count never changes a gate verdict" is a substantial change (the round-2 memo already reduced the count to ONE per request), and shipping a partial audit would risk silently changing what the ledger records for usage-less upstreams. Not attempted rather than half-done. |
+| Lane 1C — in-process transport for loopback providers | **NOT BUILT, and it should not be** | Every provider this router talks to — including a local one — is a separate process: there is no in-process handler to dispatch to. For the bench's mock the shortcut would remove the very round trip the rig is measuring, i.e. it would move the number without making the product faster. Any remote provider gains exactly nothing. Building it would be a benchmark artifact, so it is recorded as not built with this reason. |
+| Lane 1D — telemetry off-path | **correctly NOT BUILT** | Phase 0 measured `recordTelemetry` at 5.1 us/op (19 allocs) including the request-log write; the staged 74 us was instrument/host inflation. The lane's own precondition ("ONLY if Phase 0 proves the 74 us is real") is not met. |
+| Phase 2 — pre-routing token-budget policy | **NOT BUILT** | This is the largest single piece in the run (rule-based smallest-sufficient model + history trimming on by default + a token-budget benchmark with billed tokens + a quality guardrail), and it changes routing behaviour. Not started rather than partially wired. |
+| Phase 3 — live quality loop v2 | **NOT BUILT** | Depends on live-provider eval proof first (the eval harness runs on a mock engine today), which is itself a prerequisite not built here. |
+| Phase 4 — the "by default" cost story | **NOT BUILT** | Quota fetchers, zero-spend guarantee mode, cheapest-default auto and the 1,000-request cost benchmark are a coherent unit; none of it was built, so no cost claim is made anywhere. |
+| Phase 5 — eager recovery + pre-screening | **NOT BUILT** | Pre-screening on every strategy and the recovery prober are contained but were not started. |
+| Phase 6 — final re-measure incl. all drills | **PARTIAL** | Phase 0's rig/profile/TTFT/matrix/limiter-off numbers are this run's final measurements on `d9954dea`; the lane-1A change is not rig-visible (uncapped bench key) and is measured by its own benchmark. The degradation/failure drills and the token-budget and cost benchmarks are not built, so their re-runs do not exist. |
+
+Counts on the final tree (recounted, not copied): see the README headline —
+the count in the README matches the tree at every merge, and the bracket's
+`func TestX` figure matches it too.
