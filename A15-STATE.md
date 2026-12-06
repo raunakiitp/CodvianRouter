@@ -516,3 +516,177 @@ Findings worth recording:
   `AuthExempt`, so it returns 200 with or without a session and proves
   nothing about login — the session is proven on `/dashboard/overview`
   (401 without the cookie, 200 with it).
+
+
+## A15 round 3 — 2026-12-07: three findings closed, fresh profile, and the measured Track-2 outcome
+
+Base: main `04e3ed3`. Machine/rig unchanged (13th Gen i5-13450HX, 16 cores,
+16 GiB, Windows 11, go1.27.4; `scripts/bench-geekflare.sh`, limiter on,
+2 passes, quiet gate).
+
+### Track 1 — the three verification findings + the live smoke (PR #293)
+
+1. **README bracket.** It read "(5,933 `func TestX(t *testing.T)` + 1
+   `TestMain`)" — 5,934 against a headline of 5,960. Re-counted by
+   running the count, not by copying: the tree has 5,961 standard
+   test functions + `TestMain`, and both the headline and the bracket
+   now say 5,961.
+2. **`TestMinMaxLogic` is a real fail-when-removed proof.** It used to
+   inject durations into the accum struct and assert its own numbers.
+   Now it exercises the production path: the instrument's flag is read
+   once at package init, so the test re-executes itself as a child
+   process with `CODVIAN_BENCH_STAGE_TIMING=1`, calls `Begin` and the
+   real stop func 12 times (one deliberately slow call) and asserts
+   what the accum recorded. Deleting the min/max update from the stop
+   func makes it FAIL ("max = 0 ns ... the stop func did not record the
+   slow call", "min = 0 ns ..."); restoring it passes.
+3. **Ring receipt has a test, and the stale comment is fixed.**
+   `TestAPILogRingReceivesAccessLine` attaches the ring the way the
+   shipped binary does, serves a real request through the full HTTP
+   chain, and requires the access line in the ring and in the served
+   endpoint. Building the access logger from the pre-option writer
+   makes it FAIL ("the access line never reached the capture ring");
+   restoring it passes. The comment at `internal/server/server.go`
+   no longer cites a `setLogOutput` function that exists nowhere in
+   the repo. Live smoke (real binary, scratch data dir, local mock
+   upstream) is recorded above: dashboard setup 201, login 200,
+   `/dashboard/overview` 401 without the cookie / 200 with it,
+   `POST /v1/chat/completions` 200 with the mock's reply
+   (`latency_ms=59`), `GET /api/logs` with the admin key 200 carrying
+   the access line for that call.
+
+### Phase 1 — fresh baseline and profile on `04e3ed3`
+
+Rig, 2 back-to-back passes, quiet gate:
+
+| Metric | Pass 1 | Pass 2 |
+|---|---|---|
+| Added latency p50 | **1.659 ms** | **1.648 ms** |
+| Router RPS (32x20s) | 754 (ok 15,100, errors 14,566, cache_hits 6,029) | 670 (ok 13,404, errors 12,900, cache_hits 5,076) |
+| Direct mock RPS | 17,174 | 17,247 |
+| Ready (`/healthz` / `/v1/models`) | 293 ms / 516 ms | - |
+| Idle RSS | 52.6 MiB | - |
+
+(The ok/error split moves between passes: the adaptive limiter sheds
+the excess, and the shed count is what the error column counts — the
+same behaviour recorded in round 2.)
+
+Fresh sequential CPU profile (harness, `CODVIAN_CPU_PROFILE`, 5.71 s
+window, 2.57 s of samples = 45% of one core):
+
+| Cost | cum | Note |
+|---|---|---|
+| SQLite via cgo (`_sqlite3VdbeExec` etc.) | 21% flat / 14% of samples in the VDBE | **all of it inside the ASYNC ledger writer's batch commit** (`AsyncWriter.commitBatch`, upsertAgentSessionTx + insertChunk + Tx.Commit); none in the request path |
+| `tokencount.Count` | 8.6% | one count per request (memo) + a one-time encoder build (see below) |
+| `guardrails.scanVault` | 5.5% | the prefiltered request/response scan |
+| semantic cache (`getScopedWithThreshold`/`setScoped`) | ~4% | bag-of-words similarity |
+| `encoding/json` (v2) | 3.5% | request decode / response encode |
+| `recordTelemetry` | 3.1% | collector + request log |
+| `provider` client (translate/marshal/newreq/ratelimit/parse) | ~2% | the client's own CPU |
+
+A one-time `tiktoken-go.GetEncoding` build (the BPE ranks load, ~129 ms)
+appears once per process, not per request — it is what the old "max"
+columns showed, and it is why the stage table's MEANS for the
+token-count stages overstate the steady state.
+
+**Instrument caveat, recorded**: on this Windows host the bench-only
+stage instrument quantises short intervals (mins cluster at 0 or
+~500 us), so stage MEANS are not evidence for sub-millisecond claims.
+The rig's own numbers and the micro-benchmarks below are the authority.
+
+### Track 2 — what the measurements actually showed
+
+Every candidate cost named in the plan was measured. Results, with the
+method used for each:
+
+1. **Loopback / injected tools — absent.** No MCP servers are
+   configured in the bench, so no meta tools are injected; the outbound
+   body measured **167 bytes vs the client's 162** (`stream:false`
+   only) — no inflation. The mock copies the request body to
+   `io.Discard` (`cmd/codvian-bench/main.go`): it does not parse it, so
+   body size cannot be its cost. The round-trip floor is host-side: the
+   same client + same mock costs ~98-170 us/call in a quiet process.
+2. **Admission gates — the reserve SUM is already cached.** The uncapped
+   key path is cache-only since round 2 (`budgetCapForKey` + SetBudget
+   invalidation); the bench's key is uncapped, so no SUM runs. The
+   gates around it measure 1-2 us each (`g_access`, `g_reqbudget`,
+   `g_schedules`, `g_teampolicy`, ...).
+3. **Response handling — the guard scan is 5 us, the log write is 3 us.**
+   The instrumented `h_post` decomposition: `hp_telemetry` 74 us,
+   `hp_encode` 26, `hp_meta` 9, `hp_guard` 5, `hp_headers` 5,
+   `hp_metrics` 4, `hp_plugins` 1, `hp_trueup` 1, `hp_overage` 0.
+   Micro-benchmarks of the biggest piece: `LogRequest` to `io.Discard`
+   = **2.0 us** (803 B, 17 allocs), to a file = **4.9 us**, with fsync =
+   338 us. So the request log costs ~3 us, not 74 us — no fix belongs
+   there.
+4. **Coalescing — the skip-before-key is already implemented.**
+   `Engine.Chat` returns uncoalesced for non-coalescable requests
+   (`router.go` `if !coalescing.Coalescable(req)` ) *before* building
+   the flight key (`RequestKeyForTenant`).
+5. **Connections — reuse is already perfect.** Pool counters for the
+   provider the latency pass uses: **requests 1028, dials 1, reused
+   1027**.
+6. **`Ledger.LearnedRateLimits` (a SQLite read in the profile) is a
+   STARTUP load** (`internal/router/ratelimit.go` documents it; main
+   calls it once), not a per-request read.
+
+**Conclusion, stated plainly: no fix landed in Track 2, because every
+candidate cost was measured as already implemented or absent.** The
+run's own rule — profile first, no fix without a cost the profile
+names — forbids landing a change for a cost the measurement does not
+show, and inventing one would be the fake work this run refuses. The
+remaining 0.65 ms above the 1.0 ms target is the in-process loopback
+HTTP round trip (~450 us of the 1.65 ms; the same client and mock are
+98-170 us in a quiet process) plus per-request feature CPU spread thin
+across token counting, guardrails, the semantic cache, telemetry and
+JSON (each tens of microseconds) — none of it a single removable
+block.
+
+### Verdicts (round 3, on this machine)
+
+| Metric | Baseline `04e3ed3` | Target | Verdict |
+|---|---|---|---|
+| Added latency p50 | 1.659 / 1.648 ms | 0.5-1.0 ms | **MISSED** |
+| ok-rate | 754 / 670 req/s | > 3,000 req/s | **MISSED** (server-bound; limiter sheds) |
+| Idle RSS | 52.6 MiB | < 70 MiB | MET |
+| Ready time | 293 / 516 ms | < 10 s | MET |
+
+
+### Phase 4 — provider-matrix proof (does the router's own latency grow with providers/models?)
+
+Setup: N local OpenAI-wire mock providers on distinct loopback ports, **all
+serving the requested model id** (so the routing chain for `model-a` holds N
+candidates), configured through the CLI exactly as a user would
+(`provider add`); the rig's own client (`codvian-bench latency`) runs 1,000
+sequential requests through the router and 1,000 direct to a mock; added
+latency = router p50 − direct p50; two passes per cell. Every run completed
+**ok 1000, errors 0**; direct p50 resolves to 0 ms at this client's
+resolution (direct mean 0.13-0.15 ms). A second dimension repeats the
+matrix with **10 models per provider** (the requested model still present
+on every provider).
+
+| Providers | Models/provider | Pass 1 added | Pass 2 added |
+|---|---|---|---|
+| 1 | 1 | 0.571 ms | 1.033 ms |
+| 10 | 1 | 1.088 ms | 1.112 ms |
+| 50 | 1 | 1.064 ms | 1.589 ms |
+| 1 | 10 | 0.630 ms | 0.648 ms |
+| 10 | 10 | 1.044 ms | 1.087 ms |
+| 50 | 10 | 1.219 ms | 2.543 ms |
+
+Control: N=50 with the warm HTTP/2 pool capped at one idle connection per
+(provider, key) (`pools.max_idle_per_host: 1`), so the 50 providers hold
+~50 connections instead of ~1,000 — added latency **1.060 / 1.708 ms**,
+i.e. unchanged from the default-pool N=50 rows. The warmed-connection
+count is therefore **not** the driver of the N=50 drift.
+
+Reading: the added latency does **not** scale with the provider or model
+count in this range — nothing like a linear lookup. It measures ~0.6 ms
+at one provider, ~1.0-1.1 ms at ten (identical in both model dimensions),
+and drifts to 1.06-2.54 ms at fifty with high variance. Against the
+0.5-1.0 ms band: one provider is inside on pass 1 and at the edge on
+pass 2; every higher count is above 1.0 ms — **MISSED**, the same verdict
+as the rig headline, and **not** attributable to a per-provider or
+per-model lookup that grows. The residual above the band is the same
+per-request cost the profile attributes across token counting, guardrails,
+telemetry, JSON and the loopback round trip, not a routing-table scan.
