@@ -374,5 +374,10 @@ func (l *Ledger) ImportEvents(ctx context.Context, events []UsageEvent) (importe
 	if err := tx.Commit(); err != nil {
 		return 0, 0, fmt.Errorf("ledger: import: commit: %w", err)
 	}
+	// Imported rows landed: drop the cached settled-spend SUM for
+	// every imported key so the next budget read is exact.
+	for _, e := range events {
+		l.invalidateSettledSum(e.GatewayKeyID)
+	}
 	return imported, duplicates, nil
 }

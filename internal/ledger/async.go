@@ -497,6 +497,13 @@ func (w *AsyncWriter) commitBatchOnce(batch []Usage) (retrySafe bool, lost uint6
 	}
 	atomic.AddUint64(&w.committedRows, uint64(len(batch)))
 	atomic.AddUint64(&w.batches, 1)
+	// These rows are visible now, so every cached settled-spend SUM
+	// for the keys in this batch is stale. Dropping them keeps the
+	// cache no staler than the writer's own batch window - which is
+	// exactly the bound settledSumCacheTTL documents.
+	for _, key := range keys {
+		w.l.invalidateSettledSum(key)
+	}
 	return false, chunkLost
 }
 
