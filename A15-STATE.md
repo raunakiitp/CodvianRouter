@@ -650,3 +650,43 @@ block.
 | ok-rate | 754 / 670 req/s | > 3,000 req/s | **MISSED** (server-bound; limiter sheds) |
 | Idle RSS | 52.6 MiB | < 70 MiB | MET |
 | Ready time | 293 / 516 ms | < 10 s | MET |
+
+
+### Phase 4 — provider-matrix proof (does the router's own latency grow with providers/models?)
+
+Setup: N local OpenAI-wire mock providers on distinct loopback ports, **all
+serving the requested model id** (so the routing chain for `model-a` holds N
+candidates), configured through the CLI exactly as a user would
+(`provider add`); the rig's own client (`codvian-bench latency`) runs 1,000
+sequential requests through the router and 1,000 direct to a mock; added
+latency = router p50 − direct p50; two passes per cell. Every run completed
+**ok 1000, errors 0**; direct p50 resolves to 0 ms at this client's
+resolution (direct mean 0.13-0.15 ms). A second dimension repeats the
+matrix with **10 models per provider** (the requested model still present
+on every provider).
+
+| Providers | Models/provider | Pass 1 added | Pass 2 added |
+|---|---|---|---|
+| 1 | 1 | 0.571 ms | 1.033 ms |
+| 10 | 1 | 1.088 ms | 1.112 ms |
+| 50 | 1 | 1.064 ms | 1.589 ms |
+| 1 | 10 | 0.630 ms | 0.648 ms |
+| 10 | 10 | 1.044 ms | 1.087 ms |
+| 50 | 10 | 1.219 ms | 2.543 ms |
+
+Control: N=50 with the warm HTTP/2 pool capped at one idle connection per
+(provider, key) (`pools.max_idle_per_host: 1`), so the 50 providers hold
+~50 connections instead of ~1,000 — added latency **1.060 / 1.708 ms**,
+i.e. unchanged from the default-pool N=50 rows. The warmed-connection
+count is therefore **not** the driver of the N=50 drift.
+
+Reading: the added latency does **not** scale with the provider or model
+count in this range — nothing like a linear lookup. It measures ~0.6 ms
+at one provider, ~1.0-1.1 ms at ten (identical in both model dimensions),
+and drifts to 1.06-2.54 ms at fifty with high variance. Against the
+0.5-1.0 ms band: one provider is inside on pass 1 and at the edge on
+pass 2; every higher count is above 1.0 ms — **MISSED**, the same verdict
+as the rig headline, and **not** attributable to a per-provider or
+per-model lookup that grows. The residual above the band is the same
+per-request cost the profile attributes across token counting, guardrails,
+telemetry, JSON and the loopback round trip, not a routing-table scan.
