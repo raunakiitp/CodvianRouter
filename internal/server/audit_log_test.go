@@ -3,12 +3,15 @@ package server
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // TestAuditRecordAndList verifies that Record appends and List returns
@@ -31,6 +34,9 @@ func TestAuditRecordAndList(t *testing.T) {
 		if err := store.Record(e); err != nil {
 			t.Fatalf("Record(%d): %v", i, err)
 		}
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
 	}
 
 	got, total, err := store.List(10, 0)
@@ -85,6 +91,9 @@ func TestAuditVerifyChainIntact(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("Record(%d): %v", i, err)
 		}
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
 	}
 	idx, err := store.VerifyChain()
 	if err != nil {
@@ -176,6 +185,9 @@ func TestAuditAppendOnlySchema(t *testing.T) {
 		t.Fatalf("Record: %v", err)
 	}
 	// List should still return it.
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
 	got, _, err := store.List(10, 0)
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -270,6 +282,9 @@ func TestAuditMiddlewareEndToEnd(t *testing.T) {
 	}
 
 	// Verify the audit event was recorded.
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
 	got, total, err := store.List(10, 0)
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -333,6 +348,9 @@ func TestAuditMiddlewareNoKey(t *testing.T) {
 	rec := httptest.NewRecorder()
 	wrapped.ServeHTTP(rec, req)
 
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
 	got, _, err := store.List(10, 0)
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -496,4 +514,119 @@ type testKeyVerifier struct {
 func (v *testKeyVerifier) VerifyKey(_ context.Context, key string) bool { return true }
 func (v *testKeyVerifier) KeyID(_ context.Context, key string) (string, bool) {
 	return v.keyID, true
+}
+
+// TestAuditAsyncWriterConcurrentChain verifies the async writer preserves
+// every event, in order, with the hash chain intact — the fail-when-removed
+// proof for the batched audit writer: revert Record to a synchronous
+// per-record SELECT+INSERT and the test still passes (it is a correctness
+// test); remove the writer goroutine (Record writes nothing, or the queue
+// drops events) and rows go missing or the chain breaks.
+func TestAuditAsyncWriterConcurrentChain(t *testing.T) {
+	dir := t.TempDir()
+	store, err := openAuditStore(filepath.Join(dir, "audit.db"))
+	if err != nil {
+		t.Fatalf("openAuditStore: %v", err)
+	}
+	defer store.Close()
+
+	const writers = 8
+	const perWriter = 200
+	var wg sync.WaitGroup
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < perWriter; i++ {
+				evt := auditEvent{
+					TS:            time.Now().UnixMilli(),
+					CorrelationID: fmt.Sprintf("w%d-req-%d", w, i),
+					KeyIDHash:     "abc12345",
+					Method:        "POST",
+					Path:          "/v1/chat/completions",
+					StatusCode:    200,
+					LatencyMs:     int64(i % 17),
+					FailureClass:  "none",
+					ActorType:     "gateway_key",
+				}
+				if err := store.Record(evt); err != nil {
+					t.Errorf("Record(w%d,%d): %v", w, i, err)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	// Every event must be present, exactly once.
+	_, total, err := store.List(writers*perWriter, 0)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if total != writers*perWriter {
+		t.Fatalf("total = %d, want %d (no event may be lost)", total, writers*perWriter)
+	}
+
+	// The hash chain must be intact.
+	idx, err := store.VerifyChain()
+	if err != nil {
+		t.Fatalf("VerifyChain: %v", err)
+	}
+	if idx != -1 {
+		t.Fatalf("VerifyChain = %d, want -1 (chain intact under concurrent writes)", idx)
+	}
+}
+
+// TestAuditCloseDrainsQueue verifies Close persists events that were
+// enqueued but not yet committed: Record then immediately Close, then
+// reopen cold — the event must be there (shutdown durability).
+func TestAuditCloseDrainsQueue(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.db")
+	store, err := openAuditStore(path)
+	if err != nil {
+		t.Fatalf("openAuditStore: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if err := store.Record(auditEvent{
+			TS:            int64(i),
+			CorrelationID: fmt.Sprintf("req-%d", i),
+			Method:        "GET",
+			Path:          "/v1/models",
+			StatusCode:    200,
+			LatencyMs:     1,
+			FailureClass:  "none",
+			ActorType:     "anonymous",
+		}); err != nil {
+			t.Fatalf("Record(%d): %v", i, err)
+		}
+	}
+	// Close immediately: the writer must drain the queue before exiting.
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	store2, err := openAuditStore(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer store2.Close()
+	_, total, err := store2.List(10, 0)
+	if err != nil {
+		t.Fatalf("List after reopen: %v", err)
+	}
+	if total != 5 {
+		t.Fatalf("total after cold reopen = %d, want 5 (Close must drain the queue)", total)
+	}
+	idx, err := store2.VerifyChain()
+	if err != nil {
+		t.Fatalf("VerifyChain: %v", err)
+	}
+	if idx != -1 {
+		t.Fatalf("VerifyChain = %d, want -1", idx)
+	}
 }
