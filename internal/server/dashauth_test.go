@@ -1,18 +1,27 @@
-// Dashboard operator login tests (parity tracker:669, B3-04).
-//
-// The feature is built (commit 8f572dc): Argon2id password in
-// <data-dir>/dashboard_password.json (0600), setup/login/change/
-// logout handlers, HttpOnly 12h session, 5-fail 60s throttle,
-// feeds gated once a password is set. These tests exercise the
-// real handlers through ServeHTTP — no mocks of the auth logic
-// itself. Each test builds its own server (fresh in-memory store,
-// fresh throttle state).
-
 package server
 
+// Dashboard operator login tests with JWT sessions (Area A15 Phase 0,
+// §P0). These exercise the real handlers through ServeHTTP — no mocks
+// of the auth logic itself. Each test builds its own server (fresh
+// in-memory or on-disk store, fresh throttle state).
+//
+// Login mints an HS256 dashboard JWT (internal/oauth, stdlib only)
+// and sets it as the HttpOnly codvian_dash_session cookie (30 days).
+// The feed gate verifies shape, alg HS256 only, signature, issuer,
+// subject prefix "dashboard-operator:", expiry, issued-at and the
+// token epoch on every request; an expired token names its expiry in
+// the 401, anything malformed answers 401 without leaking why.
+
 import (
-	"encoding/hex"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,14 +33,14 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/config"
+	"github.com/raunakiitp/codvian-router/internal/oauth"
 )
 
-const dashTestPassword = "correct-horse-battery-staple-1"
-const dashTestPassword2 = "another-horse-battery-staple-2"
-const dashTestPassword3 = "third-horse-battery-staple-3"
+const dashJWTTestPassword = "correct-horse-battery-staple-1"
+const dashJWTTestPassword2 = "another-horse-battery-staple-2"
 
-// newDashAuthServer builds a test server whose gateway keys are
-// real config keys: one admin key and one non-admin key. WithConfig
+// newDashAuthServer builds a test server whose gateway keys are real
+// config keys: one admin key and one non-admin key. WithConfig
 // installs the config verifier, so adminScopeOK can name scopes.
 func newDashAuthServer(t *testing.T, dataDir string) (*Server, string, string) {
 	t.Helper()
@@ -54,10 +63,9 @@ func newDashAuthServer(t *testing.T, dataDir string) (*Server, string, string) {
 	return srv, adminRaw, userRaw
 }
 
-// dashReq issues one request against the real handler chain.
-// peer overrides RemoteAddr ("" keeps httptest's 192.0.2.1:1234);
-// the login throttle keys off the peer, so tests that need a
-// second peer pass one explicitly.
+// dashReq issues one request against the real handler chain. peer
+// overrides RemoteAddr ("" keeps httptest's 192.0.2.1:1234); the login
+// throttle keys off the peer.
 func dashReq(t *testing.T, srv *Server, method, path, body, key, peer string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
 	var rdr io.Reader
@@ -97,9 +105,7 @@ func dashBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	return m
 }
 
-// dashSessionCookie returns the session cookie set by a response,
-// failing the test when there is none.
-func dashSessionCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+func dashAuthCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range rec.Result().Cookies() {
 		if c.Name == dashSessionCookie {
@@ -108,6 +114,52 @@ func dashSessionCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.C
 	}
 	t.Fatalf("no %q cookie in response (Set-Cookie: %q)", dashSessionCookie, rec.Header().Get("Set-Cookie"))
 	return nil
+}
+
+// dashSessionCookieFrom is the legacy helper name, kept for
+// a11_gaps_test.go and a9_dash4_test.go.
+func dashSessionCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+	return dashAuthCookieFrom(t, rec)
+}
+func dashCookieValue(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	return dashAuthCookieFrom(t, rec).Value
+}
+
+// dashVerifyCookie parses the response's session cookie as a live
+// dashboard JWT and returns its claims, failing the test otherwise.
+func dashVerifyCookie(t *testing.T, srv *Server, rec *httptest.ResponseRecorder) *oauth.DashboardClaims {
+	t.Helper()
+	return dashVerifyToken(t, srv, dashCookieValue(t, rec))
+}
+
+func dashVerifyToken(t *testing.T, srv *Server, tok string) *oauth.DashboardClaims {
+	t.Helper()
+	st, err := srv.dashboardAuth()
+	if err != nil || st == nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+	claims, err := st.parseDashboardJWT(tok, time.Now())
+	if err != nil {
+		t.Fatalf("cookie is not a valid dashboard JWT: %v", err)
+	}
+	return claims
+}
+
+func feedWithCookie(t *testing.T, srv *Server, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	return dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", "", cookie)
+}
+
+func feedWithToken(t *testing.T, srv *Server, tok string) *httptest.ResponseRecorder {
+	t.Helper()
+	return dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", "",
+		&http.Cookie{Name: dashSessionCookie, Value: tok})
+}
+
+func feedWithKey(t *testing.T, srv *Server, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	return dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", key, "")
 }
 
 // dashSetupPassword sets the first dashboard password; it must
@@ -124,8 +176,8 @@ func dashSetupPassword(t *testing.T, srv *Server, adminKey, pw string) {
 	}
 }
 
-// dashLoginOK logs in with pw; it must answer 200 and set the
-// session cookie, which is returned.
+// dashLoginOK logs in with pw; it must answer 200 and set the JWT
+// cookie, which is returned.
 func dashLoginOK(t *testing.T, srv *Server, pw string) *http.Cookie {
 	t.Helper()
 	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
@@ -136,53 +188,98 @@ func dashLoginOK(t *testing.T, srv *Server, pw string) *http.Cookie {
 	if got := dashBody(t, rec)["logged_in"]; got != true {
 		t.Fatalf("login logged_in = %v, want true", got)
 	}
-	return dashSessionCookieFrom(t, rec)
+	return dashAuthCookieFrom(t, rec)
 }
 
-func TestDashAuthSetupFirstPassword(t *testing.T) {
+// signRawJWT signs an HS256 JWT with header/payload maps for
+// cross-surface and wrong-alg test fixtures.
+func signRawJWT(key []byte, header map[string]string, payload map[string]any) string {
+	h, _ := json.Marshal(header)
+	p, _ := json.Marshal(payload)
+	unsigned := base64.RawURLEncoding.EncodeToString(h) + "." + base64.RawURLEncoding.EncodeToString(p)
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(unsigned))
+	return unsigned + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// totpCodeForStep returns the 6-digit TOTP code for secret at the given
+// 30-second step. Tests use it to avoid real-time sleeps: instead of
+// sleeping until the next step boundary, generate the code for the next
+// step directly.
+func totpCodeForStep(t *testing.T, secret string, step uint64) string {
+	t.Helper()
+	sb, err := base32.StdEncoding.DecodeString(secret)
+	if err != nil {
+		t.Fatalf("base32 decode secret: %v", err)
+	}
+	var cb [8]byte
+	binary.BigEndian.PutUint64(cb[:], step)
+	mac := hmac.New(sha1.New, sb)
+	mac.Write(cb[:])
+	hash := mac.Sum(nil)
+	offset := hash[len(hash)-1] & 0x0F
+	bin := (uint32(hash[offset])&0x7F)<<24 |
+		(uint32(hash[offset+1])&0xFF)<<16 |
+		(uint32(hash[offset+2])&0xFF)<<8 |
+		uint32(hash[offset+3])&0xFF
+	return fmt.Sprintf("%06d", bin%1000000)
+}
+
+// clearUsedCodes clears the TOTP replay cache so a freshly generated code
+// for the current step is not rejected as a replay of the enrollment code.
+func clearUsedCodes(t *testing.T, srv *Server) {
+	t.Helper()
+	tst, err := srv.totpStoreFor()
+	if err != nil || tst == nil {
+		t.Fatalf("totpStoreFor: %v", err)
+	}
+	tst.mu.Lock()
+	tst.usedCodes = map[string]time.Time{}
+	tst.mu.Unlock()
+}
+
+func TestDashSetupFlow(t *testing.T) {
 	srv, adminKey, userKey := newDashAuthServer(t, "")
+	pw := dashJWTTestPassword
 
 	// No key at all: 401.
 	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/setup",
-		dashJSONBody(t, map[string]string{"password": dashTestPassword}), "", "")
+		dashJSONBody(t, map[string]string{"password": pw}), "", "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("setup without key status = %d, want 401", rec.Code)
 	}
 	// A non-admin key authenticates but may not set the password: 403.
 	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/setup",
-		dashJSONBody(t, map[string]string{"password": dashTestPassword}), userKey, "")
+		dashJSONBody(t, map[string]string{"password": pw}), userKey, "")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("setup with non-admin key status = %d, want 403", rec.Code)
 	}
-	// An admin key with a too-short password: 400, and no password
-	// is set (a later valid setup must still succeed).
+	// Too-short password: 400, nothing set.
 	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/setup",
 		dashJSONBody(t, map[string]string{"password": "short"}), adminKey, "")
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("setup with short password status = %d, want 400", rec.Code)
 	}
 	// First valid setup: 201.
-	dashSetupPassword(t, srv, adminKey, dashTestPassword)
-	// A second setup is a conflict — the password exists now.
+	dashSetupPassword(t, srv, adminKey, pw)
+	// A second setup is a conflict.
 	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/setup",
-		dashJSONBody(t, map[string]string{"password": dashTestPassword2}), adminKey, "")
+		dashJSONBody(t, map[string]string{"password": dashJWTTestPassword2}), adminKey, "")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("second setup status = %d, want 409", rec.Code)
 	}
 }
 
-func TestDashAuthSetupPersistsArgon2idHash0600(t *testing.T) {
+func TestDashSetupPersistsHash0600AndReload(t *testing.T) {
 	dir := t.TempDir()
 	srv, adminKey, _ := newDashAuthServer(t, dir)
-	dashSetupPassword(t, srv, adminKey, dashTestPassword)
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
 
-	// The password file exists, holds an Argon2id hash (never the
-	// plaintext), and is 0600 where the OS can represent it.
 	raw, err := os.ReadFile(filepath.Join(dir, dashAuthFile))
 	if err != nil {
 		t.Fatalf("dashboard password file unreadable: %v", err)
 	}
-	if strings.Contains(string(raw), dashTestPassword) {
+	if strings.Contains(string(raw), dashJWTTestPassword) {
 		t.Fatal("dashboard password file contains the plaintext password")
 	}
 	var state dashAuthState
@@ -193,43 +290,48 @@ func TestDashAuthSetupPersistsArgon2idHash0600(t *testing.T) {
 		t.Fatalf("dashboard password hash = %q, want an Argon2id v19 hash", state.Hash)
 	}
 	if runtime.GOOS != "windows" {
-		// Windows cannot represent Unix permission bits (Go
-		// reports 0666 there); the 0600 check only runs where
-		// the mode is meaningful.
 		if fi, err := os.Stat(filepath.Join(dir, dashAuthFile)); err != nil {
 			t.Fatalf("stat dashboard password file: %v", err)
 		} else if fi.Mode().Perm() != 0600 {
 			t.Fatalf("dashboard password file mode = %o, want 0600", fi.Mode().Perm())
 		}
 	}
-
-	// A fresh server on the same data dir reloads the hash from
-	// disk: the password still logs in.
-	srv2, _, _ := newDashAuthServer(t, dir)
-	dashLoginOK(t, srv2, dashTestPassword)
-}
-
-func TestDashAuthLoginSuccessWrongPasswordAndCookie(t *testing.T) {
-	srv, adminKey, _ := newDashAuthServer(t, "")
-	dashSetupPassword(t, srv, adminKey, dashTestPassword)
-
-	// Empty and wrong passwords are 401 and set no cookie.
-	for _, pw := range []string{"", "wrong-password-here"} {
-		rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
-			dashJSONBody(t, map[string]string{"password": pw}), "", "")
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("login with %q status = %d, want 401", pw, rec.Code)
-		}
-		for _, c := range rec.Result().Cookies() {
-			if c.Name == dashSessionCookie {
-				t.Fatalf("failed login set a session cookie")
-			}
+	// The JWT signing key file is generated alongside (0600).
+	keyRaw, err := os.ReadFile(filepath.Join(dir, dashJWTKeyFile))
+	if err != nil {
+		t.Fatalf("dashboard jwt key file missing: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(filepath.Join(dir, dashJWTKeyFile)); err != nil {
+			t.Fatalf("stat dashboard jwt key file: %v", err)
+		} else if fi.Mode().Perm() != 0600 {
+			t.Fatalf("dashboard jwt key file mode = %o, want 0600", fi.Mode().Perm())
 		}
 	}
+	var jwk struct {
+		Version int    `json:"version"`
+		Key     string `json:"key"`
+	}
+	if err := json.Unmarshal(keyRaw, &jwk); err != nil || jwk.Version != 1 || jwk.Key == "" {
+		t.Fatalf("dashboard jwt key file malformed: %q", string(keyRaw))
+	}
+	if _, err := base64.StdEncoding.DecodeString(jwk.Key); err != nil {
+		t.Fatal("dashboard jwt key is not base64")
+	}
 
-	// The right password logs in and sets the session cookie.
+	// A fresh server on the same data dir reloads the hash: the
+	// password still logs in.
+	srv2, _, _ := newDashAuthServer(t, dir)
+	dashLoginOK(t, srv2, dashJWTTestPassword)
+}
+
+func TestJWTLoginMints30DayCookie(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+
+	now := time.Now()
 	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
-		dashJSONBody(t, map[string]string{"password": dashTestPassword}), "", "")
+		dashJSONBody(t, map[string]string{"password": dashJWTTestPassword}), "", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("login status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -240,244 +342,697 @@ func TestDashAuthLoginSuccessWrongPasswordAndCookie(t *testing.T) {
 	expStr, _ := body["expires_at"].(string)
 	exp, err := time.Parse(time.RFC3339, expStr)
 	if err != nil {
-		t.Fatalf("login expires_at = %q, want RFC3339: %v", expStr, err)
+		t.Fatalf("expires_at %q not RFC3339: %v", expStr, err)
 	}
-	if d := time.Until(exp); d < 11*time.Hour+50*time.Minute || d > 12*time.Hour+10*time.Minute {
-		t.Fatalf("login expires_at is %v from now, want ~12h", d)
+	if d := time.Until(exp); d < 29*24*time.Hour || d > 31*24*time.Hour {
+		t.Fatalf("expires_at is %v from now, want ~30d", d)
 	}
-	c := dashSessionCookieFrom(t, rec)
-	if len(c.Value) != 64 {
-		t.Fatalf("session cookie value length = %d, want 64 hex chars", len(c.Value))
-	}
-	if _, err := hex.DecodeString(c.Value); err != nil {
-		t.Fatalf("session cookie value is not hex: %v", err)
-	}
+
+	c := dashAuthCookieFrom(t, rec)
 	if !c.HttpOnly {
 		t.Fatal("session cookie must be HttpOnly")
 	}
 	if c.Path != "/" {
-		t.Fatalf("session cookie Path = %q, want /", c.Path)
+		t.Fatalf("cookie Path = %q, want /", c.Path)
 	}
-	if c.MaxAge < 43100 || c.MaxAge > 43200 {
-		t.Fatalf("session cookie MaxAge = %d, want ~43200 (12h)", c.MaxAge)
+	if c.MaxAge != int(oauth.DashboardTokenTTL.Seconds()) {
+		t.Fatalf("cookie MaxAge = %d, want %d (30d)", c.MaxAge, int(oauth.DashboardTokenTTL.Seconds()))
 	}
-	if d := time.Until(c.Expires); d < 11*time.Hour+50*time.Minute || d > 12*time.Hour+10*time.Minute {
-		t.Fatalf("session cookie Expires is %v from now, want ~12h", d)
+	if d := time.Until(c.Expires); d < 29*24*time.Hour || d > 31*24*time.Hour {
+		t.Fatalf("cookie Expires is %v from now, want ~30d", d)
 	}
 
-	// The cookie from a successful login opens a gated feed.
-	rec = dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", "", c)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("feed with session cookie status = %d, want 200", rec.Code)
+	claims := dashVerifyCookie(t, srv, rec)
+	if claims.Subject != "dashboard-operator:" {
+		t.Fatalf("cookie subject = %q, want dashboard-operator: (shared password)", claims.Subject)
+	}
+	st, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+	if claims.Epoch != st.CurrentEpoch() {
+		t.Fatalf("cookie epoch = %d, want current epoch %d", claims.Epoch, st.CurrentEpoch())
+	}
+	if claims.Issuer != "codvian-router" {
+		t.Fatalf("cookie issuer = %q", claims.Issuer)
+	}
+	if claims.IssuedAt > now.Unix()+60 {
+		t.Fatalf("cookie iat = %d, want not in the future (now %d)", claims.IssuedAt, now.Unix())
+	}
+	if strings.Count(c.Value, ".") != 2 {
+		t.Fatalf("cookie value is not a 3-part JWT: %q", c.Value)
+	}
+
+	// The cookie opens the gated feed; without it the feed is 401.
+	if rec := feedWithCookie(t, srv, c); rec.Code != http.StatusOK {
+		t.Fatalf("feed with cookie status = %d, want 200", rec.Code)
+	}
+	if rec := dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("feed without cookie status = %d, want 401", rec.Code)
 	}
 }
 
-func TestDashAuthLoginThrottleLocksOutAfterFiveFailures(t *testing.T) {
-	srv, adminKey, _ := newDashAuthServer(t, "")
-	dashSetupPassword(t, srv, adminKey, dashTestPassword)
+func TestJWTLoginPerOperatorSubject(t *testing.T) {
+	dir := t.TempDir()
+	srv, adminKey, _ := newDashAuthServer(t, dir)
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
 
-	// Five wrong passwords: 401 each.
-	for i := 0; i < 5; i++ {
-		rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
-			dashJSONBody(t, map[string]string{"password": "wrong-password-here"}), "", "")
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("wrong login %d status = %d, want 401", i+1, rec.Code)
+	ost, err := NewOperatorStore(dir)
+	if err != nil {
+		t.Fatalf("NewOperatorStore: %v", err)
+	}
+	if err := ost.Create("alice", "alice-password-123456", "owner"); err != nil {
+		t.Fatalf("Create alice: %v", err)
+	}
+	srv.operatorStore = ost
+
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"operator": "alice", "password": "alice-password-123456"}), "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("operator login status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	claims := dashVerifyCookie(t, srv, rec)
+	if claims.Subject != "dashboard-operator:alice" {
+		t.Fatalf("cookie subject = %q, want dashboard-operator:alice", claims.Subject)
+	}
+	st, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+	if claims.Epoch != st.CurrentEpoch() {
+		t.Fatalf("cookie epoch = %d, want current epoch %d", claims.Epoch, st.CurrentEpoch())
+	}
+	if body := dashBody(t, rec); body["operator"] != "alice" {
+		t.Fatalf("login body operator = %v, want alice", body["operator"])
+	}
+	if rec := feedWithCookie(t, srv, dashAuthCookieFrom(t, rec)); rec.Code != http.StatusOK {
+		t.Fatalf("feed with operator cookie status = %d, want 200", rec.Code)
+	}
+
+	// Wrong operator password: 401, no cookie.
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"operator": "alice", "password": "wrong-password"}), "", "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad operator password status = %d, want 401", rec.Code)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == dashSessionCookie {
+			t.Fatal("failed operator login set a cookie")
 		}
 	}
-	// The sixth attempt — even with the CORRECT password — is
-	// throttled: 429.
-	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
-		dashJSONBody(t, map[string]string{"password": dashTestPassword}), "", "")
-	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("6th login (correct password) status = %d, want 429", rec.Code)
+}
+
+func TestJWTTamperedCookie401(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	c := dashLoginOK(t, srv, dashJWTTestPassword)
+
+	parts := strings.Split(c.Value, ".")
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		t.Fatal(err)
 	}
-	// A seventh wrong attempt is still throttled.
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
-		dashJSONBody(t, map[string]string{"password": "wrong-password-here"}), "", "")
-	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("7th login status = %d, want 429", rec.Code)
-	}
-	// The lockout is per peer: a different peer logs in fine.
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
-		dashJSONBody(t, map[string]string{"password": dashTestPassword}), "", "198.51.100.9:1234")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("login from another peer status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	sig[5] ^= 0xFF // corrupt the signature
+	parts[2] = base64.RawURLEncoding.EncodeToString(sig)
+	tampered := strings.Join(parts, ".")
+
+	if rec := feedWithToken(t, srv, tampered); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("tampered token status = %d, want 401", rec.Code)
 	}
 }
 
-func TestDashAuthLogoutInvalidatesSession(t *testing.T) {
-	srv, adminKey, _ := newDashAuthServer(t, "")
-	dashSetupPassword(t, srv, adminKey, dashTestPassword)
-	cookie := dashLoginOK(t, srv, dashTestPassword)
+func TestJWTWrongAlgRejected401(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
 
-	// Logout with neither a session nor a key: 401, nothing to end.
-	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/logout", "", "", "")
+	future := time.Now().Add(24 * time.Hour).Unix()
+	validClaims := map[string]any{
+		"iss": "codvian-router", "sub": "dashboard-operator:", "exp": future,
+		"iat": time.Now().Unix(), "jti": "alg-test", "epoch": 0,
+	}
+	for _, alg := range []string{"none", "RS256", "HS384"} {
+		tok := signRawJWT(nil, map[string]string{"alg": alg, "typ": "JWT"}, validClaims)
+		if rec := feedWithToken(t, srv, tok); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("alg=%s token status = %d, want 401", alg, rec.Code)
+		}
+	}
+}
+
+func TestJWTWrongKey401(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	_, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+	other := make([]byte, 32)
+	if _, err := rand.Read(other); err != nil {
+		t.Fatal(err)
+	}
+	tok, _, err := oauth.SignDashboardJWT(other, "", 0, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := feedWithToken(t, srv, tok); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong-key token status = %d, want 401", rec.Code)
+	}
+}
+
+func TestGatewayTokenAsDashboardCookie401(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	st, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+	// A gateway-shaped token (oauth-client subject, aud claim) signed
+	// with the dashboard key must still be rejected: subject prefix.
+	tok := signRawJWT(st.jwtKey, map[string]string{"alg": "HS256", "typ": "JWT"},
+		map[string]any{"iss": "codvian-router", "sub": "oauth-client:alice", "aud": "codvian-router",
+			"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(), "jti": "gw-x", "epoch": 0})
+	if rec := feedWithToken(t, srv, tok); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("gateway-shaped token as cookie status = %d, want 401", rec.Code)
+	}
+}
+
+func TestDashboardJWTAsGatewayBearer401(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	c := dashLoginOK(t, srv, dashJWTTestPassword)
+
+	// A dashboard JWT presented as a gateway bearer token is not a
+	// gateway credential: no aud claim -> the OAuth verifier refuses it.
+	if rec := feedWithKey(t, srv, c.Value); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("dashboard JWT as gateway bearer status = %d, want 401", rec.Code)
+	}
+}
+
+func TestJWTExpiredNamesExpiry(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	st, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+	// Minted 31 days ago: exp is one day in the past.
+	tok, _, err := oauth.SignDashboardJWT(st.jwtKey, "", st.epoch,
+		time.Now().Add(-31*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := feedWithToken(t, srv, tok)
 	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expired token status = %d, want 401", rec.Code)
+	}
+	msg := rec.Body.String()
+	if !strings.Contains(msg, "expired") {
+		t.Fatalf("expired-token 401 does not name the expiry: %q", msg)
+	}
+}
+
+func TestJWTFutureIat401(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	st, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+	tok, _, err := oauth.SignDashboardJWT(st.jwtKey, "", st.epoch, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := feedWithToken(t, srv, tok)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("future-iat token status = %d, want 401", rec.Code)
+	}
+	if strings.Contains(string(rec.Body.Bytes()), "expired") {
+		t.Fatal("future-iat 401 must not name an expiry (token is not expired)")
+	}
+}
+
+func TestJWTWrongEpoch401(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	st, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+	tok, _, err := oauth.SignDashboardJWT(st.jwtKey, "", 99, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := feedWithToken(t, srv, tok)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong-epoch token status = %d, want 401", rec.Code)
+	}
+	if strings.Contains(string(rec.Body.Bytes()), "expired") {
+		t.Fatal("wrong-epoch 401 must not name an expiry")
+	}
+}
+
+func TestLoginLogout(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+
+	// Logout with neither session nor key: 401, nothing to end.
+	if rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/logout", "", "", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("logout without session status = %d, want 401", rec.Code)
 	}
-	// Logout with the session: 200, logged out, cookie cleared.
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/logout", "", "", "", cookie)
+
+	c := dashLoginOK(t, srv, dashJWTTestPassword)
+	if rec := feedWithCookie(t, srv, c); rec.Code != http.StatusOK {
+		t.Fatalf("feed with cookie status = %d, want 200", rec.Code)
+	}
+
+	// Logout with the cookie: 200, logged out, cookie cleared.
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/logout", "", "", "", c)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("logout status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 	if got := dashBody(t, rec)["logged_in"]; got != false {
 		t.Fatalf("logout logged_in = %v, want false", got)
 	}
-	cleared := dashSessionCookieFrom(t, rec)
+	cleared := dashAuthCookieFrom(t, rec)
 	if cleared.MaxAge >= 0 {
 		t.Fatalf("logout cookie MaxAge = %d, want negative (cleared)", cleared.MaxAge)
 	}
-	// The old session is dead: the gated feed 401s with it.
-	rec = dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", "", cookie)
-	if rec.Code != http.StatusUnauthorized {
+
+	// The old token is dead: feed 401 with it.
+	if rec := feedWithCookie(t, srv, c); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("feed with logged-out cookie status = %d, want 401", rec.Code)
 	}
-	// Logging in again mints a fresh working session.
-	cookie2 := dashLoginOK(t, srv, dashTestPassword)
-	rec = dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", "", cookie2)
-	if rec.Code != http.StatusOK {
+	// Logging in again mints a fresh working token.
+	c2 := dashLoginOK(t, srv, dashJWTTestPassword)
+	if c2.Value == c.Value {
+		t.Fatal("re-login minted the same token")
+	}
+	if rec := feedWithCookie(t, srv, c2); rec.Code != http.StatusOK {
 		t.Fatalf("feed with fresh cookie status = %d, want 200", rec.Code)
 	}
 }
 
-func TestDashAuthChangePassword(t *testing.T) {
-	srv, adminKey, _ := newDashAuthServer(t, "")
-	dashSetupPassword(t, srv, adminKey, dashTestPassword)
-	cookie := dashLoginOK(t, srv, dashTestPassword)
+func TestLogoutRevokesSingleTokenOnly(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
 
-	change := func(key string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
-		return dashReq(t, srv, http.MethodPost, "/dashboard/auth/change",
-			dashJSONBody(t, map[string]string{
-				"current_password": dashTestPassword,
-				"new_password":     dashTestPassword2,
-			}), key, "", cookies...)
+	c1 := dashLoginOK(t, srv, dashJWTTestPassword)
+	c2 := dashLoginOK(t, srv, dashJWTTestPassword)
+	if c1.Value == c2.Value {
+		t.Fatal("two logins minted the same token")
 	}
-	// A session with the wrong current password: 403.
+	// Logging out token 1 must not kill token 2.
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/logout", "", "", "", c1)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("logout status = %d, want 200", rec.Code)
+	}
+	if rec := feedWithCookie(t, srv, c1); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("feed with revoked cookie status = %d, want 401", rec.Code)
+	}
+	if rec := feedWithCookie(t, srv, c2); rec.Code != http.StatusOK {
+		t.Fatalf("feed with untouched cookie status = %d, want 200", rec.Code)
+	}
+}
+
+func TestChangePasswordEndsEveryToken(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+
+	c1 := dashLoginOK(t, srv, dashJWTTestPassword)
+	if rec := feedWithCookie(t, srv, c1); rec.Code != http.StatusOK {
+		t.Fatalf("feed with cookie status = %d, want 200", rec.Code)
+	}
+
+	// Session + current password changes the password and ends every
+	// token: the old cookie is dead even though its expiry is far
+	// in the future (epoch bump).
 	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/change",
 		dashJSONBody(t, map[string]string{
-			"current_password": "wrong-password-here",
-			"new_password":     dashTestPassword2,
-		}), "", "", cookie)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("change with wrong current status = %d, want 403", rec.Code)
-	}
-	// A session with a too-short new password: 400.
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/change",
-		dashJSONBody(t, map[string]string{
-			"current_password": dashTestPassword,
-			"new_password":     "short",
-		}), "", "", cookie)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("change with short new password status = %d, want 400", rec.Code)
-	}
-	// A session with the right current password: 200, logged out.
-	rec = change("", cookie)
+			"current_password": dashJWTTestPassword,
+			"new_password":     dashJWTTestPassword2,
+		}), "", "", c1)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("change status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 	if got := dashBody(t, rec)["logged_in"]; got != false {
 		t.Fatalf("change logged_in = %v, want false", got)
 	}
-	// Every session ended: the old cookie 401s on a gated feed.
-	rec = dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", "", cookie)
+	rec = feedWithCookie(t, srv, c1)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("feed with pre-change cookie status = %d, want 401", rec.Code)
 	}
-	// The old password is dead; the new one logs in.
+	// Old password is dead; the new one logs in.
 	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
-		dashJSONBody(t, map[string]string{"password": dashTestPassword}), "", "")
+		dashJSONBody(t, map[string]string{"password": dashJWTTestPassword}), "", "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("login with old password status = %d, want 401", rec.Code)
 	}
-	dashLoginOK(t, srv, dashTestPassword2)
+	c2 := dashLoginOK(t, srv, dashJWTTestPassword2)
+	if rec := feedWithCookie(t, srv, c2); rec.Code != http.StatusOK {
+		t.Fatalf("feed with new-password cookie status = %d, want 200", rec.Code)
+	}
 
-	// An admin gateway key changes the password with no session
-	// and no current password.
+	// Admin gateway key changes the password with no session and no
+	// current password; ends every token again.
 	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/change",
-		dashJSONBody(t, map[string]string{"new_password": dashTestPassword3}), adminKey, "")
+		dashJSONBody(t, map[string]string{"new_password": dashJWTTestPassword}), adminKey, "")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("key-based change status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+		t.Fatalf("key-based change status = %d, want 200", rec.Code)
 	}
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
-		dashJSONBody(t, map[string]string{"password": dashTestPassword2}), "", "")
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("login with previous password status = %d, want 401", rec.Code)
+	if rec := feedWithCookie(t, srv, c2); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("feed with key-changed cookie status = %d, want 401", rec.Code)
 	}
-	dashLoginOK(t, srv, dashTestPassword3)
+	dashLoginOK(t, srv, dashJWTTestPassword)
 }
 
-func TestDashAuthFeedsGatedOncePasswordSet(t *testing.T) {
-	srv, adminKey, userKey := newDashAuthServer(t, "")
+func TestLockoutLoginAndRecovery(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	peer := "198.51.100.55"
 
-	// No password set: the feeds are open, exactly as before.
-	rec := dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", "")
+	for i := 0; i < 5; i++ {
+		rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+			dashJSONBody(t, map[string]string{"password": "wrong-password-here"}), "", peer)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("wrong login %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	// The sixth attempt — even with the CORRECT password — is 429.
+	if rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"password": dashJWTTestPassword}), "", peer); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("6th login (correct password) status = %d, want 429", rec.Code)
+	}
+	// A seventh wrong attempt is still throttled.
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"password": "wrong-password-here"}), "", peer)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("7th login status = %d, want 429", rec.Code)
+	}
+	// The lockout is per peer: a different peer logs in fine.
+	if rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"password": dashJWTTestPassword}), "", "198.51.100.56"); rec.Code != http.StatusOK {
+		t.Fatalf("login from another peer status = %d, want 200", rec.Code)
+	}
+	// Lockout released: expire the peer's lockout entry directly (no real-time sleep).
+	st, _ := srv.dashboardAuth()
+	st.mu.Lock()
+	st.lockedUntil[peer] = time.Now().Add(-time.Second)
+	st.mu.Unlock()
+	c := dashLoginOK(t, srv, dashJWTTestPassword) // same peer, now allowed
+	if rec := feedWithCookie(t, srv, c); rec.Code != http.StatusOK {
+		t.Fatalf("feed after lockout recovery status = %d, want 200", rec.Code)
+	}
+}
+
+func enableTOTP(t *testing.T, srv *Server) (string, []string) {
+	t.Helper()
+	dashLoginOK(t, srv, dashJWTTestPassword)
+	tst, err := srv.totpStoreFor()
+	if err != nil {
+		t.Fatalf("totpStoreFor: %v", err)
+	}
+	secret, uri, err := tst.StartEnrollment("codvian-router")
+	if err != nil || !strings.HasPrefix(uri, "otpauth://totp/") {
+		t.Fatalf("StartEnrollment: secret=%q uri=%q err=%v", secret, uri, err)
+	}
+	code := totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))
+	backup, err := tst.ConfirmEnrollment(code)
+	if err != nil {
+		t.Fatalf("ConfirmEnrollment: %v", err)
+	}
+	if !tst.Enabled() {
+		t.Fatal("TOTP not enabled after confirmation")
+	}
+	return secret, backup
+}
+
+func TestTOTPFlow(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	secret, _ := enableTOTP(t, srv)
+	clearUsedCodes(t, srv)
+
+	// Step 1: correct password -> 202 totp_required, NO cookie.
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"password": dashJWTTestPassword}), "", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("login with TOTP status = %d, want 202 (body %q)", rec.Code, rec.Body.String())
+	}
+	if got := dashBody(t, rec)["totp_required"]; got != true {
+		t.Fatalf("login totp_required = %v, want true", got)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == dashSessionCookie {
+			t.Fatal("login step 1 set a session cookie")
+		}
+	}
+
+	// Wrong code: 401.
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+		dashJSONBody(t, map[string]string{"code": "000000"}), adminKey, "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong TOTP code status = %d, want 401", rec.Code)
+	}
+
+	// Right code: JWT cookie + feed 200.
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+		dashJSONBody(t, map[string]string{"code": totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))}), adminKey, "")
 	if rec.Code != http.StatusOK {
+		t.Fatalf("right TOTP code status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if got := dashBody(t, rec)["verified"]; got != true {
+		t.Fatalf("verify verified = %v, want true", got)
+	}
+	c := dashAuthCookieFrom(t, rec)
+	st, _ := srv.dashboardAuth()
+	claims, err := st.parseDashboardJWT(c.Value, time.Now())
+	if err != nil || claims.Subject != "dashboard-operator:" {
+		t.Fatalf("TOTP cookie is not a shared-password dashboard JWT: %v %v", claims, err)
+	}
+	if rec := feedWithCookie(t, srv, c); rec.Code != http.StatusOK {
+		t.Fatalf("feed with TOTP cookie status = %d, want 200", rec.Code)
+	}
+}
+
+func TestTOTPBackupCodeSpent(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	_, backup := enableTOTP(t, srv)
+
+	// A backup code works exactly once.
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+		dashJSONBody(t, map[string]string{"code": backup[0]}), adminKey, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("backup code status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	c := dashAuthCookieFrom(t, rec)
+	rec = feedWithCookie(t, srv, c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("feed with backup-code cookie status = %d, want 200", rec.Code)
+	}
+	// Spent: 401.
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+		dashJSONBody(t, map[string]string{"code": backup[0]}), adminKey, "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("spent backup code status = %d, want 401", rec.Code)
+	}
+}
+
+func TestTOTPVerifyLockoutAndRecovery(t *testing.T) {
+	srv, adminKey, _ := newDashAuthServer(t, t.TempDir())
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+	secret, _ := enableTOTP(t, srv)
+	peer := "198.51.100.77"
+	clearUsedCodes(t, srv)
+
+	goodCode := totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))
+
+	for i := 0; i < 5; i++ {
+		rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+			dashJSONBody(t, map[string]string{"code": "000000"}), adminKey, peer)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("wrong verify %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	// The sixth attempt — even with the CORRECT code — is 429.
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+		dashJSONBody(t, map[string]string{"code": goodCode}), adminKey, peer)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("6th verify (correct code) status = %d, want 429", rec.Code)
+	}
+	// Lockout released: expire the peer's lockout entry directly (no real-time sleep).
+	st, _ := srv.dashboardAuth()
+	st.mu.Lock()
+	st.lockedUntil[peer] = time.Now().Add(-time.Second)
+	st.mu.Unlock()
+	clearUsedCodes(t, srv)
+	goodCode = totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+		dashJSONBody(t, map[string]string{"code": goodCode}), adminKey, peer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("verify after lockout status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if got := dashBody(t, rec)["verified"]; got != true {
+		t.Fatalf("verify verified = %v, want true", got)
+	}
+	c := dashAuthCookieFrom(t, rec)
+	if rec := feedWithCookie(t, srv, c); rec.Code != http.StatusOK {
+		t.Fatalf("feed with TOTP cookie status = %d, want 200", rec.Code)
+	}
+}
+
+func TestOperatorDisableKillAndNoResurrect(t *testing.T) {
+	dir := t.TempDir()
+	srv, adminKey, _ := newDashAuthServer(t, dir)
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+
+	ost, err := NewOperatorStore(dir)
+	if err != nil {
+		t.Fatalf("NewOperatorStore: %v", err)
+	}
+	if err := ost.Create("alice", "alice-password-123456", "owner"); err != nil {
+		t.Fatalf("Create alice: %v", err)
+	}
+	srv.operatorStore = ost
+
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"operator": "alice", "password": "alice-password-123456"}), "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("alice login status = %d, want 200", rec.Code)
+	}
+	ca := dashAuthCookieFrom(t, rec)
+	if claims := dashVerifyToken(t, srv, ca.Value); claims.Subject != "dashboard-operator:alice" {
+		t.Fatalf("subject = %q, want dashboard-operator:alice", claims.Subject)
+	}
+	if rec := feedWithCookie(t, srv, ca); rec.Code != http.StatusOK {
+		t.Fatalf("alice feed status = %d, want 200", rec.Code)
+	}
+
+	// Disabling the account kills its tokens at once.
+	if err := ost.SetDisabled("alice", true); err != nil {
+		t.Fatalf("SetDisabled: %v", err)
+	}
+	if rec := feedWithCookie(t, srv, ca); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("feed with disabled-operator cookie status = %d, want 401", rec.Code)
+	}
+	// A disabled operator cannot log in at all.
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"operator": "alice", "password": "alice-password-123456"}), "", "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("login as disabled operator status = %d, want 401", rec.Code)
+	}
+
+	// Re-enabling does NOT resurrect the old token.
+	if err := ost.SetDisabled("alice", false); err != nil {
+		t.Fatalf("SetDisabled enable: %v", err)
+	}
+	if rec := feedWithCookie(t, srv, ca); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("feed after re-enable status = %d, want 401 (old token stays dead)", rec.Code)
+	}
+	// A fresh login works again.
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"operator": "alice", "password": "alice-password-123456"}), "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("alice re-login status = %d, want 200", rec.Code)
+	}
+	if rec := feedWithCookie(t, srv, dashAuthCookieFrom(t, rec)); rec.Code != http.StatusOK {
+		t.Fatalf("feed with fresh alice cookie status = %d, want 200", rec.Code)
+	}
+}
+
+func TestNoPasswordFeedsOpen(t *testing.T) {
+	srv, _, _ := newDashAuthServer(t, "")
+	// No password set: the feeds stay open, exactly as before.
+	if rec := dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", ""); rec.Code != http.StatusOK {
 		t.Fatalf("feed without password set status = %d, want 200", rec.Code)
 	}
-	rec = dashReq(t, srv, http.MethodGet, "/dashboard", "", "", "")
-	if rec.Code != http.StatusOK {
+	if rec := dashReq(t, srv, http.MethodGet, "/dashboard", "", "", ""); rec.Code != http.StatusOK {
 		t.Fatalf("dashboard shell without password set status = %d, want 200", rec.Code)
 	}
-
-	dashSetupPassword(t, srv, adminKey, dashTestPassword)
-
-	// Password set: the feed 401s with no credential.
-	rec = dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", "")
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("feed without credential status = %d, want 401", rec.Code)
-	}
-	// A valid gateway key (even non-admin) opens the feed.
-	rec = dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", userKey, "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("feed with gateway key status = %d, want 200", rec.Code)
-	}
-	// A valid session cookie opens the feed.
-	cookie := dashLoginOK(t, srv, dashTestPassword)
-	rec = dashReq(t, srv, http.MethodGet, "/dashboard/overview", "", "", "", cookie)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("feed with session cookie status = %d, want 200", rec.Code)
-	}
-	// The static shell itself stays open — it serves the login
-	// overlay when a feed 401s.
-	rec = dashReq(t, srv, http.MethodGet, "/dashboard", "", "", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("dashboard shell with password set status = %d, want 200", rec.Code)
-	}
-}
-
-func TestDashAuthLoginWithoutPasswordSet(t *testing.T) {
-	srv, _, _ := newDashAuthServer(t, "")
-	// No password exists: no password can verify, login is 401.
+	// No password exists: nothing can verify, login is 401.
 	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/login",
-		dashJSONBody(t, map[string]string{"password": dashTestPassword}), "", "")
+		dashJSONBody(t, map[string]string{"password": dashJWTTestPassword}), "", "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("login without password set status = %d, want 401", rec.Code)
 	}
 }
 
-func TestDashAuthSessionExpires(t *testing.T) {
+func TestJWTKeyFileGeneratedOnce0600SurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	srv1, adminKey, _ := newDashAuthServer(t, dir)
+	dashSetupPassword(t, srv1, adminKey, dashJWTTestPassword)
+	c := dashLoginOK(t, srv1, dashJWTTestPassword)
+
+	raw, err := os.ReadFile(filepath.Join(dir, dashJWTKeyFile))
+	if err != nil {
+		t.Fatalf("dashboard jwt key file missing: %v", err)
+	}
+	var jwk struct {
+		Version int    `json:"version"`
+		Key     string `json:"key"`
+	}
+	if err := json.Unmarshal(raw, &jwk); err != nil || jwk.Version != 1 || jwk.Key == "" {
+		t.Fatalf("dashboard jwt key file malformed: %q", string(raw))
+	}
+	keyBytes, err := base64.StdEncoding.DecodeString(jwk.Key)
+	if err != nil || len(keyBytes) != 32 {
+		t.Fatal("dashboard jwt key is not 32 random bytes")
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(filepath.Join(dir, dashJWTKeyFile)); err != nil {
+			t.Fatalf("stat dashboard jwt key file: %v", err)
+		} else if fi.Mode().Perm() != 0600 {
+			t.Fatalf("dashboard jwt key file mode = %o, want 0600", fi.Mode().Perm())
+		}
+	}
+	// The key never appears in responses.
+	rec := dashReq(t, srv1, http.MethodPost, "/dashboard/auth/login",
+		dashJSONBody(t, map[string]string{"password": dashJWTTestPassword}), "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login status = %d, want 200", rec.Code)
+	}
+	body := dashBody(t, rec)
+	for _, v := range body {
+		if s, ok := v.(string); ok && strings.Contains(s, jwk.Key) {
+			t.Fatal("dashboard response contains the JWT signing key")
+		}
+	}
+
+	// Restart (a fresh server on the same data dir): the cookie from
+	// before the restart still opens feeds.
+	srv2, _, _ := newDashAuthServer(t, dir)
+	if rec := feedWithCookie(t, srv2, c); rec.Code != http.StatusOK {
+		t.Fatalf("feed with pre-restart cookie after restart status = %d, want 200", rec.Code)
+	}
+	// A password change bumps the epoch (persisted): the old token
+	// dies across the restart too.
+	dashReq(t, srv1, http.MethodPost, "/dashboard/auth/change",
+		dashJSONBody(t, map[string]string{
+			"current_password": dashJWTTestPassword,
+			"new_password":     dashJWTTestPassword2,
+		}), "", "", c)
+	srv3, _, _ := newDashAuthServer(t, dir)
+	if rec := feedWithCookie(t, srv3, c); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("feed with post-change cookie after restart status = %d, want 401", rec.Code)
+	}
+	dashLoginOK(t, srv3, dashJWTTestPassword2)
+}
+
+func TestRevocationPruned(t *testing.T) {
 	st, err := newDashAuthStore("")
 	if err != nil {
 		t.Fatalf("newDashAuthStore: %v", err)
 	}
-	if err := st.SetPassword(dashTestPassword); err != nil {
-		t.Fatalf("SetPassword: %v", err)
-	}
-	tok, exp, err := st.NewSession()
-	if err != nil {
-		t.Fatalf("NewSession: %v", err)
-	}
-	if !st.ValidSession(tok) {
-		t.Fatal("fresh session must be valid")
-	}
-	if d := time.Until(exp); d < 11*time.Hour+50*time.Minute || d > 12*time.Hour+10*time.Minute {
-		t.Fatalf("session expiry is %v from now, want ~12h", d)
-	}
-	// An expired session is dropped on sight.
 	st.mu.Lock()
-	st.sessions[tok] = dashSession{expiresAt: time.Now().Add(-time.Minute)}
+	st.revoked["old-jti"] = time.Now().Add(-31 * 24 * time.Hour)
+	st.revoked["fresh-jti"] = time.Now()
 	st.mu.Unlock()
-	if st.ValidSession(tok) {
-		t.Fatal("expired session must be invalid")
+	st.pruneRevokedLocked(time.Now())
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, ok := st.revoked["old-jti"]; ok {
+		t.Fatal("old revocation record was not pruned")
+	}
+	if _, ok := st.revoked["fresh-jti"]; !ok {
+		t.Fatal("fresh revocation record was pruned")
 	}
 }

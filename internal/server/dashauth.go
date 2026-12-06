@@ -1,46 +1,54 @@
-package server
-
-// Dashboard operator login (parity tracker:669, B3-04): the dashboard
-// had no login, session, or password of any kind — protection was
-// loopback-bind only. This file adds a genuine operator login:
+// Package server
+//
+// Dashboard operator login and JWT sessions (parity tracker:669, B3-04 +
+// Area A15 Phase 0): the dashboard's feed gate is now a genuine JWT
+// session. Login mints an HS256 dashboard JWT (internal/oauth,
+// stdlib only) and sets it as the HttpOnly session cookie (30 days).
 //
 //   - One operator password, stored ONLY as an Argon2id hash in
-//     <data-dir>/dashboard_password.json (0600, atomic rename).
-//     There is NO default password — the sector-typical CHANGEME default
-//     is on the must-never-copy list, so a fresh install has no
-//     password at all until the operator sets one.
-//   - Set the first password with POST /dashboard/auth/setup,
-//     which needs an admin gateway key (the operator proves who
-//     they are with the key they already hold; the key is read
-//     from the sidebar Operator key field, never stored).
-//   - Log in with POST /dashboard/auth/login; success sets an
-//     HttpOnly session cookie (12h, server-side token, in-memory
-//     only — a restart ends every session, the operator logs in
-//     again). Failed logins are throttled per peer: 5 failures
-//     lock the peer out for 60s.
-//   - Change with POST /dashboard/auth/change (valid session +
-//     current password, or an admin gateway key in place of the
-//     session); every session is invalidated on change.
-//   - Log out with POST /dashboard/auth/logout.
+//     <data-dir>/dashboard_password.json (0600, atomic rename). The
+//     password itself is never stored, never logged, never returned.
+//     There is NO default password: a fresh install has no password
+//     at all until the operator sets one.
+//   - The JWT signing key lives in <data-dir>/dashboard_jwt.json
+//     (0600, generated once, crypto-random): tokens survive restarts
+//     while the key file exists; with no data dir the key is in-
+//     memory only and every token dies with the process.
+//   - The token epoch is stored alongside the password state in
+//     <data-dir>/dashboard_jwt_state.json (0600, atomic rename).
+//     Every JWT carries the epoch; the gate rejects any token whose
+//     epoch is not current. A password change bumps the epoch, so
+//     every dashboard token dies at once.
+//   - Set the first password with POST /dashboard/auth/setup, which
+//     needs an admin gateway key. Log in with POST /dashboard/auth/
+//     login; success sets the JWT cookie. Failed logins are throttled
+//     per peer: 5 failures lock the peer out for 60s. Change with
+//     POST /dashboard/auth/change (valid session + current password,
+//     or an admin gateway key); every token is invalidated (epoch
+//     bump). Log out with POST /dashboard/auth/logout, which revokes
+//     the single named token and clears the cookie; no token = 401.
+//   - TOTP flow is unchanged: login step 1 returns 202 with
+//     totp_required=true and NO cookie; step 2 POST /dashboard/auth/
+//     totp/verify rate-limits then mints the JWT cookie.
 //
 // Enforcement lives in register() (guard.go): once a password is
 // set, every AuthExempt GET /dashboard/* feed requires a valid
-// session cookie OR a valid gateway key — requireLogin. With no
-// password set the feeds stay open exactly as today, so existing
-// behaviour, existing tests, and the loopback-only protection are
-// untouched. GET /dashboard itself stays open: it serves the
-// static shell, whose login overlay appears when a feed 401s.
-// The auth endpoints themselves are the login surface, so the
-// Tier 3 wrapper cannot guard them (it would 401 every login
-// attempt before the password could be checked) — register()
-// applies scope + key-policy to them and each handler enforces
-// its own credential.
+// dashboard JWT cookie OR a valid gateway key — requireDashboardSession.
+// With no password set the feeds stay open exactly as today. GET
+// /dashboard itself stays open: it serves the static shell, whose
+// login overlay appears when a feed 401s.
+//
+// The auth endpoints are the login surface, so register() does not
+// apply the Tier 3 wrapper to them (that would 401 every login
+// attempt before the password could be checked); each handler
+// enforces its own credential.
+
+package server
 
 import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,29 +63,29 @@ import (
 	"golang.org/x/crypto/argon2"
 
 	"github.com/raunakiitp/codvian-router/internal/config"
+	"github.com/raunakiitp/codvian-router/internal/oauth"
 )
 
 // dashAuthFile is the file inside the data directory holding the
 // Argon2id hash of the operator password (0600). The password
-// itself is never stored, never logged, never returned.
+// itself is never stored, never logged, never returned. Its format
+// (version + hash) is unchanged by the JWT login work; the token
+// epoch and the revocation records live in the sibling file below.
 const dashAuthFile = "dashboard_password.json"
 
-// dashSessionCookie is the session cookie set by a successful
-// login. HttpOnly, Path=/, SameSite=Lax; the value is a random
-// token whose validity lives server-side only.
+// dashJWTKeyFile holds the dashboard JWT signing key (0600): 32
+// crypto-random bytes, generated once, never logged or returned.
+const dashJWTKeyFile = "dashboard_jwt.json"
+
+// dashJWTStateFile holds the token epoch plus the bounded revocation
+// record (single-token revocations: logout, operator disable),
+// persisted atomically alongside the password file (0600).
+const dashJWTStateFile = "dashboard_jwt_state.json"
+
+// dashSessionCookie is the session cookie set by a successful login.
+// HttpOnly, Path=/, SameSite=Lax; the value IS the dashboard JWT
+// (30 days).
 const dashSessionCookie = "codvian_dash_session"
-
-// dashSessionTTL is how long one login lasts. Sessions are
-// in-memory only, so a restart ends them all.
-const dashSessionTTL = 12 * time.Hour
-
-// dashPasswordMinLen / dashPasswordMaxLen bound the operator
-// password. Length is the control — no complexity rules, no
-// blocklists; 12 characters is the floor.
-const (
-	dashPasswordMinLen = 12
-	dashPasswordMaxLen = 256
-)
 
 // dashLoginMaxFailures / dashLoginLockout are the brute-force
 // throttle: this many failed logins from one peer lock that peer
@@ -87,9 +95,17 @@ const (
 	dashLoginLockout     = 60 * time.Second
 )
 
-// Argon2id parameters for the operator password. Stronger than
-// the provider-key KDF (internal/crypto): the secret here is a
-// human password, not a random 32-byte value.
+// dashPasswordMinLen / dashPasswordMaxLen bound the operator
+// password. Length is the control — no complexity rules, no
+// blocklists; 12 characters is the floor.
+const (
+	dashPasswordMinLen = 12
+	dashPasswordMaxLen = 256
+)
+
+// Argon2id parameters for the operator password. Stronger than the
+// provider-key KDF (internal/crypto): the secret here is a human
+// password, not a random 32-byte value.
 const (
 	dashArgonTime    uint32 = 3
 	dashArgonMemory  uint32 = 65536 // KiB (64 MiB)
@@ -98,71 +114,219 @@ const (
 	dashArgonKeyLen  uint32 = 32
 )
 
-// dashSessionBytes is the entropy of one session token: 32
-// crypto/rand bytes, hex-encoded.
-const dashSessionBytes = 32
-
-// dashAuthStore is the dashboard password + session store: one
-// Argon2id hash persisted to the data dir, sessions and login
-// throttle in memory. All methods are safe for concurrent use.
-type dashAuthStore struct {
-	mu       sync.Mutex
-	file     string // "" = in-memory only (no data dir)
-	hash     string // "" = no password set
-	sessions map[string]dashSession
-	// failures counts consecutive failed logins per peer IP;
-	// lockedUntil is when a locked-out peer may try again.
-	failures    map[string]int
-	lockedUntil map[string]time.Time
-}
-
-type dashSession struct {
-	// expiresAt is when the session expires.
-	expiresAt time.Time
-	// selectedOrg is the operator's currently selected org (empty = none).
-	selectedOrg string
-	// operator is the operator account this session logged in as. Empty
-	// means an anonymous session from the shared dashboard password.
-	operator string
-}
-
+// dashAuthState is the persisted shape of dashboard_password.json
+// (version 1: an Argon2id hash; nothing else). Unchanged by JWT login.
 type dashAuthState struct {
 	Version int    `json:"version"`
 	Hash    string `json:"hash"`
 }
 
-// newDashAuthStore loads the persisted password hash, or starts
-// empty when the file does not exist. A corrupt file is an error
+// dashJWTState is the persisted shape of dashboard_jwt_state.json:
+// the current token epoch plus the bounded set of revoked token ids
+// (jti -> revoked at). Entries older than one token lifetime are
+// pruned on every write; the whole set is cleared on every epoch
+// bump (a password change invalidates every token).
+type dashJWTState struct {
+	Version int                `json:"version"`
+	Epoch   int64              `json:"epoch"`
+	Revoked []dashRevokedEntry `json:"revoked"`
+}
+
+type dashRevokedEntry struct {
+	JTI       string    `json:"jti"`
+	RevokedAt time.Time `json:"revoked_at"`
+}
+
+// dashSessionState classifies a cookie value at the feed gate.
+type dashSessionState int
+
+const (
+	dashSessionOK dashSessionState = iota
+	dashSessionExpired
+	dashSessionInvalid
+)
+
+// dashAuthStore is the dashboard password + JWT session store: one
+// Argon2id hash persisted to the data dir, the JWT signing key, the
+// token epoch and the revocation record, plus in-memory token->operator
+// binding and org-selection sidecars. All methods are safe for
+// concurrent use.
+type dashAuthStore struct {
+	mu        sync.Mutex
+	file      string // dashboard_password.json ("" = in-memory only)
+	jwtFile   string // dashboard_jwt.json
+	stateFile string // dashboard_jwt_state.json
+	hash      string // "" = no password set
+	jwtKey    []byte // signing key; generated once, persisted when a file exists
+	epoch     int64  // current token epoch; password change bumps it
+	// tokens binds each issued dashboard JWT (keyed by jti) to the
+	// operator account it was minted for ("" = shared password).
+	tokens        map[string]string
+	orgSelections map[string]string    // jti -> operator's selected org (in-memory sidecar)
+	revoked       map[string]time.Time // jti -> revoked at (single-token revocation)
+	failures      map[string]int
+	lockedUntil   map[string]time.Time
+}
+
+// newDashAuthStore loads the persisted password hash, the JWT signing
+// key (generated once when absent) and the epoch/revocation state, or
+// starts empty when the files do not exist. A corrupt file is an error
 // — a broken auth store must never silently open the dashboard.
 func newDashAuthStore(dataDir string) (*dashAuthStore, error) {
 	st := &dashAuthStore{
-		sessions:    map[string]dashSession{},
-		failures:    map[string]int{},
-		lockedUntil: map[string]time.Time{},
+		tokens:        map[string]string{},
+		orgSelections: map[string]string{},
+		revoked:       map[string]time.Time{},
+		failures:      map[string]int{},
+		lockedUntil:   map[string]time.Time{},
 	}
 	if dataDir == "" {
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			return nil, fmt.Errorf("dashboard jwt key: %w", err)
+		}
+		st.jwtKey = key
 		return st, nil
 	}
 	st.file = filepath.Join(dataDir, dashAuthFile)
+	st.jwtFile = filepath.Join(dataDir, dashJWTKeyFile)
+	st.stateFile = filepath.Join(dataDir, dashJWTStateFile)
+
 	raw, err := os.ReadFile(st.file)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return st, nil
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("dashboard password store unreadable: %w", err)
 		}
-		return nil, fmt.Errorf("dashboard password store unreadable: %w", err)
+	} else {
+		var state dashAuthState
+		if err := json.Unmarshal(raw, &state); err != nil {
+			return nil, fmt.Errorf("dashboard password store corrupt: %w", err)
+		}
+		if state.Version != 1 || state.Hash == "" {
+			return nil, errors.New("dashboard password store corrupt: unknown version or empty hash")
+		}
+		if _, _, err := parseDashPasswordHash(state.Hash); err != nil {
+			return nil, fmt.Errorf("dashboard password store corrupt: %w", err)
+		}
+		st.hash = state.Hash
 	}
-	var state dashAuthState
-	if err := json.Unmarshal(raw, &state); err != nil {
-		return nil, fmt.Errorf("dashboard password store corrupt: %w", err)
+
+	// JWT signing key: generated once and persisted, so 30-day tokens
+	// survive restarts. With no writable data dir this is a no-op
+	// path (the in-memory key above already took effect).
+	if err := st.loadOrGenerateJWTKey(); err != nil {
+		return nil, err
 	}
-	if state.Version != 1 || state.Hash == "" {
-		return nil, errors.New("dashboard password store corrupt: unknown version or empty hash")
+	if err := st.loadJWTState(); err != nil {
+		return nil, err
 	}
-	if _, _, err := parseDashPasswordHash(state.Hash); err != nil {
-		return nil, fmt.Errorf("dashboard password store corrupt: %w", err)
-	}
-	st.hash = state.Hash
 	return st, nil
+}
+
+// loadOrGenerateJWTKey loads the signing key from dashboard_jwt.json,
+// or generates a fresh 32-byte key and persists it (0600, atomic
+// rename) when the file is absent. The caller holds no lock; this runs
+// at store construction.
+func (st *dashAuthStore) loadOrGenerateJWTKey() error {
+	raw, err := os.ReadFile(st.jwtFile)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("dashboard jwt key unreadable: %w", err)
+		}
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			return fmt.Errorf("dashboard jwt key: %w", err)
+		}
+		st.jwtKey = key
+		return st.saveJWTKeyLocked()
+	}
+	var jwk struct {
+		Version int    `json:"version"`
+		Key     string `json:"key"`
+	}
+	if err := json.Unmarshal(raw, &jwk); err != nil {
+		return fmt.Errorf("dashboard jwt key corrupt: %w", err)
+	}
+	if jwk.Version != 1 || jwk.Key == "" {
+		return errors.New("dashboard jwt key corrupt: unknown version or empty key")
+	}
+	key, err := base64.StdEncoding.DecodeString(jwk.Key)
+	if err != nil || len(key) != 32 {
+		return errors.New("dashboard jwt key corrupt: bad key material")
+	}
+	st.jwtKey = key
+	return nil
+}
+
+// saveJWTKeyLocked writes the signing key to dashboard_jwt.json
+// (0600, atomic rename). The caller holds st.mu.
+func (st *dashAuthStore) saveJWTKeyLocked() error {
+	raw, err := json.Marshal(struct {
+		Version int    `json:"version"`
+		Key     string `json:"key"`
+	}{Version: 1, Key: base64.StdEncoding.EncodeToString(st.jwtKey)})
+	if err != nil {
+		return err
+	}
+	tmp := st.jwtFile + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, st.jwtFile); err != nil {
+		return err
+	}
+	return os.Chmod(st.jwtFile, 0600)
+}
+
+// loadJWTState loads the epoch and revocation record, dropping
+// revoked entries that are older than one token lifetime (they cannot
+// matter any more: the token is expired regardless). A corrupt state
+// file is an error: fail closed.
+func (st *dashAuthStore) loadJWTState() error {
+	raw, err := os.ReadFile(st.stateFile)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // no state yet: epoch 0, no revocations
+		}
+		return fmt.Errorf("dashboard jwt state unreadable: %w", err)
+	}
+	var state dashJWTState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return fmt.Errorf("dashboard jwt state corrupt: %w", err)
+	}
+	if state.Version != 1 {
+		return errors.New("dashboard jwt state corrupt: unknown version")
+	}
+	st.epoch = state.Epoch
+	now := time.Now()
+	for _, e := range state.Revoked {
+		if now.Before(e.RevokedAt.Add(oauth.DashboardTokenTTL)) {
+			st.revoked[e.JTI] = e.RevokedAt
+		}
+	}
+	return nil
+}
+
+// saveJWTStateLocked persists the epoch and the (pruned) revocation
+// record atomically (0600). The caller holds st.mu.
+func (st *dashAuthStore) saveJWTStateLocked() error {
+	st.pruneRevokedLocked(time.Now())
+	state := dashJWTState{Version: 1, Epoch: st.epoch}
+	for jti, at := range st.revoked {
+		state.Revoked = append(state.Revoked, dashRevokedEntry{JTI: jti, RevokedAt: at})
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	tmp := st.stateFile + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, st.stateFile); err != nil {
+		return err
+	}
+	return os.Chmod(st.stateFile, 0600)
 }
 
 // PasswordSet reports whether an operator password exists.
@@ -172,8 +336,17 @@ func (st *dashAuthStore) PasswordSet() bool {
 	return st.hash != ""
 }
 
-// SetPassword stores the Argon2id hash of pw, persisting it
-// (when a file is configured) before it takes effect in memory.
+// CurrentEpoch returns the current token epoch. Every JWT carries it;
+// the gate rejects any token whose epoch is not current.
+func (st *dashAuthStore) CurrentEpoch() int64 {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.epoch
+}
+
+// SetPassword stores the Argon2id hash of pw, persisting it (when a
+// file is configured) before it takes effect in memory, and bumps the
+// token epoch so every existing dashboard token dies at once.
 func (st *dashAuthStore) SetPassword(pw string) error {
 	hash, err := hashDashPassword(pw)
 	if err != nil {
@@ -198,11 +371,24 @@ func (st *dashAuthStore) SetPassword(pw string) error {
 		}
 	}
 	st.hash = hash
+	st.epoch++
+	st.tokens = map[string]string{}
+	st.orgSelections = map[string]string{}
+	st.revoked = map[string]time.Time{}
+	if st.stateFile != "" {
+		if err := st.saveJWTStateLocked(); err != nil {
+			// The password hash is durable but the epoch write
+			// failed: roll the in-memory epoch back so a caller
+			// retry sees a consistent state.
+			st.epoch--
+			return err
+		}
+	}
 	return nil
 }
 
-// VerifyPassword checks pw against the stored hash. No password
-// set never verifies — an empty password is not a password.
+// VerifyPassword checks pw against the stored hash. No password set
+// never verifies — an empty password is not a password.
 func (st *dashAuthStore) VerifyPassword(pw string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -213,147 +399,133 @@ func (st *dashAuthStore) VerifyPassword(pw string) bool {
 	return err == nil && ok
 }
 
-// NewSession mints one anonymous session token valid for dashSessionTTL.
-func (st *dashAuthStore) NewSession() (string, time.Time, error) {
-	return st.NewSessionFor("")
-}
-
-// NewSessionFor mints one session token bound to an operator account
-// (empty = anonymous shared-password session) valid for dashSessionTTL.
-func (st *dashAuthStore) NewSessionFor(operator string) (string, time.Time, error) {
-	b := make([]byte, dashSessionBytes)
-	if _, err := rand.Read(b); err != nil {
+// MintDashboardJWT mints one dashboard JWT bound to operator (empty
+// = shared dashboard password) at the current epoch, valid for
+// oauth.DashboardTokenTTL, and records its jti. The caller sets the
+// cookie.
+func (st *dashAuthStore) MintDashboardJWT(operator string, now time.Time) (string, time.Time, error) {
+	tok, claims, err := oauth.SignDashboardJWT(st.jwtKey, operator, st.epoch, now)
+	if err != nil {
 		return "", time.Time{}, err
 	}
-	tok := hex.EncodeToString(b)
-	exp := time.Now().Add(dashSessionTTL)
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.sessions[tok] = dashSession{expiresAt: exp, operator: operator}
-	return tok, exp, nil
+	st.tokens[tok] = operator
+	st.mu.Unlock()
+	return tok, time.Unix(claims.Expires, 0), nil
 }
 
-// SessionOperator returns the operator account a live session is bound to
-// ("" for an anonymous session) and whether the token names a session.
-func (st *dashAuthStore) SessionOperator(tok string) (string, bool) {
-	if tok == "" {
-		return "", false
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	ses, ok := st.sessions[tok]
-	if !ok {
-		return "", false
-	}
-	return ses.operator, true
+// NewSession mints one anonymous dashboard JWT valid for
+// oauth.DashboardTokenTTL (TOTP verify step 2).
+func (st *dashAuthStore) NewSession() (string, time.Time, error) {
+	return st.MintDashboardJWT("", time.Now())
 }
 
-// InvalidateOperatorSessions drops every session bound to one operator,
-// so disabling the account or resetting its password ends its logins
-// immediately.
+// InvalidateOperatorSessions ends every token bound to one operator
+// (disable or password reset via the A11 operator API): records each
+// jti as revoked, persisted, so re-enabling the account does not
+// resurrect its tokens.
 func (st *dashAuthStore) InvalidateOperatorSessions(operator string) {
+	st.RevokeOperatorTokens(operator)
+}
+
+// RevokeToken ends one named dashboard token (logout): jti is its
+// token id (revoked record), fullTok is the full cookie value (the
+// live-token index). The token answers 401 even though its signature
+// and expiry are still valid. Revocations are bounded (pruned at one
+// token lifetime) and persisted, so a restart does not resurrect them.
+func (st *dashAuthStore) RevokeToken(jti, fullTok string) {
+	if jti == "" {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	delete(st.tokens, fullTok)
+	delete(st.orgSelections, fullTok)
+	st.revoked[jti] = time.Now()
+	_ = st.saveJWTStateLocked()
+}
+
+// RevokeOperatorTokens ends every token bound to one operator
+// (disable or password reset via the API): records each jti as
+// revoked, persisted, so re-enabling the account does not resurrect
+// its tokens.
+func (st *dashAuthStore) RevokeOperatorTokens(operator string) {
 	if operator == "" {
 		return
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	for tok, ses := range st.sessions {
-		if ses.operator == operator {
-			delete(st.sessions, tok)
+	revoked := false
+	now := time.Now()
+	for fullTok, op := range st.tokens {
+		if op != operator {
+			continue
+		}
+		claims, err := oauth.VerifyDashboardJWT(st.jwtKey, fullTok, st.epoch, now)
+		if err == nil {
+			st.revoked[claims.ID] = now
+		}
+		delete(st.tokens, fullTok)
+		delete(st.orgSelections, fullTok)
+		revoked = true
+	}
+	if revoked {
+		_ = st.saveJWTStateLocked()
+	}
+}
+
+// InvalidateAllSessions ends every dashboard token (password change).
+// The epoch bump in SetPassword already kills them cryptographically;
+// this clears the in-memory sidecars.
+func (st *dashAuthStore) InvalidateAllSessions() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.tokens = map[string]string{}
+	st.orgSelections = map[string]string{}
+	st.revoked = map[string]time.Time{}
+}
+
+// pruneRevokedLocked drops revocation records older than one token
+// lifetime: a revoked token is expired anyway, so the record can never
+// grow without bound. The caller holds st.mu.
+func (st *dashAuthStore) pruneRevokedLocked(now time.Time) {
+	for jti, at := range st.revoked {
+		if now.After(at.Add(oauth.DashboardTokenTTL)) {
+			delete(st.revoked, jti)
 		}
 	}
 }
 
-// ValidSession reports whether tok is a live session (expired
-// tokens are dropped on sight).
-func (st *dashAuthStore) ValidSession(tok string) bool {
-	if tok == "" {
-		return false
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	ses, ok := st.sessions[tok]
+// isRevoked reports whether jti is revoked and still within its token
+// lifetime; stale records are dropped on sight.
+func (st *dashAuthStore) isRevoked(jti string, now time.Time) bool {
+	at, ok := st.revoked[jti]
 	if !ok {
 		return false
 	}
-	if time.Now().After(ses.expiresAt) {
-		delete(st.sessions, tok)
+	if now.After(at.Add(oauth.DashboardTokenTTL)) {
+		delete(st.revoked, jti)
 		return false
 	}
 	return true
 }
 
-// InvalidateSession ends one session (logout).
-func (st *dashAuthStore) InvalidateSession(tok string) {
+// parseDashboardJWT verifies a cookie value as a dashboard JWT: shape,
+// alg HS256 only, signature, issuer, subject prefix, expiry, issued-at
+// and current epoch. A revoked jti is rejected as invalid. It does not
+// consult the operator store (that is the server layer's job).
+func (st *dashAuthStore) parseDashboardJWT(tok string, now time.Time) (*oauth.DashboardClaims, error) {
 	if tok == "" {
-		return
+		return nil, oauth.ErrDashboardTokenInvalid
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	delete(st.sessions, tok)
-}
-
-// InvalidateAllSessions ends every session (password change).
-func (st *dashAuthStore) InvalidateAllSessions() {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.sessions = map[string]dashSession{}
-}
-
-// SetSelectedOrg records the operator's selected org on a session.
-func (st *dashAuthStore) SetSelectedOrg(tok, orgID string) error {
-	if tok == "" {
-		return errors.New("org: empty session token")
+	claims, err := oauth.VerifyDashboardJWT(st.jwtKey, tok, st.epoch, now)
+	if err != nil {
+		return nil, err
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	ses, ok := st.sessions[tok]
-	if !ok {
-		return errors.New("org: session not found")
+	if st.isRevoked(claims.ID, now) {
+		return nil, oauth.ErrDashboardTokenInvalid
 	}
-	ses.selectedOrg = orgID
-	st.sessions[tok] = ses
-	return nil
-}
-
-// SelectedOrg returns the operator's selected org on a session.
-func (st *dashAuthStore) SelectedOrg(tok string) (string, bool) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	ses, ok := st.sessions[tok]
-	if !ok {
-		return "", false
-	}
-	return ses.selectedOrg, true
-}
-
-// LoginAllowed reports whether peer may attempt a login now.
-func (st *dashAuthStore) LoginAllowed(peer string) bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	until, locked := st.lockedUntil[peer]
-	return !locked || time.Now().After(until)
-}
-
-// RecordLoginFailure counts one failed login; at the threshold
-// the peer is locked out for dashLoginLockout. A success clears
-// the count (see RecordLoginSuccess).
-func (st *dashAuthStore) RecordLoginFailure(peer string) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.failures[peer]++
-	if st.failures[peer] >= dashLoginMaxFailures {
-		st.lockedUntil[peer] = time.Now().Add(dashLoginLockout)
-		st.failures[peer] = 0
-	}
-}
-
-// RecordLoginSuccess clears a peer's failure count.
-func (st *dashAuthStore) RecordLoginSuccess(peer string) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	delete(st.failures, peer)
-	delete(st.lockedUntil, peer)
+	return claims, nil
 }
 
 // hashDashPassword returns the encoded Argon2id hash of pw.
@@ -369,9 +541,9 @@ func hashDashPassword(pw string) (string, error) {
 		base64.RawStdEncoding.EncodeToString(hash)), nil
 }
 
-// parseDashPasswordHash splits an encoded hash into its salt and
-// key. Anything malformed is an error — a hash that cannot be
-// parsed can never verify.
+// parseDashPasswordHash splits an encoded hash into its salt and key.
+// Anything malformed is an error — a hash that cannot be parsed can
+// never verify.
 func parseDashPasswordHash(encoded string) (salt, hash []byte, err error) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != "v=19" {
@@ -393,8 +565,8 @@ func parseDashPasswordHash(encoded string) (salt, hash []byte, err error) {
 	return salt, hash, nil
 }
 
-// verifyDashPasswordHash recomputes the hash for pw and compares
-// it in constant time.
+// verifyDashPasswordHash recomputes the hash for pw and compares it
+// in constant time.
 func verifyDashPasswordHash(pw, encoded string) (bool, error) {
 	salt, want, err := parseDashPasswordHash(encoded)
 	if err != nil {
@@ -417,8 +589,8 @@ func validateDashPassword(pw string) string {
 }
 
 // dashLoginPeer returns the peer IP for login throttling (the
-// RemoteAddr host without its port; the whole value when it does
-// not parse as host:port).
+// RemoteAddr host without its port; the whole value when it does not
+// parse as host:port).
 func dashLoginPeer(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -431,11 +603,11 @@ func dashLoginPeer(r *http.Request) string {
 // Server wiring (lazy store, session check, feed gate, admin check).
 // ---------------------------------------------------------------------------
 
-// dashboardAuth returns this server's dashboard password/session
-// store, creating it on first use from cfg.DataDir (in-memory
-// only when there is no config or no data dir). A corrupt
-// persisted state fails here and the auth endpoints answer 503 —
-// a broken store must never silently open the dashboard.
+// dashboardAuth returns this server's dashboard password/JWT store,
+// creating it on first use from cfg.DataDir (in-memory only when
+// there is no config or no data dir). A corrupt persisted state fails
+// here and the auth endpoints answer 503 — a broken store must never
+// silently open the dashboard.
 func (s *Server) dashboardAuth() (*dashAuthStore, error) {
 	s.dashAuthMu.Lock()
 	defer s.dashAuthMu.Unlock()
@@ -458,11 +630,24 @@ func (s *Server) dashboardAuth() (*dashAuthStore, error) {
 	return st, nil
 }
 
+// operatorIsEnabled reports whether the named operator account exists
+// and is not disabled. A disabled operator's tokens are dead at once.
+func (s *Server) operatorIsEnabled(operator string) bool {
+	ost, oerr := s.ensureOperatorStore()
+	if oerr != nil || ost == nil {
+		return false
+	}
+	op, found := ost.Get(operator)
+	return found && !op.Disabled
+}
+
 // dashSessionOperator returns the operator account bound to the request's
-// live dashboard session, and whether that session is usable. A session
-// bound to an operator that no longer exists or was disabled is treated as
-// dead and dropped, so disabling an account stops its sessions at once
-// even if an explicit invalidation was missed.
+// live dashboard JWT cookie ("" for the shared password), and whether
+// that session is usable. The cookie is verified cryptographically
+// (shape, HS256, signature, issuer, subject prefix, expiry, issued-at,
+// epoch) and the operator store is consulted for named operators: a
+// missing or disabled operator kills its tokens at once and revokes
+// the named token.
 func (s *Server) dashSessionOperator(r *http.Request) (string, bool) {
 	st, err := s.dashboardAuth()
 	if err != nil || st == nil {
@@ -472,41 +657,32 @@ func (s *Server) dashSessionOperator(r *http.Request) (string, bool) {
 	if cerr != nil {
 		return "", false
 	}
-	if !st.ValidSession(c.Value) {
+	claims, err := st.parseDashboardJWT(c.Value, time.Now())
+	if err != nil {
 		return "", false
 	}
-	name, ok := st.SessionOperator(c.Value)
-	if !ok {
+	operator := strings.TrimPrefix(claims.Subject, oauth.DashboardSubjectPrefix)
+	if operator != "" && !s.operatorIsEnabled(operator) {
+		st.RevokeToken(claims.ID, c.Value)
 		return "", false
 	}
-	if name == "" {
-		return "", true // anonymous shared-password session
-	}
-	ost, oerr := s.ensureOperatorStore()
-	if oerr != nil || ost == nil {
-		return "", false
-	}
-	op, found := ost.Get(name)
-	if !found || op.Disabled {
-		st.InvalidateSession(c.Value)
-		return "", false
-	}
-	return name, true
+	return operator, true
 }
 
 // dashSessionValid reports whether the request carries a live
-// dashboard session cookie. A store error is not a session —
-// the feed gate 503s on store errors before calling this.
+// dashboard JWT cookie. A store error is not a session — the feed
+// gate 503s on store errors before calling this.
 func (s *Server) dashSessionValid(r *http.Request) bool {
 	_, ok := s.dashSessionOperator(r)
 	return ok
 }
 
-// requireDashboardSession is the B3-04 feed gate (wired in
-// register() for AuthExempt GET /dashboard/* routes): once an
-// operator password is set, a feed needs a valid session cookie
-// or a valid gateway key; with no password set it passes through
-// exactly as today.
+// requireDashboardSession is the feed gate (wired in register() for
+// AuthExempt GET /dashboard/* routes): once an operator password is
+// set, a feed needs a valid dashboard JWT cookie or a valid gateway
+// key; with no password set it passes through exactly as today. An
+// expired token answers 401 naming its expiry; anything malformed
+// answers 401 without leaking why.
 func (s *Server) requireDashboardSession(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		st, err := s.dashboardAuth()
@@ -518,19 +694,32 @@ func (s *Server) requireDashboardSession(next http.HandlerFunc) http.HandlerFunc
 			next(w, r)
 			return
 		}
+		now := time.Now()
 		if s.dashSessionValid(r) || s.authorized(r) {
 			next(w, r)
 			return
+		}
+		// Not a live session: name the expiry when the cookie is a
+		// signature-valid token past its exp; otherwise give nothing
+		// away (wrong key, wrong alg, wrong epoch, revoked, ...).
+		if c, cerr := r.Cookie(dashSessionCookie); cerr == nil {
+			if _, err := st.parseDashboardJWT(c.Value, now); errors.Is(err, oauth.ErrDashboardTokenExpired) {
+				if exp, ok := oauth.DashboardTokenExpiry(c.Value); ok {
+					writeError(w, http.StatusUnauthorized,
+						"dashboard token expired on "+exp.UTC().Format(time.RFC3339))
+					return
+				}
+			}
 		}
 		writeError(w, http.StatusUnauthorized, "dashboard login required: POST /dashboard/auth/login with the operator password (or send an admin gateway key)")
 	}
 }
 
 // adminScopeOK reports whether the request carries a gateway key
-// (or gateway JWT) with the admin scope. No bearer, an unknown
-// key, or a verifier that cannot name scopes all fail closed —
-// setup and key-based change must prove admin, not merely
-// present something key-shaped.
+// (or gateway JWT) with the admin scope. No bearer, an unknown key,
+// or a verifier that cannot name scopes all fail closed — setup and
+// key-based change must prove admin, not merely present something
+// key-shaped.
 func (s *Server) adminScopeOK(r *http.Request) bool {
 	if !s.authorized(r) {
 		return false
@@ -555,9 +744,9 @@ func (s *Server) adminScopeOK(r *http.Request) bool {
 	return config.GatewayKey{Scopes: got}.HasScope("admin")
 }
 
-// setDashSessionCookie writes the session cookie for a fresh
-// login; clearDashSessionCookie expires it (logout / password
-// change).
+// setDashSessionCookie writes the dashboard JWT cookie for a fresh
+// login: 30 days, HttpOnly, Path=/, SameSite=Lax; clearDashSessionCookie
+// expires it (logout / password change).
 func setDashSessionCookie(w http.ResponseWriter, tok string, exp time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     dashSessionCookie,
@@ -565,7 +754,7 @@ func setDashSessionCookie(w http.ResponseWriter, tok string, exp time.Time) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(time.Until(exp).Seconds()),
+		MaxAge:   int(oauth.DashboardTokenTTL.Seconds()),
 		Expires:  exp,
 	})
 }
@@ -599,6 +788,7 @@ type dashAuthChangeRequest struct {
 // is set (409 after that — use change), and only with an admin
 // gateway key: the operator proves identity with the key they
 // already hold. The password is stored only as an Argon2id hash.
+// Unchanged by JWT login.
 func (s *Server) handleDashAuthSetup(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -641,8 +831,9 @@ func (s *Server) handleDashAuthSetup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleDashAuthLogin serves POST /dashboard/auth/login: checks
-// the operator password and, on success, sets the session cookie.
+// handleDashAuthLogin serves POST /dashboard/auth/login: checks the
+// operator password and, on success, mints a dashboard JWT and sets
+// it as the HttpOnly cookie (30 days, expires_at in the response).
 // When TOTP is enabled, a valid TOTP code must also be provided;
 // without it the response is 202 with totp_required=true (no cookie).
 // A missing or wrong password is 401; a throttled peer is 429.
@@ -671,9 +862,9 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid dashboard login: expected {\"password\": string, \"totp_code\": string}")
 		return
 	}
-	// An operator name selects the per-account login (VerifyOperator); with
-	// no operator name the existing shared dashboard password is used, so
-	// both flows keep working.
+	// An operator name selects the per-account login (VerifyOperator);
+	// with no operator name the shared password is used, so both flows
+	// keep working.
 	operatorName := strings.TrimSpace(req.Operator)
 	if operatorName != "" {
 		ost, oerr := s.ensureOperatorStore()
@@ -687,8 +878,8 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "wrong dashboard password")
 		return
 	}
-	// If TOTP is enabled, require a valid TOTP/backup code before issuing
-	// a session. Without one, return 202 totp_required.
+	// If TOTP is enabled, require a valid TOTP/backup code before
+	// issuing a session. Without one, return 202 totp_required.
 	tst, terr := s.totpStoreFor()
 	totpEnabled := terr == nil && tst != nil && tst.Enabled()
 	if totpEnabled {
@@ -702,7 +893,7 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	st.RecordLoginSuccess(peer)
-	tok, exp, err := st.NewSessionFor(operatorName)
+	tok, exp, err := st.MintDashboardJWT(operatorName, time.Now())
 	if err != nil {
 		writeServerError(w, http.StatusInternalServerError, "could not start dashboard session")
 		return
@@ -718,10 +909,8 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handleDashAuthLogout serves POST /dashboard/auth/logout:
-// invalidates the session cookie (or answers 401 when the caller
-// has neither a session nor a gateway key — there is nothing to
-// end). Always clears the cookie on success.
+// handleDashAuthLogout serves POST /dashboard/auth/logout: revokes
+// the named dashboard token (no token = 401) and clears the cookie.
 func (s *Server) handleDashAuthLogout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -738,19 +927,21 @@ func (s *Server) handleDashAuthLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c, cerr := r.Cookie(dashSessionCookie); cerr == nil {
-		st.InvalidateSession(c.Value)
+		if claims, perr := st.parseDashboardJWT(c.Value, time.Now()); perr == nil {
+			st.RevokeToken(claims.ID, c.Value)
+		}
 	}
 	clearDashSessionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]any{"logged_in": false})
 }
 
-// handleDashAuthChange serves POST /dashboard/auth/change:
-// replaces the operator password. The caller proves they are the
-// operator with either a valid session (then the current password
-// is required and must match) or an admin gateway key (then the
-// current password is optional, but must match when given). Every
-// session is invalidated, so the operator logs in again with the
-// new password.
+// handleDashAuthChange serves POST /dashboard/auth/change: replaces
+// the operator password. The caller proves they are the operator with
+// either a valid session (then the current password is required and
+// must match) or an admin gateway key (then the current password is
+// optional, but must match when given). The password change bumps the
+// token epoch, so it ends EVERY dashboard token; old tokens answer 401
+// even if their expiry is still in the future.
 func (s *Server) handleDashAuthChange(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -797,4 +988,57 @@ func (s *Server) handleDashAuthChange(w http.ResponseWriter, r *http.Request) {
 		"logged_in":    false,
 		"note":         "Dashboard password changed. All sessions ended — log in again with the new password.",
 	})
+}
+
+// SetSelectedOrg records the operator's selected org on a session
+// (keyed by the JWT cookie value). In-memory sidecar; lost on
+// restart like every other session preference.
+func (st *dashAuthStore) SetSelectedOrg(tok, orgID string) error {
+	if tok == "" {
+		return errors.New("org: empty session token")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, live := st.tokens[tok]; !live {
+		return errors.New("org: session not found")
+	}
+	st.orgSelections[tok] = orgID
+	return nil
+}
+
+// SelectedOrg returns the operator's selected org on a session.
+func (st *dashAuthStore) SelectedOrg(tok string) (string, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	orgID, ok := st.orgSelections[tok]
+	return orgID, ok
+}
+
+// LoginAllowed reports whether peer may attempt a login now.
+func (st *dashAuthStore) LoginAllowed(peer string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	until, locked := st.lockedUntil[peer]
+	return !locked || time.Now().After(until)
+}
+
+// RecordLoginFailure counts one failed login; at the threshold the
+// peer is locked out for dashLoginLockout. A success clears the
+// count (see RecordLoginSuccess).
+func (st *dashAuthStore) RecordLoginFailure(peer string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.failures[peer]++
+	if st.failures[peer] >= dashLoginMaxFailures {
+		st.lockedUntil[peer] = time.Now().Add(dashLoginLockout)
+		st.failures[peer] = 0
+	}
+}
+
+// RecordLoginSuccess clears a peer's failure count.
+func (st *dashAuthStore) RecordLoginSuccess(peer string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	delete(st.failures, peer)
+	delete(st.lockedUntil, peer)
 }
