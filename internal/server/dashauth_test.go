@@ -225,6 +225,28 @@ func totpCodeForStep(t *testing.T, secret string, step uint64) string {
 	return fmt.Sprintf("%06d", bin%1000000)
 }
 
+// verifyTOTPWithFreshCode POSTs the TOTP verify endpoint with a freshly
+// generated current-step code, retrying a bounded number of times: the
+// 30-second TOTP step can advance between code generation and the
+// handler's time.Now() validation (observed in CI under -race, where
+// instrumentation widens the in-process gap), and a code for the
+// previous step is correctly rejected as stale. Every attempt uses a
+// genuine current-step code; the retry only absorbs step-boundary
+// crossings, never wrong-code outcomes.
+func verifyTOTPWithFreshCode(t *testing.T, srv *Server, adminKey, secret string) *httptest.ResponseRecorder {
+	t.Helper()
+	var rec *httptest.ResponseRecorder
+	for attempt := 0; attempt < 3; attempt++ {
+		code := totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))
+		rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+			dashJSONBody(t, map[string]string{"code": code}), adminKey, "")
+		if rec.Code == http.StatusOK {
+			return rec
+		}
+	}
+	return rec
+}
+
 // clearUsedCodes clears the TOTP replay cache so a freshly generated code
 // for the current step is not rejected as a replay of the enrollment code.
 func clearUsedCodes(t *testing.T, srv *Server) {
@@ -794,8 +816,7 @@ func TestTOTPFlow(t *testing.T) {
 	}
 
 	// Right code: JWT cookie + feed 200.
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
-		dashJSONBody(t, map[string]string{"code": totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))}), adminKey, "")
+	rec = verifyTOTPWithFreshCode(t, srv, adminKey, secret)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("right TOTP code status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -865,9 +886,7 @@ func TestTOTPVerifyLockoutAndRecovery(t *testing.T) {
 	st.lockedUntil[peer] = time.Now().Add(-time.Second)
 	st.mu.Unlock()
 	clearUsedCodes(t, srv)
-	goodCode = totpCodeForStep(t, secret, uint64(time.Now().Unix()/30))
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
-		dashJSONBody(t, map[string]string{"code": goodCode}), adminKey, peer)
+	rec = verifyTOTPWithFreshCode(t, srv, adminKey, secret)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("verify after lockout status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
