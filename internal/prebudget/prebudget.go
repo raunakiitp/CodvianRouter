@@ -1,12 +1,13 @@
 // Package prebudget implements the A15 Phase 2 pre-routing token-budget policy.
 //
 // It counts the prompt once on entry, then applies exactly one of:
-//   (a) Pick the smallest sufficient model by RULE — task type to model map,
-//       token-budget tiers, explicit user override (no learned classifier)
-//   (b) Trim/cap history and tool results ONCE on entry with prefix stability
-//       (no changing timestamps at the top of the system prompt, constant
-//       session id, never re-summarise a summary, do not trim every step)
-//   (c) Refuse cleanly
+//
+//	(a) Pick the smallest sufficient model by RULE — task type to model map,
+//	    token-budget tiers, explicit user override (no learned classifier)
+//	(b) Trim/cap history and tool results ONCE on entry with prefix stability
+//	    (no changing timestamps at the top of the system prompt, constant
+//	    session id, never re-summarise a summary, do not trim every step)
+//	(c) Refuse cleanly
 //
 // No 70k-token request may reach a model unexamined.
 // Trimming+compression is ON by default with a MEASURED saving from a real corpus.
@@ -42,10 +43,10 @@ const (
 // TokenBudgetTier represents a token budget tier with its maximum tokens
 // and the model that fits within that budget.
 type TokenBudgetTier struct {
-	Name         string
-	MaxTokens    int
-	Model        string
-	TaskTypes    []TaskType // Task types this tier is suitable for
+	Name      string
+	MaxTokens int
+	Model     string
+	TaskTypes []TaskType // Task types this tier is suitable for
 }
 
 // DefaultTokenBudgetTiers defines the token budget tiers from smallest to largest.
@@ -124,16 +125,16 @@ func DefaultPreBudgetConfig() *PreBudgetConfig {
 		MaxPromptTokens:    70000, // 70k token limit
 		EnableTrimming:     true,  // ON by default
 		TrimmingConfig: TrimmingConfig{
-			PreserveSystemPrompt:     true,
-			PreserveLastNMessages:    4,
-			PreserveLastUserMessage:  true,
-			MaxToolResultChars:       50000,
-			ConstantSessionID:        true,
+			PreserveSystemPrompt:    true,
+			PreserveLastNMessages:   4,
+			PreserveLastUserMessage: true,
+			MaxToolResultChars:      50000,
+			ConstantSessionID:       true,
 		},
-		EnableCompression:   true, // ON by default
-		CompressionModels:   nil,  // all models
-		RefuseOnOversize:    true,
-		ContextWindowHook:   nil,
+		EnableCompression: true, // ON by default
+		CompressionModels: nil,  // all models
+		RefuseOnOversize:  true,
+		ContextWindowHook: nil,
 	}
 }
 
@@ -341,9 +342,9 @@ func trimMessages(msgs []provider.Message, cfg TrimmingConfig, maxTokens int, mo
 		return msgs, 0, err
 	}
 	currentTokens := count.Tokens
-	
+
 	// Debug
-		if currentTokens <= maxTokens {
+	if currentTokens <= maxTokens {
 		return msgs, currentTokens, nil // Already fits
 	}
 
@@ -393,11 +394,11 @@ func trimMessages(msgs []provider.Message, cfg TrimmingConfig, maxTokens int, mo
 		// Cap tool results if configured
 		if cfg.MaxToolResultChars > 0 && msg.Role == "tool" && len(msg.Content) > cfg.MaxToolResultChars {
 			msg = provider.Message{
-				Role:         msg.Role,
-				Content:      msg.Content[:cfg.MaxToolResultChars] + "[...truncated]",
-				ToolCallID:   msg.ToolCallID,
-				Name:         msg.Name,
-				ToolCalls:    msg.ToolCalls,
+				Role:       msg.Role,
+				Content:    msg.Content[:cfg.MaxToolResultChars] + "[...truncated]",
+				ToolCallID: msg.ToolCallID,
+				Name:       msg.Name,
+				ToolCalls:  msg.ToolCalls,
 			}
 		}
 
@@ -440,7 +441,7 @@ func trimMessages(msgs []provider.Message, cfg TrimmingConfig, maxTokens int, mo
 				longestIdx = i
 			}
 		}
-		
+
 		if longestIdx >= 0 && longestLen > 1000 {
 			// Truncate the longest message
 			// Truncate the longest message iteratively until it fits
@@ -452,7 +453,7 @@ func trimMessages(msgs []provider.Message, cfg TrimmingConfig, maxTokens int, mo
 			for len(msg.Content) > targetLen && count.Tokens > maxTokens {
 				msg.Content = msg.Content[:targetLen] + "[...truncated by prebudget]"
 				result[longestIdx] = msg
-				
+
 				// Recount
 				count, err = tokencount.CountPrompt(model, result)
 				if err != nil {
@@ -466,10 +467,10 @@ func trimMessages(msgs []provider.Message, cfg TrimmingConfig, maxTokens int, mo
 					}
 				}
 			}
-			}
+		}
 	}
 
-		return result, count.Tokens, nil
+	return result, count.Tokens, nil
 }
 
 // applyCompression applies lossless compression to the messages.
@@ -550,7 +551,7 @@ func Apply(ctx context.Context, req *provider.ChatRequest, cfg *PreBudgetConfig)
 		isVirtualModel := strings.HasPrefix(req.Model, "auto/")
 		isIntentModel := strings.HasPrefix(req.Model, "intent/")
 		hasExplicitModel := req.Model != "" && !isVirtualModel
-		
+
 		// Action (a): pick smallest sufficient model by RULE (only for virtual/empty models)
 		if !hasExplicitModel {
 			selectedModel, tierName, fits := selectModelByTier(cfg, originalTokens, taskType)

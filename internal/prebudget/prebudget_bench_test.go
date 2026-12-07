@@ -21,7 +21,7 @@ func BenchmarkPreBudget70kPaste(b *testing.B) {
 	// Create a ~70k token prompt (approximately 280k characters for English text)
 	// Using a repetitive pattern that simulates a large paste
 	longText := strings.Repeat("This is a large paste of text that simulates a 70k token input. It contains multiple paragraphs and lines of code and documentation. ", 500)
-	
+
 	req := &provider.ChatRequest{
 		Model: "gpt-4o",
 		Messages: []provider.Message{
@@ -56,7 +56,7 @@ func BenchmarkPreBudget20StepHistory(b *testing.B) {
 	msgs := []provider.Message{
 		{Role: "system", Content: "You are a helpful coding assistant. Always provide clear, concise answers."},
 	}
-	
+
 	for i := 0; i < 20; i++ {
 		msgs = append(msgs, provider.Message{
 			Role:    "user",
@@ -87,7 +87,7 @@ func BenchmarkPreBudget20StepHistory(b *testing.B) {
 // BenchmarkPreBudgetModelSelect benchmarks the model selection logic.
 func BenchmarkPreBudgetModelSelect(b *testing.B) {
 	cfg := DefaultPreBudgetConfig()
-	
+
 	req := &provider.ChatRequest{
 		Model: "auto/fast",
 		Messages: []provider.Message{
@@ -165,7 +165,7 @@ func TestPreBudgetMeasuredSavings(t *testing.T) {
 	cfg1.TrimmingConfig.PreserveSystemPrompt = true
 
 	longText := strings.Repeat("This is a large paste of text that simulates a 70k token input. It contains multiple paragraphs and lines of code and documentation. ", 500)
-	
+
 	req1 := &provider.ChatRequest{
 		Model: "gpt-4o",
 		Messages: []provider.Message{
@@ -183,8 +183,8 @@ func TestPreBudgetMeasuredSavings(t *testing.T) {
 	original1 := result1.Decision.OriginalPromptTokens
 	trimmed1 := result1.Decision.TrimmedPromptTokens
 	saved1 := original1 - trimmed1
-	
-	t.Logf("70k paste: original=%d, trimmed=%d, saved=%d (%.1f%%)", 
+
+	t.Logf("70k paste: original=%d, trimmed=%d, saved=%d (%.1f%%)",
 		original1, trimmed1, saved1, float64(saved1)*100/float64(original1))
 
 	// Test 2: 20-step history with lower limit to force trimming
@@ -223,8 +223,8 @@ func TestPreBudgetMeasuredSavings(t *testing.T) {
 	original2 := result2.Decision.OriginalPromptTokens
 	trimmed2 := result2.Decision.TrimmedPromptTokens
 	saved2 := original2 - trimmed2
-	
-	t.Logf("20-step history: original=%d, trimmed=%d, saved=%d (%.1f%%)", 
+
+	t.Logf("20-step history: original=%d, trimmed=%d, saved=%d (%.1f%%)",
 		original2, trimmed2, saved2, float64(saved2)*100/float64(original2))
 
 	// Verify savings are significant
@@ -238,6 +238,6 @@ func TestPreBudgetMeasuredSavings(t *testing.T) {
 	// Record measured savings
 	RecordMeasuredSaving("gpt-4o", saved1)
 	RecordMeasuredSaving("gpt-4o", saved2)
-	
+
 	t.Logf("Measured savings recorded: %v", GetMeasuredSavings())
 }

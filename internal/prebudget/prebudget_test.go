@@ -175,9 +175,9 @@ func TestPreBudgetRefuse(t *testing.T) {
 // TestPreBudgetTaskTypeClassification tests the rule-based task type classification
 func TestPreBudgetTaskTypeClassification(t *testing.T) {
 	tests := []struct {
-		name       string
-		content    string
-		wantType   TaskType
+		name     string
+		content  string
+		wantType TaskType
 	}{
 		{"coding", "Please implement a function to sort an array", TaskTypeCoding},
 		{"reasoning", "Let me think step by step about this problem", TaskTypeReasoning},
@@ -209,11 +209,11 @@ func TestPreBudgetTaskTypeClassification(t *testing.T) {
 // TestPreBudgetExplicitOverride tests explicit user override via intent/* models
 func TestPreBudgetExplicitOverride(t *testing.T) {
 	cfg := DefaultPreBudgetConfig()
-	
+
 	tests := []struct {
-		name      string
-		model     string
-		wantType  TaskType
+		name     string
+		model    string
+		wantType TaskType
 	}{
 		{"intent/fast", "intent/fast", TaskTypeQuickQA},
 		{"intent/balanced", "intent/balanced", TaskTypeChat},
@@ -251,7 +251,7 @@ func TestPreBudgetExplicitOverride(t *testing.T) {
 // TestPreBudgetPromptCountedOnce tests that the prompt is counted exactly once
 func TestPreBudgetPromptCountedOnce(t *testing.T) {
 	cfg := DefaultPreBudgetConfig()
-	
+
 	// Create a request with a known token count
 	req := &provider.ChatRequest{
 		Model: "gpt-4o",
@@ -263,20 +263,20 @@ func TestPreBudgetPromptCountedOnce(t *testing.T) {
 
 	// Count before
 	before := tokencount.PromptWireComputes()
-	
+
 	result, err := Apply(context.Background(), req, cfg)
 	if err != nil {
 		t.Fatalf("Apply failed: %v", err)
 	}
-	
+
 	after := tokencount.PromptWireComputes()
 	computes := after - before
-	
+
 	// The prompt should be counted once (by the prebudget Apply)
 	if computes != 1 {
 		t.Errorf("PromptWireComputes = %d, want 1 (prompt counted once)", computes)
 	}
-	
+
 	t.Logf("Prompt counted %d time(s), original tokens: %d", computes, result.Decision.OriginalPromptTokens)
 }
 
