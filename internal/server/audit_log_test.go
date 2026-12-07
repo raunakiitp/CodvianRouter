@@ -725,6 +725,9 @@ func TestAccessLogLineRedactedAtSource(t *testing.T) {
 	rec2 := httptest.NewRecorder()
 	srv.ServeHTTP(rec2, req2)
 
+	// The access line's file write is batched (access_log_writer.go):
+	// flush it before reading the log.
+	srv.FlushAccessLog()
 	line := buf.String()
 	if line == "" {
 		t.Fatal("no access lines were logged")

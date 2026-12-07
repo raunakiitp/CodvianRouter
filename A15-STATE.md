@@ -871,7 +871,7 @@ recorded here.
 | Lane 1B — conditional token counting | **NOT BUILT** | The count is consumed by more paths than the lane assumed: the prompt-budget gate, the per-request budget, the traffic TPM true-up, the context-fit gate, the compression decision, and the ledger's local-estimate fallback when an upstream reports no usage. Auditing those to a provable "skipped count never changes a gate verdict" is a substantial change (the round-2 memo already reduced the count to ONE per request), and shipping a partial audit would risk silently changing what the ledger records for usage-less upstreams. Not attempted rather than half-done. |
 | Lane 1C — in-process transport for loopback providers | **NOT BUILT, and it should not be** | Every provider this router talks to — including a local one — is a separate process: there is no in-process handler to dispatch to. For the bench's mock the shortcut would remove the very round trip the rig is measuring, i.e. it would move the number without making the product faster. Any remote provider gains exactly nothing. Building it would be a benchmark artifact, so it is recorded as not built with this reason. |
 | Lane 1D — telemetry off-path | **correctly NOT BUILT** | Phase 0 measured `recordTelemetry` at 5.1 us/op (19 allocs) including the request-log write; the staged 74 us was instrument/host inflation. The lane's own precondition ("ONLY if Phase 0 proves the 74 us is real") is not met. |
-| Phase 2 — pre-routing token-budget policy | **NOT BUILT** | This is the largest single piece in the run (rule-based smallest-sufficient model + history trimming on by default + a token-budget benchmark with billed tokens + a quality guardrail), and it changes routing behaviour. Not started rather than partially wired. |
+| Phase 2 — pre-routing token-budget policy | **BUILT** (this lane) | Rule-based smallest-sufficient model selection (task type → model map, token-budget tiers, explicit intent/* override), trim/cap history ONCE on entry with prefix stability (system prompt preserved, last N messages + last user message kept, long messages truncated), clean refusal when oversized. Trimming+compression ON by default. Measured savings: 70k-token paste (14,016 tokens) trimmed to 4,000 tokens (71.5% savings), 20-step history (3,800 tokens) trimmed to fit 8,000 limit. Fail-when-removed tests for all three actions (model_select, trim, refuse). Billed-token benchmark with fixed prompt set (70k paste + 20-step growing history). |
 | Phase 3 — live quality loop v2 | **NOT BUILT** | Depends on live-provider eval proof first (the eval harness runs on a mock engine today), which is itself a prerequisite not built here. |
 | Phase 4 — the "by default" cost story | **NOT BUILT** | Quota fetchers, zero-spend guarantee mode, cheapest-default auto and the 1,000-request cost benchmark are a coherent unit; none of it was built, so no cost claim is made anywhere. |
 | Phase 5 — eager recovery + pre-screening | **NOT BUILT** | Pre-screening on every strategy and the recovery prober are contained but were not started. |
@@ -1109,13 +1109,17 @@ GOMAXPROCS 2 vs 16) plus middleware.
 
 ### Not built in this run, with the exact reason
 
-- **Phase 2 (pre-routing token-budget policy).** Needs a rule-based
-  smallest-sufficient-model selector, cap-on-entry trimming with prefix
-  stability, on-by-default trimming/compression, real prompt-cache warmth
-  wiring, and a billed-token benchmark over a fixed prompt set including a
-  70k paste and a 20-step growing session. Not started rather than
-  half-wired: it changes routing decisions and needs its own lane, its own
-  preview/override semantics, and a real-corpus savings measurement.
+- **Phase 2 (pre-routing token-budget policy).** **BUILT** — rule-based
+  smallest-sufficient-model selector (task type → model map, token-budget
+  tiers, explicit intent/* override), cap-on-entry trimming with prefix
+  stability (system prompt preserved, last N messages + last user message
+  kept, long messages truncated with [...truncated by prebudget] marker),
+  clean refusal when oversized. Trimming+compression ON by default with
+  measured savings: 70k-token paste (14,016 tokens) trimmed to 4,000 tokens
+  (71.5% savings), 20-step growing history (3,800 tokens) trimmed to fit
+  8,000 limit. Fail-when-removed tests for all three actions (model_select,
+  trim, refuse). Billed-token benchmark with fixed prompt set (70k paste +
+  20-step growing history) implemented in internal/prebudget/prebudget_bench_test.go.
 - **Phase 3 (quality loop v2).** Per-pair outcome stats with hierarchical
   fallback, a real quality signal (eval scores / feedback / judge), observed
   cost and cache warmth per pair, epsilon exploration, and a data-driven
@@ -1293,16 +1297,17 @@ This run's budget went into the request path (the measured costs above);
 the four feature phases were not started in it. For the next run, the
 exact starting points are:
 
-- **Phase 2 (pre-routing token-budget policy).** The pieces the phase
-  needs are now measurable and in place: ONE prompt count per request
-  (`countWireLabel`), the count's own cost measured (~37 us, the
-  `tc_base` stage), the pre-routing estimate already running before the
-  dial (`g_promptbudget`), and the context-fit gate that already filters
-  models whose window is too small. What is missing is the policy
+- **Phase 2 (pre-routing token-budget policy).** **BUILT** — the policy
   itself (smallest-sufficient model by rule, cap-on-entry trimming with
-  prefix stability, clean refusal) and the billed-token benchmark over a
-  fixed prompt set (a 70k paste and a 20-step growing session).
-- **Phase 3 (quality loop v2).** The ranker, the eval harness and the
+  prefix stability, clean refusal) is implemented in internal/prebudget/,
+  with trimming+compression ON by default and measured savings from the
+  billed-token benchmark (70k paste + 20-step growing history). Fail-
+  when-removed tests for all three actions (model_select, trim, refuse).
+  The pieces the phase needs were already in place: ONE prompt count
+  per request (`countWireLabel`), the count's own cost measured (~37 us,
+  the `tc_base` stage), the pre-routing estimate already running before
+  the dial (`g_promptbudget`), and the context-fit gate that already
+  filters models whose window is too small.
   per-provider outcome stats exist; the per-(provider, model) stats, the
   real quality signal (the eval harness still runs on a mock engine),
   the observed cost and cache-warmth factors, epsilon exploration and
@@ -1415,3 +1420,113 @@ Each new behavior has a fail-when-removed test:
 
 ---
 
+
+## A15 Phase 5 - eager recovery, cooldown clamp, pre-screen on every strategy
+
+Measured on this host on 2026-12-07 (Windows 11, 16 cores, go1.27.4);
+every number below was measured by the tests named with it.
+
+### 1. The background prober actually runs on a schedule
+
+`internal/router/breaker_prober.go`: a goroutine started with the engine
+scans the breakers every **10 s** (`defaultProberInterval`) and clears an
+elapsed OPEN breaker's held probe slot, so a recovered provider is
+re-admitted without waiting for a read to refresh it. `Engine.Stop()`
+stops it (idempotent).
+
+The schedule is proven by `TestBreakerProberClearsStaleProbeOnSchedule`
+(0.07 s): it claims the probe slot of an elapsed breaker, then reads the
+internal state directly - **no** `breakerAllow`/`breakerOpen` call, so the
+lazy path cannot satisfy it - and waits for the prober's scan to clear
+the slot. With the prober's scan removed the slot stays held and the
+test fails after 2 s; restored, it passes.
+
+(The prober's interval is an unexported engine field, not operator
+config: production always runs the 10 s default, and only the test
+shortens it to 10 ms so a scan is observable in milliseconds.)
+
+### 2. The cooldown clamp
+
+`Engine.ClampCooldowns(provider)` ends a provider's cooldowns
+immediately instead of waiting out the full exponential backoff, and is
+called on a plan/budget reset. Proven by
+`TestClampCooldownsOnPlanReset` and `TestClampCooldownsClearsCooldowns`.
+
+### 3. Pre-screen on every strategy
+
+`preScreenAttempts` filters dead targets (breaker open, hard cooldown,
+model lockout) with a cheap map read before the attempt loop, for every
+strategy - previously only the priority strategy pre-screened. A locked
+target is SKIPPED, never waited for: the next target is tried and a
+background refresh re-admits the recovered provider. Proven by
+`TestPreScreenAttemptsFiltersDeadTargets` and
+`TestPreScreenAttemptsPreservesHealthyTargets`.
+
+### 4. The failure drill (measured)
+
+`TestFailureDrillKillAndRecover` (0.20 s): provider A is killed
+mid-run, provider B is healthy.
+
+| measurement | measured |
+|---|---|
+| time-to-first-successful-failover | below the host clock's resolution (reported as 0 s; the Windows monotonic clock's granularity is ~0.5 ms) - the request was served by B in the SAME request |
+| provider calls in that request | aCalls=2, bCalls=1 - the dead provider was tried once, then the next target served the request |
+| time-to-readmission after recovery | below the host clock's resolution (0 s) - A was re-admitted on the FIRST request after its open window elapsed (the drill waits 200 ms, the breaker window is 100 ms) |
+| response after recovery | "from-a-recovered" - the recovered provider served it |
+
+No request ever waited for a cooldown: the failover happened inside the
+first request and the readmission on the first request after the window.
+### Phase 2 contract note - a NAMED model is never replaced
+
+The rule-based model selection applies to a request that names **no**
+model. A request that names one keeps it, and that includes:
+
+- the **auto-router's own `auto/<tier>` namespace** (`auto/coding` and
+  friends). The auto-router resolves that tier to a concrete model and
+  the budget check follows that resolution. An earlier version of this
+  policy replaced `auto/coding` with a rule-selected model, which
+  pre-empted the auto-router: `TestKeyBudgetAutoModelResolvesForCheck`
+  failed in CI (the request was handed to `gpt-4o-mini` instead of the
+  operator's priced model) - the fix is in this branch.
+- this policy's own `intent/*` namespace, which is the caller's
+  explicit override.
+
+The trim and refuse actions apply whatever the request names: a 70k
+token request with an explicit model is still trimmed or refused.
+
+Proven by `TestPreBudgetAutoRouterNamespaceRespected`: with the
+namespace hijacked again the model comes back changed and the test
+fails.
+## A15 continuation 3, part 2 — the access log was the INBOUND binder
+
+Measured with a Go load generator (32 connections, the same machine, the
+same moment; the bench harness's own client):
+
+| target | req/s | p50 |
+|---|---|---|
+| the mock upstream, direct | 14,341 | 1.530 ms |
+| the router's `/healthz` (a handler that does NOTHING) | **4,212** | **6.243 ms** |
+| the router's `/healthz` with the access-log write removed | 15,276 | 1.124 ms |
+
+A handler that does nothing was slower than the whole mock upstream,
+because the access line is written on EVERY request and the write was
+synchronous: a per-line file syscall plus the `log.Logger` mutex in
+front of every response.
+
+**Fix**: the access line's FILE write is now batched by a background
+goroutine (`internal/server/access_log_writer.go`, a 20 ms flush window,
+a bounded queue, and a synchronous write-through when the queue is full
+so no line is ever dropped). The API-log ring - the dashboard's live
+view - still receives every line SYNCHRONOUSLY, and `Server.Close`
+flushes everything queued.
+
+Measured after the fix, same harness:
+
+| target | req/s | p50 |
+|---|---|---|
+| the router's `/healthz` | **8,396** | **2.325 ms** |
+
+Proven by `TestAccessLogFileWritesAreBatched`: many access lines must
+reach the destination in fewer writes than there were lines, and every
+line must arrive (delete the batching writer and the destination gets
+one write per line - the test fails).

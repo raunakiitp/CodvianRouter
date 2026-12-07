@@ -94,6 +94,9 @@ func doReq(t *testing.T, srv *Server, method, path, body, key string) *httptest.
 	}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
+	// The access line's file write is batched (access_log_writer.go):
+	// flush it so a test that reads the log sees every line.
+	srv.FlushAccessLog()
 	return rec
 }
 
