@@ -940,3 +940,103 @@ byte, against a purpose-built SSE mock:
 Router-added time-to-first-token is ~0.15-0.17 ms at p50 and ~0.26-0.40 ms
 at p99 — inside the 0.5-1.0 ms band, while the full-response added latency
 is 1.7 ms.
+
+
+## A15 continuation 2 — Phase 1 Lane 1B: the token-count audit (deliverable = the audit)
+
+The lane's brief: audit every consumer of the prompt-token count, then skip
+only where the audit proves nothing is affected. The audit is complete; its
+conclusion is that **no safe skip exists**, so nothing is skipped and the
+count stays. That is the lane's permitted outcome ("a fake saving is worse
+than no saving"), recorded here with the measurements behind it.
+
+### The consumers (audited in code, this run)
+
+| # | Consumer | Where | Needs the count |
+|---|---|---|---|
+| 1 | Pre-send per-request budget gate | `internal/router/requestbudget.go` `budgetGate` → `localPromptCount` (router.go) | only when `req.BudgetUSD != nil` AND a `PriceFunc` is wired; otherwise returns `(false, 0)` before counting |
+| 2 | Per-hop variant of the same gate | `budgetGate` call sites in `chatWithChainStrategy` (router.go:5667/5728) and the stream path (7158/7229) | same condition |
+| 3 | Post-response reconcile | `reconcileUsage` (router.go:4681) → `localPromptCountCalibrated` | **always** on a successful attempt: it records `local_estimate_prompt_tokens` beside the provider's split and drives the estimate-vs-reported divergence |
+| 4 | Usage-less upstream fallback | `reconcileUsage` (router.go:4691-4697) | when the upstream reports nothing, the local count BECOMES the recorded prompt/total tokens, labelled `LocalEstimate` (ledger contract, ledger.go:1551-1554) |
+| 5 | Context-fit gate | `internal/router/contextfit.go:217` | only when a chain model declares a context window |
+| 6 | Server-side gates | `internal/server/keytraffic.go:302` (TPM), `internal/server/requestbudget.go:248` (per-request budget), `server.go` (prompt-budget estimate) | when the key has a traffic limit / budget / the pair is priced |
+
+### What the audit measured
+
+1. **The memo does share per key.** `CountPromptWire` and
+   `CountPromptWireCalibrated` reuse ONE per-request memo entry (measured:
+   1 computation for a wire call followed by a calibrated call with one memo
+   attached) — so consumers 1/2/3/5/6 do not double-count when they agree on
+   (model, wire, message count, tool count).
+2. **A priced, budgeted request costs TWO computations** — measured through
+   the exported counter (`tokencount.PromptWireComputes`, added by this lane)
+   in `TestPromptCountPerRequestCharacterisation`: **bare engine = 2,
+   caller-attached memo = 2**. The two are different keys: a phase that
+   counts different content legitimately recounts under the memo's key guard.
+3. **Attaching the memo earlier does not reduce it.** The hypothesis "the
+   memo is attached too late" was tested by attaching it at the very start of
+   `Engine.Chat`; the number stayed 2, and the change was reverted (an
+   unproven change is not shipped).
+
+### Why no skip is safe
+
+The single count the lane would skip is the count the ledger records: on every
+successful attempt `reconcileUsage` stores the local estimate beside the
+provider's reported split (consumer 3), and when the upstream reports no usage
+that estimate IS the recorded prompt count, labelled `LocalEstimate`
+(consumer 4). Skipping it would change what the ledger records and what the
+divergence/calibration machinery sees — an accounting change disguised as a
+latency fix. Where the count is load-bearing it stays; where a gate does not
+need it (no budget, no traffic limit, unknown context window) the gates
+already return before counting (consumers 1/2/5), so there is no free work to
+take.
+
+### Approximate counting: rejected, with the reason
+
+`chars/4` is faster than exact BPE, but it under-estimates English text, and an
+under-estimate breaks the fail-closed budget guarantee (a request would be
+admitted that the exact count would have refused). Only an over-estimate
+bound would be admissible, and even then the ledger's recorded estimate is
+contractually the *exact* local count, so the exact count would still run for
+the record — no saving, added risk. Not built.
+
+### What this lane ships
+
+- The exported `tokencount.PromptWireComputes()` counter, documented as the
+  audit's instrument (no behaviour change).
+- `TestPromptCountPerRequestCharacterisation` in `internal/router`: the
+  re-runnable measurement (2 computations, bare and memo'd), written as a
+  characterisation so any future change to the count lifecycle must be a
+  deliberate, recorded decision.
+- This audit. No production behaviour changed by this lane.
+
+
+## A15 continuation 2 — Phase 1 Lane 1C: the local transport, examined and not built
+
+The instruction was to rebuild the local path properly so an in-process
+transport exists for loopback/local providers, with the HTTP number kept in
+the record beside it. After examining the production shape this run, the
+honest outcome is still **not built**, and the reason is now narrower and
+checkable rather than a matter of taste:
+
+- An in-process transport dispatches to an in-process **handler**. Every
+  provider this router can be configured with — including a loopback one
+  (llama.cpp, ollama, a local vLLM) — is a **separate process** listening on a
+  socket. There is no handler inside the router's address space to dispatch
+  to, so "in-process" can only mean "call something the router already has",
+  and the router has no local model runtime.
+- The only way such a path would change the rig's number is by removing the
+  very HTTP round trip the rig measures (the mock is a separate process). That
+  is the bench-only shortcut the run's own rules forbid: "if the rig measures
+  a shortcut that production never takes, the number is fake".
+- The plug itself already exists and is what a genuine local runtime would
+  attach to: `provider.WithHTTPClient` (a caller-supplied client keeps its own
+  Transport) and `openAIClient.attachPoolTransport` (the warm pooled
+  transport). Nothing in the provider client needs restructuring to carry a
+  different transport; the missing piece is a *handler*, not a hook.
+
+Recorded honestly, with the numbers that would have to accompany it: this lane
+contributes **no latency number** and makes **no claim** about remote-provider
+latency. If a future area embeds a local runtime in the router process, this
+is the lane to reopen — with both paths reported on the same rig run, exactly
+as the prompt requires.
