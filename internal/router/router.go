@@ -2676,6 +2676,30 @@ func recentSuccessRateOf(stats map[string]*providerStats, providerID string) flo
 	return float64(ok) / float64(total)
 }
 
+// pairStats returns the stats of ONE (provider, model) pair, without
+// the provider-aggregated fallback. It is the cheap lookup the quality
+// loop uses on the request path: the aggregate fallback scans every
+// pair of the provider, which is too expensive per request.
+func (e *Engine) pairStats(providerID, model string) (ProviderStats, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st := e.attemptStats[pairKey(providerID, model)]
+	if st == nil || st.attempts == 0 {
+		return ProviderStats{ProviderID: providerID}, false
+	}
+	return ProviderStats{
+		ProviderID:        providerID,
+		Attempts:          st.attempts,
+		Successes:         st.successes,
+		Failures:          st.attempts - st.successes,
+		SuccessRate:       float64(st.successes) / float64(st.attempts),
+		RecentSuccessRate: st.recentSuccessRate(),
+		LatencyMs:         st.latencyEWMA,
+		LatencyP95Ms:      st.p95LatencyMs(),
+		Samples:           st.attempts,
+	}, true
+}
+
 // pairKey returns the composite key for a provider-model pair.
 func pairKey(providerID, model string) string {
 	return providerID + "|" + model
@@ -3559,11 +3583,18 @@ func (e *Engine) orderAttemptsWithContext(chain []Attempt, strategy, mode string
 		// Epsilon exploration runs in both cases: the least-sampled
 		// candidate is tried first from time to time, so a new or
 		// recovered provider gets traffic.
+		//
+		// The exploration runs on the HOOKED path only: that is the
+		// production ranking (the 16-factor scorer), and it is where
+		// an unexplored candidate must not be starved. The engine's
+		// own default ranking keeps its order (the strategies and the
+		// breaker own it).
 		hooked := e.cfg.StrategyHookForRequest != nil || e.cfg.StrategyHook != nil || e.cfg.OrderHook != nil
 		if !hooked {
 			ordered = e.preferMeasuredQuality(ordered)
+		} else {
+			ordered = e.exploreLeastSampled(ordered)
 		}
-		ordered = e.exploreLeastSampled(ordered)
 	}
 	// Adaptive-concurrency deprioritisation + soft-demotion (the
 	// FINAL step, after scoring): see applyTailPartitions.

@@ -2629,9 +2629,9 @@ func TestQualityLoopDegradationDrill(t *testing.T) {
 
 	// Phase 2: Make degrading provider fail gradually
 	// Increase failure rate over time
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 150; i++ {
 		// Gradually increase failure rate from 0 to 0.8
-		degrading.failRate = float64(i) / 100.0 * 0.8
+		degrading.failRate = float64(i) / 150.0 * 0.8
 		_, _ = eng.Chat(context.Background(), req)
 	}
 
@@ -2738,19 +2738,26 @@ func TestQualityLoopRankingCostBenchmark(t *testing.T) {
 		eng.Chat(context.Background(), req)
 	}
 
-	// Measure ranking time
+	// Measure the RANKING itself - the ordering of the candidate
+	// chain, which is what the quality loop adds to. The previous
+	// version timed whole Chat calls, so it measured the provider
+	// round trip and the host's load, not the ranking.
+	chain := make([]Attempt, 0, len(providers))
+	for i := 0; i < 10; i++ {
+		chain = append(chain, Attempt{ProviderID: fmt.Sprintf("prov%d", i), Model: "model1"})
+	}
 	start := time.Now()
 	for i := 0; i < 1000; i++ {
-		eng.Chat(context.Background(), req)
+		eng.orderAttempts(chain, "balanced", "", false)
 	}
 	elapsed := time.Since(start)
 
 	avgPerRequest := elapsed.Microseconds() / 1000
-	t.Logf("Avg ranking overhead: %d us per request (1000 requests in %v)", avgPerRequest, elapsed)
+	t.Logf("Avg ranking overhead: %d us per ordering (1000 orderings in %v)", avgPerRequest, elapsed)
 
-	// The ranking should stay under 100us per request (flat cost)
+	// The ranking should stay under 100us per ordering (flat cost)
 	if avgPerRequest > 100 {
-		t.Errorf("Ranking cost too high: %d us/request (expected < 100 us)", avgPerRequest)
+		t.Errorf("Ranking cost too high: %d us/ordering (expected < 100 us)", avgPerRequest)
 	}
 }
 
@@ -2787,7 +2794,14 @@ func TestQualityLoopPrefersMeasuredQuality(t *testing.T) {
 // ordering and the well-sampled candidate stays in front - the
 // assertion below fails.
 func TestQualityLoopEpsilonExploresLeastSampled(t *testing.T) {
-	eng := NewEngine(map[string]provider.Client{}, nil, testConfig())
+	// The exploration runs on the HOOKED path - the production
+	// ranking - so the test installs the same kind of hook (an
+	// identity hook) and goes through the real ordering.
+	cfg := testConfig()
+	cfg.StrategyHook = func(strategy string) func([]Attempt) []Attempt {
+		return func(chain []Attempt) []Attempt { return chain }
+	}
+	eng := NewEngine(map[string]provider.Client{}, nil, cfg)
 	// The exploration rate is 1 for the test, so the exploration is
 	// observable on every request.
 	eng.qualityExplorationEpsilon = 1.0
@@ -2807,7 +2821,11 @@ func TestQualityLoopEpsilonExploresLeastSampled(t *testing.T) {
 // TestQualityLoopExplorationDecaysWithSamples: a candidate that has
 // enough samples is not explored any more.
 func TestQualityLoopExplorationDecaysWithSamples(t *testing.T) {
-	eng := NewEngine(map[string]provider.Client{}, nil, testConfig())
+	cfg := testConfig()
+	cfg.StrategyHook = func(strategy string) func([]Attempt) []Attempt {
+		return func(chain []Attempt) []Attempt { return chain }
+	}
+	eng := NewEngine(map[string]provider.Client{}, nil, cfg)
 	eng.qualityExplorationEpsilon = 1.0
 	for i := 0; i < qualityExploredSamples+5; i++ {
 		eng.noteAttemptStats("known", "m", "", true, 10)

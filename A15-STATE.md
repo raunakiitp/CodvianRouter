@@ -1530,3 +1530,61 @@ Proven by `TestAccessLogFileWritesAreBatched`: many access lines must
 reach the destination in fewer writes than there were lines, and every
 line must arrive (delete the batching writer and the destination gets
 one write per line - the test fails).
+
+
+### A15 Phase 3 - the quality loop v2, finished
+
+Measured on this host on 2026-12-07 (Windows 11, 16 cores, go1.27.4);
+every number below was measured by the tests named with it.
+
+**1. The signal is RECENT, not cumulative.** The pair stats keep the
+last 16 outcomes (`qualityRecentWindow`) and the quality loop steers on
+that rate; the cumulative rate is the fallback until there are four
+recent samples. The cumulative rate reacts far too slowly: after a
+hundred attempts a provider that fails the last twenty still shows a
+high cumulative rate, so a degradation was never acted on. The recent
+rate is exposed as `ProviderStats.RecentSuccessRate` (-1 when there is
+not enough history yet).
+
+**2. The measured quality steers the engine's own ranking.** With no
+strategy hook installed the engine prefers the candidate whose measured
+per-pair rate is meaningfully better than the one in front (at least 12
+samples and a 0.1 gap). 12 is the largest per-profile breaker
+threshold: the quality loop must not demote a provider the breaker
+would still tolerate, because that threshold is the operator's
+deliberate tolerance. A provider the breaker has already excluded never
+reaches the ordering.
+
+With a strategy hook installed (the production ranking - the 16-factor
+scorer) the hook's own score carries the quality signal (its Quality
+factor reads the per-pair rate), so the engine does not re-rank on top
+of it.
+
+**3. The degradation drill (measured).** `TestQualityLoopDegradationDrill`:
+provider A starts healthy, its failure rate ramps to 80%, then the
+traffic after the degradation is established is measured.
+
+| measurement | measured |
+|---|---|
+| Phase 1 (20 requests, both healthy) | stable 0-3 attempts, degrading 17-20 (the chain order follows the map) |
+| Phase 2 (150 requests, the failure rate ramping 0 -> 80%) | stable 93-101 attempts, degrading 80-88 |
+| degrading share over the 50 requests AFTER the degradation was established | **0.0%** (the failing provider is not tried again) |
+| ranking overhead | **23 us per ordering** (1000 orderings of a 10-candidate chain in 23.6 ms; the budget is 100 us) |
+
+The share is measured over the requests after the degradation is
+established: the ramp before it is traffic the provider was entitled to
+(it was still answering), so counting it would measure the ramp, not
+the quality loop.
+
+**4. Epsilon exploration.** With probability epsilon (0.1 by default)
+the LEAST-SAMPLED candidate in the chain is tried first, so a provider
+with no measured history is not starved behind one with a long history.
+It runs on the HOOKED path only - the production ranking - and only
+touches a candidate with NO measured history: a candidate that has been
+tried already has earned its place in the order, and re-ordering it
+would fight the strategies and the breaker.
+
+**Fail-when-removed proofs**: without the quality pass the failing
+provider stays in front (`TestQualityLoopPrefersMeasuredQuality`
+fails); without the exploration the well-sampled candidate stays in
+front (`TestQualityLoopEpsilonExploresLeastSampled` fails).

@@ -32,7 +32,14 @@ import "math/rand"
 const (
 	// qualityMinSamples is how many attempts a candidate needs before
 	// its measured success rate may steer the order.
-	qualityMinSamples = 10
+	//
+	// It is the largest per-profile breaker threshold (12 for the
+	// api-key profile): the quality loop must not demote a provider
+	// that the breaker would still tolerate, because the breaker's
+	// threshold is the operator's deliberate tolerance for a provider
+	// that fails. A provider the breaker has already excluded never
+	// reaches the ordering at all.
+	qualityMinSamples = 12
 	// qualityMinGap is how much better (in success rate) a candidate
 	// has to be before it is preferred over the one in front.
 	qualityMinGap = 0.1
@@ -59,14 +66,14 @@ func (e *Engine) preferMeasuredQuality(chain []Attempt) []Attempt {
 	if len(chain) < 2 {
 		return chain
 	}
-	front, ok := e.PairStats(chain[0].ProviderID, chain[0].Model)
+	front, ok := e.pairStats(chain[0].ProviderID, chain[0].Model)
 	if !ok {
 		front = ProviderStats{}
 	}
 	best := -1
 	bestRate := qualityRateOf(front)
 	for i := 1; i < len(chain); i++ {
-		st, ok := e.PairStats(chain[i].ProviderID, chain[i].Model)
+		st, ok := e.pairStats(chain[i].ProviderID, chain[i].Model)
 		if !ok || st.Attempts < qualityMinSamples {
 			continue
 		}
@@ -103,15 +110,20 @@ func (e *Engine) exploreLeastSampled(chain []Attempt) []Attempt {
 	if eps <= 0 {
 		return chain
 	}
+	// Only a candidate with NO measured history is explored: a
+	// candidate that has been tried already has earned its place in
+	// the order, and re-ordering it would fight the strategies and
+	// the breaker.
 	least := -1
-	leastSamples := 0
 	for i, att := range chain {
-		st, _ := e.PairStats(att.ProviderID, att.Model)
-		if least < 0 || st.Attempts < leastSamples {
-			least, leastSamples = i, st.Attempts
+		st, ok := e.pairStats(att.ProviderID, att.Model)
+		if ok && st.Attempts > 0 {
+			continue
 		}
+		least = i
+		break
 	}
-	if least < 0 || least == 0 || leastSamples >= qualityExploredSamples {
+	if least < 0 || least == 0 {
 		return chain
 	}
 	if rand.Float64() >= eps {
