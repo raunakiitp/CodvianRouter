@@ -16,8 +16,9 @@ import (
 //
 // The benchmark is sensitive to that cache by construction: with the
 // cache lookup deleted from settledSpendCached every iteration reads
-// the SUM from SQLite, and the number rises by the ~41 us the cache
-// saves. `now` is fixed and no writes run inside the loop, so the
+// the SUM from SQLite, and the number rises by the -48.1 us the cache
+// saves (287,389 ns/op / 204 allocs with the cache, 335,507 ns/op /
+// 224 allocs with the lookup deleted - the measured pair). `now` is fixed and no writes run inside the loop, so the
 // entries the loop pays for are re-reads after the 50 ms TTL expires -
 // the real per-request saving (requests ~1.6 ms apart) is at least this
 // large, never smaller.

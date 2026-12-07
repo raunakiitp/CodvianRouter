@@ -50,6 +50,12 @@ func TestKeyBudgetMemoSharesOneRead(t *testing.T) {
 	if _, err := l.db.ExecContext(context.Background(), `DELETE FROM key_budgets WHERE key_id = ?`, "memo-key"); err != nil {
 		t.Fatalf("raw delete: %v", err)
 	}
+	// The raw delete bypassed the API, so it also bypassed the
+	// ledger's budget-row cache (budgetRowCache). Drop it here the
+	// way a database changed outside the API would: the point of
+	// this test is the PER-REQUEST memo, which must still serve the
+	// row it read even though the database no longer has it.
+	l.InvalidateBudgetRowCache()
 	b, err = l.GetKeyBudget(memoCtx2, "memo-key")
 	if err != nil || b.LimitUSD != 20 {
 		t.Fatalf("memo2 read after raw delete = %+v, err %v, want memoised limit=20", b, err)
@@ -99,6 +105,11 @@ func TestCheckKeyBudgetUsesMemo(t *testing.T) {
 	if _, err := l.db.ExecContext(context.Background(), `DELETE FROM key_budgets WHERE key_id = ?`, key); err != nil {
 		t.Fatalf("raw delete: %v", err)
 	}
+	// Same as above: the raw delete bypassed the API, so it also
+	// bypassed the ledger's budget-row cache. Dropping it here is
+	// what a database changed outside the API means; the memo on
+	// memoCtx must still refuse from its own copy.
+	l.InvalidateBudgetRowCache()
 	if err := l.CheckKeyBudget(memoCtx, key, []string{"m"}, priced, now); !IsBudgetExceeded(err) {
 		t.Fatalf("CheckKeyBudget (memo, row deleted) = %v, want BudgetExceededError from the memo", err)
 	}

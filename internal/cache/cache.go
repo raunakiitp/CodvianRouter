@@ -851,6 +851,18 @@ type LocalSemanticCache struct {
 	threshold  float32
 	maxEntries int
 	ttl        time.Duration
+	// embedMemoMu guards embedMemo: the deterministic bag-of-words
+	// vector per text (A15 continuation-2). One request embeds the
+	// same text twice - the semantic LOOKUP and then the semantic
+	// STORE - and the clean CPU profile put that embed at ~70 us per
+	// request. The bag-of-words vector is a pure function of the
+	// text, so the second computation is pure waste. The memo is
+	// bounded (embedMemoCap entries) and holds copies, so a caller
+	// can never mutate what another caller gets.
+	embedMemoMu sync.Mutex
+	embedMemo   map[string][]float32
+	// embedMemoHits counts the memo serves (diagnostic only).
+	embedMemoHits atomic.Int64
 	// neuralEmbedder / neuralModel / neuralTimeout are the neural
 	// embedding backend (see LocalSemanticCacheConfig): a nil
 	// embedder means bag-of-words everywhere.
@@ -1113,6 +1125,43 @@ func (c *LocalSemanticCache) EmbedText(text string) []float32 {
 	return embedText(text)
 }
 
+// embedMemoCap bounds the bag-of-words embedding memo. When the memo is
+// full it is dropped and rebuilt, which keeps the memory bounded and
+// costs one recompute.
+const embedMemoCap = 1024
+
+// embedMemoized returns the bag-of-words vector for text, computing it
+// only when the memo does not already hold it. The vector is
+// deterministic, so a memo hit is the same value the computation would
+// produce; the memo stores and hands out COPIES, so no caller can
+// mutate what another caller receives.
+func (c *LocalSemanticCache) embedMemoized(text string) []float32 {
+	c.embedMemoMu.Lock()
+	if vec, ok := c.embedMemo[text]; ok {
+		c.embedMemoHits.Add(1)
+		out := make([]float32, len(vec))
+		copy(out, vec)
+		c.embedMemoMu.Unlock()
+		return out
+	}
+	c.embedMemoMu.Unlock()
+
+	computed := embedText(text)
+
+	c.embedMemoMu.Lock()
+	if c.embedMemo == nil || len(c.embedMemo) >= embedMemoCap {
+		c.embedMemo = make(map[string][]float32, embedMemoCap)
+	}
+	stored := make([]float32, len(computed))
+	copy(stored, computed)
+	c.embedMemo[text] = stored
+	c.embedMemoMu.Unlock()
+
+	out := make([]float32, len(computed))
+	copy(out, computed)
+	return out
+}
+
 // embedTextCtx embeds text for the text APIs (GetText*,
 // SetText*): the neural provider embedding when a NeuralEmbedder
 // is configured, else the hashed bag-of-words vector. A neural
@@ -1142,7 +1191,7 @@ func (c *LocalSemanticCache) embedTextCtx(ctx context.Context, text string) []fl
 func (c *LocalSemanticCache) embedTextSource(ctx context.Context, text string) ([]float32, string) {
 	if c.neuralEmbedder == nil {
 		c.bowCalls.Add(1)
-		return embedText(text), VectorSourceBagOfWords
+		return c.embedMemoized(text), VectorSourceBagOfWords
 	}
 	timeout := c.neuralTimeout
 	if timeout <= 0 {

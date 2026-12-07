@@ -241,8 +241,13 @@ func TestM62bExactSyncPrunesEvicted(t *testing.T) {
 	if pc.Size() != 5 {
 		t.Fatalf("Size = %d, want 5 (maxEntries)", pc.Size())
 	}
-	if n := m62bRowCount(t, path, "cache_entries"); n != 8 {
-		t.Fatalf("disk rows before Sync = %d, want 8 (evicted rows linger until Sync)", n)
+	// WRITE-BEHIND CONTRACT (A15 continuation-2): nothing is on disk
+	// until a snapshot drains the cache. This used to assert 8 rows
+	// here, because every Set wrote through immediately; the prune
+	// guarantee is now stronger, not weaker - the evicted entries are
+	// never written at all.
+	if n := m62bRowCount(t, path, "cache_entries"); n != 0 {
+		t.Fatalf("disk rows before the first Sync = %d, want 0 (write-behind: a stored entry reaches disk at the snapshot, not on the Set)", n)
 	}
 	if n, err := pc.Sync(ctx); err != nil || n != 5 {
 		t.Fatalf("Sync = %d, %v; want 5, nil", n, err)
@@ -387,8 +392,9 @@ func TestM62bSemanticSyncPrunesEvicted(t *testing.T) {
 	if psc.Size() != 2 {
 		t.Fatalf("Size = %d, want 2 (MaxEntries)", psc.Size())
 	}
-	if n := m62bRowCount(t, path, "semantic_entries"); n != 3 {
-		t.Fatalf("disk rows before Sync = %d, want 3 (evicted row lingers until Sync)", n)
+	// Write-behind, as above: the evicted entry was never written.
+	if n := m62bRowCount(t, path, "semantic_entries"); n != 0 {
+		t.Fatalf("disk rows before the first Sync = %d, want 0 (write-behind: a stored entry reaches disk at the snapshot, not on the Set)", n)
 	}
 	if n, err := psc.Sync(ctx); err != nil || n != 2 {
 		t.Fatalf("Sync = %d, %v; want 2, nil", n, err)

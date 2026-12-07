@@ -78,13 +78,16 @@ func TestM62bStackSyncCachesOnShutdown(t *testing.T) {
 			t.Fatalf("SetTextForModel: %v", err)
 		}
 	}
-	// Precondition: the evicted rows are still on disk — a Set
-	// writes its row immediately, eviction removes only memory.
-	if n := m62bMainRowCount(t, filepath.Join(dir, "exact.db"), "cache_entries"); n != 8 {
-		t.Fatalf("exact disk rows before shutdown sync = %d, want 8 (evicted rows linger)", n)
+	// Precondition (WRITE-BEHIND CONTRACT, A15 continuation-2): nothing
+	// is on disk yet. A Set used to write its row immediately and
+	// eviction left the row behind until the next snapshot; the
+	// caches are write-behind now, so the evicted entries were never
+	// written and the shutdown sync writes only the live ones.
+	if n := m62bMainRowCount(t, filepath.Join(dir, "exact.db"), "cache_entries"); n != 0 {
+		t.Fatalf("exact disk rows before shutdown sync = %d, want 0 (write-behind: nothing is written until a snapshot)", n)
 	}
-	if n := m62bMainRowCount(t, filepath.Join(dir, "sem.db"), "semantic_entries"); n != 3 {
-		t.Fatalf("semantic disk rows before shutdown sync = %d, want 3 (evicted row lingers)", n)
+	if n := m62bMainRowCount(t, filepath.Join(dir, "sem.db"), "semantic_entries"); n != 0 {
+		t.Fatalf("semantic disk rows before shutdown sync = %d, want 0 (write-behind: nothing is written until a snapshot)", n)
 	}
 
 	st := &stack{persistExact: pc, persistSemantic: psc}

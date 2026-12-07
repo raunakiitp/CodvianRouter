@@ -60,6 +60,9 @@ type PersistentCache struct {
 	tenants map[string]map[string]struct{} // tenant -> keys stored under it
 	closed  bool
 	totals  SavingsTotals
+	// pendingSavings holds recorded hits whose cache_savings rows are
+	// written by the next Sync (write-behind, A15 continuation-2).
+	pendingSavings []SavingsRecord
 }
 
 const persistentSchema = `
@@ -170,29 +173,35 @@ func (p *PersistentCache) SetForTenant(ctx context.Context, key, tenant string, 
 	if ttl <= 0 {
 		return nil
 	}
+	// WRITE-BEHIND (A15 continuation-2): the entry lands in memory
+	// here and on disk at the next snapshot (Sync, driven by the
+	// serve loop's ticker and by Close). It used to INSERT here,
+	// synchronously, on every stored response: measured at 376 us
+	// per call on this host, inside the request the client is
+	// waiting for, and serialised against the process's other
+	// SQLite writers. The disk row still appears within the
+	// snapshot window, Flush/Sync/Close drain immediately, and the
+	// tenant index below still records the key so a per-tenant
+	// flush can find it before it is ever written.
 	p.exact.Set(ctx, key, resp, ttl)
-	raw, err := json.Marshal(resp)
-	if err != nil {
-		return err
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return errors.New("cache: persistent cache is closed")
-	}
-	expires := time.Now().Add(ttl).Unix()
-	_, err = p.db.ExecContext(ctx,
-		`INSERT INTO cache_entries(key, tenant, model, response, expires_unix) VALUES(?,?,?,?,?)
-		 ON CONFLICT(key) DO UPDATE SET tenant=excluded.tenant, model=excluded.model, response=excluded.response, expires_unix=excluded.expires_unix`,
-		key, tenant, resp.Model, string(raw), expires)
-	if err != nil {
-		return err
 	}
 	if p.tenants[tenant] == nil {
 		p.tenants[tenant] = make(map[string]struct{})
 	}
 	p.tenants[tenant][key] = struct{}{}
 	return nil
+}
+
+// Flush writes every live entry (and any pending savings row) to disk now
+// and returns how many entries were written. It is Sync without the
+// "closed" refusal being swallowed: callers that need a durable point
+// (tests, an admin-triggered flush, shutdown) call it and check the error.
+func (p *PersistentCache) Flush(ctx context.Context) (int, error) {
+	return p.Sync(ctx)
 }
 
 // Size returns the number of live entries in memory.
@@ -291,17 +300,24 @@ func (p *PersistentCache) Stats() (entries, bytes int) {
 // while acquiring p.mu (SetForTenant releases exact.mu inside
 // ExactCache.Set before taking p.mu), so this cannot deadlock.
 func (p *PersistentCache) Sync(ctx context.Context) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return 0, errors.New("cache: persistent cache is closed")
+	}
+	return p.syncLocked(ctx)
+}
+
+// syncLocked is Sync's body. The caller holds p.mu (Close needs it that
+// way: it must snapshot and drain while already holding the lock, and
+// calling the locking Sync from there would deadlock).
+func (p *PersistentCache) syncLocked(ctx context.Context) (int, error) {
 	type snapRow struct {
 		key     string
 		tenant  string
 		model   string
 		raw     string
 		expires int64
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
-		return 0, errors.New("cache: persistent cache is closed")
 	}
 	p.exact.mu.Lock()
 	now := time.Now()
@@ -342,6 +358,9 @@ func (p *PersistentCache) Sync(ctx context.Context) (int, error) {
 			r.key, r.tenant, r.model, r.raw, r.expires); err != nil {
 			return 0, err
 		}
+	}
+	if err := p.drainSavingsLocked(ctx, tx); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
@@ -462,16 +481,52 @@ func (p *PersistentCache) RecordHit(ctx context.Context, tenant, key string, res
 	if p.closed {
 		return SavingsRecord{}, errors.New("cache: persistent cache is closed")
 	}
-	_, err := p.db.ExecContext(ctx,
-		`INSERT INTO cache_savings(tenant, model, cache_key, prompt_tokens, completion_tokens, tokens_saved, cost_saved_usd, created_unix) VALUES(?,?,?,?,?,?,?,?)`,
-		rec.Tenant, rec.Model, rec.Key, rec.PromptTokens, rec.CompletionTokens, rec.TokensSaved, rec.CostSavedUSD, rec.At.Unix())
-	if err != nil {
-		return SavingsRecord{}, err
+	// WRITE-BEHIND (A15 continuation-2): the totals update now, the
+	// row is appended and written by the next Sync (one transaction
+	// for the whole batch). A hit is served from memory either way;
+	// the accounting survives because Sync and Close both drain the
+	// queue. The queue is bounded: past the cap the insert runs
+	// synchronously, so an unbroken burst can never drop savings
+	// rows. This mirrors the ledger's async-writer rule (bounded
+	// queue, sync fallback, drain on flush).
+	if len(p.pendingSavings) >= maxPendingSavings {
+		if _, err := p.db.ExecContext(ctx,
+			savingsInsertSQL,
+			rec.Tenant, rec.Model, rec.Key, rec.PromptTokens, rec.CompletionTokens, rec.TokensSaved, rec.CostSavedUSD, rec.At.Unix()); err != nil {
+			return SavingsRecord{}, err
+		}
+	} else {
+		p.pendingSavings = append(p.pendingSavings, rec)
 	}
 	p.totals.Hits++
 	p.totals.TokensSaved += rec.TokensSaved
 	p.totals.CostSavedUSD += rec.CostSavedUSD
 	return rec, nil
+}
+
+// savingsInsertSQL is the one cache_savings insert, shared by the
+// synchronous fallback in RecordHit and the batched drain in Sync.
+const savingsInsertSQL = `INSERT INTO cache_savings(tenant, model, cache_key, prompt_tokens, completion_tokens, tokens_saved, cost_saved_usd, created_unix) VALUES(?,?,?,?,?,?,?,?)`
+
+// maxPendingSavings bounds the write-behind savings queue. Past it,
+// RecordHit inserts synchronously: memory stays bounded and no row is
+// ever dropped.
+const maxPendingSavings = 4096
+
+// drainSavingsLocked writes every queued savings row through tx and
+// clears the queue. Caller holds p.mu.
+func (p *PersistentCache) drainSavingsLocked(ctx context.Context, tx *sql.Tx) error {
+	if len(p.pendingSavings) == 0 {
+		return nil
+	}
+	for _, rec := range p.pendingSavings {
+		if _, err := tx.ExecContext(ctx, savingsInsertSQL,
+			rec.Tenant, rec.Model, rec.Key, rec.PromptTokens, rec.CompletionTokens, rec.TokensSaved, rec.CostSavedUSD, rec.At.Unix()); err != nil {
+			return err
+		}
+	}
+	p.pendingSavings = p.pendingSavings[:0]
+	return nil
 }
 
 // SavingsTotals returns the aggregated savings of every recorded
@@ -504,6 +559,16 @@ func (p *PersistentCache) Close() error {
 	if p.closed {
 		return nil
 	}
+	// A graceful close is a durable point (A15 continuation-2): the
+	// caches are write-behind, so the last snapshot may be up to one
+	// interval old. Snapshot the live entries and drain the savings
+	// queue in one transaction here, then close. Errors are not fatal
+	// to the close itself (the process is going away and the caller
+	// asked for the handle to be released); they are reported by the
+	// explicit Flush path instead.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = p.syncLocked(ctx)
 	p.closed = true
 	return p.db.Close()
 }

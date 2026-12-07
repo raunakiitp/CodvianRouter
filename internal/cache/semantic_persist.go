@@ -421,6 +421,18 @@ func (p *PersistentSemanticCache) Stats() (entries, bytes int) {
 // always p.mu -> inner.mu: no path holds inner.mu while
 // acquiring p.mu, so this cannot deadlock.
 func (p *PersistentSemanticCache) Sync(ctx context.Context) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return 0, errors.New("cache: persistent semantic cache is closed")
+	}
+	return p.syncLocked(ctx)
+}
+
+// syncLocked is Sync's body; the caller holds p.mu (Close snapshots and
+// drains while already holding it, and re-locking from there would
+// deadlock).
+func (p *PersistentSemanticCache) syncLocked(ctx context.Context) (int, error) {
 	type snapRow struct {
 		model      string
 		tenant     string
@@ -428,11 +440,6 @@ func (p *PersistentSemanticCache) Sync(ctx context.Context) (int, error) {
 		vec        []float32
 		entry      SemanticEntry
 		expires    time.Time
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
-		return 0, errors.New("cache: persistent semantic cache is closed")
 	}
 	p.inner.mu.Lock()
 	now := time.Now()
@@ -493,21 +500,21 @@ func (p *PersistentSemanticCache) storeThrough(ctx context.Context, model string
 	if semanticEntrySize(vec, entry) > p.inner.maxEntryBytes {
 		return nil
 	}
-	raw, err := json.Marshal(entry)
-	if err != nil {
-		return err
-	}
+	// WRITE-BEHIND (A15 continuation-2): the entry lands in memory
+	// here and on disk at the next snapshot (Sync, driven by the
+	// serve loop's ticker and by Close). This used to INSERT
+	// synchronously on every stored response - the same per-request
+	// SQLite cost, serialised against the process's other writers,
+	// that the exact cache's write-behind removes. The vector is
+	// written from memory by Sync, so nothing is lost and a
+	// Flush/Sync/Close drains immediately.
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return errors.New("cache: persistent semantic cache is closed")
 	}
 	p.inner.setScoped(vec, model, scope, entry, ttl)
-	_, err = p.db.ExecContext(ctx,
-		`INSERT INTO semantic_entries(model, tenant, temp_bucket, vec_key, vector, response, expires_unix) VALUES(?,?,?,?,?,?,?)
-		 ON CONFLICT(model, tenant, temp_bucket, vec_key) DO UPDATE SET vector=excluded.vector, response=excluded.response, expires_unix=excluded.expires_unix`,
-		model, scope.tenant, scope.tempBucket, semanticVecKey(vec), encodeSemanticVector(vec), string(raw), time.Now().Add(ttl).Unix())
-	return err
+	return nil
 }
 
 // Set stores entry under embedding for the cache's default TTL.
@@ -606,6 +613,12 @@ func (p *PersistentSemanticCache) Close() error {
 	if p.closed {
 		return nil
 	}
+	// A graceful close is a durable point (A15 continuation-2): the
+	// store is write-behind, so snapshot the live slots to disk here
+	// before releasing the handle.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = p.syncLocked(ctx)
 	p.closed = true
 	return p.db.Close()
 }

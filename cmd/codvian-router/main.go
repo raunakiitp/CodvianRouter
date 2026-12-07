@@ -4864,7 +4864,7 @@ func openStack(opts options) (*stack, error) {
 				exact = pc
 				persistExact = pc
 				go func() {
-					t := time.NewTicker(time.Minute)
+					t := time.NewTicker(persistSnapshotInterval)
 					defer t.Stop()
 					for range t.C {
 						_, _ = pc.Sync(context.Background())
@@ -4885,7 +4885,7 @@ func openStack(opts options) (*stack, error) {
 				semantic = rsc.AsStore()
 				persistSemantic = rsc
 				go func() {
-					t := time.NewTicker(time.Minute)
+					t := time.NewTicker(persistSnapshotInterval)
 					defer t.Stop()
 					for range t.C {
 						_, _ = rsc.Sync(context.Background())
@@ -4899,7 +4899,7 @@ func openStack(opts options) (*stack, error) {
 				semantic = psc.AsStore()
 				persistSemantic = psc
 				go func() {
-					t := time.NewTicker(time.Minute)
+					t := time.NewTicker(persistSnapshotInterval)
 					defer t.Stop()
 					for range t.C {
 						_, _ = psc.Sync(context.Background())
@@ -5112,6 +5112,15 @@ type semanticPersistHandle interface {
 	Sync(context.Context) (int, error)
 	Close() error
 }
+
+// persistSnapshotInterval is how often the serve loop snapshots the
+// persistent caches to disk. The caches are write-behind (A15
+// continuation-2): a stored entry is durable within this window, and
+// Flush/Sync/Close drain immediately, so the interval is the only
+// exposure to a hard kill. Two seconds keeps that exposure small while
+// running one batched transaction per interval instead of one SQLite
+// write per request.
+const persistSnapshotInterval = 2 * time.Second
 
 // syncCachesOnShutdown snapshots both persistent caches to disk
 // one final time and closes their backing stores (M6.2b). Every

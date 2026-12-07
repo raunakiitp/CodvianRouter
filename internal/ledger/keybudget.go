@@ -428,6 +428,7 @@ func (l *Ledger) SetKeyBudgetConfig(ctx context.Context, b KeyBudget) error {
 	if err != nil {
 		return fmt.Errorf("ledger: set key budget config: %w", err)
 	}
+	l.invalidateBudgetRow(b.KeyID)
 	invalidateKeyBudgetMemo(ctx, b.KeyID)
 	return nil
 }
@@ -468,6 +469,7 @@ func (l *Ledger) SetKeyBudget(ctx context.Context, keyID string, limitUSD float6
 	if err != nil {
 		return fmt.Errorf("ledger: set key budget: %w", err)
 	}
+	l.invalidateBudgetRow(keyID)
 	invalidateKeyBudgetMemo(ctx, keyID)
 	return nil
 }
@@ -478,6 +480,7 @@ func (l *Ledger) DeleteKeyBudget(ctx context.Context, keyID string) error {
 	if _, err := l.db.ExecContext(ctx, `DELETE FROM key_budgets WHERE key_id = ?`, keyID); err != nil {
 		return fmt.Errorf("ledger: delete key budget: %w", err)
 	}
+	l.invalidateBudgetRow(keyID)
 	invalidateKeyBudgetMemo(ctx, keyID)
 	return nil
 }
@@ -494,6 +497,62 @@ func (l *Ledger) DeleteKeyBudget(ctx context.Context, keyID string) error {
 // read (CHECKLIST 279-280: the 273-274 profile put the two reads
 // at 11.54% cum). Without a memo the behaviour is unchanged: a
 // fresh database read every call.
+// budgetRowCacheTTL bounds how long a cached key_budgets row is
+// trusted when nothing writes through it. Every API write to that
+// key invalidates its entry immediately, so the TTL only covers a
+// row changed outside the API (a database edited by hand); the
+// router is the only writer in normal operation.
+const budgetRowCacheTTL = 200 * time.Millisecond
+
+// budgetRowEntry is one cached key_budgets row: the decoded budget,
+// whether the row exists at all (found=false is the unlimited key,
+// the common case, and caching THAT is what removes the per-request
+// query for unbudgeted keys), and when it was cached.
+type budgetRowEntry struct {
+	b     KeyBudget
+	found bool
+	at    time.Time
+}
+
+// cachedBudgetRow returns a fresh cached row for keyID.
+func (l *Ledger) cachedBudgetRow(keyID string) (KeyBudget, bool, bool) {
+	l.budgetRowMu.Lock()
+	defer l.budgetRowMu.Unlock()
+	e, ok := l.budgetRowCache[keyID]
+	if !ok || time.Since(e.at) > budgetRowCacheTTL {
+		return KeyBudget{}, false, false
+	}
+	return e.b, e.found, true
+}
+
+// putBudgetRow caches one row for keyID (found=false records that the
+// key has no budget row).
+func (l *Ledger) putBudgetRow(keyID string, b KeyBudget, found bool) {
+	l.budgetRowMu.Lock()
+	defer l.budgetRowMu.Unlock()
+	if l.budgetRowCache == nil {
+		l.budgetRowCache = make(map[string]budgetRowEntry)
+	}
+	l.budgetRowCache[keyID] = budgetRowEntry{b: b, found: found, at: time.Now()}
+}
+
+// invalidateBudgetRow drops keyID's cached row: an API write changed
+// it, so the next read must come from the database.
+func (l *Ledger) invalidateBudgetRow(keyID string) {
+	l.budgetRowMu.Lock()
+	defer l.budgetRowMu.Unlock()
+	delete(l.budgetRowCache, keyID)
+}
+
+// InvalidateBudgetRowCache clears every cached budget row. The DB
+// import path and Wipe call it: those write key_budgets rows without
+// going through the API, so their entries must not survive.
+func (l *Ledger) InvalidateBudgetRowCache() {
+	l.budgetRowMu.Lock()
+	l.budgetRowCache = nil
+	l.budgetRowMu.Unlock()
+}
+
 func (l *Ledger) GetKeyBudget(ctx context.Context, keyID string) (KeyBudget, error) {
 	memo := keyBudgetMemoFrom(ctx)
 	if memo != nil {
@@ -503,6 +562,15 @@ func (l *Ledger) GetKeyBudget(ctx context.Context, keyID string) (KeyBudget, err
 			}
 			return e.b, nil
 		}
+	}
+	if b, found, ok := l.cachedBudgetRow(keyID); ok {
+		if memo != nil {
+			memo.put(keyID, keyBudgetMemoEntry{b: b, found: found})
+		}
+		if !found {
+			return KeyBudget{}, sql.ErrNoRows
+		}
+		return b, nil
 	}
 	var out KeyBudget
 	var err error
@@ -527,6 +595,12 @@ func (l *Ledger) GetKeyBudget(ctx context.Context, keyID string) (KeyBudget, err
 		case errors.Is(err, sql.ErrNoRows):
 			memo.put(keyID, keyBudgetMemoEntry{found: false})
 		}
+	}
+	switch {
+	case err == nil:
+		l.putBudgetRow(keyID, out, true)
+	case errors.Is(err, sql.ErrNoRows):
+		l.putBudgetRow(keyID, KeyBudget{}, false)
 	}
 	return out, err
 }

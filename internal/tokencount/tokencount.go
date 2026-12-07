@@ -577,7 +577,29 @@ func memoStore(encoding string, fallback bool, sum [32]byte, count TokenCount) {
 // (20 tokens / 10%). Callers that need the wire-agnostic
 // reference (pre-send budget gates, which run before routing)
 // use CountPromptFull.
+// countWireLabel folds the wire labels that name the same framing rule
+// onto one label so they share a memo entry (A15 continuation-2). Only
+// "" folds onto the OpenAI wire: the framing switch and toolsJSONForWire
+// already give the two identical results (see CountPromptWire), so the
+// fold changes no count — it only stops a request paying for it twice.
+func countWireLabel(wire string) string {
+	if wire == "" {
+		return provider.WireFormatOpenAI
+	}
+	return wire
+}
+
 func CountPromptWire(model, wire string, req provider.ChatRequest) (TokenCount, error) {
+	// ONE LABEL PER RULE (A15 continuation-2, the count-once fix): the
+	// pre-routing sites that have no provider yet count under the empty
+	// wire, while the post-routing sites count the same request under
+	// the resolved wire. The framing rule below already treats "" as the
+	// OpenAI wire, and toolsJSONForWire produces the same JSON for both,
+	// so the two labels name ONE count — but they were two memo keys, so
+	// a request paid two full BPE counts. Folding "" onto the OpenAI
+	// label here (before the memo lookup and before the switch) makes the
+	// second call a memo hit: same number, counted once.
+	wire = countWireLabel(wire)
 	// Per-request memo (AUD-PERF-004): the same request is counted by
 	// several gates and again per hop; after the first count for a
 	// (model, wire) the result is reused. A request with no memo
