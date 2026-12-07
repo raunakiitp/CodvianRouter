@@ -513,6 +513,15 @@ var (
 	promptWireComputes atomic.Int64
 )
 
+// PromptWireComputes reports how many CountPromptWire calls have actually
+// recomputed the prompt from scratch since process start (a per-request
+// memo miss; AUD-PERF-004). Exported so the A15 lane-1B audit can assert,
+// from the router package, that ONE request computes its prompt count once
+// across the pre-send gates and the post-response reconcile - the fact that
+// makes the count's single remaining execution load-bearing rather than
+// skippable.
+func PromptWireComputes() int64 { return promptWireComputes.Load() }
+
 // memoLookup returns the cached count for (encoding, fallback, sum).
 func memoLookup(encoding string, fallback bool, sum [32]byte) (TokenCount, bool) {
 	memoMu.Lock()
