@@ -1549,7 +1549,7 @@ EXIT=0
 
 $ git ls-files | python3 scripts/check-naming.py
 === Whole-tree scan for prohibited brand references ===
-PASS: no prohibited references in 2101 tracked files.
+PASS: no prohibited references in 2103 tracked files.
 EXIT=0
 
 $ go test -buildvcs=false ./...
@@ -1562,6 +1562,13 @@ ok  	github.com/raunakiitp/codvian-router/internal/wire	(cached)
 ?   	github.com/raunakiitp/codvian-router/web	[no test files]
 EXIT=0
 ```
+
+The four gate commands above were re-run on the MERGED tree (this
+branch's commit plus `origin/main` @ 0b05171, merged after `main` moved
+underneath the PR) and all four are green there too. The README's
+pinned counts moved with the merge: 6,011 test functions (main added
+two) and 66 packages — the README states the merged tree's numbers, and
+`TestCLIDocsReadmeTestFuncCount` pins them.
 
 Two honest notes about the environment, neither caused by this change:
 
