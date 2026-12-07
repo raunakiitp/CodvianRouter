@@ -1939,3 +1939,41 @@ Fresh clone of `97ff4581`: `go build ./...` and `go vet ./...` clean,
 the naming gate PASS over the whole tree, the full suite green, **2,113
 tracked files, 67 packages (66 with tests), 6,041 test functions, 404
 route rows**, and the main CI green on the merge commit.
+
+
+### The provider client's transport: the structural fact behind one refuted hypothesis
+
+The latency lane's last hypothesis (never landed, since the lane was
+interrupted) was that the router's pooled transport defeats Go's
+`knownRoundTripperImpl` type switch. It is structurally true, and the
+consequence is worth recording even though it is NOT the binder:
+
+- `internal/provider/pool.go` builds `pooledTransport`, which EMBEDS
+  `*http.Transport` and adds its own `RoundTrip` (pool.go:284). Go's
+  `net/http/client.go:327` switches on the concrete type
+  (`case *Transport:`), so a `*pooledTransport` is NOT recognized.
+- With an unrecognized transport, `http.Client.setRequestCancel`
+  (client.go:362-365) takes the LEGACY path: it sets `Request.Cancel`,
+  starts a `time.Timer` and a goroutine per request, instead of the
+  context-deadline path the standard transport gets.
+- The router's provider client does use `http.Client.Do` with the pooled
+  transport (internal/provider/client.go:1918), so that legacy path is
+  the one the production path takes.
+
+**But it is not the binder, and the number is from this run**: the A/B
+that removed the client's `Timeout` entirely - a strict SUPERSET of that
+cost (with no deadline there is no timer and no goroutine at all) -
+moved the throughput from 1,809 to 1,862 req/s (+2.8%, noise). So the
+ceiling for "make the stdlib recognize the transport" is that same
++2.8%, which cannot close a 3.2x gap to the ok-rate target. The
+structural fix is therefore NOT made: a hot-path change in the provider
+client's transport for a within-noise gain is a worse trade than the
+measured risk, and this run's rule is that an unmeasured cost does not
+get a hot-path change.
+
+The remaining gap is still the provider client's own call path under
+concurrency (the router's `upstream_latency_ms` is 4 ms p50 while the
+bench client against the SAME zero-delay mock measures 0.52 ms p50),
+and it is NOT the pool sizing, NOT the client's timeout machinery, NOT
+the egress guard's per-dial policy check, and NOT the h2/type-switch
+path.
