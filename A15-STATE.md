@@ -1163,9 +1163,11 @@ test reports 2). The stage table confirms it: `tc_base` now has exactly
 one call per request.
 
 ### 3. Every stored response wrote SQLite synchronously, inside the request
-`BenchmarkPersistentCacheSetForTenant`: **375,815 ns/op** - ~376 us of
-the router's own per-request cost, and SQLite serialises writers, so it
-also capped throughput. The exact and semantic caches are now
+`BenchmarkPersistentCacheSetForTenant`: **375,815 ns/op before,
+1,335 ns/op after** (both measured on the final main `e8f6cca`, 200,000
+iterations, `-benchtime 200000x`) - **-374,480 ns/op, -99.6%, 281x** - so
+~376 us of the router's own per-request cost is gone. SQLite serialises
+writers, so that write also capped throughput. The exact and semantic caches are now
 **write-behind**: the entry is in memory immediately (a Get is ~25 ns) and
 reaches disk at the next snapshot.
 
