@@ -31,6 +31,8 @@
 package main
 
 import (
+	"math"
+
 	"bufio"
 	"context"
 	"encoding/json"
@@ -85,41 +87,8 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/strategytree"
 	"github.com/raunakiitp/codvian-router/internal/tray"
 	"github.com/raunakiitp/codvian-router/internal/webhooks"
-	"math"
 )
 
-// computeQualityScore computes the real quality signal for a (provider, model) pair
-// with hierarchical fallback:
-// 1. Pair-specific eval pass rate (from scheduled eval runs)
-// 2. Model-level eval pass rate (from scheduled eval runs, any provider)
-// 3. Pair error-free completion rate (success rate from real attempts)
-// 4. Provider-aggregated error-free completion rate
-// 5. Neutral (0.5 - unknownQualityPenalty = 0.45)
-//
-// The function uses recency-weighted confidence: newer signals weigh more.
-// For cold-start (few samples), epsilon exploration is applied.
-// recencyWeightedPassRate applies time-decay weighting to eval pass rate.
-// More recent runs have higher weight. If no run IDs, return pass rate as-is.
-// applyEpsilonExploration applies cold-start epsilon exploration.
-// For pairs with few samples, add exploration bonus to prevent
-// good new providers from being stuck.
-// Converges faster than 50 samples with recency-weighted confidence.
-// computeQualityScore computes the real quality signal for a (provider, model) pair
-// with hierarchical fallback:
-// 1. Pair-specific eval pass rate (from scheduled eval runs)
-// 2. Model-level eval pass rate (from scheduled eval runs, any provider)
-// 3. Pair error-free completion rate (success rate from real attempts)
-// 4. Provider-aggregated error-free completion rate
-// 5. Neutral (0.5 - unknownQualityPenalty = 0.45)
-//
-// The function uses recency-weighted confidence: newer signals weigh more.
-// For cold-start (few samples), epsilon exploration is applied.
-// recencyWeightedPassRate applies time-decay weighting to eval pass rate.
-// More recent runs have higher weight. If no run IDs, return pass rate as-is.
-// applyEpsilonExploration applies cold-start epsilon exploration.
-// For pairs with few samples, add exploration bonus to prevent
-// good new providers from being stuck.
-// Converges faster than 50 samples with recency-weighted confidence.
 // Version is the binary version printed on the startup line.
 const Version = "0.1.0"
 

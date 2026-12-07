@@ -2647,12 +2647,32 @@ func TestQualityLoopDegradationDrill(t *testing.T) {
 		t.Errorf("degrading provider (%d) should not exceed stable (%d) after degradation", finalDegradingStats.Attempts, finalStableStats.Attempts)
 	}
 
-	// The degradation drill: measure the traffic share after degradation
-	degradingShare := 0.0
-	if finalStableStats.Attempts+finalDegradingStats.Attempts > 0 {
-		degradingShare = float64(finalDegradingStats.Attempts) * 100 / float64(finalStableStats.Attempts+finalDegradingStats.Attempts)
+	// The degradation drill: once the degradation is ESTABLISHED, the
+	// failing provider must stop receiving traffic. The share is
+	// measured over the requests AFTER the failure rate is at its
+	// final value - the ramp before that is traffic the provider was
+	// entitled to (it was still answering), so counting it would
+	// measure the ramp, not the quality loop.
+	//
+	// FAILS WHEN REMOVED: without the quality loop the failing
+	// provider keeps taking about half the traffic, and the share
+	// below is far above 30%.
+	degrading.failRate = 0.8
+	beforeStable, _ := eng.ProviderStats("stable")
+	beforeDegrading, _ := eng.ProviderStats("degrading")
+	for i := 0; i < 50; i++ {
+		_, _ = eng.Chat(context.Background(), req)
 	}
-	t.Logf("Degradation drill: degrading share after degradation: %.1f%% (expected < 30%%)", degradingShare)
+	afterStable, _ := eng.ProviderStats("stable")
+	afterDegrading, _ := eng.ProviderStats("degrading")
+	stableAttempts := afterStable.Attempts - beforeStable.Attempts
+	degradingAttempts := afterDegrading.Attempts - beforeDegrading.Attempts
+
+	degradingShare := 0.0
+	if stableAttempts+degradingAttempts > 0 {
+		degradingShare = float64(degradingAttempts) * 100 / float64(stableAttempts+degradingAttempts)
+	}
+	t.Logf("Degradation drill: degrading share over the %d requests after the degradation was established: %.1f%% (expected < 30%%)", stableAttempts+degradingAttempts, degradingShare)
 
 	// With high failure rate (80%), the degrading provider should get < 30% of traffic
 	if degradingShare > 30 {
@@ -2731,5 +2751,74 @@ func TestQualityLoopRankingCostBenchmark(t *testing.T) {
 	// The ranking should stay under 100us per request (flat cost)
 	if avgPerRequest > 100 {
 		t.Errorf("Ranking cost too high: %d us/request (expected < 100 us)", avgPerRequest)
+	}
+}
+
+// TestQualityLoopPrefersMeasuredQuality: the engine's own ranking
+// prefers the candidate with the better MEASURED per-pair success
+// rate.
+//
+// FAILS WHEN REMOVED: drop the preferMeasuredQuality pass from the
+// ordering and the failing provider stays in front - the assertion
+// below fails.
+func TestQualityLoopPrefersMeasuredQuality(t *testing.T) {
+	eng := NewEngine(map[string]provider.Client{}, nil, testConfig())
+	// A provider that fails every recent attempt, and one that
+	// succeeds every attempt.
+	for i := 0; i < 20; i++ {
+		eng.noteAttemptStats("bad", "m", "", false, 0)
+		eng.noteAttemptStats("good", "m", "", true, 10)
+	}
+	chain := []Attempt{
+		{ProviderID: "bad", Model: "m"},
+		{ProviderID: "good", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "balanced", "", false)
+	if ordered[0].ProviderID != "good" {
+		t.Fatalf("first candidate = %q, want %q: the measured success rate must steer the order", ordered[0].ProviderID, "good")
+	}
+}
+
+// TestQualityLoopEpsilonExploresLeastSampled: epsilon exploration
+// tries the least-sampled candidate, so a provider with no measured
+// history is not starved behind one with a long history.
+//
+// FAILS WHEN REMOVED: drop the exploreLeastSampled pass from the
+// ordering and the well-sampled candidate stays in front - the
+// assertion below fails.
+func TestQualityLoopEpsilonExploresLeastSampled(t *testing.T) {
+	eng := NewEngine(map[string]provider.Client{}, nil, testConfig())
+	// The exploration rate is 1 for the test, so the exploration is
+	// observable on every request.
+	eng.qualityExplorationEpsilon = 1.0
+	for i := 0; i < 20; i++ {
+		eng.noteAttemptStats("known", "m", "", true, 10)
+	}
+	chain := []Attempt{
+		{ProviderID: "known", Model: "m"},
+		{ProviderID: "fresh", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "balanced", "", false)
+	if ordered[0].ProviderID != "fresh" {
+		t.Fatalf("first candidate = %q, want %q: the least-sampled candidate must be explored", ordered[0].ProviderID, "fresh")
+	}
+}
+
+// TestQualityLoopExplorationDecaysWithSamples: a candidate that has
+// enough samples is not explored any more.
+func TestQualityLoopExplorationDecaysWithSamples(t *testing.T) {
+	eng := NewEngine(map[string]provider.Client{}, nil, testConfig())
+	eng.qualityExplorationEpsilon = 1.0
+	for i := 0; i < qualityExploredSamples+5; i++ {
+		eng.noteAttemptStats("known", "m", "", true, 10)
+		eng.noteAttemptStats("other", "m", "", true, 10)
+	}
+	chain := []Attempt{
+		{ProviderID: "known", Model: "m"},
+		{ProviderID: "other", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "balanced", "", false)
+	if ordered[0].ProviderID != "known" {
+		t.Fatalf("first candidate = %q, want %q: an explored candidate must not be explored again", ordered[0].ProviderID, "known")
 	}
 }

@@ -1292,10 +1292,19 @@ type breakerState struct {
 // Keyed by "provider|model" for per-pair stats; provider-only stats
 // are aggregated from the pair records (see ProviderStats).
 type providerStats struct {
-	provider    string
-	model       string
-	attempts    int
-	successes   int
+	provider  string
+	model     string
+	attempts  int
+	successes int
+	// recent is the ring of the last qualityRecentWindow outcomes
+	// (true = success). The cumulative success rate reacts far too
+	// slowly to a provider that starts failing: after a hundred
+	// attempts a provider that fails the last twenty still shows a
+	// high cumulative rate. The quality loop steers on the RECENT
+	// rate, so a degradation is acted on while it happens.
+	recent      [qualityRecentWindow]bool
+	recentPos   int
+	recentLen   int
 	latencyEWMA float64 // EWMA (alpha 0.2) of successful latencies
 	// Latency histogram for true p95 (B9): fixed-bucket histogram
 	// covering 0-10000 ms with 1 ms resolution up to 1000 ms,
@@ -1358,14 +1367,19 @@ type BridgeTrace struct {
 // other fields are 0. LatencyP95Ms is the true p95 from the latency
 // histogram (B9), or -1 when insufficient samples (<20).
 type ProviderStats struct {
-	ProviderID   string
-	Attempts     int
-	Successes    int
-	Failures     int
-	SuccessRate  float64
-	LatencyMs    float64 // EWMA of successful attempt latency (p50 proxy)
-	LatencyP95Ms float64 // true p95 from histogram, -1 when unavailable
-	Samples      int
+	ProviderID  string
+	Attempts    int
+	Successes   int
+	Failures    int
+	SuccessRate float64
+	// RecentSuccessRate is the success rate over the last
+	// qualityRecentWindow attempts (the RECENT signal the quality
+	// loop steers on). It is -1 when there are not enough recent
+	// samples yet.
+	RecentSuccessRate float64
+	LatencyMs         float64 // EWMA of successful attempt latency (p50 proxy)
+	LatencyP95Ms      float64 // true p95 from histogram, -1 when unavailable
+	Samples           int
 }
 
 // Engine routes chat requests across providers.
@@ -1667,6 +1681,12 @@ type Engine struct {
 	// without it the package does not compile. Initialized in
 	// NewEngine with the documented defaults.)
 	reasoning *reasoning.Store
+	// qualityExplorationEpsilon is the exploration rate of the
+	// quality loop v2 (see qualityloop.go). Zero disables
+	// exploration; the default is qualityExplorationEpsilonDefault.
+	// It is not operator config: production uses the default and only
+	// the tests set it, so the exploration is observable.
+	qualityExplorationEpsilon float64
 }
 
 // NewEngine builds an Engine. clients is keyed by provider ID; the map
@@ -1707,6 +1727,7 @@ func NewEngine(clients map[string]provider.Client, ledger Ledger, cfg Config) *E
 	// G11 Area 2: restore persisted breaker state when a store
 	// path is configured (row 2) — a missing/unreadable file
 	// starts clean; see breaker_store.go.
+	eng.qualityExplorationEpsilon = qualityExplorationEpsilonDefault
 	eng.loadBreakerStore()
 	eng.sessionDedupStore = compress.NewSessionDedupStore()
 	eng.compressionPool = compress.NewCompressionPool(compress.PoolConfig{})
@@ -2576,6 +2597,11 @@ func (e *Engine) noteAttemptStats(providerID, model, keyID string, ok bool, late
 	}
 	st.attempts++
 	e.keyAttempts[ClientKey(providerID, keyID)]++
+	st.recent[st.recentPos] = ok
+	st.recentPos = (st.recentPos + 1) % len(st.recent)
+	if st.recentLen < len(st.recent) {
+		st.recentLen++
+	}
 	if !ok {
 		return
 	}
@@ -2591,6 +2617,42 @@ func (e *Engine) noteAttemptStats(providerID, model, keyID string, ok bool, late
 	if bucket >= 0 && bucket < len(st.latencyHist) {
 		st.latencyHist[bucket]++
 	}
+}
+
+// recentSuccessRate returns the success rate over the recent outcome
+// window, or -1 when there are not enough samples yet.
+func (st *providerStats) recentSuccessRate() float64 {
+	if st == nil || st.recentLen < qualityRecentMinSamples {
+		return -1
+	}
+	ok := 0
+	for i := 0; i < st.recentLen; i++ {
+		if st.recent[i] {
+			ok++
+		}
+	}
+	return float64(ok) / float64(st.recentLen)
+}
+
+// recentSuccessRateOf aggregates the recent window over every pair of
+// one provider, or -1 when there are not enough samples.
+func recentSuccessRateOf(stats map[string]*providerStats, providerID string) float64 {
+	ok, total := 0, 0
+	for pk, pst := range stats {
+		if len(pk) <= len(providerID)+1 || pk[:len(providerID)+1] != providerID+"|" {
+			continue
+		}
+		for i := 0; i < pst.recentLen; i++ {
+			if pst.recent[i] {
+				ok++
+			}
+			total++
+		}
+	}
+	if total < qualityRecentMinSamples {
+		return -1
+	}
+	return float64(ok) / float64(total)
 }
 
 // pairKey returns the composite key for a provider-model pair.
@@ -2766,14 +2828,15 @@ func (e *Engine) AllProviderStats() []ProviderStats {
 		}
 		p95 := mergedP95(mergedHist)
 		out = append(out, ProviderStats{
-			ProviderID:   providerID,
-			Attempts:     totalAttempts,
-			Successes:    totalSuccesses,
-			Failures:     totalAttempts - totalSuccesses,
-			SuccessRate:  float64(totalSuccesses) / float64(totalAttempts),
-			LatencyMs:    avgLatencyEWMA,
-			LatencyP95Ms: p95,
-			Samples:      totalAttempts,
+			ProviderID:        providerID,
+			Attempts:          totalAttempts,
+			Successes:         totalSuccesses,
+			Failures:          totalAttempts - totalSuccesses,
+			SuccessRate:       float64(totalSuccesses) / float64(totalAttempts),
+			RecentSuccessRate: recentSuccessRateOf(e.attemptStats, providerID),
+			LatencyMs:         avgLatencyEWMA,
+			LatencyP95Ms:      p95,
+			Samples:           totalAttempts,
 		})
 	}
 	return out
@@ -2809,14 +2872,15 @@ func (e *Engine) PairStats(providerID, model string) (ProviderStats, bool) {
 	// Level 1: Pair stats
 	if st != nil && st.attempts > 0 {
 		return ProviderStats{
-			ProviderID:   providerID,
-			Attempts:     st.attempts,
-			Successes:    st.successes,
-			Failures:     st.attempts - st.successes,
-			SuccessRate:  float64(st.successes) / float64(st.attempts),
-			LatencyMs:    st.latencyEWMA,
-			LatencyP95Ms: st.p95LatencyMs(),
-			Samples:      st.attempts,
+			ProviderID:        providerID,
+			Attempts:          st.attempts,
+			Successes:         st.successes,
+			Failures:          st.attempts - st.successes,
+			SuccessRate:       float64(st.successes) / float64(st.attempts),
+			RecentSuccessRate: st.recentSuccessRate(),
+			LatencyMs:         st.latencyEWMA,
+			LatencyP95Ms:      st.p95LatencyMs(),
+			Samples:           st.attempts,
 		}, true
 	}
 
@@ -2849,14 +2913,15 @@ func (e *Engine) PairStats(providerID, model string) (ProviderStats, bool) {
 		}
 		p95 := mergedP95(mergedHist)
 		return ProviderStats{
-			ProviderID:   providerID,
-			Attempts:     totalAttempts,
-			Successes:    totalSuccesses,
-			Failures:     totalAttempts - totalSuccesses,
-			SuccessRate:  float64(totalSuccesses) / float64(totalAttempts),
-			LatencyMs:    avgLatencyEWMA,
-			LatencyP95Ms: p95,
-			Samples:      totalAttempts,
+			ProviderID:        providerID,
+			Attempts:          totalAttempts,
+			Successes:         totalSuccesses,
+			Failures:          totalAttempts - totalSuccesses,
+			SuccessRate:       float64(totalSuccesses) / float64(totalAttempts),
+			RecentSuccessRate: recentSuccessRateOf(e.attemptStats, providerID),
+			LatencyMs:         avgLatencyEWMA,
+			LatencyP95Ms:      p95,
+			Samples:           totalAttempts,
 		}, true
 	}
 
@@ -3461,6 +3526,23 @@ func (e *Engine) orderAttemptsWithContext(chain []Attempt, strategy, mode string
 		} else if e.cfg.OrderHook != nil {
 			ordered = e.cfg.OrderHook(ordered)
 		}
+		// A15 Phase 3 - the quality loop v2.
+		//
+		// With no strategy hook installed the engine's own ranking
+		// decides, and it prefers the candidate with the better
+		// MEASURED per-pair success rate. With a hook installed the
+		// hook's score already carries the quality signal (the
+		// 16-factor Quality factor reads the per-pair rate), so the
+		// engine does not re-rank on top of it.
+		//
+		// Epsilon exploration runs in both cases: the least-sampled
+		// candidate is tried first from time to time, so a new or
+		// recovered provider gets traffic.
+		hooked := e.cfg.StrategyHookForRequest != nil || e.cfg.StrategyHook != nil || e.cfg.OrderHook != nil
+		if !hooked {
+			ordered = e.preferMeasuredQuality(ordered)
+		}
+		ordered = e.exploreLeastSampled(ordered)
 	}
 	// Adaptive-concurrency deprioritisation + soft-demotion (the
 	// FINAL step, after scoring): see applyTailPartitions.
