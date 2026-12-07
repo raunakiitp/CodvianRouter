@@ -546,11 +546,23 @@ func Apply(ctx context.Context, req *provider.ChatRequest, cfg *PreBudgetConfig)
 
 	// If prompt fits within max tokens, try to select the smallest sufficient model
 	if originalTokens <= maxTokens || originalTokens == 0 {
-		// Only auto-select model if the request has a virtual model (auto/*, intent/*)
-		// or no model at all. Explicit concrete models are respected.
-		isVirtualModel := strings.HasPrefix(req.Model, "auto/")
+		// A NAMED model is never replaced: it is the caller's or the
+		// router's choice.
+		//
+		// That includes the auto-router's own auto/<tier> namespace
+		// (auto/coding and friends): the auto-router resolves that
+		// tier to a concrete model and the budget check follows the
+		// resolution, so replacing it here would pre-empt the
+		// auto-router and hand the request to a model the operator
+		// never chose. It includes this policy's intent/* namespace,
+		// which is the caller's explicit override.
+		//
+		// The rule-based selection therefore applies to a request
+		// that names no model at all - the one case where there is
+		// nothing to override. The trim and refuse actions apply
+		// whatever the request names.
 		isIntentModel := strings.HasPrefix(req.Model, "intent/")
-		hasExplicitModel := req.Model != "" && !isVirtualModel
+		hasExplicitModel := req.Model != ""
 
 		// Action (a): pick smallest sufficient model by RULE (only for virtual/empty models)
 		if !hasExplicitModel {

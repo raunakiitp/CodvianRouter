@@ -1324,3 +1324,26 @@ exact starting points are:
   is not written.
 
 None of the four is represented anywhere as done.
+
+
+### Phase 2 contract note - a NAMED model is never replaced
+
+The rule-based model selection applies to a request that names **no**
+model. A request that names one keeps it, and that includes:
+
+- the **auto-router's own `auto/<tier>` namespace** (`auto/coding` and
+  friends). The auto-router resolves that tier to a concrete model and
+  the budget check follows that resolution. An earlier version of this
+  policy replaced `auto/coding` with a rule-selected model, which
+  pre-empted the auto-router: `TestKeyBudgetAutoModelResolvesForCheck`
+  failed in CI (the request was handed to `gpt-4o-mini` instead of the
+  operator's priced model) - the fix is in this branch.
+- this policy's own `intent/*` namespace, which is the caller's
+  explicit override.
+
+The trim and refuse actions apply whatever the request names: a 70k
+token request with an explicit model is still trimmed or refused.
+
+Proven by `TestPreBudgetAutoRouterNamespaceRespected`: with the
+namespace hijacked again the model comes back changed and the test
+fails.

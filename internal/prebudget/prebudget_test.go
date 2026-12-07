@@ -14,7 +14,7 @@ func TestPreBudgetModelSelect(t *testing.T) {
 	cfg := DefaultPreBudgetConfig()
 	// Use a small prompt that fits in tiny tier
 	req := &provider.ChatRequest{
-		Model: "auto/fast", // virtual model - should be resolved
+		Model: "", // no model named - the rule may pick the smallest sufficient one
 		Messages: []provider.Message{
 			{Role: "user", Content: "Hello"},
 		},
@@ -29,8 +29,8 @@ func TestPreBudgetModelSelect(t *testing.T) {
 	if result.Decision.ActionTaken != "model_select" {
 		t.Errorf("ActionTaken = %q, want \"model_select\"", result.Decision.ActionTaken)
 	}
-	if result.Request.Model == "auto/fast" {
-		t.Error("Model should have been changed from virtual model")
+	if result.Request.Model == "" {
+		t.Error("Model should have been chosen for a request that named none")
 	}
 	t.Logf("Selected model: %s, tier: %s", result.Decision.SelectedModel, result.Decision.SelectedTier)
 }
@@ -286,7 +286,7 @@ func TestPreBudgetFailWhenRemovedModelSelect(t *testing.T) {
 	// this test will fail because the virtual model won't be resolved
 	cfg := DefaultPreBudgetConfig()
 	req := &provider.ChatRequest{
-		Model: "auto/fast",
+		Model: "",
 		Messages: []provider.Message{
 			{Role: "user", Content: "Hello"},
 		},
@@ -298,9 +298,9 @@ func TestPreBudgetFailWhenRemovedModelSelect(t *testing.T) {
 		t.Fatalf("Apply failed: %v", err)
 	}
 
-	// The virtual model should be resolved to a concrete model
-	if result.Request.Model == "auto/fast" {
-		t.Error("FAIL: Virtual model was not resolved - model selection logic may have been removed")
+	// A request that named no model gets one
+	if result.Request.Model == "" {
+		t.Error("FAIL: no model was chosen - model selection logic may have been removed")
 	}
 	if result.Decision.ActionTaken != "model_select" {
 		t.Errorf("FAIL: ActionTaken = %q, want \"model_select\" - model selection logic may have been removed", result.Decision.ActionTaken)
@@ -463,5 +463,37 @@ func TestPreBudgetConstantSessionID(t *testing.T) {
 	// Just verify the key prefix stability properties
 	if len(result.Request.Messages) > 10 {
 		t.Errorf("Should have reasonable number of messages, got %d", len(result.Request.Messages))
+	}
+}
+
+// The auto-router owns the auto/<tier> namespace: the pre-routing
+// policy must never replace such a model. The auto-router resolves
+// the tier to a concrete model and the budget check follows that
+// resolution, so a policy that pre-empted it would route the request
+// to a model the operator never chose.
+//
+// FAILS WHEN REMOVED: treat auto/<tier> as this policy's own virtual
+// namespace again (select a model for it) and the model comes back
+// changed - the assertion below fails.
+func TestPreBudgetAutoRouterNamespaceRespected(t *testing.T) {
+	cfg := DefaultPreBudgetConfig()
+	for _, model := range []string{"auto/coding", "auto/general", "auto/fast"} {
+		req := &provider.ChatRequest{
+			Model: model,
+			Messages: []provider.Message{
+				{Role: "user", Content: "Write a Python function to reverse a string"},
+			},
+		}
+		req.SetTokenCountMemo(tokencount.NewRequestMemo())
+		result, err := Apply(context.Background(), req, cfg)
+		if err != nil {
+			t.Fatalf("Apply(%s) failed: %v", model, err)
+		}
+		if result.Request.Model != model {
+			t.Fatalf("Apply(%s) changed the model to %q - the auto-router owns that namespace", model, result.Request.Model)
+		}
+		if result.Decision.ActionTaken == "model_select" {
+			t.Fatalf("Apply(%s) took the model_select action - the auto-router owns that namespace", model)
+		}
 	}
 }
