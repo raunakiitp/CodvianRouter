@@ -1749,7 +1749,7 @@ func (e *Engine) CompressionPool() *compress.CompressionPool {
 
 // Stop stops the background breaker prober. Safe to call multiple
 func (e *Engine) Stop() {
-// times; idempotent after the first call.
+	// times; idempotent after the first call.
 	if e.proberStop != nil {
 		e.proberStop()
 		e.proberStop = nil
@@ -3552,8 +3552,6 @@ func (e *Engine) preScreenAttempts(ordered []Attempt, mode string, trace *routet
 	}
 	return filtered
 }
-
-
 
 // BreakerOpenForProvider reports whether the provider's circuit
 // breaker is currently OPEN (M3 Area 1, PARITY row 394): the

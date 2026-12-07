@@ -15,9 +15,9 @@ import (
 func TestBreakerProberEagerRecovery(t *testing.T) {
 	// Use a short open window for testing
 	cfg := Config{
-		HedgeDelay:       -1,
-		BreakerOpenFor:   50 * time.Millisecond,
-		AuthProfileFor:   func(providerID string) AuthProfile { return AuthProfileOAuth },
+		HedgeDelay:     -1,
+		BreakerOpenFor: 50 * time.Millisecond,
+		AuthProfileFor: func(providerID string) AuthProfile { return AuthProfileOAuth },
 	}
 	eng := NewEngine(map[string]provider.Client{"a": okClient("aye")}, nil, cfg)
 	// Give the prober time to start
@@ -62,9 +62,9 @@ func TestBreakerProberLazyVsEager(t *testing.T) {
 	// This test documents the expected eager behavior.
 	// If the prober is removed, the eager behavior becomes lazy.
 	cfg := Config{
-		HedgeDelay:       -1,
-		BreakerOpenFor:   50 * time.Millisecond,
-		AuthProfileFor:   func(providerID string) AuthProfile { return AuthProfileOAuth },
+		HedgeDelay:     -1,
+		BreakerOpenFor: 50 * time.Millisecond,
+		AuthProfileFor: func(providerID string) AuthProfile { return AuthProfileOAuth },
 	}
 	eng := NewEngine(map[string]provider.Client{"a": okClient("aye")}, nil, cfg)
 	time.Sleep(20 * time.Millisecond)
@@ -72,15 +72,15 @@ func TestBreakerProberLazyVsEager(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		eng.breakerFailure("a", "boom")
 	}
-	
+
 	// Wait for open window to elapse
 	time.Sleep(100 * time.Millisecond)
-	
+
 	// With eager prober: breakerAllow should work immediately (prober already flipped to HALF_OPEN)
 	// This is the key test: it should work WITHOUT any prior read
 	if !eng.breakerAllow("a") {
 		t.Fatal("eager prober: breakerAllow should work immediately after window elapses")
 	}
-	
+
 	eng.Stop()
 }

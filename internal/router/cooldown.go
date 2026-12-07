@@ -377,16 +377,12 @@ func isRetryableFailure(err error) bool {
 // present=false when the error carries none — only RateLimitError
 // carries one; other retryable errors cool down from the 5 s base).
 
-
-
-
 // ClampCooldowns clears all cooldowns (hard and soft) for the
 // given provider. If provider is empty, clears cooldowns for
 // ALL providers. This is called when a plan/budget reset happens
 // (e.g. a budget window rolls over or a manual reset is triggered)
 // so that cooled providers become immediately eligible instead of
 // waiting out the full exponential backoff.
-
 
 func retryAfterOf(err error) (time.Duration, bool) {
 	if ra, present, ok := rateLimitHint(err); ok {
