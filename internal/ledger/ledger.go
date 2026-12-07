@@ -765,6 +765,20 @@ type Ledger struct {
 	spentSumMu      sync.Mutex
 	settledSumCache map[string]settledSumEntry
 
+	// budgetRowMu guards budgetRowCache: the key_budgets ROW (the
+	// limits and reset policy, not the spend) as last read or
+	// written. The pre-body admission check reads that row on every
+	// request, and the 2026-12-07 latency profile put that SQLite
+	// read at ~92us of CPU per request - the single largest
+	// request-path database cost. The router is the only writer, so
+	// every API write invalidates its key's entry (and the DB import
+	// path clears the lot); the short TTL only bounds a row changed
+	// behind the API's back. Spend is NOT cached here - that is
+	// settledSumCache's job - so fail-closed enforcement keeps its
+	// exact spend read.
+	budgetRowMu    sync.Mutex
+	budgetRowCache map[string]budgetRowEntry
+
 	// FailClosed enables "never bill me" mode: once a key's budget is
 	// exhausted (spent >= cap, including a cap of 0), CheckBudget
 	// refuses the request. When false, an exhausted budget is only a
