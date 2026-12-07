@@ -1289,7 +1289,11 @@ type breakerState struct {
 }
 
 // providerStats is the mutable live record behind ProviderStats.
+// Keyed by "provider|model" for per-pair stats; provider-only stats
+// are aggregated from the pair records (see ProviderStats).
 type providerStats struct {
+	provider    string
+	model       string
 	attempts    int
 	successes   int
 	latencyEWMA float64 // EWMA (alpha 0.2) of successful latencies
@@ -2550,7 +2554,7 @@ func (e *Engine) recordRoutingProvider(strategy, model, providerID string) {
 }
 
 // noteAttemptStats records one real upstream attempt in the live
-// per-provider stats: successes feed the latency EWMA (alpha 0.2),
+// per-(provider, model) pair stats: successes feed the latency EWMA (alpha 0.2),
 // failures count against the success rate. It also counts the
 // attempt per (provider, key) in keyAttempts — the live record
 // behind the account-level "least-used" fallback ordering (M3
@@ -2558,16 +2562,17 @@ func (e *Engine) recordRoutingProvider(strategy, model, providerID string) {
 // reached a provider (called=true) and were not cancelled by the
 // caller or by the engine's own deadline — a cancellation says
 // nothing about the provider.
-func (e *Engine) noteAttemptStats(providerID, keyID string, ok bool, latencyMs int64) {
+func (e *Engine) noteAttemptStats(providerID, model, keyID string, ok bool, latencyMs int64) {
 	if providerID == "" {
 		return
 	}
+	pairKey := pairKey(providerID, model)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	st := e.attemptStats[providerID]
+	st := e.attemptStats[pairKey]
 	if st == nil {
-		st = &providerStats{}
-		e.attemptStats[providerID] = st
+		st = &providerStats{provider: providerID, model: model}
+		e.attemptStats[pairKey] = st
 	}
 	st.attempts++
 	e.keyAttempts[ClientKey(providerID, keyID)]++
@@ -2586,6 +2591,11 @@ func (e *Engine) noteAttemptStats(providerID, keyID string, ok bool, latencyMs i
 	if bucket >= 0 && bucket < len(st.latencyHist) {
 		st.latencyHist[bucket]++
 	}
+}
+
+// pairKey returns the composite key for a provider-model pair.
+func pairKey(providerID, model string) string {
+	return providerID + "|" + model
 }
 
 // latencyBucket returns the histogram bucket index for a latency in ms.
@@ -2627,47 +2637,179 @@ func (st *providerStats) p95LatencyMs() float64 {
 	return -1
 }
 
-// ProviderStats returns the live attempt record for one provider,
-// and whether it has any recorded attempts yet. No attempts means
-// no signal — the caller must treat that as unknown, never as
-// fast/reliable.
+// ProviderStats returns the live attempt record for one provider
+// AGGREGATED across all models, and whether it has any recorded
+// attempts yet. No attempts means no signal — the caller must
+// treat that as unknown, never as fast/reliable.
+// The aggregation sums attempts/successes, computes a weighted
+// average of latency EWMA (by successes), and merges histograms
+// for the true p95. This is the hierarchical fallback: pair stats
+// exist in attemptStats (keyed by "provider|model"), provider
+// stats are derived from them.
 func (e *Engine) ProviderStats(providerID string) (ProviderStats, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	st := e.attemptStats[providerID]
-	if st == nil || st.attempts == 0 {
+	var totalAttempts, totalSuccesses int
+	var totalLatencyEWMA float64
+	var mergedHist [1901]int
+	hasData := false
+	for pairKey, st := range e.attemptStats {
+		// Check if this pair belongs to the provider
+		if len(pairKey) > len(providerID)+1 && pairKey[:len(providerID)+1] == providerID+"|" {
+			if st.attempts == 0 {
+				continue
+			}
+			hasData = true
+			totalAttempts += st.attempts
+			totalSuccesses += st.successes
+			// Weight the EWMA by successes
+			if st.successes > 0 {
+				totalLatencyEWMA += st.latencyEWMA * float64(st.successes)
+			}
+			// Merge histograms
+			for i, c := range st.latencyHist {
+				mergedHist[i] += c
+			}
+		}
+	}
+	if !hasData || totalAttempts == 0 {
 		return ProviderStats{ProviderID: providerID}, false
 	}
+	var avgLatencyEWMA float64
+	if totalSuccesses > 0 {
+		avgLatencyEWMA = totalLatencyEWMA / float64(totalSuccesses)
+	}
+	// Compute p95 from merged histogram
+	p95 := mergedP95(mergedHist)
 	return ProviderStats{
 		ProviderID:   providerID,
-		Attempts:     st.attempts,
-		Successes:    st.successes,
-		Failures:     st.attempts - st.successes,
-		SuccessRate:  float64(st.successes) / float64(st.attempts),
-		LatencyMs:    st.latencyEWMA,
-		LatencyP95Ms: st.p95LatencyMs(),
-		Samples:      st.attempts,
+		Attempts:     totalAttempts,
+		Successes:    totalSuccesses,
+		Failures:     totalAttempts - totalSuccesses,
+		SuccessRate:  float64(totalSuccesses) / float64(totalAttempts),
+		LatencyMs:    avgLatencyEWMA,
+		LatencyP95Ms: p95,
+		Samples:      totalAttempts,
 	}, true
 }
 
+// mergedP95 computes the p95 from a merged histogram.
+func mergedP95(hist [1901]int) float64 {
+	total := 0
+	for _, c := range hist {
+		total += c
+	}
+	if total < 20 {
+		return -1
+	}
+	target := int(float64(total) * 0.95)
+	sum := 0
+	for i, c := range hist {
+		sum += c
+		if sum >= target {
+			if i <= 1000 {
+				return float64(i)
+			}
+			return float64(1010 + (i-1001)*10)
+		}
+	}
+	return -1
+}
+
 // AllProviderStats returns the live attempt record for every provider
-// with at least one recorded attempt, in provider-ID order. Empty
-// before any request: an honest empty state, never invented signals.
+// AGGREGATED across all models, in provider-ID order. Empty before
+// any request: an honest empty state, never invented signals.
 func (e *Engine) AllProviderStats() []ProviderStats {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	ids := make([]string, 0, len(e.attemptStats))
-	for id, st := range e.attemptStats {
-		if st.attempts > 0 {
-			ids = append(ids, id)
+	// Collect unique provider IDs from pair keys
+	providerSet := make(map[string]bool)
+	for pairKey := range e.attemptStats {
+		if idx := findPairSeparator(pairKey); idx > 0 {
+			providerSet[pairKey[:idx]] = true
 		}
+	}
+	ids := make([]string, 0, len(providerSet))
+	for id := range providerSet {
+		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	out := make([]ProviderStats, 0, len(ids))
-	for _, id := range ids {
-		st := e.attemptStats[id]
+	for _, providerID := range ids {
+		// Aggregate using ProviderStats logic (without locking)
+		var totalAttempts, totalSuccesses int
+		var totalLatencyEWMA float64
+		var mergedHist [1901]int
+		hasData := false
+		for pairKey, st := range e.attemptStats {
+			if len(pairKey) > len(providerID)+1 && pairKey[:len(providerID)+1] == providerID+"|" {
+				if st.attempts == 0 {
+					continue
+				}
+				hasData = true
+				totalAttempts += st.attempts
+				totalSuccesses += st.successes
+				if st.successes > 0 {
+					totalLatencyEWMA += st.latencyEWMA * float64(st.successes)
+				}
+				for i, c := range st.latencyHist {
+					mergedHist[i] += c
+				}
+			}
+		}
+		if !hasData || totalAttempts == 0 {
+			continue
+		}
+		var avgLatencyEWMA float64
+		if totalSuccesses > 0 {
+			avgLatencyEWMA = totalLatencyEWMA / float64(totalSuccesses)
+		}
+		p95 := mergedP95(mergedHist)
 		out = append(out, ProviderStats{
-			ProviderID:   id,
+			ProviderID:   providerID,
+			Attempts:     totalAttempts,
+			Successes:    totalSuccesses,
+			Failures:     totalAttempts - totalSuccesses,
+			SuccessRate:  float64(totalSuccesses) / float64(totalAttempts),
+			LatencyMs:    avgLatencyEWMA,
+			LatencyP95Ms: p95,
+			Samples:      totalAttempts,
+		})
+	}
+	return out
+}
+
+// findPairSeparator returns the index of the first "|" in a pair key,
+// or -1 if not found.
+func findPairSeparator(pairKey string) int {
+	for i := 0; i < len(pairKey); i++ {
+		if pairKey[i] == '|' {
+			return i
+		}
+	}
+	return -1
+}
+
+// PairStats returns the live attempt record for a specific
+// (provider, model) pair, with hierarchical fallback:
+// 1. Pair stats (if available)
+// 2. Provider-aggregated stats (if pair has no data but provider has data)
+// 3. nil/false (no signal at any level)
+//
+// This implements the hierarchical fallback required for the quality
+// loop v2: per-pair outcome stats with fallback to provider stats
+// then to neutral.
+func (e *Engine) PairStats(providerID, model string) (ProviderStats, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	pairKey := providerID + "|" + model
+	st := e.attemptStats[pairKey]
+
+	// Level 1: Pair stats
+	if st != nil && st.attempts > 0 {
+		return ProviderStats{
+			ProviderID:   providerID,
 			Attempts:     st.attempts,
 			Successes:    st.successes,
 			Failures:     st.attempts - st.successes,
@@ -2675,10 +2817,54 @@ func (e *Engine) AllProviderStats() []ProviderStats {
 			LatencyMs:    st.latencyEWMA,
 			LatencyP95Ms: st.p95LatencyMs(),
 			Samples:      st.attempts,
-		})
+		}, true
 	}
-	return out
+
+	// Level 2: Provider-aggregated fallback
+	// Reuse the ProviderStats aggregation logic
+	var totalAttempts, totalSuccesses int
+	var totalLatencyEWMA float64
+	var mergedHist [1901]int
+	hasData := false
+	for pk, pst := range e.attemptStats {
+		if len(pk) > len(providerID)+1 && pk[:len(providerID)+1] == providerID+"|" {
+			if pst.attempts == 0 {
+				continue
+			}
+			hasData = true
+			totalAttempts += pst.attempts
+			totalSuccesses += pst.successes
+			if pst.successes > 0 {
+				totalLatencyEWMA += pst.latencyEWMA * float64(pst.successes)
+			}
+			for i, c := range pst.latencyHist {
+				mergedHist[i] += c
+			}
+		}
+	}
+	if hasData && totalAttempts > 0 {
+		var avgLatencyEWMA float64
+		if totalSuccesses > 0 {
+			avgLatencyEWMA = totalLatencyEWMA / float64(totalSuccesses)
+		}
+		p95 := mergedP95(mergedHist)
+		return ProviderStats{
+			ProviderID:   providerID,
+			Attempts:     totalAttempts,
+			Successes:    totalSuccesses,
+			Failures:     totalAttempts - totalSuccesses,
+			SuccessRate:  float64(totalSuccesses) / float64(totalAttempts),
+			LatencyMs:    avgLatencyEWMA,
+			LatencyP95Ms: p95,
+			Samples:      totalAttempts,
+		}, true
+	}
+
+	// Level 3: No signal
+	return ProviderStats{ProviderID: providerID}, false
 }
+
+
 
 // withDeadline wraps ctx in the per-combo deadline budget when one
 // is configured (Config.DeadlineBudget > 0). The returned cancel
@@ -4771,7 +4957,7 @@ func (e *Engine) noteSuccess(trace *routetrace.RouteTrace, res attemptResult, re
 	// turn — or a failover — can restore it.
 	e.captureReasoning(req, res.resp)
 	if res.called {
-		e.noteAttemptStats(res.att.ProviderID, res.att.KeyID, true, res.latencyMs)
+		e.noteAttemptStats(res.att.ProviderID, res.att.Model, res.att.KeyID, true, res.latencyMs)
 	}
 	if e.ledger != nil && res.called {
 		usage := provider.Usage{}
@@ -4839,7 +5025,7 @@ func (e *Engine) noteFailure(trace *routetrace.RouteTrace, res attemptResult, co
 	// nothing about the provider). Rate limits count as failures
 	// — the provider did not serve the request.
 	if res.called && !errors.Is(res.err, context.Canceled) && !errors.Is(res.err, context.DeadlineExceeded) {
-		e.noteAttemptStats(res.att.ProviderID, res.att.KeyID, false, res.latencyMs)
+		e.noteAttemptStats(res.att.ProviderID, res.att.Model, res.att.KeyID, false, res.latencyMs)
 	}
 	if e.ledger != nil && res.called {
 		// Failed attempt: record the usage the upstream
@@ -7449,7 +7635,7 @@ attemptLoop:
 		switch outcome {
 		case streamDone:
 			addTraceAttemptStreamReasoning(trace, streamAtt, lat, "success", nil, pr, "done", label)
-			e.noteAttemptStats(streamAtt.ProviderID, streamAtt.KeyID, true, lat)
+			e.noteAttemptStats(streamAtt.ProviderID, streamAtt.Model, streamAtt.KeyID, true, lat)
 			if e.ledger != nil {
 				// G1 (streaming usage accounting): the Done event
 				// carries the upstream's reassembled response, and
@@ -7653,7 +7839,7 @@ attemptLoop:
 			// (except caller/engine cancellations, which say
 			// nothing about the provider).
 			if !errors.Is(serr, context.Canceled) && !errors.Is(serr, context.DeadlineExceeded) {
-				e.noteAttemptStats(streamAtt.ProviderID, streamAtt.KeyID, false, lat)
+				e.noteAttemptStats(streamAtt.ProviderID, streamAtt.Model, streamAtt.KeyID, false, lat)
 			}
 			if e.ledger != nil {
 				// Failed stream: usage unknown to the engine.
@@ -7800,7 +7986,7 @@ attemptLoop:
 			// served nothing — a failed attempt.
 			addTraceAttemptPrereadReasoning(trace, streamAtt, lat, "empty_stream", serr, pr, label)
 			if !errors.Is(serr, context.Canceled) && !errors.Is(serr, context.DeadlineExceeded) {
-				e.noteAttemptStats(streamAtt.ProviderID, streamAtt.KeyID, false, lat)
+				e.noteAttemptStats(streamAtt.ProviderID, streamAtt.Model, streamAtt.KeyID, false, lat)
 			}
 			if e.ledger != nil {
 				// Empty stream: usage unknown to the engine.

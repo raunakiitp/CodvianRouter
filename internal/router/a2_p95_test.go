@@ -10,10 +10,10 @@ func TestProviderStatsP95FromHistogram(t *testing.T) {
 	// 18 samples at 100 ms and 2 at 5000 ms: the histogram p95 (the 19th of
 	// 20 values) is 5000 ms, while the p50 EWMA stays well under 3000 ms.
 	for i := 0; i < 18; i++ {
-		eng.noteAttemptStats("p1", "", true, 100)
+		eng.noteAttemptStats("p1", "model", "", true, 100)
 	}
 	for i := 0; i < 2; i++ {
-		eng.noteAttemptStats("p1", "", true, 5000)
+		eng.noteAttemptStats("p1", "model", "", true, 5000)
 	}
 	st, ok := eng.ProviderStats("p1")
 	if !ok {
@@ -30,7 +30,7 @@ func TestProviderStatsP95FromHistogram(t *testing.T) {
 func TestProviderStatsP95UnavailableBelow20Samples(t *testing.T) {
 	eng := NewEngine(nil, nil, testConfig())
 	for i := 0; i < 10; i++ {
-		eng.noteAttemptStats("p1", "", true, 100)
+		eng.noteAttemptStats("p1", "model", "", true, 100)
 	}
 	st, ok := eng.ProviderStats("p1")
 	if !ok {

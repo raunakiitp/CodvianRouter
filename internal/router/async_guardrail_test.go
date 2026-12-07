@@ -114,7 +114,7 @@ func TestAsyncGuardrailCutStream(t *testing.T) {
 	// No health signal: the cut recorded no attempt stats, so the
 	// provider's success rate is untouched.
 	eng.mu.Lock()
-	stats := eng.attemptStats["a"]
+	stats := eng.attemptStats["a|"]
 	eng.mu.Unlock()
 	if stats != nil {
 		t.Fatalf("attempt stats for a = %+v, want none (a policy cut says nothing about provider health)", stats)

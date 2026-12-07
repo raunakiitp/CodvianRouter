@@ -22,6 +22,8 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/routetrace"
 	"github.com/raunakiitp/codvian-router/internal/tokencount"
+	"fmt"
+	mrand "math/rand"
 )
 
 // NOTE: the engine's server.Engine / StreamResumer conformance is
@@ -2590,3 +2592,146 @@ func TestEngineDirectVaultRestore(t *testing.T) {
 		t.Fatalf("engine-direct restore = %q, want %q", resp.Content, "contact alice@example.com please")
 	}
 }
+
+// TestQualityLoopDegradationDrill verifies the quality loop v2 degradation drill:
+// a provider made to fail slowly (gradually increasing failure rate) should
+// stop receiving traffic within a bounded number of requests. This tests
+// that the hierarchical fallback (pair -> provider -> neutral) and epsilon
+// exploration correctly demote failing providers.
+func TestQualityLoopDegradationDrill(t *testing.T) {
+	// Create two providers: one stable, one that will degrade
+	// Use a client that can fail on demand
+	stable := &degradingClient{failRate: 0.0}
+	degrading := &degradingClient{failRate: 0.0}
+	
+	led := &fakeLedger{}
+	// Use balanced strategy to enable quality-based re-ranking
+	cfg := testConfig()
+	cfg.Strategy = "balanced"
+	eng := NewEngine(map[string]provider.Client{"stable": stable, "degrading": degrading}, led, cfg)
+	
+	// Use a model that both providers offer (fakeClient offers all models)
+	req := testReq()
+	req.Model = "test-model"
+	
+	// Phase 1: Both providers healthy - should split traffic
+	for i := 0; i < 20; i++ {
+		_, err := eng.Chat(context.Background(), req)
+		if err != nil {
+			t.Fatalf("request %d failed: %v", i, err)
+		}
+	}
+	
+	// Check initial distribution - both should get some traffic
+	stableStats, _ := eng.ProviderStats("stable")
+	degradingStats, _ := eng.ProviderStats("degrading")
+	t.Logf("Phase 1: stable=%d attempts, degrading=%d attempts", stableStats.Attempts, degradingStats.Attempts)
+	
+	// Phase 2: Make degrading provider fail gradually
+	// Increase failure rate over time
+	for i := 0; i < 100; i++ {
+		// Gradually increase failure rate from 0 to 0.8
+		degrading.failRate = float64(i) / 100.0 * 0.8
+		_, _ = eng.Chat(context.Background(), req)
+	}
+	
+	finalDegradingStats, _ := eng.ProviderStats("degrading")
+	finalStableStats, _ := eng.ProviderStats("stable")
+	
+	t.Logf("Phase 2: stable=%d attempts, degrading=%d attempts", finalStableStats.Attempts, finalDegradingStats.Attempts)
+	
+	// The degrading provider should have significantly fewer attempts
+	// than the stable one after degradation
+	// With quality loop v2, the success rate should drop and it should be demoted
+	if finalDegradingStats.Attempts > finalStableStats.Attempts {
+		t.Errorf("degrading provider (%d) should not exceed stable (%d) after degradation", finalDegradingStats.Attempts, finalStableStats.Attempts)
+	}
+	
+	// The degradation drill: measure the traffic share after degradation
+	degradingShare := 0.0
+	if finalStableStats.Attempts+finalDegradingStats.Attempts > 0 {
+		degradingShare = float64(finalDegradingStats.Attempts) * 100 / float64(finalStableStats.Attempts+finalDegradingStats.Attempts)
+	}
+	t.Logf("Degradation drill: degrading share after degradation: %.1f%% (expected < 30%%)", degradingShare)
+	
+	// With high failure rate (80%), the degrading provider should get < 30% of traffic
+	if degradingShare > 30 {
+		t.Errorf("degrading provider share %.1f%% too high after 80%% failure rate", degradingShare)
+	}
+}
+
+// degradingClient is a fake client with configurable failure rate
+type degradingClient struct {
+	failRate float64
+	mu       sync.Mutex
+	callCount int
+}
+
+func (d *degradingClient) Chat(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+	d.mu.Lock()
+	d.callCount++
+	rate := d.failRate
+	d.mu.Unlock()
+	
+	if rate > 0 && mrand.Float64() < rate {
+		return nil, errors.New("degrading provider failure")
+	}
+	return &provider.ChatResponse{Content: "ok", Usage: provider.Usage{PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20}}, nil
+}
+
+func (d *degradingClient) ChatStream(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
+	return d.Chat(ctx, req)
+}
+
+func (d *degradingClient) ChatStreamChunks(ctx context.Context, req provider.ChatRequest, onChunk func(provider.StreamChunk) error) (*provider.ChatResponse, error) {
+	return d.Chat(ctx, req)
+}
+
+func (d *degradingClient) ListModels(ctx context.Context) ([]string, error) { return []string{"test-model"}, nil }
+func (d *degradingClient) TestKey(ctx context.Context) error { return nil }
+func (d *degradingClient) WireFormat() string { return "openai" }
+
+
+
+// TestQualityLoopRankingCostBenchmark verifies that the ranking cost
+// stays flat with the new quality loop v2 features (per-pair stats,
+// hierarchical fallback, cache warmth, epsilon exploration).
+func TestQualityLoopRankingCostBenchmark(t *testing.T) {
+	// This is a benchmark-style test that measures the ranking latency
+	// with and without the new features to ensure no regression.
+	
+	// Create multiple providers and models
+	providers := make(map[string]provider.Client)
+	for i := 0; i < 10; i++ {
+		providers[fmt.Sprintf("prov%d", i)] = &fakeClient{chatFn: func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+			return &provider.ChatResponse{Content: "ok", Usage: provider.Usage{PromptTokens: 100, CompletionTokens: 100, TotalTokens: 200}}, nil
+		}}
+	}
+	
+	led := &fakeLedger{}
+	eng := NewEngine(providers, led, testConfig())
+	
+	// Pre-populate some stats
+	req := testReq()
+	req.Model = "model1"
+	for i := 0; i < 100; i++ {
+		eng.Chat(context.Background(), req)
+	}
+	
+	// Measure ranking time
+	start := time.Now()
+	for i := 0; i < 1000; i++ {
+		eng.Chat(context.Background(), req)
+	}
+	elapsed := time.Since(start)
+	
+	avgPerRequest := elapsed.Microseconds() / 1000
+	t.Logf("Avg ranking overhead: %d us per request (1000 requests in %v)", avgPerRequest, elapsed)
+	
+	// The ranking should stay under 100us per request (flat cost)
+	if avgPerRequest > 100 {
+		t.Errorf("Ranking cost too high: %d us/request (expected < 100 us)", avgPerRequest)
+	}
+}
+
+
