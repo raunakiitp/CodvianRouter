@@ -54,9 +54,13 @@ func TestPromptCountPerRequestCharacterisation(t *testing.T) {
 	bare := run(false)
 	withmemo := run(true)
 	t.Logf("prompt computations per request: bare engine=%d, caller-attached memo=%d", bare, withmemo)
-	// Characterisation, not aspiration: two distinct keys are counted today.
-	// A change to this number must be a deliberate, recorded decision.
-	if bare != 2 || withmemo != 2 {
-		t.Errorf("prompt computations per priced budgeted request = (bare %d, memo %d), want (2, 2) as characterised in A15-STATE.md; if this changed, re-run the lane-1B audit and record the new number", bare, withmemo)
+	// ONE count per request: the pre-routing site (no provider, empty
+	// wire) and the post-routing site (resolved wire) now share one memo
+	// entry because countWireLabel folds the empty wire onto the OpenAI
+	// label the framing rule already used. Before that fold this measured
+	// 2 for both shapes (recorded in A15-STATE.md); a regression back to
+	// 2 fails here.
+	if bare != 1 || withmemo != 1 {
+		t.Errorf("prompt computations per request = (bare %d, memo %d), want (1, 1): the empty wire and the resolved OpenAI wire must share one count", bare, withmemo)
 	}
 }
