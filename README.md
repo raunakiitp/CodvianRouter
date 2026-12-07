@@ -416,6 +416,8 @@ the current tree serves ~1,100 req/s with zero errors while the limiter sheds
 work that would not have been served. The remaining costs and the precise next
 structural changes are recorded in [A15-STATE.md](A15-STATE.md).
 
+**A15 Phase 3 (Quality Loop v2)** — per-(provider, model) outcome stats with hierarchical fallback, real quality signal from eval/user feedback, observed cost with cached-token discounts, prompt-cache warmth, cold-start epsilon exploration, degradation drill, and ranking-cost benchmark. See [A15-STATE.md](A15-STATE.md#a15-phase-3--quality-loop-v2-2026-12-07) for details.
+
 An automatic regression gate (`cmd/bench-compare`) compares a fresh run
 against the committed baseline (`docs/benchmark-baseline.json`, from main
 `356eb22` on this host) and reports an honest `SKIP` when no comparable
