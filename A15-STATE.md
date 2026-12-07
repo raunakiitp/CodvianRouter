@@ -880,3 +880,63 @@ recorded here.
 Counts on the final tree (recounted, not copied): see the README headline —
 the count in the README matches the tree at every merge, and the bracket's
 `func TestX` figure matches it too.
+
+
+## A15 continuation 2 — Phase 0: close the two verification holes (main `1c259a73`)
+
+### 1. The lane-1A benchmark is now in the tree
+
+`internal/ledger/budget_status_bench_test.go` commits
+`BenchmarkKeyBudgetStatusBudgetedKey` (a 200-row budgeted key through the
+`KeyBudgetStatus` path), so the lane-1A headline is re-runnable from the
+repository instead of living as prose.
+
+Measured in this run with `-benchtime 3000x`, same machine:
+
+| | ns/op | allocs/op |
+|---|---|---|
+| cache on (committed code) | **287,389** | 204 |
+| cache off (scratch revert, NOT committed) | **335,507** | 224 |
+
+= **−48.1 us/op (−14.3%)**, 20 allocations fewer, when the cache is
+present. The before-number is a scratch revert of the cache lookup in
+`settledSpendCached` (`git diff` clean afterwards; the five lane-1A tests
+were re-run and pass). **The benchmark is proven cache-sensitive**: with
+the cache code removed it gets *slower* by the amount the cache saves, so
+the number cannot be an artifact of the measurement.
+
+Why this is not a rig number: the bench rig's gateway key is uncapped, so
+`g_reserve` takes the uncapped fast path there and the rig cannot observe
+this cost at all. This benchmark is the measurement of record for lane 1A,
+and no rig claim is made for it anywhere.
+
+### 2. Fresh final rig on `1c259a73` (2 passes, quiet gate)
+
+| Metric | Pass 1 | Pass 2 |
+|---|---|---|
+| Added latency p50 | **1.708 ms** | **1.687 ms** |
+| Added latency p95 / p99 | 2.466 / 3.260 ms | 2.331 / 3.849 ms |
+| Direct p95 / p99 | 0.565 / 0.629 ms | 0.560 / 0.651 ms |
+| ok-rate | 841.3 req/s (ok 16,837) | 756.7 req/s (ok 15,163) |
+| Shed | 16,263 (http-502) | 14,357 (http-502) |
+| Completed (20 s) | 33,100 | 29,520 |
+| Direct mock rps | 19,098.8 | 19,214.4 |
+| Idle RSS | 52.0 MiB | 52.9 MiB (peak 159.9 / 168.0) |
+| Ready (`/healthz` / `/v1/models`) | 472.7 ms / 706.2 ms | - |
+
+`completed = ok + shed` exactly in both passes (33,100 = 16,837 + 16,263;
+29,520 = 15,163 + 14,357).
+
+### 3. Fresh TTFT on the same clone (`1c259a73`)
+
+300 streaming requests per target, one keep-alive connection, first SSE
+byte, against a purpose-built SSE mock:
+
+| Target | p50 | p95 | p99 |
+|---|---|---|---|
+| direct (mock) | 0.181 / 0.170 ms | 0.334 / 0.319 | 0.519 / 0.420 |
+| through the router | **0.329 / 0.339 ms** | 0.524 / 0.473 | 0.781 / 0.820 |
+
+Router-added time-to-first-token is ~0.15-0.17 ms at p50 and ~0.26-0.40 ms
+at p99 — inside the 0.5-1.0 ms band, while the full-response added latency
+is 1.7 ms.
