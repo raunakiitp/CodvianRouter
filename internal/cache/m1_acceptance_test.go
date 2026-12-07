@@ -346,8 +346,19 @@ func TestM15SavingsRecordedOnHit(t *testing.T) {
 	if tot.CostSavedUSD < 0.00374 || tot.CostSavedUSD > 0.00376 {
 		t.Fatalf("total CostSavedUSD = %v, want 0.00375", tot.CostSavedUSD)
 	}
+	// WRITE-BEHIND CONTRACT (A15 continuation-2): the hit is recorded in
+	// memory the moment RecordHit returns (totals above), and its
+	// cache_savings row reaches disk at the next drain. This used to
+	// assert the row was already on disk here, because the insert ran
+	// inside RecordHit - 376 us of SQLite on the request path.
+	if n := p.SavingsRowCount(); n != 0 {
+		t.Fatalf("SavingsRowCount = %d before the drain, want 0 (write-behind: the row lands on disk at the next sync)", n)
+	}
+	if _, err := p.Flush(ctx); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
 	if n := p.SavingsRowCount(); n != 1 {
-		t.Fatalf("SavingsRowCount = %d, want 1 row written on hit", n)
+		t.Fatalf("SavingsRowCount = %d after Flush, want 1 (the drain must write the pending row)", n)
 	}
 	// Savings survive a restart too.
 	if err := p.Close(); err != nil {
