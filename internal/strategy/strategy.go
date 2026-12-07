@@ -242,6 +242,14 @@ const (
 	// configured for the key, the hook falls back to the balanced
 	// order (no re-ranking on no data).
 	StrategyBudgetAware Strategy = "budget-aware"
+	// StrategyZeroSpend is the zero-spend guarantee mode (A15
+	// Phase 4): only candidates a LIVE quota check verifies as free
+	// right now are dialled. Anything unverified is EXCLUDED, and a
+	// request with no verified candidate is REFUSED instead of
+	// spending. The engine intercepts it (internal/router/
+	// zerospend.go) because the check needs I/O; as a chain hook it
+	// is the identity, so the verified candidates keep their order.
+	StrategyZeroSpend Strategy = "zero-spend"
 )
 
 // All lists every strategy in a stable order (the dashboard picker
@@ -288,6 +296,7 @@ var All = []Strategy{
 	StrategyPipeline,
 	StrategyJEV,
 	StrategyBudgetAware,
+	StrategyZeroSpend,
 }
 
 // aliases maps colloquial names to their canonical strategy.
@@ -305,6 +314,7 @@ var aliases = map[string]Strategy{
 	"jev":          StrategyJEV,
 	"budget":       StrategyBudgetAware,
 	"budget-aware": StrategyBudgetAware,
+	"zerospend":    StrategyZeroSpend,
 }
 
 // IsValid reports whether s names a known strategy (canonical name
@@ -490,6 +500,8 @@ func Describe(s Strategy) (name, rule string) {
 		return "JEV (Judge-Evaluate-Vote)", "Ensemble: panel generates candidates, a judge model evaluates them, and the best is selected. The judge is the cheapest capable model. The engine intercepts this strategy; the hook returns identity."
 	case StrategyBudgetAware:
 		return "Budget-aware", "Ranks targets by remaining budget headroom for the gateway key: providers whose estimated cost fits within the remaining budget lead; targets that would exceed it are demoted. Uses the ledger's KeyBudgetStatus (limit - spend) and per-key budget config. When no budget is configured, falls back to balanced order (no re-ranking on no data)."
+	case StrategyZeroSpend:
+		return "Zero-spend (guarantee)", "Only candidates a live quota check verifies as free right now are dialled; anything unverified is excluded, and a request with no verified candidate is refused instead of spending. The engine intercepts this strategy; the hook returns identity."
 	default:
 		return "Balanced", "Latency, reliability, cost and quality weighed roughly equally."
 	}

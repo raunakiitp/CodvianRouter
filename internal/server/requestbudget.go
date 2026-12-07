@@ -224,6 +224,11 @@ func (s *Server) handleRequestBudgets(w http.ResponseWriter, r *http.Request) {
 //     already-exhausted key-budget check (enforcePromptBudget,
 //     which runs next) can refuse; an untrustworthy estimate
 //     never refuses a request on its own.
+//
+// The A15 Phase 4 degrade path lives in the ENGINE's mid-chain gate
+// (internal/router/budgetdegrade.go), not here: this pre-send
+// refusal is the lower-bound guarantee (the prompt alone already
+// costs more than the cap) and it is unchanged.
 func (s *Server) enforceRequestBudget(w http.ResponseWriter, r *http.Request, req *provider.ChatRequest) (refused bool) {
 	budget, strict, err := parseRequestBudget(r)
 	if err != nil {

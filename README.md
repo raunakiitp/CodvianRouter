@@ -126,12 +126,12 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Routing engine
 
-**40 routing strategies**, all registered in `internal/strategy` and all
+**41 routing strategies**, all registered in `internal/strategy` and all
 selectable through config (`routing.global_strategy`):
 
 | Group | Strategies |
 |---|---|
-| Cost | `cheapest`, `cost-optimized`, `budget-aware`, `quota-weighted` |
+| Cost | `cheapest`, `cost-optimized`, `budget-aware`, `quota-weighted`, `zero-spend` |
 | Speed | `fastest`, `latency-aware`, `sla-aware`, `headroom` |
 | Reliability | `most-reliable`, `priority`, `weighted`, `round-robin`, `p2c`, `least-used`, `lkgp` |
 | Shape / state | `context-optimized`, `cache-optimized`, `reset-aware`, `reset-window`, `expiry-first`, `sticky`, `random`, `strict-random` |
@@ -141,6 +141,12 @@ selectable through config (`routing.global_strategy`):
   failure) and are validated as a graph, not a list.
 - **Auto-router** picks the model from cost, context and capability
   signals instead of taking the model id literally.
+- **The auto path routes cheapest-first by default**: a request the
+  auto-router resolved (`auto`) is served by the cheapest provider that
+  serves the resolved model. `balanced` stays an explicit choice, an
+  explicit model request still does exactly what the user asked, and
+  the operator's declared chain (or a configured `priority` strategy)
+  is never overridden by the default.
 - **Decision telemetry**: every attempt records which candidates were
   considered and why the others were excluded (cooldown, capability,
   budget, quota), so a routing decision can be explained after the fact.
@@ -370,6 +376,27 @@ and prints the full list; [docs/CLI.md](docs/CLI.md) documents every command.
   5-hour budgets**, with strict/cheapest over-budget behaviour, plus
   **quota pools** for keys that share a cap.
 - Unpriced models fail closed rather than being billed as free.
+- **Live quota checks** (`internal/quota`): the router can read a
+  provider's own remaining quota from its usage / billing endpoint
+  (OpenRouter's current-key endpoint, DeepSeek's, SiliconFlow's and
+  Chutes' account endpoints today). A reading is cached for a stated
+  TTL, served stale-while-revalidate, and deduplicated across
+  concurrent readers; a quota window that rolls over banks the
+  remainder and redeems it into the new window instead of losing it.
+  A provider with no live endpoint, a failed check, an unknown limit
+  or a spent allowance is **unknown** — never read as "full".
+- **Zero-spend guarantee mode** (the `zero-spend` strategy): a
+  candidate is dialled only when a curated hard-stop fact says it
+  cannot bill (e.g. a provider's documented free model variant) AND a
+  live quota check confirms the free allowance still has capacity.
+  Anything unverified is excluded, and a request with no verified
+  candidate is **refused** instead of spending.
+- **Per-request budget cap**: the strict refusal is unchanged (the
+  priced prompt estimate alone over the cap is a 402 before any dial),
+  but when the mid-chain gate would stop the chain the request now
+  **degrades to the globally cheapest candidate** whose priced prompt
+  estimate fits the remaining budget, instead of failing. When nothing
+  fits, the typed 402 refusal stands.
 - Async spend writers batch writes with bounded retry and honest
   drop-after-retry accounting.
 - A forecast endpoint projects exhaustion from real 1h/24h spend and
@@ -592,9 +619,28 @@ command and lists the offline ones.
 - **Eval spend** lands in the ledger as `Kind = eval` under the sentinel `eval` key, priced from the same price book every request uses, and shows in `/api/analytics/costs`, by-model, by-key and the forecast. **Budget templates** (`/admin/budget-templates`) apply real, enforced per-key budgets (a request over the cap is refused 402 before any provider is dialled).
 - Eval results feed a **per-model quality signal** the router/scoring path reads where one exists and reports honestly unknown where it does not. A CI job runs the permanent regression suite on every PR (mock engine only); a nightly job publishes the scorecard as a workflow artifact. The pre-call budget gate reserves the completion leg so a fail-closed budget cannot be overspent by completion tokens.
 
+## Measured cost (1,000-request benchmark)
+
+`internal/costbench` runs a fixed 1,000-request mix through the real
+router (real strategy ranker, real ledger receipts) with one model's
+billed token counts (1,000 prompt + 500 completion tokens, as reported
+by the upstream) priced from the models.dev feed read on 2026-12-07.
+Measured on this machine:
+
+| Arm | Strategy | Cost per 1,000 requests | Served by |
+|---|---|---|---|
+| Operator's declared chain order | `priority` | **$0.450000** | `deepseek` ($0.15/$0.60 per 1M) |
+| Default (auto path, cheapest-first) | `cheapest` | **$0.280000** | `opencode` ($0.14/$0.28 per 1M) |
+
+Same providers, same model, same billed tokens — only the ordering
+differs, so the **$0.17 per 1,000 requests (−37.8%)** is attributable
+to the routing default alone. The numbers are read back from the
+ledger's own usage rows, not estimated twice. Re-run with
+`go test -v -run TestCostPer1000Requests ./internal/costbench/`.
+
 ## Testing and CI
 
-- **63 packages with tests** (of **64** packages), **5,971 test functions** (5,971 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **65 packages with tests** (of **66** packages), **6,009 test functions** (6,009 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
