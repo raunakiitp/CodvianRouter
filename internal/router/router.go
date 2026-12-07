@@ -2864,8 +2864,6 @@ func (e *Engine) PairStats(providerID, model string) (ProviderStats, bool) {
 	return ProviderStats{ProviderID: providerID}, false
 }
 
-
-
 // withDeadline wraps ctx in the per-combo deadline budget when one
 // is configured (Config.DeadlineBudget > 0). The returned cancel
 // must be called when the request finishes. With no budget the

@@ -189,7 +189,6 @@ func observedCostPer1M(ctx context.Context, led *ledger.Ledger, providerID, mode
 	return 0, false
 }
 
-
 func applyEpsilonExploration(successRate float64, engine *router.Engine, providerID, model string) float64 {
 	// Use PairStats which already implements hierarchical fallback
 	// and gives us the pair-specific attempt count
@@ -206,13 +205,11 @@ func applyEpsilonExploration(successRate float64, engine *router.Engine, provide
 		// For now, use a simple epsilon-greedy: 10% exploration bonus for <10 attempts,
 		// decaying linearly to 0 at 50 attempts
 		explorationBonus := 0.1 * float64(50-attempts) / 50.0
-		return math.Min(1.0, successRate + explorationBonus)
+		return math.Min(1.0, successRate+explorationBonus)
 	}
 
 	return successRate
 }
-
-
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -3571,14 +3568,12 @@ func openStack(opts options) (*stack, error) {
 		return sig
 	}
 
-
-
-// recencyWeightedPassRate applies time-decay weighting to eval pass rate.
-// More recent runs have higher weight. If no run IDs, return pass rate as-is.
-// applyEpsilonExploration applies cold-start epsilon exploration.
-// For pairs with few samples, add exploration bonus to prevent
-// good new providers from being stuck.
-// Converges faster than 50 samples with recency-weighted confidence.
+	// recencyWeightedPassRate applies time-decay weighting to eval pass rate.
+	// More recent runs have higher weight. If no run IDs, return pass rate as-is.
+	// applyEpsilonExploration applies cold-start epsilon exploration.
+	// For pairs with few samples, add exploration bonus to prevent
+	// good new providers from being stuck.
+	// Converges faster than 50 samples with recency-weighted confidence.
 	// Cost/latency/quality-aware auto-router tier ordering: the
 	// per-tier candidate models are ranked by the same live signals
 	// the strategies use — real cost from the price book, measured
