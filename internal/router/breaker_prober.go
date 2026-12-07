@@ -33,11 +33,13 @@ const defaultProberInterval = 10 * time.Second
 // clearing the probeInFlight flag (which allows breakerAllow to
 // claim the probe slot on the next request).
 type breakerProber struct {
-	e       *Engine
-	stop    func()
-	stopped chan struct{}
-	once    sync.Once
-	wg      sync.WaitGroup
+	e *Engine
+	// interval is how often the prober scans for elapsed breakers.
+	interval time.Duration
+	stop     func()
+	stopped  chan struct{}
+	once     sync.Once
+	wg       sync.WaitGroup
 }
 
 // startBreakerProber launches the background prober. It is called
@@ -45,9 +47,14 @@ type breakerProber struct {
 // stop function cancels the prober; call it from a test or from a
 // server shutdown path. Safe to call multiple times (idempotent).
 func (e *Engine) startBreakerProber() func() {
+	interval := e.proberInterval
+	if interval <= 0 {
+		interval = defaultProberInterval
+	}
 	p := &breakerProber{
-		e:       e,
-		stopped: make(chan struct{}),
+		e:        e,
+		interval: interval,
+		stopped:  make(chan struct{}),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p.stop = cancel
@@ -67,7 +74,7 @@ func (e *Engine) startBreakerProber() func() {
 // the probeInFlight flag so the next request can claim the probe.
 func (p *breakerProber) run(ctx context.Context) {
 	defer p.wg.Done()
-	ticker := time.NewTicker(defaultProberInterval)
+	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
 	for {
 		select {

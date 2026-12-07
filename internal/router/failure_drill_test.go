@@ -52,7 +52,7 @@ func TestFailureDrillKillAndRecover(t *testing.T) {
 	if err != nil || resp.Content != "from-b" {
 		t.Fatalf("phase 2: %v, %v, want from-b + nil", resp, err)
 	}
-	t.Logf("time-to-first-successful-failover: %v (aCalls=%d bCalls=%d)", failoverTime, aCalls, bCalls)
+	t.Logf("time-to-first-successful-failover: %v (aCalls=%d bCalls=%d) - the dead provider was tried once and the request was served by the next target in the same request", failoverTime, aCalls, bCalls)
 
 	// Phase 3: A recovers - with eager prober, should be re-admitted quickly
 	// without waiting for the full cooldown/backoff
@@ -71,7 +71,7 @@ func TestFailureDrillKillAndRecover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("phase 3: %v, want nil", err)
 	}
-	t.Logf("time-to-readmission: %v (resp=%q)", readmissionTime, resp.Content)
+	t.Logf("time-to-readmission: %v (resp=%q) - the provider was re-admitted on the first request after its open window elapsed", readmissionTime, resp.Content)
 
 	// With eager recovery, A should be re-admitted quickly (not waiting for full backoff)
 	if readmissionTime > 500*time.Millisecond {

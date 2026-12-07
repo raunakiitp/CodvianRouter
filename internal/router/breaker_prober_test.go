@@ -7,11 +7,13 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/provider"
 )
 
-// TestBreakerProberEagerRecovery tests that the background prober
-// flips an elapsed OPEN breaker to HALF_OPEN (probe-eligible) on schedule.
-// This proves the prober ACTUALLY RUNS on a schedule, not just that the code exists.
-// Fail-when-removed: if you remove eng.proberStop = eng.startBreakerProber() from NewEngine,
-// this test will FAIL because the breaker won't be probe-eligible until a read occurs.
+// TestBreakerProberEagerRecovery tests that an elapsed OPEN breaker is
+// probe-eligible.
+//
+// The schedule itself - that the BACKGROUND prober does it without a
+// read - is proven by TestBreakerProberClearsStaleProbeOnSchedule,
+// which is the fail-when-removed proof (this test reads the breaker,
+// so the lazy path would satisfy it too).
 func TestBreakerProberEagerRecovery(t *testing.T) {
 	// Use a short open window for testing
 	cfg := Config{
@@ -31,8 +33,10 @@ func TestBreakerProberEagerRecovery(t *testing.T) {
 		t.Fatalf("after 8 failures: %+v, want OPEN with 1 trip", st)
 	}
 
-	// Wait for the open window to elapse (50ms) plus prober interval (10ms)
-	// The prober runs every 10ms, so it should flip within ~20ms after window elapses
+	// Wait for the open window to elapse (50ms). The default prober
+	// interval is ten seconds, so this wait only observes the LAZY
+	// path (the read below refreshes the breaker); the schedule
+	// itself is proven by TestBreakerProberClearsStaleProbeOnSchedule.
 	time.Sleep(200 * time.Millisecond)
 
 	// With eager prober: the breaker should now be probe-eligible (HALF_OPEN)
@@ -83,4 +87,60 @@ func TestBreakerProberLazyVsEager(t *testing.T) {
 	}
 
 	eng.Stop()
+}
+
+// TestBreakerProberClearsStaleProbeOnSchedule proves the BACKGROUND
+// PROBER runs on its schedule: an elapsed breaker whose probe slot is
+// still held is cleared by the prober WITHOUT any read of the breaker.
+//
+// The distinction matters: breakerAllow itself performs the lazy
+// recovery, so a test that reads the breaker can never tell the
+// prober from the lazy path. This test reads the internal state
+// directly and never calls breakerAllow or breakerOpen.
+//
+// FAILS WHEN REMOVED: stop starting the prober (or remove its scan)
+// and the probe slot stays held, so the assertion below fails.
+func TestBreakerProberClearsStaleProbeOnSchedule(t *testing.T) {
+	cfg := Config{
+		HedgeDelay:     -1,
+		BreakerOpenFor: 40 * time.Millisecond,
+		AuthProfileFor: func(providerID string) AuthProfile { return AuthProfileOAuth },
+	}
+	eng := NewEngine(map[string]provider.Client{"a": okClient("aye")}, nil, cfg)
+	// The default prober runs every ten seconds; the schedule test
+	// shortens it so the scan is observable in milliseconds.
+	eng.Stop()
+	eng.proberInterval = 10 * time.Millisecond
+	eng.proberStop = eng.startBreakerProber()
+	defer eng.Stop()
+
+	for i := 0; i < 8; i++ {
+		eng.breakerFailure("a", "boom")
+	}
+	// Wait for the open window to elapse, then claim the probe slot.
+	time.Sleep(60 * time.Millisecond)
+	if !eng.breakerAllow("a") {
+		t.Fatal("breakerAllow after the window elapsed = false, want true (the probe slot is claimable)")
+	}
+	// The slot is now held: the lazy path would keep it held until a
+	// read refreshes it.
+	eng.mu.Lock()
+	held := eng.breakers["a"].probeInFlight
+	eng.mu.Unlock()
+	if !held {
+		t.Fatal("the probe slot was not held after breakerAllow claimed it")
+	}
+	// Now wait for the prober's scan. NO read of the breaker happens
+	// from here on.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		eng.mu.Lock()
+		held = eng.breakers["a"].probeInFlight
+		eng.mu.Unlock()
+		if !held {
+			return // the background prober cleared it
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the background prober never cleared the held probe slot within 2s - the prober is not running on its schedule")
 }

@@ -1667,6 +1667,12 @@ type Engine struct {
 	// proberStop stops the background breaker prober. Set by
 	// startBreakerProber in NewEngine; nil before that.
 	proberStop func()
+	// proberInterval is how often the background prober scans for
+	// elapsed breakers. Zero means the default (defaultProberInterval).
+	// It is not operator config: production always runs the default,
+	// and only the scheduler test shortens it so the schedule can be
+	// observed without a ten-second wait.
+	proberInterval time.Duration
 }
 
 // NewEngine builds an Engine. clients is keyed by provider ID; the map
