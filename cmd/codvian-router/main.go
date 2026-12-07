@@ -78,6 +78,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/observability"
 	"github.com/raunakiitp/codvian-router/internal/plugins"
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/quota"
 	"github.com/raunakiitp/codvian-router/internal/readiness"
 	"github.com/raunakiitp/codvian-router/internal/release"
 	"github.com/raunakiitp/codvian-router/internal/router"
@@ -4373,6 +4374,37 @@ func openStack(opts options) (*stack, error) {
 	if cfg.Compression != nil {
 		engCfg.CompressionLosslessModels = cfg.Compression.LosslessModels
 	}
+	// A15 Phase 4 — the live quota service. One fetcher per
+	// registered provider that publishes a live usage / billing
+	// endpoint, authenticated with the provider's own key (unsealed
+	// here, exactly as the upstream clients are built), plus the
+	// curated free facts. The engine consults it through
+	// Config.ZeroSpendVerifier when the zero-spend guarantee mode is
+	// selected: a candidate is dialled only when this service
+	// verifies it free right now.
+	quotaFetchers := make(map[string]quota.Fetcher)
+	for _, p := range reg.List() {
+		if !p.Enabled {
+			continue
+		}
+		quotaKey := ""
+		if ks := p.EffectiveKeys(); len(ks) > 0 {
+			if plain, err := vault.Unseal(ks[0].Encrypted); err == nil {
+				quotaKey = string(plain)
+			}
+		}
+		if f := quota.NewFetcher(p.ID, p.BaseURL, quotaKey, nil); f != nil {
+			quotaFetchers[p.ID] = f
+		}
+	}
+	quotaService := quota.NewService(quota.CuratedFacts(), quotaFetchers, quota.NewCache(quota.BalanceTTL, quota.BalanceStaleTTL), func(id string) string {
+		p, ok := reg.Get(id)
+		if !ok {
+			return ""
+		}
+		return p.BaseURL
+	})
+	engCfg.ZeroSpendVerifier = quotaService.Verify
 	if routing != nil {
 		engCfg.Strategy = routing.GlobalStrategy
 		engCfg.ChainStrategy = func(model string) string {

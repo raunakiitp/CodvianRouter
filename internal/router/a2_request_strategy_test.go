@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/quota"
 	"github.com/raunakiitp/codvian-router/internal/router"
 	"github.com/raunakiitp/codvian-router/internal/strategy"
 )
@@ -86,6 +87,14 @@ func newStrategyTestEngine() (eng *router.Engine, p1, p2 *strategyStubClient) {
 		BreakerOpenFor:   time.Minute,
 		RetryAfterCap:    30 * time.Second,
 		ChainFor:         chainFor,
+		// The zero-spend guarantee mode (A15 Phase 4) verifies every
+		// candidate with a LIVE quota check; without a verifier it
+		// refuses by design. This engine installs one that verifies
+		// every candidate free, so the zero-spend name is dispatched
+		// like every other strategy here.
+		ZeroSpendVerifier: func(ctx context.Context, providerID, model string) (quota.Verified, error) {
+			return quota.Verified{Free: true, HasQuota: true, Remaining: 1, Reason: "free allowance verified live"}, nil
+		},
 	})
 	return eng, p1, p2
 }

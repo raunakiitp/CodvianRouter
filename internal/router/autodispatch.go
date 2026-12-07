@@ -78,6 +78,13 @@ type autoDispatch struct {
 	// request must fail honestly with this error — never fall
 	// back to another model, never a billable model.
 	Err error
+	// Routed reports that the auto-router RESOLVED this request's
+	// model from the live catalog (the plain "auto" path). It is
+	// false for a concrete-model request and for a variant dispatch
+	// (a variant carries its own effective strategy, and its order is
+	// the resolver's decision). A routed request is the one the
+	// A15 Phase 4 default ordering applies to.
+	Routed bool
 }
 
 var (

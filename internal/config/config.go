@@ -1959,7 +1959,7 @@ func (c *Config) Validate() error {
 	// means defaults and is always valid.
 	if rc := c.Routing; rc != nil {
 		if rc.GlobalStrategy != "" && !isStrategyName(rc.GlobalStrategy) {
-			return fmt.Errorf("config: routing.global_strategy %q is not a known strategy (priority, balanced, cheapest, fastest, most-reliable, least-latency, weighted, custom-weights, code, round-robin, random, strict-random, fill-first, least-used, p2c, quota-weighted, headroom, expiry-first, reset-aware, reset-window, lkgp, context-optimized, cache-optimized, context-relay, cost-optimized, ship-fast, cost-saver, quality-first, offline-friendly, reliability-first, chaos-mode, cascade)", rc.GlobalStrategy)
+			return fmt.Errorf("config: routing.global_strategy %q is not a known strategy (priority, balanced, cheapest, fastest, most-reliable, least-latency, weighted, custom-weights, code, round-robin, random, strict-random, fill-first, least-used, p2c, quota-weighted, headroom, expiry-first, reset-aware, reset-window, lkgp, context-optimized, cache-optimized, context-relay, cost-optimized, ship-fast, cost-saver, quality-first, offline-friendly, reliability-first, chaos-mode, cascade, zero-spend)", rc.GlobalStrategy)
 		}
 		// Cooldown modes: "" (default = hard), "hard" or
 		// "soft-demote". The engine itself resolves unknown
@@ -2386,7 +2386,7 @@ func (c *Config) Validate() error {
 				return errors.New("config: routing.chain_strategies has an empty model key")
 			}
 			if !isStrategyName(s) {
-				return fmt.Errorf("config: routing.chain_strategies[%q] = %q is not a known strategy (priority, balanced, cheapest, fastest, most-reliable, least-latency, weighted, custom-weights, code, round-robin, random, strict-random, fill-first, least-used, p2c, quota-weighted, headroom, expiry-first, reset-aware, reset-window, lkgp, context-optimized, cache-optimized, context-relay, cost-optimized, ship-fast, cost-saver, quality-first, offline-friendly, reliability-first, chaos-mode, cascade, fusion)", model, s)
+				return fmt.Errorf("config: routing.chain_strategies[%q] = %q is not a known strategy (priority, balanced, cheapest, fastest, most-reliable, least-latency, weighted, custom-weights, code, round-robin, random, strict-random, fill-first, least-used, p2c, quota-weighted, headroom, expiry-first, reset-aware, reset-window, lkgp, context-optimized, cache-optimized, context-relay, cost-optimized, ship-fast, cost-saver, quality-first, offline-friendly, reliability-first, chaos-mode, cascade, fusion, zero-spend)", model, s)
 			}
 		}
 		// Nestable strategy trees (CHECKLIST 177): each tree is
@@ -3217,7 +3217,8 @@ func isStrategyName(s string) bool {
 		"quota-weighted", "headroom", "expiry-first", "reset-aware", "reset-window",
 		"lkgp", "context-optimized", "cache-optimized", "context-relay",
 		"cost-optimized", "eco", "ship-fast", "cost-saver", "quality-first",
-		"offline-friendly", "reliability-first", "chaos-mode", "cascade", "fusion":
+		"offline-friendly", "reliability-first", "chaos-mode", "cascade", "fusion",
+		"zero-spend", "zerospend":
 		return true
 	default:
 		return false

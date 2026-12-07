@@ -57,6 +57,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/modality"
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/quota"
 	"github.com/raunakiitp/codvian-router/internal/reasoning"
 	"github.com/raunakiitp/codvian-router/internal/routetrace"
 	"github.com/raunakiitp/codvian-router/internal/stage"
@@ -525,6 +526,16 @@ type Config struct {
 	// (higher = more headroom). Providers reporting 0 are skipped.
 	// If nil, every provider is treated as having ample quota.
 	QuotaHint func(providerID string) int
+	// ZeroSpendVerifier, when set, is consulted by the zero-spend
+	// guarantee mode (the "zero-spend" strategy) for EVERY candidate
+	// in the chain: it reports whether the candidate is verified free
+	// RIGHT NOW, by a live quota check. A candidate with no verdict, a
+	// failed check, an unknown quota or a spent allowance is EXCLUDED
+	// — the mode never dials a candidate it could not verify free. Nil
+	// means the mode is unavailable: every candidate is excluded and
+	// the request is refused instead of spending. See
+	// internal/router/zerospend.go and internal/quota.
+	ZeroSpendVerifier func(ctx context.Context, providerID, model string) (quota.Verified, error)
 	// RegionFor, if set, reports the effective serving region
 	// for one (provider, model) pair (CHECKLIST 257): the
 	// operator-declared region of the model, else of the
@@ -3059,6 +3070,17 @@ func (e *Engine) resolveAutoRequest(ctx context.Context, req provider.ChatReques
 	if disp.Strategy != "" && strategy == "" {
 		strategy = disp.Strategy
 	}
+	// A15 Phase 4 — the auto path's default ordering. A request the
+	// auto-router resolved routes cheapest-first, but ONLY when the
+	// operator declared no strategy anywhere and the chain is not an
+	// operator-declared one. See autoCheapestDefault.
+	if strategy == "" && disp.Routed {
+		if _, configured := e.configuredStrategy(req.Model); !configured {
+			if !e.chainIsDeclared(req.Model, disp.Ordered) {
+				strategy = "cheapest"
+			}
+		}
+	}
 	return strategy, req, effort, disp
 }
 
@@ -3117,6 +3139,13 @@ func withResolvedEffort(chain []Attempt, effort string) []Attempt {
 // the stamped one). "" when no effort is pinned: the client's
 // own value, or none, passes through untouched.
 func (e *Engine) resolveAuto(ctx context.Context, req provider.ChatRequest) (provider.ChatRequest, string, autoDispatch) {
+	// The requested virtual model, captured before the variant
+	// dispatch rewrites it: the A15 Phase 4 cheapest-first default
+	// applies to the general "auto" request only. Every EXPLICIT
+	// variant (auto/cheap, auto/fast, auto/code, ...) keeps its own
+	// resolution and its own strategy — the default never overrides
+	// an explicit choice.
+	requested := strings.TrimSpace(req.Model)
 	if dispReq, disp, handled := e.dispatchAutoVariant(ctx, req); handled {
 		return dispReq, "", disp
 	}
@@ -3146,11 +3175,12 @@ func (e *Engine) resolveAuto(ctx context.Context, req provider.ChatRequest) (pro
 		return req, "", autoDispatch{}
 	}
 	req.Model = resolved
+	routed := strings.EqualFold(requested, "auto")
 	if dec.Effort != "" {
 		req.ReasoningEffort = string(dec.Effort)
-		return req, string(dec.Effort), autoDispatch{}
+		return req, string(dec.Effort), autoDispatch{Routed: routed}
 	}
-	return req, "", autoDispatch{}
+	return req, "", autoDispatch{Routed: routed}
 }
 
 func (e *Engine) setLastTrace(t *routetrace.RouteTrace) {
@@ -5670,6 +5700,27 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 	if treeOrdered {
 		strategy = treeRoot
 	}
+	// A15 Phase 4 — the zero-spend guarantee mode. Every candidate
+	// must be verified free by a LIVE quota check before it can be
+	// dialled; anything unverified is excluded. The filter runs
+	// before any ordering and before any dial, so an unverified
+	// candidate costs no provider call at all.
+	if strategy == ZeroSpendStrategy {
+		kept, dropped, reasons := e.filterZeroSpend(ctx, chain)
+		for i, att := range dropped {
+			reason := "the candidate was not verified free by a live quota check"
+			if i < len(reasons) {
+				reason = reasons[i]
+			}
+			addTraceAttempt(trace, att, 0, "skipped_zero_spend", errors.New(reason))
+		}
+		if len(kept) == 0 {
+			zerr := &ZeroSpendNoVerifiedCandidateError{Candidates: len(dropped), Reasons: reasons}
+			e.setLastTrace(trace)
+			return nil, trace, zerr
+		}
+		chain = kept
+	}
 	// Hedging vs explicit order (CHECKLIST 191): when the chain
 	// order is EXPLICIT — a per-request contract order, a
 	// routing-group member order, or a strategy-tree order — the
@@ -5759,6 +5810,14 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 	// Per-request hook context (M6.5-wiring): the prompt count,
 	// tools and temperature the strategy hook needs, built from
 	// the request as it will actually be sent.
+	// A15 Phase 4: the per-request token-count memo is attached
+	// BEFORE the ordering, because the budget degrade path (below)
+	// prices the chain head and must share the ONE per-request count
+	// with the budget gate and the post-response reconcile (the
+	// lane-1B count contract: one count per request).
+	if req.TokenCountMemo() == nil {
+		req.SetTokenCountMemo(tokencount.NewRequestMemo())
+	}
 	hookCtx := e.strategyHookContextFor(req, explicitOrder)
 	var ordered, zeroSkipped []Attempt
 	if treeOrdered {
@@ -5812,9 +5871,6 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 	// re-joining, re-hashing and re-marshalling the prompt on each
 	// hop. A caller that already attached one (a request re-entering
 	// the engine) is left as-is.
-	if req.TokenCountMemo() == nil {
-		req.SetTokenCountMemo(tokencount.NewRequestMemo())
-	}
 	ordered, err = e.applyContextFit(trace, ordered, req)
 	if err != nil {
 		e.setLastTrace(trace)
@@ -6050,6 +6106,21 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 		// records the overage post-hoc instead.
 		blocked, est := e.budgetGate(req, att, spentUSD)
 		if blocked {
+			// A15 Phase 4 — the per-request budget cap's degrade
+			// path: instead of failing the request, degrade to the
+			// globally cheapest candidate whose priced prompt
+			// estimate fits the remaining budget. When nothing fits,
+			// the strict refusal stands (the same typed 402 error).
+			if cheaper, ok := e.degradeBudgetCandidate(req, att, spentUSD); ok {
+				be := e.budgetExceededError(req, att, spentUSD, est)
+				addTraceAttempt(trace, att, 0, "skipped_budget", be)
+				active = []Attempt{cheaper}
+				// The chain loop advances idx by hand, so the
+				// degraded candidate is picked up as the next
+				// attempt (idx 0 of the new one-element chain).
+				idx = 0
+				continue
+			}
 			be := e.budgetExceededError(req, att, spentUSD, est)
 			addTraceAttempt(trace, att, 0, "skipped_budget", be)
 			e.setLastTrace(trace)
@@ -7259,6 +7330,14 @@ func (e *Engine) runStream(parentCtx, ctx context.Context, chain []Attempt, req 
 	// non-streaming path — the prompt count, tools and
 	// temperature the strategy hook needs, built from the
 	// request as it will actually be sent.
+	// A15 Phase 4: the per-request token-count memo is attached
+	// BEFORE the ordering, because the budget degrade path (below)
+	// prices the chain head and must share the ONE per-request count
+	// with the budget gate and the post-response reconcile (the
+	// lane-1B count contract: one count per request).
+	if req.TokenCountMemo() == nil {
+		req.SetTokenCountMemo(tokencount.NewRequestMemo())
+	}
 	hookCtx := e.strategyHookContextFor(req, explicitOrder)
 	var ordered, zeroSkipped []Attempt
 	if treeOrdered {
@@ -7307,9 +7386,6 @@ func (e *Engine) runStream(parentCtx, ctx context.Context, chain []Attempt, req 
 	// after runStream's own reasoning restore + compression, so the
 	// stream's context-fit gate and per-hop budget gate reuse one
 	// CountPromptWire instead of recounting per attempt.
-	if req.TokenCountMemo() == nil {
-		req.SetTokenCountMemo(tokencount.NewRequestMemo())
-	}
 	ordered, err = e.applyContextFit(trace, ordered, req)
 	if err != nil {
 		e.sendTerminal(out, err)
