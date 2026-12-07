@@ -9200,6 +9200,19 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 	})
 }
 
+// FlushAccessLog writes every queued access line to the log
+// destination and waits for it. The access line's file write is
+// batched (see access_log_writer.go), so a caller that needs the log
+// to be complete at that instant - a test reading the log, an
+// administrative caller - flushes it explicitly. The request path never
+// does.
+func (s *Server) FlushAccessLog() {
+	if s == nil || s.accessFileWriter == nil {
+		return
+	}
+	_ = s.accessFileWriter.Flush()
+}
+
 // keyScopes returns the gateway-key scopes the caller behind r
 // holds, or nil when the caller is unauthenticated or the key
 // cannot be resolved. It gates the modality bridge: a key

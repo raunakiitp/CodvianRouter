@@ -36,19 +36,21 @@ const (
 // goroutine which batches them into as few destination writes as
 // possible. It is safe for concurrent use.
 type asyncLogWriter struct {
-	dst    io.Writer
-	queue  chan []byte
-	stop   chan struct{}
-	wg     sync.WaitGroup
-	closed atomic.Bool
+	dst      io.Writer
+	queue    chan []byte
+	flushReq chan chan struct{}
+	stop     chan struct{}
+	wg       sync.WaitGroup
+	closed   atomic.Bool
 }
 
 // newAsyncLogWriter starts the batching goroutine for dst.
 func newAsyncLogWriter(dst io.Writer) *asyncLogWriter {
 	w := &asyncLogWriter{
-		dst:   dst,
-		queue: make(chan []byte, accessLogQueueDepth),
-		stop:  make(chan struct{}),
+		dst:      dst,
+		queue:    make(chan []byte, accessLogQueueDepth),
+		flushReq: make(chan chan struct{}),
+		stop:     make(chan struct{}),
 	}
 	w.wg.Add(1)
 	go w.run()
@@ -97,6 +99,23 @@ func (w *asyncLogWriter) run() {
 			}
 		case <-ticker.C:
 			flush()
+		case done := <-w.flushReq:
+			// Drain what is queued first, then write it out: the
+			// flush must cover every line queued before it.
+			for {
+				select {
+				case line := <-w.queue:
+					batch = append(batch, line...)
+					if len(batch) >= accessLogBatchBytes {
+						flush()
+					}
+					continue
+				default:
+				}
+				break
+			}
+			flush()
+			close(done)
 		case <-w.stop:
 			// Drain whatever is still queued, write it, and stop.
 			for {
@@ -115,6 +134,23 @@ func (w *asyncLogWriter) run() {
 			return
 		}
 	}
+}
+
+// Flush writes everything queued to the destination and waits for it.
+// A caller that needs the log to be complete at that instant (a test
+// reading the log, an administrative caller) uses it; the request path
+// never does.
+func (w *asyncLogWriter) Flush() error {
+	if w == nil || w.dst == nil {
+		return nil
+	}
+	if w.closed.Load() {
+		return nil
+	}
+	done := make(chan struct{})
+	w.flushReq <- done
+	<-done
+	return nil
 }
 
 // Close stops the batching goroutine after everything queued has been
