@@ -221,8 +221,63 @@ const webhookAttemptTimeout = 10 * time.Second
 // 1000, webhookDispatcher.ts:125,134). A variable, not a
 // const, so tests can shrink it to zero; production never
 // reassigns it.
+// The two knobs below are read by the delivery goroutines and written
+// by the tests that shrink them, so both are behind one lock: the race
+// detector caught a test's write racing a delivery's read.
+var webhookRetryKnobs struct {
+	mu            sync.RWMutex
+	backoff       func(failedAttempts int) time.Duration
+	backoffSet    bool
+	retryAfter    time.Duration
+	retryAfterSet bool
+}
+
 var webhookRetryBackoff = func(failedAttempts int) time.Duration {
 	return time.Duration(1<<(failedAttempts-1)) * time.Second
+}
+
+// webhookRetryBackoffFn returns the backoff function under the lock.
+func webhookRetryBackoffFn() func(int) time.Duration {
+	webhookRetryKnobs.mu.RLock()
+	defer webhookRetryKnobs.mu.RUnlock()
+	if webhookRetryKnobs.backoffSet {
+		return webhookRetryKnobs.backoff
+	}
+	return webhookRetryBackoff
+}
+
+// webhookRetryCap returns the Retry-After cap under the lock.
+func webhookRetryCap() time.Duration {
+	webhookRetryKnobs.mu.RLock()
+	defer webhookRetryKnobs.mu.RUnlock()
+	if webhookRetryKnobs.retryAfterSet {
+		return webhookRetryKnobs.retryAfter
+	}
+	return webhookRetryAfterCap
+}
+
+// setWebhookRetryKnobs overrides the backoff function and the
+// Retry-After cap under the lock, and returns a function that restores
+// the previous values. Tests use it; production never calls it.
+func setWebhookRetryKnobs(backoff func(int) time.Duration, retryAfter time.Duration) func() {
+	webhookRetryKnobs.mu.Lock()
+	prevBackoff := webhookRetryKnobs.backoff
+	prevBackoffSet := webhookRetryKnobs.backoffSet
+	prevCap := webhookRetryKnobs.retryAfter
+	prevCapSet := webhookRetryKnobs.retryAfterSet
+	webhookRetryKnobs.backoff = backoff
+	webhookRetryKnobs.backoffSet = true
+	webhookRetryKnobs.retryAfter = retryAfter
+	webhookRetryKnobs.retryAfterSet = true
+	webhookRetryKnobs.mu.Unlock()
+	return func() {
+		webhookRetryKnobs.mu.Lock()
+		webhookRetryKnobs.backoff = prevBackoff
+		webhookRetryKnobs.backoffSet = prevBackoffSet
+		webhookRetryKnobs.retryAfter = prevCap
+		webhookRetryKnobs.retryAfterSet = prevCapSet
+		webhookRetryKnobs.mu.Unlock()
+	}
 }
 
 // webhookRetryAfterCap bounds any Retry-After delay a 429 endpoint
@@ -248,14 +303,14 @@ func webhookRetryAfter(h string, now time.Time) time.Duration {
 		if secs <= 0 {
 			return 0
 		}
-		return min(time.Duration(secs)*time.Second, webhookRetryAfterCap)
+		return min(time.Duration(secs)*time.Second, webhookRetryCap())
 	}
 	if t, err := http.ParseTime(h); err == nil {
 		d := t.Sub(now)
 		if d <= 0 {
 			return 0
 		}
-		return min(d, webhookRetryAfterCap)
+		return min(d, webhookRetryCap())
 	}
 	return 0
 }
@@ -495,7 +550,7 @@ func (d *Dispatcher) deliverOnce(ep Endpoint, event string, body []byte) (status
 				return 0, latency, true, derr
 			}
 			d.logf("webhook %s: delivery failed (attempt %d/%d): %v; retrying", ep.ID, attempt+1, webhookMaxRetries+1, derr)
-			time.Sleep(webhookRetryBackoff(attempt + 1))
+			time.Sleep(webhookRetryBackoffFn()(attempt + 1))
 			continue
 		}
 		status = resp.StatusCode
@@ -507,7 +562,7 @@ func (d *Dispatcher) deliverOnce(ep Endpoint, event string, body []byte) (status
 					d.logf("webhook %s: endpoint returned %s after %d attempts", ep.ID, resp.Status, webhookMaxRetries+1)
 					return status, latency, true, fmt.Errorf("http %d", status)
 				}
-				delay := webhookRetryBackoff(attempt + 1)
+				delay := webhookRetryBackoffFn()(attempt + 1)
 				if ra := webhookRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ra > 0 {
 					delay = ra
 				}
@@ -532,7 +587,7 @@ func (d *Dispatcher) deliverOnce(ep Endpoint, event string, body []byte) (status
 			return status, latency, true, fmt.Errorf("http %d", status)
 		}
 		d.logf("webhook %s: endpoint returned %s (attempt %d/%d); retrying", ep.ID, resp.Status, attempt+1, webhookMaxRetries+1)
-		time.Sleep(webhookRetryBackoff(attempt + 1))
+		time.Sleep(webhookRetryBackoffFn()(attempt + 1))
 	}
 	return status, latency, true, fmt.Errorf("http %d", status)
 }
