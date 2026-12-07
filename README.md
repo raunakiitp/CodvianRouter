@@ -395,20 +395,20 @@ Measured 2026-12-07 on this project's development host (Windows 11,
 method and history in [docs/BENCHMARK.md](docs/BENCHMARK.md). Baseline is
 main `356eb22` measured back-to-back on the same host during the same
 program of work; the current column is a fresh 2-pass run on main
-`d9954dea` (A15 Phase 0 re-measure). The ok-rate moves between passes
+`1c259a73` (A15 continuation-2 Phase 0 re-measure). The ok-rate moves between passes
 because the adaptive limiter sheds the excess it cannot serve, and p99
 plus time-to-first-token are recorded alongside p50 because the tail and
 the first byte are what a gateway is judged on:
 
-| Metric | Baseline 356eb22 | Current (d9954dea) | Target | Verdict |
+| Metric | Baseline 356eb22 | Current (1c259a73) | Target | Verdict |
 |---|---|---|---|---|
-| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **1.644 / 1.600 ms** | 0.5-1.0 ms | Not yet met |
-| Added latency (p99) | not measured | **3.124 / 6.465 ms** | - | recorded |
-| Time to first token (p50 / p99) | not measured | **0.325 / 1.010 ms** | - | inside band |
-| Throughput (32 concurrent, ok) | 456 / 442 req/s | **800.6 / 796.2 req/s** | > 3,000 req/s | Not yet met |
-| Completed throughput (20 s) | 16,012 / 15,327 | **31,486 / 31,224** | no regression | Met |
+| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **1.708 / 1.687 ms** | 0.5-1.0 ms | Not yet met |
+| Added latency (p99) | not measured | **3.260 / 3.849 ms** | - | recorded |
+| Time to first token (p50 / p99) | not measured | **0.329 / 0.781 ms** | - | inside band |
+| Throughput (32 concurrent, ok) | 456 / 442 req/s | **841.3 / 756.7 req/s** | > 3,000 req/s | Not yet met |
+| Completed throughput (20 s) | 16,012 / 15,327 | **33,100 / 29,520** | no regression | Met |
 | Idle memory | 53 MiB | **52.0 / 52.9 MiB** | < 70 MiB | Met |
-| Ready to serve (healthz) | 414.3 ms | **597.2 ms** | < 10 s | Met |
+| Ready to serve (healthz) | 414.3 ms | **472.7 ms** | < 10 s | Met |
 | Limiter-off ceiling (2 passes) | not measured | **1,151.7 / 1,163.5 req/s, 0 errors** | - | server-bound |
 
 The ok-rate is server-bound, not limiter-bound: a limiter-off diagnostic on
