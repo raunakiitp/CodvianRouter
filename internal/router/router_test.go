@@ -2901,3 +2901,30 @@ func TestQualityLoopSteersOnTheRecentRate(t *testing.T) {
 		t.Fatalf("first candidate = %q, want %q: the recent rate must steer the order", ordered[0].ProviderID, "better")
 	}
 }
+
+// TestQualityLoopExplorationNeverOverridesADeclaredChain: under the
+// "priority" strategy the operator's DECLARED chain order stands, and
+// the exploration never moves it.
+//
+// FAILS WHEN REMOVED: drop the priority-strategy guard in
+// exploreLeastSampled and the declared order is broken - the assertion
+// below fails.
+func TestQualityLoopExplorationNeverOverridesADeclaredChain(t *testing.T) {
+	cfg := testConfig()
+	cfg.StrategyHook = func(strategy string) func([]Attempt) []Attempt {
+		return func(chain []Attempt) []Attempt { return chain }
+	}
+	eng := NewEngine(map[string]provider.Client{}, nil, cfg)
+	eng.qualityExplorationEpsilon = 1.0
+	for i := 0; i < 20; i++ {
+		eng.noteAttemptStats("declared", "m", "", true, 10)
+	}
+	chain := []Attempt{
+		{ProviderID: "declared", Model: "m"},
+		{ProviderID: "fresh", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "priority", "", false)
+	if ordered[0].ProviderID != "declared" {
+		t.Fatalf("first candidate = %q, want %q: a declared chain must not be re-ordered", ordered[0].ProviderID, "declared")
+	}
+}

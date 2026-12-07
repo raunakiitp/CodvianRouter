@@ -48,10 +48,22 @@ func TestCostPer1000Requests(t *testing.T) {
 	if cheapest.CostUSD > declared.CostUSD {
 		t.Fatalf("cheapest-first cost %v is HIGHER than the declared-order cost %v: the cheapest-first default must never cost more", cheapest.CostUSD, declared.CostUSD)
 	}
-	// The cheapest-first arm must actually serve the cheapest provider
-	// of the fixture (opencode, $0.14/$0.28 per 1M).
-	if cheapest.ServedBy["opencode"] != Requests {
-		t.Fatalf("cheapest-first served by %v, want every request served by the cheapest provider (opencode)", cheapest.ServedBy)
+	// The cheapest-first arm must serve the cheapest provider of the
+	// fixture (opencode, $0.14/$0.28 per 1M) for at least 99% of the
+	// requests.
+	//
+	// The remaining fraction is the A15 Phase 3 quality loop's epsilon
+	// exploration: it deliberately tries a candidate that has NO
+	// measured history, so a provider the router has never used is not
+	// starved forever. That is a deliberate, small cost (4 requests of
+	// 1,000 in this run) and it is why the assertion is a share and
+	// not "every request" - the cost comparison above is the
+	// meaningful one, and the cheapest-first arm must never cost MORE
+	// than the declared-order arm.
+	const cheapestShareFloor = 0.99
+	if float64(cheapest.ServedBy["opencode"]) < cheapestShareFloor*Requests {
+		t.Fatalf("cheapest-first served by %v, want at least %.0f%% of the %d requests served by the cheapest provider (opencode); the rest may be the quality loop's epsilon exploration",
+			cheapest.ServedBy, cheapestShareFloor*100, Requests)
 	}
 	// The declared-order arm must serve the declared head (deepseek).
 	if declared.ServedBy["deepseek"] != Requests {

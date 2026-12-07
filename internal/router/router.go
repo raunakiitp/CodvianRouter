@@ -3623,7 +3623,7 @@ func (e *Engine) orderAttemptsWithContext(chain []Attempt, strategy, mode string
 		if !hooked {
 			ordered = e.preferMeasuredQuality(ordered)
 		} else {
-			ordered = e.exploreLeastSampled(ordered)
+			ordered = e.exploreLeastSampled(ordered, strategy)
 		}
 	}
 	// Adaptive-concurrency deprioritisation + soft-demotion (the

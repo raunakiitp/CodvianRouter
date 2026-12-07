@@ -94,6 +94,11 @@ func (e *Engine) preferMeasuredQuality(chain []Attempt) []Attempt {
 	return out
 }
 
+// priorityStrategy is the strategy that keeps the operator's DECLARED
+// chain order. The exploration never runs under it: a declared chain
+// is the operator's choice, and a discovery probe must not move it.
+const priorityStrategy = "priority"
+
 // exploreLeastSampled implements epsilon exploration: with probability
 // e.qualityExplorationEpsilon the least-sampled candidate in the chain
 // is tried first, so a candidate with little or no history gets
@@ -102,8 +107,12 @@ func (e *Engine) preferMeasuredQuality(chain []Attempt) []Attempt {
 //
 // FAILS WHEN REMOVED: a candidate with no measured history never
 // receives traffic - the exploration test measures exactly that.
-func (e *Engine) exploreLeastSampled(chain []Attempt) []Attempt {
+func (e *Engine) exploreLeastSampled(chain []Attempt, strategy string) []Attempt {
 	if len(chain) < 2 {
+		return chain
+	}
+	if strategy == priorityStrategy {
+		// The operator's declared chain order stands.
 		return chain
 	}
 	eps := e.qualityExplorationEpsilon
