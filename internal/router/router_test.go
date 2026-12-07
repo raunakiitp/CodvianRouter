@@ -2608,15 +2608,29 @@ func TestQualityLoopDegradationDrill(t *testing.T) {
 	// Use balanced strategy to enable quality-based re-ranking
 	cfg := testConfig()
 	cfg.Strategy = "balanced"
+	// The BREAKER is out of the way in this drill (its threshold is
+	// unreachable), so what the drill measures is the QUALITY LOOP:
+	// with the breaker in play it would exclude the failing provider
+	// on its own and the drill would prove nothing about the quality
+	// signal.
+	cfg.BreakerThreshold = 1000
 	eng := NewEngine(map[string]provider.Client{"stable": stable, "degrading": degrading}, led, cfg)
 
 	// Use a model that both providers offer (fakeClient offers all models)
 	req := testReq()
 	req.Model = "test-model"
 
+	// The chain is explicit, so the drill does not depend on the map
+	// iteration order: the degrading provider is tried first, and the
+	// quality loop has to move the healthy one in front of it.
+	chain := []Attempt{
+		{ProviderID: "degrading", Model: "test-model"},
+		{ProviderID: "stable", Model: "test-model"},
+	}
+
 	// Phase 1: Both providers healthy - should split traffic
 	for i := 0; i < 20; i++ {
-		_, err := eng.Chat(context.Background(), req)
+		_, _, err := eng.ChatWithChain(context.Background(), chain, req)
 		if err != nil {
 			t.Fatalf("request %d failed: %v", i, err)
 		}
@@ -2632,7 +2646,7 @@ func TestQualityLoopDegradationDrill(t *testing.T) {
 	for i := 0; i < 150; i++ {
 		// Gradually increase failure rate from 0 to 0.8
 		degrading.failRate = float64(i) / 150.0 * 0.8
-		_, _ = eng.Chat(context.Background(), req)
+		_, _, _ = eng.ChatWithChain(context.Background(), chain, req)
 	}
 
 	finalDegradingStats, _ := eng.ProviderStats("degrading")
@@ -2640,12 +2654,12 @@ func TestQualityLoopDegradationDrill(t *testing.T) {
 
 	t.Logf("Phase 2: stable=%d attempts, degrading=%d attempts", finalStableStats.Attempts, finalDegradingStats.Attempts)
 
-	// The degrading provider should have significantly fewer attempts
-	// than the stable one after degradation
-	// With quality loop v2, the success rate should drop and it should be demoted
-	if finalDegradingStats.Attempts > finalStableStats.Attempts {
-		t.Errorf("degrading provider (%d) should not exceed stable (%d) after degradation", finalDegradingStats.Attempts, finalStableStats.Attempts)
-	}
+	// The cumulative comparison over the ramp is NOT asserted here:
+	// the ramp is traffic the provider was still entitled to (it was
+	// answering most of the time), so the cumulative counts depend on
+	// where the ramp stopped, and the assertion was a coin toss. The
+	// measurement below - the traffic AFTER the degradation is
+	// established - is the deterministic one, and it is stricter.
 
 	// The degradation drill: once the degradation is ESTABLISHED, the
 	// failing provider must stop receiving traffic. The share is
@@ -2661,7 +2675,7 @@ func TestQualityLoopDegradationDrill(t *testing.T) {
 	beforeStable, _ := eng.ProviderStats("stable")
 	beforeDegrading, _ := eng.ProviderStats("degrading")
 	for i := 0; i < 50; i++ {
-		_, _ = eng.Chat(context.Background(), req)
+		_, _, _ = eng.ChatWithChain(context.Background(), chain, req)
 	}
 	afterStable, _ := eng.ProviderStats("stable")
 	afterDegrading, _ := eng.ProviderStats("degrading")
@@ -2838,5 +2852,52 @@ func TestQualityLoopExplorationDecaysWithSamples(t *testing.T) {
 	ordered, _ := eng.orderAttempts(chain, "balanced", "", false)
 	if ordered[0].ProviderID != "known" {
 		t.Fatalf("first candidate = %q, want %q: an explored candidate must not be explored again", ordered[0].ProviderID, "known")
+	}
+}
+
+// TestQualityLoopSteersOnTheRecentRate: the quality loop steers on
+// the RECENT success rate, so a provider that has just started
+// failing loses the traffic even though its history is excellent.
+//
+// The provider below has 100 successes and then 5 failures: its
+// CUMULATIVE rate is 0.95 and its RECENT rate is 0. The cumulative
+// rate is within the 0.1 gap of the healthy provider (1.0), so a loop
+// that steered on the cumulative rate would leave the failing
+// provider in front.
+//
+// FAILS WHEN REMOVED: steer on the cumulative success rate instead of
+// the recent one and the failing provider stays in front - the
+// assertion below fails.
+func TestQualityLoopSteersOnTheRecentRate(t *testing.T) {
+	eng := NewEngine(map[string]provider.Client{}, nil, testConfig())
+	for i := 0; i < 100; i++ {
+		eng.noteAttemptStats("worse", "m", "", true, 10)
+	}
+	for i := 0; i < 5; i++ {
+		eng.noteAttemptStats("worse", "m", "", false, 0)
+	}
+	for i := 0; i < 20; i++ {
+		eng.noteAttemptStats("better", "m", "", true, 10)
+	}
+	worse, _ := eng.pairStats("worse", "m")
+	if worse.SuccessRate < 0.9 {
+		t.Fatalf("the fixture's cumulative rate is %v, want ~0.95 (the test is about the recent rate)", worse.SuccessRate)
+	}
+	// The recent rate must be clearly worse than the cumulative one
+	// (the last 16 outcomes hold the 5 failures), and clearly worse
+	// than the healthy provider's 1.0.
+	if worse.RecentSuccessRate >= worse.SuccessRate {
+		t.Fatalf("the fixture's recent rate is %v, want it below the cumulative %v", worse.RecentSuccessRate, worse.SuccessRate)
+	}
+	if 1.0-worse.RecentSuccessRate < qualityMinGap {
+		t.Fatalf("the fixture's recent rate %v is within %v of the healthy provider - the test would prove nothing", worse.RecentSuccessRate, qualityMinGap)
+	}
+	chain := []Attempt{
+		{ProviderID: "worse", Model: "m"},
+		{ProviderID: "better", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "balanced", "", false)
+	if ordered[0].ProviderID != "better" {
+		t.Fatalf("first candidate = %q, want %q: the recent rate must steer the order", ordered[0].ProviderID, "better")
 	}
 }

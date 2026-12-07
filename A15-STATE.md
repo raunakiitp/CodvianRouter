@@ -1562,7 +1562,10 @@ of it.
 
 **3. The degradation drill (measured).** `TestQualityLoopDegradationDrill`:
 provider A starts healthy, its failure rate ramps to 80%, then the
-traffic after the degradation is established is measured.
+traffic after the degradation is established is measured. The chain is
+explicit (the drill does not depend on the map iteration order) and
+the breaker's threshold is out of reach, so the drill measures the
+quality loop rather than the breaker's own exclusion.
 
 | measurement | measured |
 |---|---|
@@ -1587,4 +1590,16 @@ would fight the strategies and the breaker.
 **Fail-when-removed proofs**: without the quality pass the failing
 provider stays in front (`TestQualityLoopPrefersMeasuredQuality`
 fails); without the exploration the well-sampled candidate stays in
-front (`TestQualityLoopEpsilonExploresLeastSampled` fails).
+front (`TestQualityLoopEpsilonExploresLeastSampled` fails); steering on
+the CUMULATIVE rate instead of the recent one leaves a provider that
+has just started failing in front
+(`TestQualityLoopSteersOnTheRecentRate` fails - its fixture has 100
+successes and then 5 failures, so the cumulative rate is 0.95 and the
+recent rate is 0.69, and only the recent rate is more than 0.1 below
+the healthy provider's 1.0).
+
+The drill itself is the END-TO-END behaviour, not a proof of one
+mechanism: a provider that keeps failing stops receiving traffic,
+whichever mechanism (the breaker's degrade state, the soft cooldown
+or the quality loop) does it. The quality loop's own contribution is
+the direct test above.
