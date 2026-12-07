@@ -169,6 +169,10 @@ func WithAPILogCapture(ring *APILogRing) Option {
 			return
 		}
 		s.apiLogRing = ring
+		// The writer BEFORE the ring is attached: the access line's
+		// FILE write is batched separately (see New), and the ring
+		// side stays synchronous.
+		s.baseLogWriter = s.logger.Writer()
 		s.logger.SetOutput(io.MultiWriter(s.logger.Writer(), newAPILogWriter(ring)))
 	}
 }
