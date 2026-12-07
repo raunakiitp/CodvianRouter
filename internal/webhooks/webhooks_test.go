@@ -144,14 +144,10 @@ func (f logFuncWriter) Write(p []byte) (int, error) { return f(p) }
 // take ~7s each); restored after the test.
 func noRetryBackoff(t *testing.T) {
 	t.Helper()
-	orig := webhookRetryBackoff
-	webhookRetryBackoff = func(int) time.Duration { return 0 }
-	t.Cleanup(func() { webhookRetryBackoff = orig })
-	// AUD-REL-007 tests also shrink the Retry-After cap: a real
-	// hint of 120s must not outlive the test window.
-	origCap := webhookRetryAfterCap
-	webhookRetryAfterCap = 0
-	t.Cleanup(func() { webhookRetryAfterCap = origCap })
+	// The knobs are set under the lock the delivery goroutines read
+	// them with: a plain assignment raced a delivery's read.
+	restore := setWebhookRetryKnobs(func(int) time.Duration { return 0 }, 0)
+	t.Cleanup(restore)
 }
 
 // waitForAttempts polls until the server has seen n attempts

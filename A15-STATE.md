@@ -1320,6 +1320,41 @@ exact starting points are:
 
 None of the four is represented anywhere as done.
 
+
+## A15 continuation 3, part 2 — the access log was the INBOUND binder
+
+Measured with a Go load generator (32 connections, the same machine, the
+same moment; the bench harness's own client):
+
+| target | req/s | p50 |
+|---|---|---|
+| the mock upstream, direct | 14,341 | 1.530 ms |
+| the router's `/healthz` (a handler that does NOTHING) | **4,212** | **6.243 ms** |
+| the router's `/healthz` with the access-log write removed | 15,276 | 1.124 ms |
+
+A handler that does nothing was slower than the whole mock upstream,
+because the access line is written on EVERY request and the write was
+synchronous: a per-line file syscall plus the `log.Logger` mutex in
+front of every response.
+
+**Fix**: the access line's FILE write is now batched by a background
+goroutine (`internal/server/access_log_writer.go`, a 20 ms flush window,
+a bounded queue, and a synchronous write-through when the queue is full
+so no line is ever dropped). The API-log ring - the dashboard's live
+view - still receives every line SYNCHRONOUSLY, and `Server.Close`
+flushes everything queued.
+
+Measured after the fix, same harness:
+
+| target | req/s | p50 |
+|---|---|---|
+| the router's `/healthz` | **8,396** | **2.325 ms** |
+
+Proven by `TestAccessLogFileWritesAreBatched`: many access lines must
+reach the destination in fewer writes than there were lines, and every
+line must arrive (delete the batching writer and the destination gets
+one write per line - the test fails).
+
 ---
 
 ## A15 Phase 4 — the by-default cost story (branch `area/a15-phase4`, base `main` f5238ec)
@@ -1549,4 +1584,3 @@ Two honest notes about the environment, neither caused by this change:
   failed with `initialize timed out after 2s` while the whole suite
   ran in parallel; the same test PASSES in isolation and the whole
   package PASSES on its own. The final full-suite run above is green.
-

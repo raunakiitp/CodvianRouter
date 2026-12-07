@@ -18,7 +18,9 @@ package server
 
 import (
 	"context"
+
 	"errors"
+	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"net/http"
 	"time"
 
@@ -43,7 +45,10 @@ func WithTelemetryCollector(c *observability.Collector) Option {
 // to os.Stderr. The Logger has no field for prompt/response
 // content or keys, so nothing sensitive can ever be logged.
 func WithTelemetryLogger(l *observability.Logger) Option {
-	return func(s *Server) { s.obsLogger = l }
+	return func(s *Server) {
+		s.obsLogger = l
+		s.telemetryLoggerSet = true
+	}
 }
 
 // WithTracer overrides the request tracer. The default is the
@@ -190,10 +195,16 @@ func (s *Server) recordTelemetry(ctx context.Context, meta ResponseMeta, status 
 		TokensCached:     tokensCached,
 		CostUSD:          costUSD,
 	})
+	// The telemetry line goes to the same destination as the access
+	// line now, and it carries the same two user-influenced fields.
+	// The MODEL is redacted at the source, exactly like the access
+	// line's: a model string can carry key-shaped material (the
+	// access log's own redaction exists for that reason), and this
+	// line must never put it on disk verbatim.
 	s.obsLogger.LogRequest(observability.RequestLogEntry{
 		RequestID:         requestID,
 		Provider:          meta.Provider,
-		Model:             meta.Model,
+		Model:             guardrails.Redact(meta.Model),
 		Outcome:           outcome,
 		ErrorClass:        class,
 		LatencyMs:         latencyMs,
