@@ -17,11 +17,13 @@ import (
 	"testing"
 	"time"
 
+	"fmt"
 	"github.com/raunakiitp/codvian-router/internal/autorouter"
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/routetrace"
 	"github.com/raunakiitp/codvian-router/internal/tokencount"
+	mrand "math/rand"
 )
 
 // NOTE: the engine's server.Engine / StreamResumer conformance is
@@ -2588,5 +2590,341 @@ func TestEngineDirectVaultRestore(t *testing.T) {
 	}
 	if resp.Content != "contact alice@example.com please" {
 		t.Fatalf("engine-direct restore = %q, want %q", resp.Content, "contact alice@example.com please")
+	}
+}
+
+// TestQualityLoopDegradationDrill verifies the quality loop v2 degradation drill:
+// a provider made to fail slowly (gradually increasing failure rate) should
+// stop receiving traffic within a bounded number of requests. This tests
+// that the hierarchical fallback (pair -> provider -> neutral) and epsilon
+// exploration correctly demote failing providers.
+func TestQualityLoopDegradationDrill(t *testing.T) {
+	// Create two providers: one stable, one that will degrade
+	// Use a client that can fail on demand
+	stable := &degradingClient{failRate: 0.0}
+	degrading := &degradingClient{failRate: 0.0}
+
+	led := &fakeLedger{}
+	// Use balanced strategy to enable quality-based re-ranking
+	cfg := testConfig()
+	cfg.Strategy = "balanced"
+	// The BREAKER is out of the way in this drill (its threshold is
+	// unreachable), so what the drill measures is the QUALITY LOOP:
+	// with the breaker in play it would exclude the failing provider
+	// on its own and the drill would prove nothing about the quality
+	// signal.
+	cfg.BreakerThreshold = 1000
+	eng := NewEngine(map[string]provider.Client{"stable": stable, "degrading": degrading}, led, cfg)
+
+	// Use a model that both providers offer (fakeClient offers all models)
+	req := testReq()
+	req.Model = "test-model"
+
+	// The chain is explicit, so the drill does not depend on the map
+	// iteration order: the degrading provider is tried first, and the
+	// quality loop has to move the healthy one in front of it.
+	chain := []Attempt{
+		{ProviderID: "degrading", Model: "test-model"},
+		{ProviderID: "stable", Model: "test-model"},
+	}
+
+	// Phase 1: Both providers healthy - should split traffic
+	for i := 0; i < 20; i++ {
+		_, _, err := eng.ChatWithChain(context.Background(), chain, req)
+		if err != nil {
+			t.Fatalf("request %d failed: %v", i, err)
+		}
+	}
+
+	// Check initial distribution - both should get some traffic
+	stableStats, _ := eng.ProviderStats("stable")
+	degradingStats, _ := eng.ProviderStats("degrading")
+	t.Logf("Phase 1: stable=%d attempts, degrading=%d attempts", stableStats.Attempts, degradingStats.Attempts)
+
+	// Phase 2: Make degrading provider fail gradually
+	// Increase failure rate over time
+	for i := 0; i < 150; i++ {
+		// Gradually increase failure rate from 0 to 0.8
+		degrading.failRate = float64(i) / 150.0 * 0.8
+		_, _, _ = eng.ChatWithChain(context.Background(), chain, req)
+	}
+
+	finalDegradingStats, _ := eng.ProviderStats("degrading")
+	finalStableStats, _ := eng.ProviderStats("stable")
+
+	t.Logf("Phase 2: stable=%d attempts, degrading=%d attempts", finalStableStats.Attempts, finalDegradingStats.Attempts)
+
+	// The cumulative comparison over the ramp is NOT asserted here:
+	// the ramp is traffic the provider was still entitled to (it was
+	// answering most of the time), so the cumulative counts depend on
+	// where the ramp stopped, and the assertion was a coin toss. The
+	// measurement below - the traffic AFTER the degradation is
+	// established - is the deterministic one, and it is stricter.
+
+	// The degradation drill: once the degradation is ESTABLISHED, the
+	// failing provider must stop receiving traffic. The share is
+	// measured over the requests AFTER the failure rate is at its
+	// final value - the ramp before that is traffic the provider was
+	// entitled to (it was still answering), so counting it would
+	// measure the ramp, not the quality loop.
+	//
+	// FAILS WHEN REMOVED: without the quality loop the failing
+	// provider keeps taking about half the traffic, and the share
+	// below is far above 30%.
+	degrading.failRate = 0.8
+	beforeStable, _ := eng.ProviderStats("stable")
+	beforeDegrading, _ := eng.ProviderStats("degrading")
+	for i := 0; i < 50; i++ {
+		_, _, _ = eng.ChatWithChain(context.Background(), chain, req)
+	}
+	afterStable, _ := eng.ProviderStats("stable")
+	afterDegrading, _ := eng.ProviderStats("degrading")
+	stableAttempts := afterStable.Attempts - beforeStable.Attempts
+	degradingAttempts := afterDegrading.Attempts - beforeDegrading.Attempts
+
+	degradingShare := 0.0
+	if stableAttempts+degradingAttempts > 0 {
+		degradingShare = float64(degradingAttempts) * 100 / float64(stableAttempts+degradingAttempts)
+	}
+	t.Logf("Degradation drill: degrading share over the %d requests after the degradation was established: %.1f%% (expected < 30%%)", stableAttempts+degradingAttempts, degradingShare)
+
+	// With high failure rate (80%), the degrading provider should get < 30% of traffic
+	if degradingShare > 30 {
+		t.Errorf("degrading provider share %.1f%% too high after 80%% failure rate", degradingShare)
+	}
+}
+
+// degradingClient is a fake client with configurable failure rate
+type degradingClient struct {
+	failRate  float64
+	mu        sync.Mutex
+	callCount int
+}
+
+func (d *degradingClient) Chat(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+	d.mu.Lock()
+	d.callCount++
+	rate := d.failRate
+	d.mu.Unlock()
+
+	if rate > 0 && mrand.Float64() < rate {
+		return nil, errors.New("degrading provider failure")
+	}
+	return &provider.ChatResponse{Content: "ok", Usage: provider.Usage{PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20}}, nil
+}
+
+func (d *degradingClient) ChatStream(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
+	return d.Chat(ctx, req)
+}
+
+func (d *degradingClient) ChatStreamChunks(ctx context.Context, req provider.ChatRequest, onChunk func(provider.StreamChunk) error) (*provider.ChatResponse, error) {
+	return d.Chat(ctx, req)
+}
+
+func (d *degradingClient) ListModels(ctx context.Context) ([]string, error) {
+	return []string{"test-model"}, nil
+}
+func (d *degradingClient) TestKey(ctx context.Context) error { return nil }
+func (d *degradingClient) WireFormat() string                { return "openai" }
+
+// TestQualityLoopRankingCostBenchmark verifies that the ranking cost
+// stays flat with the new quality loop v2 features (per-pair stats,
+// hierarchical fallback, cache warmth, epsilon exploration).
+func TestQualityLoopRankingCostBenchmark(t *testing.T) {
+	// This is a benchmark-style test that measures the ranking latency
+	// with and without the new features to ensure no regression.
+
+	// Create multiple providers and models
+	providers := make(map[string]provider.Client)
+	for i := 0; i < 10; i++ {
+		providers[fmt.Sprintf("prov%d", i)] = &fakeClient{chatFn: func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+			return &provider.ChatResponse{Content: "ok", Usage: provider.Usage{PromptTokens: 100, CompletionTokens: 100, TotalTokens: 200}}, nil
+		}}
+	}
+
+	led := &fakeLedger{}
+	eng := NewEngine(providers, led, testConfig())
+
+	// Pre-populate some stats
+	req := testReq()
+	req.Model = "model1"
+	for i := 0; i < 100; i++ {
+		eng.Chat(context.Background(), req)
+	}
+
+	// Measure the RANKING itself - the ordering of the candidate
+	// chain, which is what the quality loop adds to. The previous
+	// version timed whole Chat calls, so it measured the provider
+	// round trip and the host's load, not the ranking.
+	chain := make([]Attempt, 0, len(providers))
+	for i := 0; i < 10; i++ {
+		chain = append(chain, Attempt{ProviderID: fmt.Sprintf("prov%d", i), Model: "model1"})
+	}
+	start := time.Now()
+	for i := 0; i < 1000; i++ {
+		eng.orderAttempts(chain, "balanced", "", false)
+	}
+	elapsed := time.Since(start)
+
+	avgPerRequest := elapsed.Microseconds() / 1000
+	t.Logf("Avg ranking overhead: %d us per ordering (1000 orderings in %v)", avgPerRequest, elapsed)
+
+	// The ranking should stay under 100us per ordering (flat cost)
+	if avgPerRequest > 100 {
+		t.Errorf("Ranking cost too high: %d us/ordering (expected < 100 us)", avgPerRequest)
+	}
+}
+
+// TestQualityLoopPrefersMeasuredQuality: the engine's own ranking
+// prefers the candidate with the better MEASURED per-pair success
+// rate.
+//
+// FAILS WHEN REMOVED: drop the preferMeasuredQuality pass from the
+// ordering and the failing provider stays in front - the assertion
+// below fails.
+func TestQualityLoopPrefersMeasuredQuality(t *testing.T) {
+	eng := NewEngine(map[string]provider.Client{}, nil, testConfig())
+	// A provider that fails every recent attempt, and one that
+	// succeeds every attempt.
+	for i := 0; i < 20; i++ {
+		eng.noteAttemptStats("bad", "m", "", false, 0)
+		eng.noteAttemptStats("good", "m", "", true, 10)
+	}
+	chain := []Attempt{
+		{ProviderID: "bad", Model: "m"},
+		{ProviderID: "good", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "balanced", "", false)
+	if ordered[0].ProviderID != "good" {
+		t.Fatalf("first candidate = %q, want %q: the measured success rate must steer the order", ordered[0].ProviderID, "good")
+	}
+}
+
+// TestQualityLoopEpsilonExploresLeastSampled: epsilon exploration
+// tries the least-sampled candidate, so a provider with no measured
+// history is not starved behind one with a long history.
+//
+// FAILS WHEN REMOVED: drop the exploreLeastSampled pass from the
+// ordering and the well-sampled candidate stays in front - the
+// assertion below fails.
+func TestQualityLoopEpsilonExploresLeastSampled(t *testing.T) {
+	// The exploration runs on the HOOKED path - the production
+	// ranking - so the test installs the same kind of hook (an
+	// identity hook) and goes through the real ordering.
+	cfg := testConfig()
+	cfg.StrategyHook = func(strategy string) func([]Attempt) []Attempt {
+		return func(chain []Attempt) []Attempt { return chain }
+	}
+	eng := NewEngine(map[string]provider.Client{}, nil, cfg)
+	// The exploration rate is 1 for the test, so the exploration is
+	// observable on every request.
+	eng.qualityExplorationEpsilon = 1.0
+	for i := 0; i < 20; i++ {
+		eng.noteAttemptStats("known", "m", "", true, 10)
+	}
+	chain := []Attempt{
+		{ProviderID: "known", Model: "m"},
+		{ProviderID: "fresh", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "balanced", "", false)
+	if ordered[0].ProviderID != "fresh" {
+		t.Fatalf("first candidate = %q, want %q: the least-sampled candidate must be explored", ordered[0].ProviderID, "fresh")
+	}
+}
+
+// TestQualityLoopExplorationDecaysWithSamples: a candidate that has
+// enough samples is not explored any more.
+func TestQualityLoopExplorationDecaysWithSamples(t *testing.T) {
+	cfg := testConfig()
+	cfg.StrategyHook = func(strategy string) func([]Attempt) []Attempt {
+		return func(chain []Attempt) []Attempt { return chain }
+	}
+	eng := NewEngine(map[string]provider.Client{}, nil, cfg)
+	eng.qualityExplorationEpsilon = 1.0
+	for i := 0; i < qualityExploredSamples+5; i++ {
+		eng.noteAttemptStats("known", "m", "", true, 10)
+		eng.noteAttemptStats("other", "m", "", true, 10)
+	}
+	chain := []Attempt{
+		{ProviderID: "known", Model: "m"},
+		{ProviderID: "other", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "balanced", "", false)
+	if ordered[0].ProviderID != "known" {
+		t.Fatalf("first candidate = %q, want %q: an explored candidate must not be explored again", ordered[0].ProviderID, "known")
+	}
+}
+
+// TestQualityLoopSteersOnTheRecentRate: the quality loop steers on
+// the RECENT success rate, so a provider that has just started
+// failing loses the traffic even though its history is excellent.
+//
+// The provider below has 100 successes and then 5 failures: its
+// CUMULATIVE rate is 0.95 and its RECENT rate is 0. The cumulative
+// rate is within the 0.1 gap of the healthy provider (1.0), so a loop
+// that steered on the cumulative rate would leave the failing
+// provider in front.
+//
+// FAILS WHEN REMOVED: steer on the cumulative success rate instead of
+// the recent one and the failing provider stays in front - the
+// assertion below fails.
+func TestQualityLoopSteersOnTheRecentRate(t *testing.T) {
+	eng := NewEngine(map[string]provider.Client{}, nil, testConfig())
+	for i := 0; i < 100; i++ {
+		eng.noteAttemptStats("worse", "m", "", true, 10)
+	}
+	for i := 0; i < 5; i++ {
+		eng.noteAttemptStats("worse", "m", "", false, 0)
+	}
+	for i := 0; i < 20; i++ {
+		eng.noteAttemptStats("better", "m", "", true, 10)
+	}
+	worse, _ := eng.pairStats("worse", "m")
+	if worse.SuccessRate < 0.9 {
+		t.Fatalf("the fixture's cumulative rate is %v, want ~0.95 (the test is about the recent rate)", worse.SuccessRate)
+	}
+	// The recent rate must be clearly worse than the cumulative one
+	// (the last 16 outcomes hold the 5 failures), and clearly worse
+	// than the healthy provider's 1.0.
+	if worse.RecentSuccessRate >= worse.SuccessRate {
+		t.Fatalf("the fixture's recent rate is %v, want it below the cumulative %v", worse.RecentSuccessRate, worse.SuccessRate)
+	}
+	if 1.0-worse.RecentSuccessRate < qualityMinGap {
+		t.Fatalf("the fixture's recent rate %v is within %v of the healthy provider - the test would prove nothing", worse.RecentSuccessRate, qualityMinGap)
+	}
+	chain := []Attempt{
+		{ProviderID: "worse", Model: "m"},
+		{ProviderID: "better", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "balanced", "", false)
+	if ordered[0].ProviderID != "better" {
+		t.Fatalf("first candidate = %q, want %q: the recent rate must steer the order", ordered[0].ProviderID, "better")
+	}
+}
+
+// TestQualityLoopExplorationNeverOverridesADeclaredChain: under the
+// "priority" strategy the operator's DECLARED chain order stands, and
+// the exploration never moves it.
+//
+// FAILS WHEN REMOVED: drop the priority-strategy guard in
+// exploreLeastSampled and the declared order is broken - the assertion
+// below fails.
+func TestQualityLoopExplorationNeverOverridesADeclaredChain(t *testing.T) {
+	cfg := testConfig()
+	cfg.StrategyHook = func(strategy string) func([]Attempt) []Attempt {
+		return func(chain []Attempt) []Attempt { return chain }
+	}
+	eng := NewEngine(map[string]provider.Client{}, nil, cfg)
+	eng.qualityExplorationEpsilon = 1.0
+	for i := 0; i < 20; i++ {
+		eng.noteAttemptStats("declared", "m", "", true, 10)
+	}
+	chain := []Attempt{
+		{ProviderID: "declared", Model: "m"},
+		{ProviderID: "fresh", Model: "m"},
+	}
+	ordered, _ := eng.orderAttempts(chain, "priority", "", false)
+	if ordered[0].ProviderID != "declared" {
+		t.Fatalf("first candidate = %q, want %q: a declared chain must not be re-ordered", ordered[0].ProviderID, "declared")
 	}
 }

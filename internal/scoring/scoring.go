@@ -209,6 +209,13 @@ type Signals struct {
 	// The 16-factor contextAffinity factor and the
 	// context-optimized hook read it.
 	ContextWindow int
+	// CachedPromptFraction is the fraction of prompt tokens that
+	// were served from cache (0..1) for this (provider, model) pair.
+	// -1 means unknown: no cached token data available. This is
+	// the warmth signal used by the cache-optimized strategy and
+	// the 16-factor cacheAffinity factor. Sourced from
+	// ledger.CachedTokenFraction over a recency window.
+	CachedPromptFraction float64
 }
 
 // EvalSignal is the per-model quality signal the router/scoring path
@@ -939,6 +946,10 @@ func Inputs16FromSignals(s Signals) SixteenInputs {
 	}
 	if s.ContextWindow > 0 {
 		in.ModelContextTokens = float64(s.ContextWindow)
+	}
+	// QUALITY LOOP V2: Cache warmth from cached token fraction
+	if s.CachedPromptFraction != 0 { // 0 means unknown (negative is explicit unknown)
+		in.CachedPromptFraction = s.CachedPromptFraction
 	}
 	if s.Eval.Known {
 		// The measured eval pass rate (a real measurement with run

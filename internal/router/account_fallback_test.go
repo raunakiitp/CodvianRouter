@@ -99,10 +99,10 @@ func TestOrderAccountAttemptsPriorityKeepsOrder(t *testing.T) {
 func TestOrderAccountAttemptsLeastUsed(t *testing.T) {
 	eng := NewEngine(nil, nil, Config{AccountFallbackStrategy: "least-used"})
 	// Real attempts only: k1 used 3x, k2 used 1x, k3 never.
-	eng.noteAttemptStats("prov", "k1", true, 10)
-	eng.noteAttemptStats("prov", "k1", true, 10)
-	eng.noteAttemptStats("prov", "k1", false, 10)
-	eng.noteAttemptStats("prov", "k2", true, 10)
+	eng.noteAttemptStats("prov", "model", "k1", true, 10)
+	eng.noteAttemptStats("prov", "model", "k1", true, 10)
+	eng.noteAttemptStats("prov", "model", "k1", false, 10)
+	eng.noteAttemptStats("prov", "model", "k2", true, 10)
 	chain := accountGroupChain("prov", "m", []string{"k1", "k2", "k3"}, nil)
 	sameOrder(t, accountKeyOrder(eng.orderAccountAttempts(chain)), []string{"k3", "k2", "k1"})
 }
@@ -229,7 +229,7 @@ func TestOrderAttemptsAppliesAccountFallbackThenReserveLast(t *testing.T) {
 	// unused. Least-used alone would order k2, k3, k1; the
 	// reserve-last tail partition must hold k3 back: k2, k1, k3.
 	for i := 0; i < 5; i++ {
-		eng.noteAttemptStats("prov", "k1", true, 10)
+		eng.noteAttemptStats("prov", "model", "k1", true, 10)
 	}
 	chain := accountGroupChain("prov", "m", []string{"k1", "k2", "k3"}, []bool{false, false, true})
 	ordered, _ := eng.orderAttempts(chain, "", "", false)
