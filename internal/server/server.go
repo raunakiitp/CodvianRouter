@@ -49,7 +49,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -831,6 +830,10 @@ type Server struct {
 	// syscall; the ring still receives every line synchronously.
 	baseLogWriter    io.Writer
 	accessFileWriter *asyncLogWriter
+	// telemetryLoggerSet records that the operator supplied the
+	// telemetry logger (WithTelemetryLogger), so New does not replace
+	// it with the default one over the shared sink.
+	telemetryLoggerSet bool
 	// apiLogRing is this server's /api/logs capture ring (M8.16).
 	// Nil = no capture attached and /api/logs answers
 	// captured:false. Set once by WithAPILogCapture; attaching
@@ -1727,7 +1730,6 @@ func New(engine Engine, opts ...Option) *Server {
 	// WithTelemetryLogger below): a live collector, and a JSON
 	// request logger on os.Stderr — never a new file.
 	s.obsCollector = observability.NewCollector()
-	s.obsLogger = observability.NewLogger(os.Stderr)
 	// Tracing default: the build-tagged tracer (no-op unless -tags
 	// otel). main wires a configured one (OTLP endpoint) via
 	// WithTracer when the operator sets one.
@@ -1781,6 +1783,16 @@ func New(engine Engine, opts ...Option) *Server {
 		accessDst = io.MultiWriter(newAPILogWriter(s.apiLogRing), accessDst)
 	}
 	s.accessLogger = log.New(accessDst, "", log.LstdFlags)
+	// The telemetry JSON line is the OTHER per-request write to the
+	// same destination, and it had the same problem: one file syscall
+	// plus the slog handler's mutex per request. It shares the
+	// batching sink with the access line, so the two kinds of line
+	// stay intact and neither write serialises the request path. An
+	// operator-supplied telemetry logger (WithTelemetryLogger) is
+	// left alone.
+	if !s.telemetryLoggerSet {
+		s.obsLogger = observability.NewLogger(s.accessFileWriter)
+	}
 	s.logger = wrapRedactingLogger(s.logger)
 	if s.guardrails == nil {
 		s.guardrails = guardrails.NewStore()
