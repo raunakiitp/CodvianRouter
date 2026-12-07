@@ -172,8 +172,12 @@ func WithAPILogCapture(ring *APILogRing) Option {
 		// The writer BEFORE the ring is attached: the access line's
 		// FILE write is batched separately (see New), and the ring
 		// side stays synchronous.
-		s.baseLogWriter = s.logger.Writer()
-		s.logger.SetOutput(io.MultiWriter(s.logger.Writer(), newAPILogWriter(ring)))
+		// Every write to the destination is serialized by one lock:
+		// the general logger writes from request goroutines and the
+		// batched access and telemetry lines from the batching
+		// goroutine.
+		s.baseLogWriter = &lockedWriter{w: s.logger.Writer()}
+		s.logger.SetOutput(io.MultiWriter(s.baseLogWriter, newAPILogWriter(ring)))
 	}
 }
 

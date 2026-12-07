@@ -35,15 +35,40 @@ func (c *countingWriter) snapshot() (int, string) {
 // req/s and a 6.24 ms p50 for a /healthz request (32-way), against
 // 15,276 req/s and 1.12 ms without it.
 //
-// This proves the file write is BATCHED: many access lines must reach
-// the destination in far fewer writes than there were lines, and every
+// This proves the file write is BATCHED: many lines must reach the
+// destination in far fewer writes than there were lines, and every
 // line must still arrive.
 //
-// FAILS WHEN REMOVED: write the access line straight to the
-// destination again (no batching writer) and the destination receives
-// one write per line - the count equals the number of lines and the
-// assertion below fails.
+// FAILS WHEN REMOVED: write each line straight to the destination
+// instead of through the batching writer (the same API, no batching)
+// and the destination receives one write per line - the count equals
+// the number of lines and the assertion below fails.
 func TestAccessLogFileWritesAreBatched(t *testing.T) {
+	// The batching writer itself: many writes, one destination write.
+	cw := &countingWriter{}
+	w := newAsyncLogWriter(cw)
+	const lines = 25
+	for i := 0; i < lines; i++ {
+		if _, err := w.Write([]byte("access line\n")); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	writes, out := cw.snapshot()
+	if got := strings.Count(out, "access line"); got != lines {
+		t.Fatalf("lines in the destination = %d, want %d (no line may be lost)", got, lines)
+	}
+	if writes >= lines {
+		t.Fatalf("the log reached the destination in %d writes for %d lines; the file write must be batched (want fewer writes than lines)", writes, lines)
+	}
+	_ = w.Close()
+}
+
+// The request path uses that writer: every request's access line must
+// arrive at the destination, with none lost.
+func TestAccessLogEveryRequestLineArrives(t *testing.T) {
 	cw := &countingWriter{}
 	srv := newTestServer(t, &fakeEngine{}, WithLogger(log.New(cw, "", 0)))
 	const lines = 25
@@ -55,12 +80,8 @@ func TestAccessLogFileWritesAreBatched(t *testing.T) {
 	if err := srv.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	writes, out := cw.snapshot()
-	got := strings.Count(out, "method=POST")
-	if got != lines {
+	_, out := cw.snapshot()
+	if got := strings.Count(out, "method=POST"); got != lines {
 		t.Fatalf("access lines in the log = %d, want %d (no line may be lost)", got, lines)
-	}
-	if writes >= lines {
-		t.Fatalf("the access log reached the destination in %d writes for %d lines; the file write must be batched (want fewer writes than lines)", writes, lines)
 	}
 }

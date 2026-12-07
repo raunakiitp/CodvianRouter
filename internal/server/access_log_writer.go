@@ -163,3 +163,19 @@ func (w *asyncLogWriter) Close() error {
 	w.wg.Wait()
 	return nil
 }
+
+// lockedWriter serializes every write to the log destination. The
+// general server logger writes from request goroutines while the
+// batched access and telemetry lines are written by the batching
+// goroutine; without one lock they race on the destination (the race
+// detector caught exactly that on the access line's batch write).
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}

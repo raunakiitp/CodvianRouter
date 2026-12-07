@@ -1768,7 +1768,13 @@ func New(engine Engine, opts ...Option) *Server {
 		s.rawLogWriter = s.logger.Writer()
 	}
 	if s.baseLogWriter == nil {
-		s.baseLogWriter = s.logger.Writer()
+		// Every write to the destination is serialized by one lock:
+		// the general logger writes from request goroutines and the
+		// batched access and telemetry lines from the batching
+		// goroutine.
+		locked := &lockedWriter{w: s.logger.Writer()}
+		s.baseLogWriter = locked
+		s.logger.SetOutput(locked)
 	}
 	// The access line: the API-log ring (the dashboard's live view)
 	// gets it immediately, and the FILE write is batched by a
