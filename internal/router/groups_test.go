@@ -447,8 +447,16 @@ func TestGroupOrderSurvivesStrategyHook(t *testing.T) {
 		t.Fatalf("plain Content = %q, want from-c (hook did not reorder)", resp2.Content)
 	}
 	tr2 := eng.LastTrace()
-	if tr2 == nil || len(tr2.Attempts) == 0 || tr2.Attempts[0].Provider != "c" {
-		t.Fatalf("plain trace attempts = %v, want first c", tr2)
+	// Find the first non-skipped attempt (pre-screening adds skipped_* entries)
+	firstAttempt := ""
+	for _, att := range tr2.Attempts {
+		if att.Outcome != "skipped_breaker" && att.Outcome != "skipped_cooldown" && att.Outcome != "skipped_model_lockout" && att.Outcome != "skipped_predictive_ttft" && att.Outcome != "skipped_zero_quota" && att.Outcome != "skipped_capability_unverified" && att.Outcome != "skipped_budget" && att.Outcome != "skipped_token_limit" && att.Outcome != "skipped_internal_budget" && att.Outcome != "skipped_no_tool_capability" && att.Outcome != "skipped_context_fit" {
+			firstAttempt = att.Provider
+			break
+		}
+	}
+	if tr2 == nil || len(tr2.Attempts) == 0 || firstAttempt != "c" {
+		t.Fatalf("plain trace attempts = %v, want first non-skipped c", tr2)
 	}
 }
 
