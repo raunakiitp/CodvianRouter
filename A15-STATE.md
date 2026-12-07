@@ -1839,3 +1839,103 @@ Two honest notes about the environment, neither caused by this change:
   failed with `initialize timed out after 2s` while the whole suite
   ran in parallel; the same test PASSES in isolation and the whole
   package PASSES on its own. The final full-suite run above is green.
+
+
+## A15 continuation 3 - the final record
+
+Everything below was measured on this host on 2026-12-07/08 (Windows 11,
+16 cores, i5-13450HX, go1.27.4) on a fresh clone of the merged main
+`97ff4581`. No number in this section is copied from an earlier run.
+
+### What landed
+
+| area | PR | what it is |
+|---|---|---|
+| the access log | #304 | the access line's FILE write is batched (a 20 ms flush window, a bounded queue, a synchronous write-through when the queue is full), the telemetry JSON line shares the sink, and every write to the destination is serialized by one lock |
+| the webhooks race | #307 | the retry knobs are read and written under one lock (a pre-existing data race the -race CI run caught) |
+| Phase 2 | #305 | the pre-routing token-budget policy: the prompt is counted once, then the history is trimmed with prefix stability, or the request is refused, or (for a request that names no model) a rule-selected model is chosen |
+| Phase 3 | #309 | the quality loop v2: the RECENT success rate steers the engine's own ranking, and the epsilon exploration tries the least-sampled candidate |
+| Phase 4 | #308 | the by-default cost story: the zero-spend guarantee, the live quota fetchers, the cheapest-first auto default and the per-request budget cap's degrade path |
+| Phase 5 | #306 | the eager recovery: the background prober that actually runs on its schedule, the cooldown clamp and the pre-screen on every strategy |
+
+### The rig - 2 passes, on the merged main
+
+`bash scripts/bench-geekflare.sh`, limiter ON, 32 clients x 20 s per
+pass, the same machine, back to back, with nothing else running.
+
+| measurement | pass 1 | pass 2 | target | verdict |
+|---|---|---|---|---|
+| added latency p50 (router p50 - direct p50) | **1.717 ms** | **1.561 ms** | 0.5-1.0 ms | **MISSED** |
+| router ok-rate | **908.5 req/s** | **857.6 req/s** | > 3,000 req/s | **MISSED** |
+| completed == ok + shed, exactly | 18,181 + 17,540 = **35,721** | 17,171 + 16,276 = **33,447** | exact | **MET** |
+| direct mock (the same mock, no router) | 18,443.6 req/s | 19,390.5 req/s | - | - |
+| idle RSS | 52.0 MiB | 52.7 MiB | < 70 MiB | **MET** |
+| ready (/healthz, /v1/models) | 584.7 ms, 811.6 ms | (same) | < 10 s | **MET** |
+
+The two targets are missed and the numbers are not rounded into a
+pass. Here is where the remaining cost is, measured:
+
+**The binder is the router's own upstream call under concurrency.** The
+router's own instrumentation (`upstream_latency_ms`, from the rig's
+router log) is **4 ms p50, 9 ms p90, 18 ms p99** while the bench client
+against the SAME zero-delay mock measures a **0.52 ms p50** for the
+whole request. The router's service time under 32-way concurrency is
+~6.6 ms, of which ~3.0 ms is that call; the rest of the client's 15-17
+ms p50 is the inbound queue (Little's law: 32 clients x 6.6 ms).
+
+**What was fixed, and what it bought.** The access line's write was the
+inbound binder: a handler that does NOTHING (`/healthz`) served 4,212
+req/s at a 6.243 ms p50, and 15,276 req/s at a 1.124 ms p50 with the
+access-log write removed. After the batching the same endpoint serves
+**8,396 req/s at a 2.325 ms p50** - the inbound path is no longer gated
+by the log write. It does not move the CHAT path much (the chat
+handler, not the inbound queue, is what the chat requests wait on).
+
+**Hypotheses tested and refuted, with their numbers.** Each was an A/B
+on the merged tree with the bench rig's own load generator (32-way):
+
+| hypothesis | measurement | verdict |
+|---|---|---|
+| `http.Client.Timeout` leaves a timer goroutine per request | removing it: 1,809 -> 1,862 req/s (+2.8%) | **refuted** (the goroutine mechanism is real, the cost is not) |
+| the pool is too small (20 idle connections per provider+key vs 32 concurrent clients) | pool N=20 -> N=400: 1,800 -> 1,862 req/s (+3.4%) | **refuted** (the pool re-dials once for 7,104 requests; the reuse is already perfect) |
+| the egress guard's per-dial policy check | the guard wraps the DIALER, not the request | **not the binder** |
+
+**What is left, honestly.** The gap between the router's 4 ms upstream
+call and the direct client's 0.52 ms is inside the provider client's own
+call path (internal/provider) and this run did not close it. The
+sequential added latency (1.56-1.72 ms) is the router's own work per
+request: the handler measured 822 us sequentially (of which the upstream
+round trip is 427 us), so the router's own work outside the upstream call
+is under 400 us - the target band of 0.5-1.0 ms of ADDED latency is
+reachable only if the upstream call itself comes down.
+
+### The per-lane measurements
+
+- **Phase 2** (`internal/prebudget`): a 70k-token paste goes from
+  14,016 to 4,000 tokens (71.5% saved); a 20-step growing history is
+  trimmed to fit an 8,000-token budget. A NAMED model is never replaced
+  (the auto-router's `auto/<tier>` namespace included) - proven by
+  `TestPreBudgetAutoRouterNamespaceRespected`.
+- **Phase 3**: with the failure rate at 80%, the failing provider's
+  share of the 50 requests AFTER the degradation is established is
+  **0.0%**; the ranking overhead is **23 us per ordering** of a
+  10-candidate chain (the budget is 100 us).
+- **Phase 4** (`internal/costbench`, the real router, the real ledger
+  receipts, the billed token counts the upstream reports): the
+  declared-order arm costs **$0.450000** per 1,000 requests and the
+  cheapest-first arm **$0.281355** - the same providers, the same
+  model, the same prompt, the same billed tokens, so the **$0.17
+  (-37.8%)** is the routing's effect.
+- **Phase 5**: the background prober clears an elapsed breaker's held
+  probe slot on its schedule (10 s), proven WITHOUT a read of the
+  breaker (0.07 s); the failure drill served the request from the
+  healthy provider in the SAME request (aCalls=2, bCalls=1) and
+  re-admitted the recovered provider on the first request after its
+  open window elapsed.
+
+### The verification on the merged main
+
+Fresh clone of `97ff4581`: `go build ./...` and `go vet ./...` clean,
+the naming gate PASS over the whole tree, the full suite green, **2,113
+tracked files, 67 packages (66 with tests), 6,041 test functions, 404
+route rows**, and the main CI green on the merge commit.
