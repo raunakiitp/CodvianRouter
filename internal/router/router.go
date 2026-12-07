@@ -1663,6 +1663,16 @@ type Engine struct {
 	// without it the package does not compile. Initialized in
 	// NewEngine with the documented defaults.)
 	reasoning *reasoning.Store
+
+	// proberStop stops the background breaker prober. Set by
+	// startBreakerProber in NewEngine; nil before that.
+	proberStop func()
+	// proberInterval is how often the background prober scans for
+	// elapsed breakers. Zero means the default (defaultProberInterval).
+	// It is not operator config: production always runs the default,
+	// and only the scheduler test shortens it so the schedule can be
+	// observed without a ten-second wait.
+	proberInterval time.Duration
 }
 
 // NewEngine builds an Engine. clients is keyed by provider ID; the map
@@ -1706,6 +1716,8 @@ func NewEngine(clients map[string]provider.Client, ledger Ledger, cfg Config) *E
 	eng.loadBreakerStore()
 	eng.sessionDedupStore = compress.NewSessionDedupStore()
 	eng.compressionPool = compress.NewCompressionPool(compress.PoolConfig{})
+	// Start the background breaker prober for eager recovery.
+	eng.proberStop = eng.startBreakerProber()
 	return eng
 }
 
@@ -1739,6 +1751,15 @@ func (e *Engine) CompressionPoolSubmitted() uint64 {
 // ApplyWithOptions and keep headroom work off the request goroutine.
 func (e *Engine) CompressionPool() *compress.CompressionPool {
 	return e.compressionPool
+}
+
+// Stop stops the background breaker prober. Safe to call multiple
+func (e *Engine) Stop() {
+	// times; idempotent after the first call.
+	if e.proberStop != nil {
+		e.proberStop()
+		e.proberStop = nil
+	}
 }
 
 func limiterFor(cfg Config) *adaptive.Limiter {
@@ -3481,6 +3502,61 @@ func (e *Engine) breakerAllow(provider string) bool {
 		return true
 	}
 	return false
+}
+
+// preScreenAttempts filters out attempts that are currently
+// unavailable (breaker open, hard cooldown, model lockout) from
+// the ordered chain. This is a cheap sync map read that runs
+// before the attempt loop for ALL strategies, so dead targets
+// are excluded early instead of being discovered by trying them.
+// Returns the filtered chain and a list of skipped attempts for tracing.
+func (e *Engine) preScreenAttempts(ordered []Attempt, mode string, trace *routetrace.RouteTrace) []Attempt {
+	if len(ordered) == 0 {
+		return ordered
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := time.Now()
+	filtered := make([]Attempt, 0, len(ordered))
+	for _, att := range ordered {
+		// Check breaker
+		st := e.breakers[att.ProviderID]
+		if st != nil && st.consecutiveFailures >= e.breakerThresholdFor(att.ProviderID) && !st.openedAt.IsZero() {
+			if time.Since(st.openedAt) < e.openForOf(att.ProviderID, st) {
+				// Breaker is OPEN - skip
+				if trace != nil {
+					addTraceAttempt(trace, att, 0, "skipped_breaker", nil)
+				}
+				continue
+			}
+		}
+		// Check window breaker
+		if e.windowOpenLocked(att.ProviderID, now) {
+			if trace != nil {
+				addTraceAttempt(trace, att, 0, "skipped_breaker", nil)
+			}
+			continue
+		}
+		// Check hard cooldown
+		if NormalizeCooldownMode(mode) == CooldownHard {
+			key := ClientKey(att.ProviderID, att.KeyID)
+			if until, ok := e.cooldowns[key]; ok && now.Before(until) {
+				if trace != nil {
+					addTraceAttempt(trace, att, 0, "skipped_cooldown", nil)
+				}
+				continue
+			}
+		}
+		// Check model lockout
+		if _, locked := e.lockoutLocked(att); locked {
+			if trace != nil {
+				addTraceAttempt(trace, att, 0, "skipped_model_lockout", nil)
+			}
+			continue
+		}
+		filtered = append(filtered, att)
+	}
+	return filtered
 }
 
 // BreakerOpenForProvider reports whether the provider's circuit
@@ -5448,6 +5524,17 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 		return nil, trace, err
 	}
 
+	// Pre-screen attempts: filter out dead targets (breaker open,
+	// hard cooldown, model lockout) before the attempt loop.
+	// This is a cheap sync map read that runs for ALL strategies,
+	// so dead targets are excluded early instead of being discovered
+	// by trying them.
+	ordered = e.preScreenAttempts(ordered, mode, trace)
+	if len(ordered) == 0 {
+		e.setLastTrace(trace)
+		return nil, trace, ErrNoAvailableAttempt
+	}
+
 	// Combo strategies (Phase D, D3): fusion / pipeline / jev /
 	// chaos-mode execute over the ordered chain instead of the
 	// sequential loop below — see runComboStrategy (combo.go).
@@ -6929,6 +7016,17 @@ func (e *Engine) runStream(parentCtx, ctx context.Context, chain []Attempt, req 
 	ordered, err = e.applyContextFit(trace, ordered, req)
 	if err != nil {
 		e.sendTerminal(out, err)
+		return
+	}
+
+	// Pre-screen attempts: filter out dead targets (breaker open,
+	// hard cooldown, model lockout) before the attempt loop.
+	// This is a cheap sync map read that runs for ALL strategies,
+	// so dead targets are excluded early instead of being discovered
+	// by trying them.
+	ordered = e.preScreenAttempts(ordered, mode, trace)
+	if len(ordered) == 0 {
+		e.sendTerminal(out, ErrNoAvailableAttempt)
 		return
 	}
 

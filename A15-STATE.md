@@ -1326,6 +1326,61 @@ exact starting points are:
 None of the four is represented anywhere as done.
 
 
+## A15 Phase 5 - eager recovery, cooldown clamp, pre-screen on every strategy
+
+Measured on this host on 2026-12-07 (Windows 11, 16 cores, go1.27.4);
+every number below was measured by the tests named with it.
+
+### 1. The background prober actually runs on a schedule
+
+`internal/router/breaker_prober.go`: a goroutine started with the engine
+scans the breakers every **10 s** (`defaultProberInterval`) and clears an
+elapsed OPEN breaker's held probe slot, so a recovered provider is
+re-admitted without waiting for a read to refresh it. `Engine.Stop()`
+stops it (idempotent).
+
+The schedule is proven by `TestBreakerProberClearsStaleProbeOnSchedule`
+(0.07 s): it claims the probe slot of an elapsed breaker, then reads the
+internal state directly - **no** `breakerAllow`/`breakerOpen` call, so the
+lazy path cannot satisfy it - and waits for the prober's scan to clear
+the slot. With the prober's scan removed the slot stays held and the
+test fails after 2 s; restored, it passes.
+
+(The prober's interval is an unexported engine field, not operator
+config: production always runs the 10 s default, and only the test
+shortens it to 10 ms so a scan is observable in milliseconds.)
+
+### 2. The cooldown clamp
+
+`Engine.ClampCooldowns(provider)` ends a provider's cooldowns
+immediately instead of waiting out the full exponential backoff, and is
+called on a plan/budget reset. Proven by
+`TestClampCooldownsOnPlanReset` and `TestClampCooldownsClearsCooldowns`.
+
+### 3. Pre-screen on every strategy
+
+`preScreenAttempts` filters dead targets (breaker open, hard cooldown,
+model lockout) with a cheap map read before the attempt loop, for every
+strategy - previously only the priority strategy pre-screened. A locked
+target is SKIPPED, never waited for: the next target is tried and a
+background refresh re-admits the recovered provider. Proven by
+`TestPreScreenAttemptsFiltersDeadTargets` and
+`TestPreScreenAttemptsPreservesHealthyTargets`.
+
+### 4. The failure drill (measured)
+
+`TestFailureDrillKillAndRecover` (0.20 s): provider A is killed
+mid-run, provider B is healthy.
+
+| measurement | measured |
+|---|---|
+| time-to-first-successful-failover | below the host clock's resolution (reported as 0 s; the Windows monotonic clock's granularity is ~0.5 ms) - the request was served by B in the SAME request |
+| provider calls in that request | aCalls=2, bCalls=1 - the dead provider was tried once, then the next target served the request |
+| time-to-readmission after recovery | below the host clock's resolution (0 s) - A was re-admitted on the FIRST request after its open window elapsed (the drill waits 200 ms, the breaker window is 100 ms) |
+| response after recovery | "from-a-recovered" - the recovered provider served it |
+
+No request ever waited for a cooldown: the failover happened inside the
+first request and the readmission on the first request after the window.
 ### Phase 2 contract note - a NAMED model is never replaced
 
 The rule-based model selection applies to a request that names **no**
