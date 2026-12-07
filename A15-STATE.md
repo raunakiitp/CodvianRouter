@@ -1435,3 +1435,240 @@ Proven by `TestAccessLogFileWritesAreBatched`: many access lines must
 reach the destination in fewer writes than there were lines, and every
 line must arrive (delete the batching writer and the destination gets
 one write per line - the test fails).
+
+---
+
+## A15 Phase 4 — the by-default cost story (branch `area/a15-phase4`, base `main` f5238ec)
+
+Built 2026-12-07. This is the Phase 4 the A15 rest-status table recorded
+as NOT BUILT ("Quota fetchers, zero-spend guarantee mode, cheapest-default
+auto and the 1,000-request cost benchmark are a coherent unit; none of it
+was built, so no cost claim is made anywhere"). It is now built, and the
+cost claim below is a MEASUREMENT, not a marketing line.
+
+### What was built
+
+**1. The zero-spend guarantee mode — `internal/router/zerospend.go`,
+`internal/quota`.**
+
+A candidate is dialled only when TWO independent conditions hold:
+
+- a **curated hard-stop fact** says the candidate cannot bill the
+  operator (`internal/quota`'s `FreeFact`: today OpenRouter's `:free`
+  model variants, which the provider documents as $0/token and as not
+  debiting the balance). The fact is about the MODEL, never about the
+  price: it never ranks and never says which candidate is best;
+- a **LIVE quota check** confirms, right now, that the provider's free
+  allowance still has capacity (the provider's own usage / billing
+  endpoint).
+
+The exclusion rule is fail-closed. A candidate is EXCLUDED when it has
+no curated fact, when its provider publishes no live usage endpoint
+(the remaining quota is then unknown), when the live check failed or
+timed out, when the endpoint reports no free allowance, when it
+reports a free allowance with NO known limit (unknown quota is
+unknown — never read as 100), or when the allowance is spent. When no
+candidate survives, the request FAILS with the typed
+`ZeroSpendNoVerifiedCandidateError` — it never falls back to a paid
+candidate. The mode is selectable through the existing strategy
+surfaces (`routing.global_strategy`, `routing.chain_strategies`, the
+per-request `strategy` field, the `auto:<axis>` alias) — **no new flag
+and no new config field**.
+
+**2. The live quota fetchers — `internal/quota`.**
+
+One fetcher per provider that publishes a live usage / billing
+endpoint, each reading the provider's OWN documented endpoint:
+
+| Provider | Endpoint | What the reading carries |
+|---|---|---|
+| `openrouter` | `GET /api/v1/key` (the provider's current-key metadata) | the free-model daily request counter (`free_model_daily_requests{used,limit,remaining}`) and its 00:00-UTC reset |
+| `deepseek` | `GET /user/balance` | the account balance (the provider's own currency) |
+| `siliconflow` | `GET /v1/user/info` | the account balance (USD) |
+| `chutes` | `GET https://api.chutes.ai/users/me` | the account balance (USD) |
+
+The cache is a TTL cache with the three properties the cost story
+needs: **stale-while-revalidate** (a reading older than its TTL is
+still served while ONE background refresh runs), **deduplication**
+(concurrent readers share ONE fetch), and **banked-reset redemption**
+(when a provider's window rolls over, the remainder observed in the old
+window is banked and redeemed into the new window — but only for a
+provider that documents the rollover, so a provider whose allowance
+does NOT roll over is never over-reported; the amount that was not
+carried is still reported in `Reading.Banked`). A provider with no
+shipped endpoint has NO fetcher: its quota stays unknown, and unknown
+is never read as headroom.
+
+**3. The cheapest-first default for the auto path — `internal/router/autodefault.go`.**
+
+A request the auto-router resolved (`auto`) routes cheapest-first by
+default. The rule is deliberately narrow:
+
+- `balanced` stays an explicit choice (a per-request strategy, the
+  `auto:balanced` alias, or a configured global strategy is honoured
+  exactly);
+- an explicit model request still does exactly what the user asked (it
+  never reaches this rule);
+- the operator's declared chain is never overridden by the default (a
+  declared fallback chain, a configured chain, or a configured
+  `priority` strategy all keep the operator's order);
+- every EXPLICIT auto variant (`auto/cheap`, `auto/fast`, `auto/code`,
+  ...) keeps its own resolution and its own strategy.
+
+**4. The per-request budget cap's degrade path — `internal/router/budgetdegrade.go`.**
+
+The strict refusal is unchanged: the priced prompt estimate alone over
+the cap is a 402 before any provider is dialled (the pre-send refusal
+is the lower-bound guarantee, and it is untouched). What changed is the
+MID-CHAIN refusal: when the per-hop gate would stop the chain, the
+request now DEGRADES to the globally cheapest candidate (the cheapest
+(provider, model) pair in the live catalog) whose own priced prompt
+estimate fits the remaining budget, instead of failing. When nothing
+fits, the same typed 402 refusal stands. The gateway's fail-closed
+budget is untouched.
+
+### The measured cost per 1,000 requests
+
+`internal/costbench` runs a FIXED 1,000-request mix through the real
+router (the real strategy ranker — `strategy.HookFactory` — and the
+real ledger receipts) for one model, with the billed token counts the
+upstream reports (1,000 prompt + 500 completion tokens) priced from
+the models.dev feed read on 2026-12-07:
+
+| Provider | input USD/1M | output USD/1M |
+|---|---|---|
+| `opencode` | 0.14 | 0.28 |
+| `deepseek` | 0.15 | 0.60 |
+| `opper` | 0.25 | 0.66 |
+| `requesty` | 0.28 | 0.56 |
+| `nan` | 0.29484 | 1.17936 |
+
+Measured (this machine, `go test -v -run TestCostPer1000Requests
+./internal/costbench/`), the cost read back from the ledger's own
+usage rows:
+
+| Arm | Strategy | Cost per 1,000 requests | Served by |
+|---|---|---|---|
+| Operator's declared chain order | `priority` | **$0.450000** | `deepseek` |
+| Default (auto path, cheapest-first) | `cheapest` | **$0.280000** | `opencode` |
+
+Same providers, same model, same prompt, same billed tokens — only the
+ordering differs, so the **$0.17 per 1,000 requests (−37.8%)** is
+attributable to the routing default alone. The arithmetic checks out
+by hand: `deepseek` 1,000 × $0.15/1M + 500 × $0.60/1M = $0.00045 per
+request = $0.45 per 1,000; `opencode` 1,000 × $0.14/1M + 500 × $0.28/1M
+= $0.00028 per request = $0.28 per 1,000.
+
+The price fixture is a MEASUREMENT INPUT, not a routing table: the
+router never reads it, and no stale fixture can change a routing
+decision. There is deliberately **no cheapest-provider table** in the
+product — the ranker stays the ranker's job.
+
+### Fail-when-removed proofs
+
+Each row: delete the production code, the named test FAILS; restore it,
+it PASSes. All eight were run in this lane.
+
+| Removed | Test that fails |
+|---|---|
+| the zero-spend filter block in `chatWithChainStrategy` | `TestZeroSpendExcludesUnverifiedCandidate`, `TestZeroSpendFailsClosedWithNoVerifiedCandidate`, `TestZeroSpendExcludesUnknownQuota`, `TestZeroSpendExcludesWhenLiveCheckFails`, `TestZeroSpendExcludesWhenNoVerifierIsInstalled` (all five FAIL: the unverified candidate is dialled) |
+| the quota cache's fresh-serving branch | `TestCacheServesFreshReadingWithinTTL` (the provider was called twice) |
+| the quota cache's stale-while-revalidate branch | `TestCacheStaleReadingIsServedWhileRevalidating` (the stale reading was not served) |
+| the quota cache's in-flight join (the dedupe) | `TestCacheDedupesConcurrentFetches` (8 provider calls, want 1) |
+| the banked-reset redemption carry | `TestBankedResetRedeemsRolloverRemainder` (remaining 1, want 9) |
+| the auto path's cheapest-first default | `TestAutoDefaultRoutesCheapestFirst` (strategy "", want cheapest) |
+| the per-request budget degrade | `TestBudgetDegradesToTheGloballyCheapestCandidate` (the request failed instead of degrading) |
+| the service's "unknown quota is unknown" rule | `TestVerifyExcludesCandidateWithUnknownQuota` (the candidate was verified free) |
+
+### Honest limits (what is NOT claimed)
+
+- The shipped live quota fetchers cover FOUR providers. Every other
+  provider's quota is UNKNOWN, and unknown is never read as full — a
+  provider with no shipped endpoint can never satisfy the zero-spend
+  guarantee.
+- The zero-spend guarantee is about the MODEL and the provider's free
+  allowance. A paid credit balance is spendable money, never a free
+  allowance: the balance endpoints report a positive remaining amount,
+  but the fraction is unknown (no limit is published), so those
+  readings can never verify a candidate free.
+- No shipped provider currently documents a rolling quota window, so
+  the banked-reset carry is implemented and unit-tested but does not
+  fire for any shipped fetcher today. The amount that was NOT carried
+  is still reported (`Reading.Banked`), so nothing is hidden.
+- The zero-spend mode needs the live quota service to be wired
+  (`Config.ZeroSpendVerifier`); with no verifier installed EVERY
+  candidate is excluded and the request is refused — the mode never
+  guesses.
+- The cheapest-first default applies to the general `auto` request
+  only. An explicit auto variant keeps its own resolution, and an
+  operator-declared chain keeps the operator's order.
+- The per-request budget cap's PRE-SEND refusal is unchanged (402 in
+  both modes, before any dial). The degrade applies to the MID-CHAIN
+  refusal only.
+- The cost benchmark is a local rig: the providers are local fakes that
+  report the fixed billed usage, and the prices are a dated fixture
+  from the models.dev feed. It measures the ROUTING's effect on cost;
+  it is not a live-provider spend measurement, and it does not claim
+  anything about any provider's future prices.
+- The dashboard's node-based tests are BLOCKED in this sandbox by the
+  app-bundled `node.exe` ("Access is denied"), the same Windows
+  sandbox restriction the skill records for the bundled `git.exe`. They
+  are NOT caused by this change: with the SYSTEM node
+  (`C:\Program Files\nodejs`) first on PATH the same tests PASS (run
+  and verified in this lane). The dashboard itself was not touched.
+
+### Verification (run in this lane, on this machine)
+
+The four gate commands, with their exact output:
+
+```
+$ go build -buildvcs=false ./...
+EXIT=0
+
+$ go vet -buildvcs=false ./...
+EXIT=0
+
+$ git ls-files | python3 scripts/check-naming.py
+=== Whole-tree scan for prohibited brand references ===
+PASS: no prohibited references in 2103 tracked files.
+EXIT=0
+
+$ go test -buildvcs=false ./...
+ok  	github.com/raunakiitp/codvian-router/cmd/bench-compare	(cached)
+ok  	github.com/raunakiitp/codvian-router/cmd/codvian-bench	(cached)
+ok  	github.com/raunakiitp/codvian-router/cmd/codvian-router	28.396s [no tests to run]
+...  (65 packages ok)
+ok  	github.com/raunakiitp/codvian-router/internal/webhooks/integrations	(cached)
+ok  	github.com/raunakiitp/codvian-router/internal/wire	(cached)
+?   	github.com/raunakiitp/codvian-router/web	[no test files]
+EXIT=0
+```
+
+The four gate commands above were re-run on the MERGED tree (this
+branch's commit plus `origin/main` @ 0b05171, merged after `main` moved
+underneath the PR) and all four are green there too. The README's
+pinned counts moved with the merge: 6,011 test functions (main added
+two) and 66 packages — the README states the merged tree's numbers, and
+`TestCLIDocsReadmeTestFuncCount` pins them.
+
+Two honest notes about the environment, neither caused by this change:
+
+- `-buildvcs=false` is REQUIRED on this Windows host: without it every
+  Go command fails with `error obtaining VCS status: fork/exec
+  ...\WindowsApps\...\git.exe: Access is denied` (the sandbox cannot
+  execute the app-bundled git.exe — the same restriction the project
+  playbook records). It only disables VCS stamping; it changes
+  neither the build nor the test result.
+- The dashboard's node-based tests need the SYSTEM node first on
+  PATH: the app-bundled `node.exe` is also "Access is denied" here.
+  With `C:\Program Files\nodejs` first on PATH the same tests PASS
+  (verified in this lane). Without it they fail with
+  `fork/exec ...\node.exe: Access is denied` — an environment
+  failure, not a code failure, and the dashboard was not touched by
+  this change.
+- One load-induced flake was observed in an earlier full-suite run in
+  a package this change does not touch:
+  `TestStdioServerSlowCallTimeoutThenRetryDoesNotRace` (internal/mcptools)
+  failed with `initialize timed out after 2s` while the whole suite
+  ran in parallel; the same test PASSES in isolation and the whole
+  package PASSES on its own. The final full-suite run above is green.

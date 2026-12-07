@@ -1011,6 +1011,15 @@ func wiringHook(st Strategy, signals scoring.SignalsFunc, custom scoring.Weights
 		// the identity. Returning nil would fall through to a balanced
 		// re-rank, which would NOT be the JEV selection.
 		return func(chain []router.Attempt) []router.Attempt { return chain }
+	case StrategyZeroSpend:
+		// Zero-spend is an engine-intercepted guarantee mode: the
+		// router verifies every candidate with a LIVE quota check
+		// before it can be dialled (internal/router/zerospend.go) and
+		// excludes the ones it cannot verify free. As a chain hook it
+		// is the identity — the order of the VERIFIED candidates is
+		// not re-ranked by a weight set, and nothing is dialled from
+		// here.
+		return func(chain []router.Attempt) []router.Attempt { return chain }
 	case StrategyBudgetAware:
 		// Budget-aware (B11): ranks targets by remaining budget headroom
 		// for the gateway key. The hook needs access to the ledger to

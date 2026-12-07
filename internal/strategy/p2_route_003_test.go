@@ -8,12 +8,13 @@ import (
 
 // TestP2_ROUTE_003_PinStrategyCount pins the number of chain-capable
 // strategies in All. The project record states 35 chain strategies;
-// All currently lists 40 entries including 3 combo execution modes
-// (fusion, pipeline, jev) that are not chain strategies.
+// All currently lists 41 entries including 3 combo execution modes
+// (fusion, pipeline, jev) that are not chain strategies, and the
+// zero-spend guarantee mode (A15 Phase 4).
 // If this test fails, the count has changed intentionally or
 // unintentionally — update this pin and the project record together.
 func TestP2_ROUTE_003_PinStrategyCount(t *testing.T) {
-	const expectedCount = 40
+	const expectedCount = 41
 	if len(All) != expectedCount {
 		t.Errorf("len(All) = %d, want %d (chain strategies + combo modes)",
 			len(All), expectedCount)
