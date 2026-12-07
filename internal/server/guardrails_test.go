@@ -300,6 +300,9 @@ func TestGuardrailsLogLineNeverCarriesKey(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
+	// The access line's file write is batched (access_log_writer.go):
+	// flush it before reading the log.
+	srv.FlushAccessLog()
 	if strings.Contains(logBuf.String(), keyModel) {
 		t.Fatalf("access log leaks key-shaped model verbatim:\n%s", logBuf.String())
 	}
