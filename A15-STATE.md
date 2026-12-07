@@ -1040,3 +1040,95 @@ contributes **no latency number** and makes **no claim** about remote-provider
 latency. If a future area embeds a local runtime in the router process, this
 is the lane to reopen — with both paths reported on the same rig run, exactly
 as the prompt requires.
+
+
+## A15 continuation 2 — Phase 6: final verdicts, measured in this run
+
+### The measured tree
+
+Everything below was measured on a fresh clone of live main at
+`1c259a73e822afd35ddf6b9536a9f2edbffce043` (the SHA this run started from),
+2 passes, quiet gate. The two lanes that landed after it (Phase 0: a
+benchmark file + docs; lane 1B: an exported counter, one test file, docs)
+change nothing on the request path, so the numbers describe the final tree's
+hot path; the byte-level check is `git diff 1c259a73..ddf371d --stat` over `internal/` and
+`cmd/`, which shows exactly three files: two added test files
+(`internal/ledger/budget_status_bench_test.go` +56,
+`internal/router/lane1b_count_once_test.go` +62) and a 9-line additive
+exported counter accessor in `internal/tokencount/tokencount.go` - no
+existing line changed, so the request path is byte-identical.
+
+### The rig (limiter ON, 2 passes, back-to-back)
+
+| Metric | Pass 1 | Pass 2 | Target | Verdict |
+|---|---|---|---|---|
+| Added latency p50 | **1.708 ms** | **1.687 ms** | 0.5-1.0 ms | **MISSED** |
+| Added latency p95 | 2.466 ms | 2.331 ms | - | recorded |
+| Added latency p99 | 3.260 ms | 3.849 ms | - | recorded |
+| Direct p95 / p99 | 0.565 / 0.629 ms | 0.560 / 0.651 ms | - | recorded |
+| ok-rate | **841.3 req/s** | **756.7 req/s** | > 3,000 req/s | **MISSED** |
+| Completed (20 s) | 33,100 | 29,520 | no regression | **MET** (= ok + shed exactly) |
+| Idle RSS | 52.0 MiB | 52.9 MiB | < 70 MiB | **MET** |
+| Ready (`/healthz`) | 472.7 ms | 706.2 ms | < 10 s | **MET** |
+| Direct mock rps (control) | 19,098.8 | 19,214.4 | - | recorded |
+
+The limiter-off ceiling measured in the rest run on this machine was
+1,151.7 / 1,163.5 req/s with **zero errors** — i.e. the server path, not the
+limiter, binds throughput, so the > 3,000 req/s target needs work the server
+path cannot give it today.
+
+### Time to first token (same clone, 300 streaming requests per target)
+
+| Target | p50 | p95 | p99 |
+|---|---|---|---|
+| direct mock | 0.181 / 0.170 ms | 0.334 / 0.319 | 0.519 / 0.420 |
+| through the router | **0.329 / 0.339 ms** | 0.524 / 0.473 | 0.781 / 0.820 |
+
+Router-added TTFT ~0.15-0.17 ms (p50) and ~0.26-0.40 ms (p99) — inside the
+0.5-1.0 ms band even though full-response added latency is 1.7 ms. The
+streaming path is not the problem; the full-response path's remaining cost is
+the host HTTP round trip (measured floor 320-510 us, unchanged across
+GOMAXPROCS 2 vs 16) plus middleware.
+
+### Refuted hypotheses (each with its method)
+
+1. **"The budgeted-key SUM is the hot cost" — refuted for the rig, true in
+   isolation.** Lane 1A's cache saves 48.1 us/op on a 200-row budgeted key
+   (287,389 vs 335,507 ns/op, 204 vs 224 allocs, measured via the committed
+   benchmark with the cache lookup scratch-reverted). The rig cannot show it:
+   the rig's gateway key is uncapped, so `g_reserve` takes the uncapped fast
+   path. Recorded as a benchmark, never as a rig claim.
+2. **"The count is attached too late" — refuted.** Attaching the per-request
+   token memo at the very start of `Engine.Chat` measured 2 computations per
+   priced budgeted request, exactly as before (and 2 with a caller-attached
+   memo); the experiment was reverted. The two computations are different
+   keys, not a timing artifact.
+3. **"More GOMAXPROCS/userspace parallelism will close the gap" — refuted.**
+   p50 1.776 ms at GOMAXPROCS=2 vs 1.757 ms at 16 with an unchanged ~320-510
+   us HTTP floor.
+
+### Not built in this run, with the exact reason
+
+- **Phase 2 (pre-routing token-budget policy).** Needs a rule-based
+  smallest-sufficient-model selector, cap-on-entry trimming with prefix
+  stability, on-by-default trimming/compression, real prompt-cache warmth
+  wiring, and a billed-token benchmark over a fixed prompt set including a
+  70k paste and a 20-step growing session. Not started rather than
+  half-wired: it changes routing decisions and needs its own lane, its own
+  preview/override semantics, and a real-corpus savings measurement.
+- **Phase 3 (quality loop v2).** Per-pair outcome stats with hierarchical
+  fallback, a real quality signal (eval scores / feedback / judge), observed
+  cost and cache warmth per pair, epsilon exploration, and a data-driven
+  Quality weight — plus the degradation drill. The live-provider eval proof
+  must come first (the eval harness today runs on a mock engine), and that
+  proof is itself a lane.
+- **Phase 4 (by-default cost story).** Zero-spend guarantee with live quota
+  verification, live quota fetchers per provider, cheapest-by-default for
+  the auto path, and a 1,000-request billed-cost benchmark. The benchmark is
+  the gate ("without that number, no cheaper claim may be written").
+- **Phase 5 (eager recovery + pre-screening).** A scheduled background prober
+  (proven to run), a cooldown-clamp on plan reset, and pre-screening on every
+  strategy, with a failure drill. Not started.
+
+Each is a genuine lane of work with its own PR, tests and measurements; none
+is represented here as done.
