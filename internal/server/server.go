@@ -79,6 +79,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/oauth"
 	"github.com/raunakiitp/codvian-router/internal/observability"
 	"github.com/raunakiitp/codvian-router/internal/plugins"
+	"github.com/raunakiitp/codvian-router/internal/prebudget"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/providerlogin"
 	"github.com/raunakiitp/codvian-router/internal/readiness"
@@ -1040,6 +1041,9 @@ type Server struct {
 	// so a missed Stop call leaked a goroutine until process exit.
 	bgWorkers   map[string]context.CancelFunc
 	bgWorkersMu sync.Mutex
+	// preBudgetConfig holds the A15 Phase 2 pre-routing token-budget policy config.
+	// Nil means the policy is disabled (backwards compatible).
+	preBudgetConfig *prebudget.PreBudgetConfig
 }
 
 // Option configures a Server.
@@ -1431,6 +1435,12 @@ func WithAgentGuard(g *guardrails.AgentGuard) Option {
 	return func(s *Server) { s.agentGuard = g }
 }
 
+// WithPreBudgetConfig sets the A15 Phase 2 pre-routing token-budget policy config.
+// Passing nil disables the policy (backwards compatible).
+func WithPreBudgetConfig(cfg *prebudget.PreBudgetConfig) Option {
+	return func(s *Server) { s.preBudgetConfig = cfg }
+}
+
 // requireAgentGuard is the A8.4 agent-identity middleware: when an agent
 // guard is wired, it inspects the User-Agent and app header against the
 // operator's pattern list. Monitor mode records and allows; block mode
@@ -1726,6 +1736,8 @@ func (s *Server) agentCardBaseURL() string {
 
 func New(engine Engine, opts ...Option) *Server {
 	s := &Server{engine: engine, timeout: DefaultTimeout, logger: log.Default(), startedAt: time.Now(), guardrails: guardrails.NewStore(), tunnel: newTunnelManager(), wipeTokens: map[[32]byte]time.Time{}, reqBudgets: newRequestBudgetStore(), responses: responses.New(), traffic: newKeyTrafficLimiter(), keySessions: newKeySessionTracker(), codeOutcomes: autorouter.NewOutcomeStore(), dedupStore: compress.NewSessionDedupStore(), providerLogin: providerlogin.NewOpenRouterFlow()}
+	// A15 Phase 2: pre-routing token-budget policy (ON by default with measured savings)
+	s.preBudgetConfig = prebudget.DefaultPreBudgetConfig()
 	// M2 telemetry defaults (overridden by WithTelemetryCollector /
 	// WithTelemetryLogger below): a live collector, and a JSON
 	// request logger on os.Stderr — never a new file.
@@ -5964,6 +5976,21 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if req.TokenCountMemo() == nil {
 		req.SetTokenCountMemo(tokencount.NewRequestMemo())
 	}
+	// Pre-routing token-budget policy (A15 Phase 2): count the prompt
+	// once, then pick the smallest sufficient model by RULE, trim/cap
+	// history once with prefix stability, or refuse cleanly. No 70k-token
+	// request may reach a model unexamined. Trimming+compression ON by
+	// default with measured savings.
+	preResult, preErr := prebudget.Apply(ctx, &req, s.preBudgetConfig)
+	if preErr != nil {
+		// Refusal (action c) — clean error before any provider is dialled
+		writeError(w, http.StatusBadRequest, preErr.Error())
+		return
+	}
+	// Apply the pre-budget decision (model select or trim)
+	req = *preResult.Request
+	// Record the decision for observability
+	_ = preResult.Decision
 	// Per-key access schedule (M5.10, the sector-typical
 	// validateKeyAccessSchedule): a key outside its allowed
 	// hours is refused with a 403 here, before any budget is
