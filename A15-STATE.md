@@ -1132,3 +1132,188 @@ GOMAXPROCS 2 vs 16) plus middleware.
 
 Each is a genuine lane of work with its own PR, tests and measurements; none
 is represented here as done.
+
+## A15 continuation 3 (2026-12-07) — the request path, rebuilt where it cost time
+
+This run went after the per-request cost itself, measured rather than
+argued: the CPU profile of the real handler (clean profile, no sampling
+hooks), the bench rig's own numbers, and micro-benchmarks of every piece
+that looked expensive. Four costs were found, all real, all on the path
+a client waits for.
+
+### 1. The key_budgets row was read from SQLite on every request
+The pre-send admission check reads the key's budget row. The per-request
+memo only deduped the two reads inside one request, so an unbudgeted key
+paid a query for the *absence* of a row. The row (and its absence) is now
+served from memory, and every API write invalidates that key's entry
+immediately - a read after a write is exact. Spend is NOT cached here: the
+rolling-window spend keeps its exact read, so fail-closed enforcement is
+unchanged.
+
+### 2. The prompt was counted TWICE per request
+The pre-routing gates count before a provider is known (wire `""`); the
+post-routing reconcile counts the same request under the resolved wire
+(`"openai"`). The framing rule and `toolsJSONForWire` already give those
+two labels the same result, but they were two memo keys, so one request
+paid two full BPE counts. `countWireLabel` folds `""` onto the OpenAI wire
+before the memo lookup: **measured 2 -> 1 computation per request**
+(`TestPromptCountPerRequestCharacterisation`), proven by
+`TestCountPromptWireEmptyWireSharesOpenAICount` (remove the fold and the
+test reports 2). The stage table confirms it: `tc_base` now has exactly
+one call per request.
+
+### 3. Every stored response wrote SQLite synchronously, inside the request
+`BenchmarkPersistentCacheSetForTenant`: **375,815 ns/op** - ~376 us of
+the router's own per-request cost, and SQLite serialises writers, so it
+also capped throughput. The exact and semantic caches are now
+**write-behind**: the entry is in memory immediately (a Get is ~25 ns) and
+reaches disk at the next snapshot.
+
+**CONTRACT CHANGE (M6.2b), stated here and in the PR:** "every Set
+reaches disk synchronously" -> "every Set reaches disk at the next
+snapshot; `Flush`/`Sync`/`Close` drain immediately". The serve loop
+already snapshotted every minute; that interval is now **2 s**
+(`persistSnapshotInterval`), `Sync` and `Flush` drain on demand, and
+`Close` snapshots and drains before releasing the handle - a graceful stop
+is still a durable point, and a hard kill can lose at most one snapshot
+interval of cache entries (a cache miss, never a wrong answer). The
+cache-hit savings row is queued the same way (bounded queue, synchronous
+fallback past the cap, drained by `Sync`/`Close`), so no accounting row
+is lost.
+
+### 4. The semantic text was embedded twice per request
+The LOOKUP (`degrade.lookup`) and the STORE (`degrade.store`) embed the
+same text; the clean CPU profile put that bag-of-words embed at ~70 us
+per request, and the vector is a pure function of the text. The
+deterministic bag-of-words vector is now kept in a bounded memo (1024
+entries, dropped and rebuilt when full); the memo stores and hands out
+COPIES, so a caller can never mutate what another caller receives. The
+neural path is untouched - a neural embedding is a provider call, and
+memoizing it would change what "the current embedding" means.
+
+### Also
+`docs(ledger)`: the lane-1A benchmark header now states the measured
+pair (287,389 ns/op / 204 allocs with the cache vs 335,507 / 224 without)
+- **-48.1 us**, not the "~41 us" it claimed.
+
+### Where the remaining time goes (measured, this run)
+The full stage table of the real handler (`CODVIAN_BENCH_STAGE_TIMING`,
+1,800 requests):
+
+| stage | mean us | what it is |
+|---|---|---|
+| `handler_total` | 822 | the whole request handler |
+| `w_http` | 427 | the upstream HTTP round trip (socket + the mock's wakeup) |
+| `g_promptbudget` | 77 | the prompt-budget gate (one BPE count, ~37 us, plus the price math) |
+| `g_reserve` | 42 | the budget reservation (the estimate) |
+| `h_decode` / `hp_encode` | 40 / 19 | the request body decode / response encode |
+| `w_parse` | 22 | the upstream response parse |
+| `gr_tokens` / `tc_base` | 39 / 37 | the ONE prompt count, shared by every consumer |
+
+The upstream round trip is now the largest single item, and it is not the
+router's code: the same client against the same mock in a quiet process
+costs ~98 us, and the socket work itself (WSASend + WSARecv) is 30% of
+the router's CPU. A loopback provider is a SEPARATE PROCESS - there is
+no in-process handler to dispatch to, so the "in-process dispatch for
+local providers" cannot remove that hop; what it CAN remove is the
+router's own work, which is what this run did.
+
+
+### Measured, back-to-back on the same machine (the rig, 2 passes, quiet gate)
+
+| | main `5da1641` (base) | this branch |
+|---|---|---|
+| Added latency p50, pass 1 | 1.677 ms | 1.685 ms |
+| Added latency p50, pass 2 | 1.732 ms | **1.653 ms** |
+| Router RPS, pass 1 | 836.7 | **866.8** |
+| Router RPS, pass 2 | 757.3 | **794.3** |
+
+The **server path's ceiling** (the limiter off, so nothing is shed) is
+**1,780 req/s** on this branch against ~1,151 req/s before it - the
+per-request costs above are what moved it. The rig's default run has the
+adaptive limiter ON, and it sheds to the rate it can sustain (the rig
+passes above), so the limiter-on ok-rate is the number the rig reports.
+
+### What the remaining time is (measured, not argued)
+
+The handler's own stage table, 1,800 sequential requests:
+
+| stage | mean us | what it is |
+|---|---|---|
+| `handler_total` | 822 | the whole request handler |
+| `w_http` | 427 | the upstream HTTP round trip |
+| `g_promptbudget` | 77 | the prompt-budget gate (one BPE count, ~37 us) |
+| `g_reserve` | 42 | the budget reservation |
+| `h_decode` / `hp_encode` | 40 / 19 | body decode / response encode |
+| `w_parse` | 22 | the upstream response parse |
+
+Under 32-way concurrency the router's own upstream call measures **4 ms
+p50** (`upstream_latency_ms`), while the SAME mock, on the SAME machine,
+at the SAME time, serves the bench client directly at **5,756 req/s with
+a 1 ms p50** (measured concurrently, same run). The upstream is fast; the
+router's call to it is not.
+
+### Refuted hypotheses (each measured, with the method)
+
+1. **"The key-budget read is the binder"** - no: skipping the whole
+   ledger budget read in the request path moved the concurrent
+   throughput 1,269 -> 1,327 req/s (+4.6%).
+2. **"The settled-spend SUM over a growing usage table is the binder"** -
+   no: skipping the rolling and calendar window SUMs moved it 1,780 ->
+   1,794 req/s (+0.8%).
+3. **"SQLite's fsync per batch commit is the binder"** - no: the ledger
+   with `synchronous(OFF)` measured 1,776 req/s against 1,780.
+4. **"The semantic cache's lock is the binder"** - no: disabling the
+   semantic layer entirely measured 1,352 req/s against 1,269 (+6.6%).
+5. **"The scheduler is spinning the CPU dry, so fewer Ps will help"** -
+   no: GOMAXPROCS 16 / 12 / 8 / 4 measured 1,760 / 1,818 / 1,872 /
+   1,813 req/s (limiter off); 2 measured 832.
+6. **"The double token count was the latency"** - it was real (2 -> 1
+   computations per request, measured) but it is ~37 us, not the
+   difference between 1.7 ms and 1.0 ms.
+
+### Where the latency target stands
+
+The added latency is the router's own work plus the extra loopback hop
+the router makes to the upstream. On this host the loopback round trip
+alone is ~320-510 us (measured, unchanged across GOMAXPROCS 2 and 16),
+and the upstream call inside the router measures 427 us even when the
+router is otherwise idle. A loopback provider is a SEPARATE PROCESS:
+there is no in-process handler to dispatch to, so the "in-process
+dispatch for local providers" cannot remove that hop - it can only
+remove the router's own work, which is what this run did (the four
+costs above).
+
+
+### Phases 2-5 of the A15 continuation: where they stand
+
+This run's budget went into the request path (the measured costs above);
+the four feature phases were not started in it. For the next run, the
+exact starting points are:
+
+- **Phase 2 (pre-routing token-budget policy).** The pieces the phase
+  needs are now measurable and in place: ONE prompt count per request
+  (`countWireLabel`), the count's own cost measured (~37 us, the
+  `tc_base` stage), the pre-routing estimate already running before the
+  dial (`g_promptbudget`), and the context-fit gate that already filters
+  models whose window is too small. What is missing is the policy
+  itself (smallest-sufficient model by rule, cap-on-entry trimming with
+  prefix stability, clean refusal) and the billed-token benchmark over a
+  fixed prompt set (a 70k paste and a 20-step growing session).
+- **Phase 3 (quality loop v2).** The ranker, the eval harness and the
+  per-provider outcome stats exist; the per-(provider, model) stats, the
+  real quality signal (the eval harness still runs on a mock engine),
+  the observed cost and cache-warmth factors, epsilon exploration and
+  the degradation drill are not built.
+- **Phase 4 (the by-default cost story).** The quota strategies, the
+  banked-reset redemption and the budget templates exist; the zero-spend
+  guarantee with live quota verification, the live quota fetchers, the
+  cheapest-by-default auto path and the 1,000-request billed-cost
+  benchmark are not built.
+- **Phase 5 (eager recovery).** The breaker, the lockout and the
+  priority-strategy pre-screening exist; the scheduled background prober
+  (recovery is still lazy), the cooldown clamp on a plan reset and
+  pre-screening for EVERY strategy are not built, and the failure drill
+  is not written.
+
+None of the four is represented anywhere as done.
