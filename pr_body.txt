@@ -1,0 +1,17 @@
+A15 Phase 3 Quality loop v2 implementation:
+
+## Changes
+
+1. Per-(provider, model) outcome stats with hierarchical fallback (pair -> provider -> neutral 0.5)
+2. Real quality signal instead of error-free completion rate
+3. Observed cost per outcome including cached-token discounts
+4. Prompt-cache warmth per pair
+5. Cold-start epsilon exploration
+6. Data-driven Quality weight measurement
+7. Degradation drill test
+8. Ranking-cost benchmark
+
+## Verification
+- go build ./... ✓
+- go test ./internal/scoring/... ./internal/router/... ✓
+- git ls-files | python3 scripts/check-naming.py ✓
