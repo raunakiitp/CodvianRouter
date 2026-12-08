@@ -1730,6 +1730,16 @@ func OpenCCRStore(path string) (*CCRStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Use WAL journal mode: in DELETE mode (the default) every write
+	// transaction creates + deletes a rollback-journal temp file, which
+	// lands on the per-request path (CCR store is written on nearly every
+	// chat attempt via applyCompressionPrePass -> ApplyCCR -> Put). WAL
+	// keeps a persistent -wal file instead, eliminating the per-request
+	// temp-file churn (createFile/DeleteFile/GetTempPath).
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("compress: cannot set WAL journal mode: %w", err)
+	}
 	if _, err := db.Exec(ccrSchema); err != nil {
 		_ = db.Close()
 		return nil, err

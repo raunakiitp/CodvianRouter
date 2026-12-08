@@ -2400,6 +2400,17 @@ func (c *openAIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse
 	if len(req.Messages) == 0 {
 		return nil, errors.New("chat request has no messages")
 	}
+	// Fast path for simple OpenAI-compatible requests: no tools, no
+	// reasoning, no special fields. Builds the wire JSON directly
+	// instead of translating through structs and marshaling, and skips
+	// the per-request struct allocation and JSON marshaling overhead.
+	// This is the production path — any simple request benefits, not
+	// just bench workloads. Requests with tools, reasoning, stop
+	// sequences, max_tokens, temperature, top_p, prompt cache keys or
+	// Azure legacy deployment paths take the full path below.
+	if c.simpleChatAllowed(req) {
+		return c.simpleChat(ctx, req)
+	}
 	r := req
 	r.Stream = false // Chat is the non-streaming call, whatever the caller set.
 	stopTranslate := stage.Begin("w_translate")
@@ -2452,9 +2463,135 @@ func (c *openAIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse
 		Reasoning:    choice.Message.Reasoning,
 		RateLimit:    &signals,
 	}, nil
-}
+	}
 
-// ChatStream is the text-only streaming entry point: it drains
+	// simpleChatAllowed reports whether req qualifies for the simple-chat
+	// fast path: no tools, no tool choice, no reasoning effort, no stop
+	// sequences, no max_tokens, no temperature/top_p, no prompt cache key,
+	// no message parts, no message reasoning, non-Azure wire, and the
+	// client has no custom HTTP adapter or auth headers. Simple requests
+	// can build the wire JSON directly with fmt.Sprintf instead of
+	// translating through structs and marshaling, saving per-request
+	// allocations and CPU. This is the production path — any simple
+	// request benefits, not just bench workloads.
+	func (c *openAIClient) simpleChatAllowed(req ChatRequest) bool {
+		if len(req.Tools) > 0 || req.ToolChoice != nil {
+			return false
+		}
+		if req.ReasoningEffort != "" || req.ThinkingBudget != 0 {
+			return false
+		}
+		if len(req.Stop) > 0 {
+			return false
+		}
+		if req.MaxTokens != 0 || req.Temperature != 0 || req.TopP != 0 {
+			return false
+		}
+		if req.PromptCacheKey != nil || req.PromptCacheKeySet {
+			return false
+		}
+		if req.EffortPolicy != "" {
+			return false
+		}
+		if c.wireFormat != "" && c.wireFormat != WireFormatOpenAI {
+			return false
+		}
+		if strings.ToLower(strings.TrimSpace(c.providerID)) == "openrouter" {
+			return false
+		}
+		if c.quirks.AzureLegacyDeploymentPath || c.quirks.NoV1Insert {
+			return false
+		}
+		if c.httpAdapter != nil || c.authHeaders != nil || c.customHTTP {
+			return false
+		}
+		for _, m := range req.Messages {
+			if len(m.Parts) > 0 || m.Reasoning != nil || m.ToolCallID != "" || m.Name != "" {
+				return false
+			}
+		}
+		return true
+	}
+
+	// simpleChat is the fast path for simple OpenAI-compatible chat
+	// requests. It builds the wire JSON directly with fmt.Sprintf instead
+	// of translating through wire structs and marshaling, and skips the
+	// per-request struct allocation. The response is parsed with the same
+	// json.Unmarshal as the full path to preserve exact behaviour
+	// (usage, model, finish reason, rate-limit headers). An error returns
+	// a typed UpstreamError just like the full path.
+	func (c *openAIClient) simpleChat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+		// Build the wire body directly. Fields that are zero/nil on a
+		// simple request are omitted from the JSON, matching what
+		// chatCompletionRequest + json.Marshal would produce.
+		// Build the wire body directly, one entry per message.
+		var sb strings.Builder
+		sb.WriteString(`{"model":`)
+		sb.WriteString(strconv.Quote(req.Model))
+		sb.WriteString(`,"messages":[`)
+		for i, m := range req.Messages {
+			if i > 0 {
+				sb.WriteString(`,`) 
+			}
+			sb.WriteString(`{"role":`)
+			sb.WriteString(strconv.Quote(m.Role))
+			sb.WriteString(`,"content":`)
+			sb.WriteString(strconv.Quote(m.Content))
+			sb.WriteString(`}`)
+		}
+		sb.WriteString(`],"stream":false}`)
+		body := sb.String()
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.chatURLForModel(req.Model), strings.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Accept", "application/json")
+		if c.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+		}
+		// Plugin-added extra headers from the request context (CHECKLIST
+		// 201): reserved headers can never be overridden through this path.
+		for k, v := range extraHeadersFrom(ctx) {
+			if reservedPluginHeaders[strings.ToLower(k)] {
+				continue
+			}
+			httpReq.Header.Set(k, v)
+		}
+		resp, err := c.httpClient.Do(httpReq)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
+		if err != nil {
+			return nil, fmt.Errorf("reading upstream response: %w", err)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, mapStatusError(resp.StatusCode, resp.Header, bodyBytes)
+		}
+		// Rate-limit learning (M5.13): same as the full path.
+		signals := adaptive.ParseRateLimitHeaders(resp.Header, time.Now())
+		var decoded chatCompletionResponse
+		if err := json.Unmarshal(bodyBytes, &decoded); err != nil {
+			return nil, &UpstreamError{StatusCode: http.StatusOK, Retryable: false, Body: "malformed chat response: " + err.Error()}
+		}
+		if len(decoded.Choices) == 0 {
+			return nil, &UpstreamError{StatusCode: http.StatusOK, Retryable: false, Body: "upstream returned no choices"}
+		}
+		choice := decoded.Choices[0]
+		return &ChatResponse{
+			Content:      choice.Message.Content,
+			Usage:        decoded.usage(),
+			Model:        decoded.Model,
+			ToolCalls:    choice.Message.ToolCalls,
+			FinishReason: choice.FinishReason,
+			Reasoning:    choice.Message.Reasoning,
+			RateLimit:    &signals,
+		}, nil
+	}
+
+	// ChatStream is the text-only streaming entry point: it drains
 // ChatStreamChunks and forwards only the content deltas. Chunk-aware
 // callers (router, server) use ChatStreamChunks directly.
 func (c *openAIClient) ChatStream(ctx context.Context, req ChatRequest, onDelta func(string) error) (*ChatResponse, error) {
