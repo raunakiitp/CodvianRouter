@@ -224,10 +224,10 @@ func TestFreeTierPoolsAndRanking(t *testing.T) {
 }
 
 // TestKeyCreationURLs — parity tracker:513, MISSING row: no field, no
-// API exposure. The field exists now, seeded with 18 key pages
-// from the sector baseline reference hints (see keycreation.go); the rest
-// need per-provider research, and API/dashboard exposure is a
-// follow-up (server is another builder's, dashboard is M10).
+// API exposure. The field exists now, with per-entry key-creation URLs
+// recorded on the catalog entries (Lane G4); the rest need
+// per-provider research, and API/dashboard exposure is a follow-up
+// (server is another builder's, dashboard is M10).
 func TestKeyCreationURLs(t *testing.T) {
 	n := 0
 	for _, p := range All() {
@@ -241,8 +241,8 @@ func TestKeyCreationURLs(t *testing.T) {
 			}
 		}
 	}
-	if n != 18 {
-		t.Fatalf("entries with a key-creation URL = %d, want 18", n)
+	if n != 37 {
+		t.Fatalf("entries with a key-creation URL = %d, want 37", n)
 	}
 	for id, want := range map[string]string{
 		"beatapi":               "https://beatapi.io/dashboard/apikeys",
