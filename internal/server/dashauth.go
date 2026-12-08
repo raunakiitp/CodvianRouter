@@ -744,28 +744,49 @@ func (s *Server) adminScopeOK(r *http.Request) bool {
 	return config.GatewayKey{Scopes: got}.HasScope("admin")
 }
 
+// dashCookieSecure decides the Secure attribute for the dashboard
+// session cookie. Env CODVIAN_DASH_COOKIE_SECURE overrides: 1/true
+// forces Secure on, 0/false forces it off (plain-HTTP lab setups);
+// unset means auto — Secure whenever the request arrived over TLS,
+// directly or through a proxy that set X-Forwarded-Proto: https.
+func dashCookieSecure(r *http.Request) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CODVIAN_DASH_COOKIE_SECURE"))) {
+	case "1", "true":
+		return true
+	case "0", "false":
+		return false
+	}
+	if r != nil && r.TLS != nil {
+		return true
+	}
+	return r != nil && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
 // setDashSessionCookie writes the dashboard JWT cookie for a fresh
-// login: 30 days, HttpOnly, Path=/, SameSite=Lax; clearDashSessionCookie
-// expires it (logout / password change).
-func setDashSessionCookie(w http.ResponseWriter, tok string, exp time.Time) {
+// login: 30 days, HttpOnly, Path=/, SameSite=Lax, and Secure when the
+// request arrived over TLS or CODVIAN_DASH_COOKIE_SECURE forces it;
+// clearDashSessionCookie expires it (logout / password change).
+func setDashSessionCookie(w http.ResponseWriter, r *http.Request, tok string, exp time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     dashSessionCookie,
 		Value:    tok,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   dashCookieSecure(r),
 		MaxAge:   int(oauth.DashboardTokenTTL.Seconds()),
 		Expires:  exp,
 	})
 }
 
-func clearDashSessionCookie(w http.ResponseWriter) {
+func clearDashSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     dashSessionCookie,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   dashCookieSecure(r),
 		MaxAge:   -1,
 	})
 }
@@ -898,7 +919,7 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeServerError(w, http.StatusInternalServerError, "could not start dashboard session")
 		return
 	}
-	setDashSessionCookie(w, tok, exp)
+	setDashSessionCookie(w, r, tok, exp)
 	resp := map[string]any{
 		"logged_in":  true,
 		"expires_at": exp.UTC().Format(time.RFC3339),
@@ -931,7 +952,7 @@ func (s *Server) handleDashAuthLogout(w http.ResponseWriter, r *http.Request) {
 			st.RevokeToken(claims.ID, c.Value)
 		}
 	}
-	clearDashSessionCookie(w)
+	clearDashSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{"logged_in": false})
 }
 
@@ -982,7 +1003,7 @@ func (s *Server) handleDashAuthChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st.InvalidateAllSessions()
-	clearDashSessionCookie(w)
+	clearDashSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"password_set": true,
 		"logged_in":    false,
