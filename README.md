@@ -421,21 +421,22 @@ Measured 2026-12-07 on this project's development host (Windows 11,
 `bash scripts/bench-geekflare.sh` — limiter on, loopback mocks, two passes;
 method and history in [docs/BENCHMARK.md](docs/BENCHMARK.md). Baseline is
 main `356eb22` measured back-to-back on the same host during the same
-program of work; the current column is a fresh 2-pass run on main
-`06ce85f` (this Lane 5 final rig run). The ok-rate moves between passes
+program of work; the current column is a fresh quiet-host 2-pass re-measure
+on merged main `ec86ef9` (all lane PRs merged; this Lane 5 final rig run).
+The ok-rate moves between passes
 because the adaptive limiter sheds the excess it cannot serve, and p99
 plus time-to-first-token are recorded alongside p50 because the tail and
 the first byte are what a gateway is judged on:
 
-| Metric | Baseline 356eb22 | Current (06ce85f) | Target | Verdict |
-|---|---|---|---|---|
-| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **2.285 / 3.126 ms** | 0.5-1.0 ms | Not yet met |
-| Added latency (p99) | not measured | not measured | - | not measured |
-| Time to first token (p50 / p99) | not measured | not measured | - | not measured |
-| Throughput (32 concurrent, ok) | 456 / 442 req/s | **587.247 / 271.368 req/s** | > 3,000 req/s | Not yet met |
-| Completed throughput (20 s) | 16,012 / 15,327 | **23,186 / 10,739** | no regression | Met |
-| Idle memory | 53 MiB | **52.8 MiB** | < 70 MiB | Met |
-| Ready to serve (healthz) | 414.3 ms | **868.2 ms** | < 10 s | Met |
+|| Metric | Baseline 356eb22 | Current (ec86ef9) | Target | Verdict |
+||---|---|---|---|---|
+|| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **1.65 / 1.876 ms** | 0.5-1.0 ms | Not yet met |
+|| Added latency (p99) | not measured | not measured | - | not measured |
+|| Time to first token (p50 / p99) | not measured | not measured | - | not measured |
+|| Throughput (32 concurrent, ok) | 456 / 442 req/s | **707.517 / 663.524 req/s** | > 3,000 req/s | Not yet met |
+|| Completed throughput (20 s) | 16,012 / 15,327 | **27,851 / 25,987** | no regression | Met |
+|| Idle memory | 53 MiB | **52.8 MiB** | < 70 MiB | Met |
+|| Ready to serve (healthz) | 414.3 ms | **470.5 ms** | < 10 s | Met |
 | Limiter-off ceiling (2 passes) | not measured | not measured | - | not measured |
 
 The ok-rate is limiter-shed: the error column is http-502 (adaptive limiter
