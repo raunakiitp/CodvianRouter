@@ -87,9 +87,21 @@ func TestBreakerNextFailureAfterQuietHoldCountsFresh(t *testing.T) {
 // decay.
 func TestBreakerStaleDegradedPersistsAcrossReload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "breakers.json")
+	// The decay hold is the open window (breakerDecayHold returns
+	// breakerOpenFor), and every breakerFailure writes the store file
+	// synchronously. Five of those writes on a LOADED host can take
+	// longer than a 250 ms hold, and then the staleness reset fires
+	// mid-burst: the count is reset and only the failures after the
+	// reset count, so the reload sees fewer than 5 (observed: 3).
+	//
+	// The hold is therefore 4 s - far longer than the write burst even
+	// under heavy load - and the staleness check below sleeps 6 s, a
+	// 1.5x margin over it. The ASSERTIONS are unchanged: the persisted
+	// DEGRADED state with all 5 failures must survive the reload, and a
+	// state older than the hold must decay to CLOSED on the next read.
 	cfg := Config{
 		HedgeDelay:       -1,
-		BreakerOpenFor:   250 * time.Millisecond,
+		BreakerOpenFor:   4 * time.Second,
 		BreakerStorePath: path,
 		AuthProfileFor:   func(providerID string) AuthProfile { return AuthProfileOAuth },
 	}
@@ -101,7 +113,7 @@ func TestBreakerStaleDegradedPersistsAcrossReload(t *testing.T) {
 	if st := breakerStatesByID(eng2)["a"]; st.State != BreakerDegraded || st.ConsecutiveFailures != 5 {
 		t.Fatalf("after reload (fresh): %+v, want DEGRADED with 5 failures", st)
 	}
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(6 * time.Second)
 	eng3 := NewEngine(map[string]provider.Client{"a": okClient("aye")}, nil, cfg)
 	if st := breakerStatesByID(eng3)["a"]; st.State != BreakerClosed {
 		t.Fatalf("after reload (stale): %+v, want CLOSED (lastFailureAt survived the restart, so the decay still applies)", st)

@@ -421,26 +421,30 @@ Measured 2026-12-07 on this project's development host (Windows 11,
 `bash scripts/bench-geekflare.sh` — limiter on, loopback mocks, two passes;
 method and history in [docs/BENCHMARK.md](docs/BENCHMARK.md). Baseline is
 main `356eb22` measured back-to-back on the same host during the same
-program of work; the current column is a fresh 2-pass run on main
-`06ce85f` (this Lane 5 final rig run). The ok-rate moves between passes
-because the adaptive limiter sheds the excess it cannot serve, and p99
-plus time-to-first-token are recorded alongside p50 because the tail and
-the first byte are what a gateway is judged on:
+program of work; the current column is a fresh quiet-host 2-pass run on
+merged main `7ba67f55` (the A15 final rig run of 2026-12-08). The ok-rate
+moves between passes because the adaptive limiter sheds the excess it
+cannot serve, and p99 plus time-to-first-token are recorded alongside p50
+because the tail and the first byte are what a gateway is judged on:
 
-| Metric | Baseline 356eb22 | Current (06ce85f) | Target | Verdict |
+| Metric | Baseline 356eb22 | Current (7ba67f55) | Target | Verdict |
 |---|---|---|---|---|
-| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **2.285 / 3.126 ms** | 0.5-1.0 ms | Not yet met |
+| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **1.668 / 1.639 ms** | 0.5-1.0 ms | Not yet met |
 | Added latency (p99) | not measured | not measured | - | not measured |
 | Time to first token (p50 / p99) | not measured | not measured | - | not measured |
-| Throughput (32 concurrent, ok) | 456 / 442 req/s | **587.247 / 271.368 req/s** | > 3,000 req/s | Not yet met |
-| Completed throughput (20 s) | 16,012 / 15,327 | **23,186 / 10,739** | no regression | Met |
-| Idle memory | 53 MiB | **52.8 MiB** | < 70 MiB | Met |
-| Ready to serve (healthz) | 414.3 ms | **868.2 ms** | < 10 s | Met |
+| Throughput (32 concurrent, ok) | 456 / 442 req/s | **905.703 / 758.962 req/s** | > 3,000 req/s | Not yet met |
+| Completed throughput (20 s) | 16,012 / 15,327 | **35,589 / 29,622** | no regression | Met |
+| Idle memory | 53 MiB | **52.0 / 52.6 MiB** | < 70 MiB | Met |
+| Ready to serve (healthz) | 414.3 ms | **276.0 ms** | < 10 s | Met |
 | Limiter-off ceiling (2 passes) | not measured | not measured | - | not measured |
 
 The ok-rate is limiter-shed: the error column is http-502 (adaptive limiter
-shedding), not router failures. A limiter-off diagnostic was not run in this
-lane. The remaining costs and the precise next
+shedding), not router failures - the same mock serves the bench client
+directly at ~18.9k req/s in the same passes. A limiter-off diagnostic was not
+run in this run. The current column is the quiet-host run on `7ba67f55`; the
+earlier 2026-12-08 numbers (2.285 / 3.126 ms, 587.247 / 271.368 req/s) were
+taken while four lanes were building and testing on the same host and are
+superseded. The same numbers are in A15-STATE.md. The remaining costs and the precise next
 structural changes are recorded in [A15-STATE.md](A15-STATE.md).
 
 **A15 Phase 3 (Quality Loop v2)** — per-(provider, model) outcome stats with hierarchical fallback, real quality signal from eval/user feedback, observed cost with cached-token discounts, prompt-cache warmth, cold-start epsilon exploration, degradation drill, and ranking-cost benchmark. See [A15-STATE.md](A15-STATE.md#a15-phase-3--quality-loop-v2-2026-12-07) for details.
