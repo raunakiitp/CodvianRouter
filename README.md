@@ -92,7 +92,7 @@ for the request you made. State lives in a local SQLite ledger.
 |---|---|
 | Protocol front door | OpenAI Chat Completions, Responses, Models, Embeddings, Rerank, Images, Audio (speech + transcription/translation), Video, Music, Search, plus batch and files surfaces |
 | Back-end wires | Anthropic Messages, Gemini, Vertex, Bedrock, Cohere, and any custom OpenAI-compatible provider |
-| Routing | 40 strategies (cost, latency, priority, weighted, P2C, quota-aware, LKGP, SLA-aware, …), nested combos and auto-router variants — all selectable via config |
+|| Routing | 41 strategies (cost, latency, priority, weighted, P2C, quota-aware, LKGP, SLA-aware, …), nested combos and auto-router variants — all selectable via config |
 | Resilience | Failover chains, hedging, health checks, cooldowns, circuit breaking, per-key/per-IP rate limits, fault injection for tests |
 | Money | Local ledger with cost per request, reservations + settlement, per-key calendar budgets, rolling 5-hour budgets, quota pools |
 | Cache | Exact-match and semantic caching with tenant-scoped keys |
@@ -528,7 +528,7 @@ with `--config`). The pieces you will actually touch:
 ```jsonc
 {
   "routing": {
-    "global_strategy": "cheapest",   // any of the 40 strategies
+    "global_strategy": "cheapest",   // any of the 41 strategies
     "combos": { /* named strategy chains */ }
   },
   "gateway_keys": [ /* keys with scopes, IP allowlists, budgets */ ],
@@ -632,7 +632,7 @@ Measured on this machine:
 | Arm | Strategy | Cost per 1,000 requests | Served by |
 |---|---|---|---|
 | Operator's declared chain order | `priority` | **$0.450000** | `deepseek` ($0.15/$0.60 per 1M) |
-| Default (auto path, cheapest-first) | `cheapest` | **$0.280000** | `opencode` ($0.14/$0.28 per 1M) |
+|| Default (auto path, cheapest-first) | `cheapest` | **$0.281355** | `opencode` ($0.14/$0.28 per 1M) |
 
 Same providers, same model, same billed tokens — only the ordering
 differs, so the **$0.17 per 1,000 requests (−37.8%)** is attributable
@@ -642,7 +642,7 @@ ledger's own usage rows, not estimated twice. Re-run with
 
 ## Testing and CI
 
-- **66 packages with tests** (of **67** packages), **6,041 test functions** (6,041 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **66 packages with tests** (of **67** packages), **6,042 test functions** (6,042 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
