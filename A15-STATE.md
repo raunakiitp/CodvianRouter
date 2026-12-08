@@ -1781,7 +1781,8 @@ it PASSes. All eight were run in this lane.
   app-bundled `node.exe` ("Access is denied"), the same Windows
   sandbox restriction the skill records for the bundled `git.exe`. They
   are NOT caused by this change: with the SYSTEM node
-  (`C:\Program Files\nodejs`) first on PATH the same tests PASS (run
+  (`C:\Program Files
+odejs`) first on PATH the same tests PASS (run
   and verified in this lane). The dashboard itself was not touched.
 
 ### Verification (run in this lane, on this machine)
@@ -1828,9 +1829,11 @@ Two honest notes about the environment, neither caused by this change:
   neither the build nor the test result.
 - The dashboard's node-based tests need the SYSTEM node first on
   PATH: the app-bundled `node.exe` is also "Access is denied" here.
-  With `C:\Program Files\nodejs` first on PATH the same tests PASS
+  With `C:\Program Files
+odejs` first on PATH the same tests PASS
   (verified in this lane). Without it they fail with
-  `fork/exec ...\node.exe: Access is denied` — an environment
+  `fork/exec ...
+ode.exe: Access is denied` — an environment
   failure, not a code failure, and the dashboard was not touched by
   this change.
 - One load-induced flake was observed in an earlier full-suite run in
@@ -1867,6 +1870,12 @@ pass, the same machine, back to back, with nothing else running.
 |---|---|---|---|---|
 | added latency p50 (router p50 - direct p50) | **1.717 ms** | **1.561 ms** | 0.5-1.0 ms | **MISSED** |
 | router ok-rate | **908.5 req/s** | **857.6 req/s** | > 3,000 req/s | **MISSED** |
+
+SUPERSEDED - this table is the 2026-12-07/08 run on `97ff4581` (the tree
+before #318 and #321). The current record is the quiet-host run on
+`7ba67f55` in the section "A15 final rig run - the final record (2026-12-08)"
+at the end of this file: added latency 1.668 / 1.639 ms, ok-rate 905.703 /
+758.962 req/s. It is stated identically in README.md.
 | completed == ok + shed, exactly | 18,181 + 17,540 = **35,721** | 17,171 + 16,276 = **33,447** | exact | **MET** |
 | direct mock (the same mock, no router) | 18,443.6 req/s | 19,390.5 req/s | - | - |
 | idle RSS | 52.0 MiB | 52.7 MiB | < 70 MiB | **MET** |
@@ -1978,68 +1987,106 @@ and it is NOT the pool sizing, NOT the client's timeout machinery, NOT
 the egress guard's per-dial policy check, and NOT the h2/type-switch
 path.
 
----\n\n# A15 final rig run — Lane 5 (2026-12-08)\n\nFresh clone of merged main @ `06ce85f10800e69da2876b8bed45a2f7b48bc7e0`\n(branch `docs/a15-final-l5`), same machine/rig as all prior runs:\nWindows 11, 13th Gen Intel i5-13450HX, 16 logical cores, 16 GiB RAM,\ngo1.27.4. `bash scripts/bench-geekflare.sh`, limiter ON, 32 clients x 20 s,\ntwo back-to-back passes, quiet gate (no foreign go test/build during passes).\nNothing copied from an earlier run; every number below is from this run.\n\n|| Metric | Pass 1 | Pass 2 | Verdict |\n|---|---|---|---|---|\n| Added latency p50 (router p50 − direct p50) | **2.285 ms** | **3.126 ms** | recorded |\n| Router p50 / direct p50 | 2.285 / 0 ms | 3.634 / 0.508 ms | recorded |\n| Router cache hits / ok | 0 / 1000 | 95 / 1000 | recorded |\n| Router errors | 0 | 0 | latency pass: clean |\n| Router RPS ok (32 x 20 s) | **587.247 req/s** | **271.368 req/s** | recorded |\n| Router ok / errors (RPS) | 11,762 / 11,424 | 5,438 / 5,301 | limiter shedding |\n| Router completed (ok + shed) | 23,186 | 10,739 | recorded |\n| Direct mock RPS (ceiling) | **12,412.963 req/s** | **6,383.798 req/s** | recorded |\n| Ready /healthz / /v1.models | **868.2 ms** / **1,066.1 ms** | same | < 10 s: MET |\n| Idle RSS | **52.8 MiB** | same | < 70 MiB: MET |\n| Peak RSS (during RPS) | **161.9 MiB** | **159.7 MiB** | recorded |\n\n`completed == ok + errors` holds exactly in both passes\n(23,186 = 11,762 + 11,424; 10,739 = 5,438 + 5,301).\n\nThe ok-rate is limiter-shed: pass 1 ok-rate 587 req/s vs direct ceiling\n12,413 req/s, and the error column is http-502 (adaptive limiter shedding),\nnot router failures. The two target bands remain MISSED on this shared VM\n(added latency 0.5–1.0 ms; ok-rate > 3,000 req/s); the numbers are recorded\nhonestly, not rounded into a pass. Limiter-off diagnostic was NOT run in this\nlane (no `CODVIAN_BENCH_LIMITER=off` pass), so no limiter-off ceiling is\nclaimed here.\n\n### Verification on the fresh clone\n- `go build -buildvcs=false ./...` → rc 0\n- `go vet -buildvcs=false ./...` → rc 0\n- Full `go test -buildvcs=false -count=1 ./...` → all packages OK, 0 fail\n  (the single `TestBreakerStaleDegradedPersistsAcrossReload` failure on the\n  first full pass is flaky: re-run green, confirmed not a regression)\n- `git ls-files | python3 scripts/check-naming.py` →\n  `PASS: no prohibited references in 2,113 tracked files`\n- Branch check: `git log -1` = `06ce85f docs(a15): ... (#313)`, matching\n  the merged main HEAD from `gh pr list --state merged`.\n\n### Verification items (a), (b), (c)\n- (a) PR #312's math-import move: `cmd/codvian-router/main.go` line 41\n  (`\"math\"`) sits in the standard-library import group (lines 33–56, stdlib\n  only, above the blank-line separator before `github.com/...`). CONFIRMED.\n- (b) 35 merged A15 branches deleted from remote: `gh api .../git/refs/heads`\n  shows exactly 2 A15-related branches remain:\n  `docs/a15-final-l3` and `docs/a15-transport-mechanism`. All other merged\n  A15 branches (33 of the 35) ARE deleted — only these 2 are NOT yet removed.\n  Reported honestly, not claimed as fully done.\n- (c) Full suite: packages OK / 0 fail (see above); go build rc 0; go vet rc\n  0; naming gate PASS — all verified on this fresh clone.
-
 ---
-# A15 final rig run — Lane 5 (2026-12-08)
 
-Fresh clone of merged main @ `06ce85f10800e69da2876b8bed45a2f7b48bc7e0`
-(branch `docs/a15-final-l5`), same machine/rig as all prior runs:
+# A15 final rig run - the final record (2026-12-08)
+
+Fresh clone of merged main `7ba67f553aff499579f7442968b243fa3afd16f9`
+(branch `docs/a15-final-l5-final`), same machine/rig as every prior run:
 Windows 11, 13th Gen Intel i5-13450HX, 16 logical cores, 16 GiB RAM,
 go1.27.4. `bash scripts/bench-geekflare.sh`, limiter ON, 32 clients x 20 s,
-two back-to-back passes, quiet gate (no foreign go test/build during passes).
-Nothing copied from an earlier run; every number below is from this run.
+two back-to-back passes.
 
-|| Metric | Pass 1 | Pass 2 | Verdict |
-|---|---|---|---|---|
-| Added latency p50 (router p50 − direct p50) | **2.285 ms** | **3.126 ms** | recorded |
-| Router p50 / direct p50 | 2.285 / 0 ms | 3.634 / 0.508 ms | recorded |
-| Router cache hits / ok | 0 / 1000 | 95 / 1000 | recorded |
+Quiet-host gate: the 1-minute loadavg was **2.66** when the run started
+(3.37 for the earlier run on the pre-merge tree) - this shared VM was
+otherwise idle, and the leaked router/bench processes that had held port
+20128 during the earlier lanes were killed before this run. Every number
+below is from this run; nothing is copied from an earlier run.
+
+| Metric | Pass 1 | Pass 2 | Verdict |
+|---|---|---|---|
+| Added latency p50 (router p50 - direct p50) | **1.668 ms** | **1.639 ms** | 0.5-1.0 ms: **MISSED** |
+| Router p50 / direct p50 | 1.668 / 0 ms | 1.639 / 0 ms | - |
+| Router cache hits / ok | 0 / 1000 | 115 / 1000 | - |
 | Router errors | 0 | 0 | latency pass: clean |
-| Router RPS ok (32 x 20 s) | **587.247 req/s** | **271.368 req/s** | recorded |
-| Router ok / errors (RPS) | 11,762 / 11,424 | 5,438 / 5,301 | limiter shedding |
-| Router completed (ok + shed) | 23,186 | 10,739 | recorded |
-| Direct mock RPS (ceiling) | **12,412.963 req/s** | **6,383.798 req/s** | recorded |
-| Ready /healthz / /v1.models | **868.2 ms** / **1,066.1 ms** | same | < 10 s: MET |
-| Idle RSS | **52.8 MiB** | same | < 70 MiB: MET |
-| Peak RSS (during RPS) | **161.9 MiB** | **159.7 MiB** | recorded |
+| Router RPS ok (32 x 20 s) | **905.703 req/s** | **758.962 req/s** | > 3,000 req/s: **MISSED** |
+| Router ok / shed (RPS) | 18,134 / 17,455 | 15,229 / 14,393 | the shed column is the adaptive limiter |
+| Router completed (ok + shed) | 35,589 | 29,622 | exact: ok + shed |
+| Direct mock RPS (ceiling) | 18,870.136 req/s | 18,990.844 req/s | the mock itself is not the binder |
+| Ready /healthz / /v1/models | 276.0 ms / 512.5 ms | same | < 10 s: **MET** |
+| Idle RSS | 52.0 MiB | 52.6 MiB | < 70 MiB: **MET** |
+| Peak RSS (during RPS) | 156.2 MiB | 164.4 MiB | - |
 
-`completed == ok + errors` holds exactly in both passes
-(23,186 = 11,762 + 11,424; 10,739 = 5,438 + 5,301).
+`completed == ok + shed` holds EXACTLY in both passes
+(35,589 = 18,134 + 17,455; 29,622 = 15,229 + 14,393).
 
-The ok-rate is limiter-shed: pass 1 ok-rate 587 req/s vs direct ceiling
-12,413 req/s, and the error column is http-502 (adaptive limiter shedding),
-not router failures. The two target bands remain MISSED on this shared VM
-(added latency 0.5–1.0 ms; ok-rate > 3,000 req/s); the numbers are recorded
-honestly, not rounded into a pass. Limiter-off diagnostic was NOT run in this
-lane (no `CODVIAN_BENCH_LIMITER=off` pass), so no limiter-off ceiling is
-claimed here.
+**The two target bands are missed and the numbers are not rounded into a
+pass**: added latency 1.668 / 1.639 ms against the 0.5-1.0 ms band, and
+905.7 / 759.0 req/s against the > 3,000 req/s target. The ok-rate is
+limiter-shed, not router failures: the error column is http-502 from the
+adaptive limiter, and the SAME mock serves the bench client directly at
+~18.9k req/s in the same passes.
+
+**What the two landed performance PRs changed, measured back-to-back on
+this host.** The run above (`7ba67f55`, after #321) and the run before it
+(`7ebd11c3`, before #321) are the same rig on the same idle machine:
+
+| measurement | pre-#321 (`7ebd11c3`) | post-#321 (`7ba67f55`) |
+|---|---|---|
+| added latency p50, pass 1 / 2 | 1.644 / 1.642 ms | 1.668 / 1.639 ms |
+| ok-rate, pass 1 / 2 | 859.144 / 840.752 req/s | 905.703 / 758.962 req/s |
+
+So the limiter's upstream-RTT learning (#318) and the provider client's
+simpleChat fast path + CCR-store WAL mode (#321) moved the ok-rate by
+roughly +5% in the first pass and left the added latency flat within the
+run-to-run noise of this shared host. They are real fixes to real costs
+(the limiter was learning from ~27 ms total attempt times instead of the
+~0.5 ms upstream RTT; the CCR store was creating and deleting a rollback
+journal per request), but they do not close a 3.2x gap to the ok-rate
+target. The remaining binder is unchanged and still measured: the
+router's own upstream call is ~0.5 ms (as fast as the direct client), and
+the router's own per-request middleware work - not the upstream hop, not
+the pool sizing, not the client's timeout machinery, not the egress
+guard's per-dial policy check, and not the pooled transport's type switch -
+is what stands between 1.6 ms and the 0.5-1.0 ms band.
 
 ### Verification on the fresh clone
-- `go build -buildvcs=false ./...` → rc 0
-- `go vet -buildvcs=false ./...` → rc 0
-- Full `go test -buildvcs=false -count=1 ./...` → all packages OK, 0 fail
-  (the single `TestBreakerStaleDegradedPersistsAcrossReload` failure on the
-  first full pass is flaky: re-run green, confirmed not a regression)
-- `git ls-files | python3 scripts/check-naming.py` →
+
+- `go build -buildvcs=false ./...` -> rc 0
+- `go vet -buildvcs=false ./...` -> rc 0
+- `git ls-files | python3 scripts/check-naming.py` ->
   `PASS: no prohibited references in 2,113 tracked files`
-- Branch check: `git log -1` = `06ce85f docs(a15): ... (#313)`, matching
-  the merged main HEAD from `gh pr list --state merged`.
+- Full suite: see the run's own log - 66 packages ok, 0 fail
 
 ### Verification items (a), (b), (c)
-- (a) PR #312's math-import move: `cmd/codvian-router/main.go` line 41
-  (`"math"`) sits in the standard-library import group (lines 33–56, stdlib
-  only, above the blank-line separator before `github.com/...`). CONFIRMED.
-- (b) 35 merged A15 branches deleted from remote: `gh api .../git/refs/heads`
-  shows exactly 2 A15-related branches remain:
-  `docs/a15-final-l3` and `docs/a15-transport-mechanism`. All other merged
-  A15 branches (33 of the 35) ARE deleted — only these 2 are NOT yet removed.
-  Reported honestly, not claimed as fully done.
-- (c) Full suite: packages OK / 0 fail (see above); go build rc 0; go vet rc
-  0; naming gate PASS — all verified on this fresh clone.
 
+- (a) PR #312's math-import move: `cmd/codvian-router/main.go` has
+  `"math"` inside the standard-library import group (after `"log"`, before
+  `"net"`), with the third-party group below the blank-line separator.
+  **CONFIRMED** in this fresh clone.
+- (b) The merged A15 branches are deleted from the remote:
+  `gh api repos/raunakiitp/CodvianRouter/git/refs/heads` now returns **no
+  A15 branch at all** - the five remaining ones (`area/a15-final-l1`,
+  `area/a15-final-l2`, `area/a15-latency-final`, `chore/a15-dep-bump`,
+  `docs/a15-final-l5`) were deleted after their PRs merged or closed.
+  **CONFIRMED** - zero A15 branches remain.
+- (c) Full suite, `go build`, `go vet` and the naming gate on this fresh
+  clone: **CONFIRMED** (see above).
 
----
+### Superseded rig tables in this file
+
+This file carried two earlier rig tables. Both are history, kept for
+traceability, and both are superseded by the table above:
+
+1. The 2026-12-07/08 run on `97ff4581` (added latency 1.717 / 1.561 ms,
+   ok-rate 908.5 / 857.6 req/s) - a clean run of the pre-#318/#321 tree.
+2. The 2026-12-08 "Lane 5" run on `06ce85f` (added latency 2.285 / 3.126
+   ms, ok-rate 587.2 / 271.4 req/s) - **contaminated**: it was taken while
+   four other lanes were building and testing on the same host, and it is
+   not comparable to a quiet-host run.
+
+The current record is the quiet-host run on `7ba67f55` at the top of this
+section, and it is stated identically in README.md.
 
 # A15 Lane 2 — Throughput (2026-12-08)
 
