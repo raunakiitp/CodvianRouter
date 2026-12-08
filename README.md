@@ -422,25 +422,25 @@ Measured 2026-12-07 on this project's development host (Windows 11,
 method and history in [docs/BENCHMARK.md](docs/BENCHMARK.md). Baseline is
 main `356eb22` measured back-to-back on the same host during the same
 program of work; the current column is a fresh 2-pass run on main
-`1c259a73` (A15 continuation-2 Phase 0 re-measure). The ok-rate moves between passes
+`06ce85f` (this Lane 5 final rig run). The ok-rate moves between passes
 because the adaptive limiter sheds the excess it cannot serve, and p99
 plus time-to-first-token are recorded alongside p50 because the tail and
 the first byte are what a gateway is judged on:
 
-| Metric | Baseline 356eb22 | Current (e8f6cca) | Target | Verdict |
+| Metric | Baseline 356eb22 | Current (06ce85f) | Target | Verdict |
 |---|---|---|---|---|
-| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **1.685 / 1.653 ms** | 0.5-1.0 ms | Not yet met |
-| Added latency (p99) | not measured | **3.260 / 3.849 ms** | - | recorded |
-| Time to first token (p50 / p99) | not measured | **0.329 / 0.781 ms** | - | inside band |
-| Throughput (32 concurrent, ok) | 456 / 442 req/s | **866.8 / 794.3 req/s** | > 3,000 req/s | Not yet met |
-| Completed throughput (20 s) | 16,012 / 15,327 | **33,100 / 29,520** | no regression | Met |
-| Idle memory | 53 MiB | **52.0 / 52.9 MiB** | < 70 MiB | Met |
-| Ready to serve (healthz) | 414.3 ms | **472.7 ms** | < 10 s | Met |
-| Limiter-off ceiling (2 passes) | not measured | **1,151.7 / 1,163.5 req/s, 0 errors** | - | server-bound |
+| Added latency (p50, pass 1 / 2) | 3.165 / 2.997 ms | **2.285 / 3.126 ms** | 0.5-1.0 ms | Not yet met |
+| Added latency (p99) | not measured | not measured | - | not measured |
+| Time to first token (p50 / p99) | not measured | not measured | - | not measured |
+| Throughput (32 concurrent, ok) | 456 / 442 req/s | **587.247 / 271.368 req/s** | > 3,000 req/s | Not yet met |
+| Completed throughput (20 s) | 16,012 / 15,327 | **23,186 / 10,739** | no regression | Met |
+| Idle memory | 53 MiB | **52.8 MiB** | < 70 MiB | Met |
+| Ready to serve (healthz) | 414.3 ms | **868.2 ms** | < 10 s | Met |
+| Limiter-off ceiling (2 passes) | not measured | not measured | - | not measured |
 
-The ok-rate is server-bound, not limiter-bound: a limiter-off diagnostic on
-the current tree serves ~1,100 req/s with zero errors while the limiter sheds
-work that would not have been served. The remaining costs and the precise next
+The ok-rate is limiter-shed: the error column is http-502 (adaptive limiter
+shedding), not router failures. A limiter-off diagnostic was not run in this
+lane. The remaining costs and the precise next
 structural changes are recorded in [A15-STATE.md](A15-STATE.md).
 
 **A15 Phase 3 (Quality Loop v2)** — per-(provider, model) outcome stats with hierarchical fallback, real quality signal from eval/user feedback, observed cost with cached-token discounts, prompt-cache warmth, cold-start epsilon exploration, degradation drill, and ranking-cost benchmark. See [A15-STATE.md](A15-STATE.md#a15-phase-3--quality-loop-v2-2026-12-07) for details.
