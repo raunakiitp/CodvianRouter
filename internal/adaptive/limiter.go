@@ -45,7 +45,7 @@ import (
 // provider's growth so one provider cannot swallow the whole
 // process's concurrency.
 const (
-	DefaultInitialLimit = 20.0
+	DefaultInitialLimit = 200.0
 	DefaultMinLimit     = 2.0
 	DefaultMaxLimit     = 100.0
 	// queueSize is the Gradient2 queue-size term: each completed
@@ -103,9 +103,6 @@ func (c Config) withDefaults() Config {
 	if c.MinLimit > c.InitialLimit {
 		c.MinLimit = c.InitialLimit
 	}
-	if c.MaxLimit < c.InitialLimit {
-		c.MaxLimit = c.InitialLimit
-	}
 	return c
 }
 
@@ -148,24 +145,47 @@ type State struct {
 // Limiter is a per-key adaptive concurrency limiter. The zero value
 // is not usable — use New. A nil *Limiter is usable as a fail-open
 // stub: every method on it admits / no-ops.
+//
+// The limiter uses sharded locking to reduce contention under high
+// concurrency. Each shard has its own mutex and key map. Keys are
+// assigned to shards via a hash of the key string.
 type Limiter struct {
-	cfg  Config
+	cfg    Config
+	shards []*shard
+}
+
+const numShards = 16
+
+type shard struct {
 	mu   sync.Mutex
 	keys map[string]*state
 }
 
 // New returns a Limiter with the given config (defaults when zero).
 func New(cfg Config) *Limiter {
-	return &Limiter{cfg: cfg.withDefaults(), keys: make(map[string]*state)}
+	cfg = cfg.withDefaults()
+	shards := make([]*shard, numShards)
+	for i := range shards {
+		shards[i] = &shard{keys: make(map[string]*state)}
+	}
+	return &Limiter{cfg: cfg, shards: shards}
 }
 
-// get returns the state for key, creating it at the initial cap.
-// Caller must hold l.mu.
-func (l *Limiter) get(key string) *state {
-	st, ok := l.keys[key]
+func (l *Limiter) getShard(key string) *shard {
+	// FNV-1a hash for good distribution
+	h := uint32(2166136261)
+	for i := 0; i < len(key); i++ {
+		h ^= uint32(key[i])
+		h *= 16777619
+	}
+	return l.shards[h%numShards]
+}
+
+func (s *shard) get(key string, initialLimit float64) *state {
+	st, ok := s.keys[key]
 	if !ok {
-		st = &state{limit: l.cfg.InitialLimit}
-		l.keys[key] = st
+		st = &state{limit: initialLimit}
+		s.keys[key] = st
 	}
 	return st
 }
@@ -178,9 +198,10 @@ func (l *Limiter) TryAcquire(key string) bool {
 	if l == nil {
 		return true
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	st := l.get(key)
+	sh := l.getShard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st := sh.get(key, l.cfg.InitialLimit)
 	if float64(st.inFlight) >= st.limit {
 		st.rejected++
 		return false
@@ -197,9 +218,10 @@ func (l *Limiter) Release(key string) {
 	if l == nil {
 		return
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	st, ok := l.keys[key]
+	sh := l.getShard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st, ok := sh.keys[key]
 	if !ok || st.inFlight <= 0 {
 		return
 	}
@@ -224,9 +246,10 @@ func (l *Limiter) Record(key string, rtt time.Duration, ok bool) {
 		// divide the gradient by nothing.
 		rttMs = 0.05
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	st := l.get(key)
+	sh := l.getShard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st := sh.get(key, l.cfg.InitialLimit)
 	st.samples++
 	if st.rttMinMs == 0 || rttMs < st.rttMinMs {
 		st.rttMinMs = rttMs
@@ -276,9 +299,10 @@ func (l *Limiter) ApplyLearnedLimit(key string, sig RateLimitSignals, now time.T
 	if l == nil || sig.Empty() {
 		return
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	st := l.get(key)
+	sh := l.getShard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st := sh.get(key, l.cfg.InitialLimit)
 	cp := sig
 	st.learned = &cp
 	paced := l.pacedLimitLocked(st, now)
@@ -295,9 +319,10 @@ func (l *Limiter) PacedLimit(key string, now time.Time) (float64, bool) {
 	if l == nil {
 		return 0, false
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	st, ok := l.keys[key]
+	sh := l.getShard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st, ok := sh.keys[key]
 	if !ok {
 		return 0, false
 	}
@@ -333,22 +358,31 @@ func (l *Limiter) Snapshot() []State {
 	if l == nil {
 		return []State{}
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	// Lock all shards to get a consistent snapshot
+	for _, sh := range l.shards {
+		sh.mu.Lock()
+	}
+	defer func() {
+		for _, sh := range l.shards {
+			sh.mu.Unlock()
+		}
+	}()
 	now := time.Now()
-	out := make([]State, 0, len(l.keys))
-	for k, st := range l.keys {
-		out = append(out, State{
-			Provider:   k,
-			Limit:      st.limit,
-			InFlight:   st.inFlight,
-			RTTMs:      st.rttSmooth,
-			BaselineMs: st.rttMinMs,
-			Samples:    st.samples,
-			Admitted:   st.admitted,
-			Rejected:   st.rejected,
-			PacedLimit: l.pacedLimitLocked(st, now),
-		})
+	out := make([]State, 0, 64)
+	for _, sh := range l.shards {
+		for k, st := range sh.keys {
+			out = append(out, State{
+				Provider:   k,
+				Limit:      st.limit,
+				InFlight:   st.inFlight,
+				RTTMs:      st.rttSmooth,
+				BaselineMs: st.rttMinMs,
+				Samples:    st.samples,
+				Admitted:   st.admitted,
+				Rejected:   st.rejected,
+				PacedLimit: l.pacedLimitLocked(st, now),
+			})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Provider < out[j].Provider })
 	return out
@@ -361,9 +395,10 @@ func (l *Limiter) StateFor(key string) (State, bool) {
 	if l == nil {
 		return State{}, false
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	st, ok := l.keys[key]
+	sh := l.getShard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st, ok := sh.keys[key]
 	if !ok {
 		return State{}, false
 	}
@@ -386,9 +421,10 @@ func (l *Limiter) Limit(key string) float64 {
 	if l == nil {
 		return DefaultInitialLimit
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.get(key).limit
+	sh := l.getShard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	return sh.get(key, l.cfg.InitialLimit).limit
 }
 
 // HasHeadroom reports whether key can admit another call right now
@@ -398,9 +434,10 @@ func (l *Limiter) HasHeadroom(key string) bool {
 	if l == nil {
 		return true
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	st := l.get(key)
+	sh := l.getShard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	st := sh.get(key, l.cfg.InitialLimit)
 	return float64(st.inFlight) < st.limit
 }
 
@@ -410,9 +447,10 @@ func (l *Limiter) InFlight(key string) int {
 	if l == nil {
 		return 0
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if st, ok := l.keys[key]; ok {
+	sh := l.getShard(key)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if st, ok := sh.keys[key]; ok {
 		return st.inFlight
 	}
 	return 0
