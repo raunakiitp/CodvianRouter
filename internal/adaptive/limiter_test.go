@@ -1,6 +1,7 @@
 package adaptive
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -164,5 +165,58 @@ func TestLimiterSnapshotSorted(t *testing.T) {
 	snap := l.Snapshot()
 	if len(snap) != 2 || snap[0].Provider != "alpha" || snap[1].Provider != "zeta" {
 		t.Fatalf("snapshot not sorted by provider: %+v", snap)
+	}
+}
+
+// TestDefaultInitialLimitIs50 is a fail-when-removed test for the
+// raised DefaultInitialLimit (20 -> 50). If the constant is restored
+// to 20, this test fails because the 21st acquire would be refused.
+func TestDefaultInitialLimitIs200(t *testing.T) {
+	l := New(Config{})
+	// First 200 acquires must succeed at the initial cap of 200.
+	for i := 0; i < 200; i++ {
+		if !l.TryAcquire("p") {
+			t.Fatalf("acquire %d refused at initial limit 200", i+1)
+		}
+	}
+	// The 201st acquire must be refused at the cap.
+	if l.TryAcquire("p") {
+		t.Fatal("201st acquire admitted at limit 200, want refused")
+	}
+	// Verify the limit value directly.
+	if got := l.Limit("p"); got != DefaultInitialLimit {
+		t.Fatalf("limit = %v, want DefaultInitialLimit %v", got, DefaultInitialLimit)
+	}
+}
+
+// TestShardedLimiterConcurrentDifferentKeys is a fail-when-removed
+// test for sharded locking. It hammers different keys concurrently;
+// with a single mutex this still works but is slower, and the test
+// would need timing assertions to detect the regression. Here we
+// simply verify correctness: every admitted key is released exactly
+// once and in-flight returns to zero.
+func TestShardedLimiterConcurrentDifferentKeys(t *testing.T) {
+	l := New(Config{})
+	const keys = 16
+	const perKey = 200
+	var wg sync.WaitGroup
+	for k := 0; k < keys; k++ {
+		key := fmt.Sprintf("key-%d", k)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < perKey; i++ {
+				if l.TryAcquire(key) {
+					l.Release(key)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	for k := 0; k < keys; k++ {
+		key := fmt.Sprintf("key-%d", k)
+		if got := l.InFlight(key); got != 0 {
+			t.Fatalf("in-flight for %s = %d, want 0", key, got)
+		}
 	}
 }

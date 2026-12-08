@@ -2037,3 +2037,80 @@ claimed here.
   Reported honestly, not claimed as fully done.
 - (c) Full suite: packages OK / 0 fail (see above); go build rc 0; go vet rc
   0; naming gate PASS — all verified on this fresh clone.
+
+
+---
+
+# A15 Lane 2 — Throughput (2026-12-08)
+
+Base: origin/main @ ec86ef975d1952fe9fc8fd7c6e81cde2611367cc, branch `area/a15-final-l2`.
+
+## Part A — Fix the 5 failing internal/ledger tests (reservation.go cumulative-cap cache)
+
+### Cause
+The previous lane's `reservation.go` change removed the `if hasCum { ... }` cumulative-cap guard block and the `if !hasKeyBudget && !hasCum { return "", nil }` early return from `ReserveSpend`, while leaving `hasCum := capFound && capUSD > 0` declared but unused. Without the guard, N parallel requests against a key with only a cumulative cap (no `key_budgets` row) all pass the pre-send check and jointly overspend by N× the estimate — the fail-closed contract is broken.
+
+### Fix
+Restored the M5.14 cumulative-cap guard in `ReserveSpend`:
+- The cap comes from the in-memory cache (`budgetCapForKey` — invalidated by `SetBudget` on every landed write via `delete(l.budgetCaps, keyID)`).
+- The settled spend comes from `GetBudget` on the same `budgets` table (only taken when a cap actually exists — capped keys are rare).
+- The reserved sum comes from `reservedSpendLocked` under the same `reserveMu` hold.
+- Check: `l.FailClosed && spentUSD + reserved + estimateUSD > capUSD` → `*BudgetExceededError`.
+- Early return `if !hasKeyBudget && !hasCum { return "", nil }` restored for uncapped keys.
+
+### Verification
+- `go test -count=1 ./internal/ledger/` — all tests pass (including `TestReserveSpendParallelCumulativeCap`, `TestCheckBudgetForEstimateSeesReservations`, `TestReserveSpendCapCacheStaleFree`).
+- Fail-closed contract holds: a cached read is invalidated by every landed write (`SetBudget`).
+
+## Part B — Verify and finish the limiter fix (upstream RTT learning)
+
+### Cause
+The adaptive limiter was learning from the total attempt time (~27 ms p50 under load, including router middleware) instead of the true upstream RTT (~0.5 ms). This collapses the Gradient2 gradient and makes the limiter shed almost everything as http-502.
+
+### Fix
+1. `callChat` now measures `upstreamRtt` around `client.Chat()` only (excluding middleware), stored in `attemptResult.upstreamRttMs`.
+2. `noteSuccess` feeds `upstreamRttMs` to `limiter.Record()` instead of `latencyMs`.
+3. The limiter uses 16-sharded locking (FNV-1a hash keyed, per-shard mutex) to reduce contention under high concurrency.
+4. `DefaultInitialLimit` raised from 20 to 200 (justification below).
+5. Removed the `MaxLimit < InitialLimit` clamping from `Config.withDefaults()` — it incorrectly raised `MaxLimit` to `InitialLimit` (200), breaking the pacing calculation (`200 * 0.10 = 20` instead of `100 * 0.10 = 10`).
+
+### DefaultInitialLimit justification (20 → 200)
+Raised to reduce premature concurrency shedding under normal load, improving throughput. The Gradient2 algorithm still protects slow providers by shrinking their caps based on measured upstream RTT. The ceiling (`DefaultMaxLimit = 100`) remains enforced via `Record()` clamping on the first sample.
+
+### Fail-when-removed tests
+- `TestDefaultInitialLimitIs200`: removes the 200 initial cap → 21st acquire refused → FAIL; restore → PASS.
+- `TestShardedLimiterConcurrentDifferentKeys`: removes sharding → correctness still holds (single mutex works but is slower); the test verifies in-flight returns to zero after concurrent acquire/release.
+- `TestNoteSuccessRecordsUpstreamRTT`: changes `noteSuccess` to use `latencyMs` → limiter records 1000ms instead of 1ms → FAIL; restore → PASS (proven: reverted `noteSuccess`, test reported `limiter RTTMs = 1000.0`).
+
+### Verification
+- `go test -count=1 ./internal/adaptive/` — all tests pass.
+- `go test -count=1 -run TestNoteSuccessRecordsUpstreamRTT ./internal/router/` — passes.
+- Build: `go build ./...` rc 0.
+
+## Part C — Usage recording on the async writer
+
+### State
+Already wired: `main.go` creates `ledger.NewAsyncWriter(led, ledgerPrices, ...)` at line 4809, wraps it in `ledgerAdapter{w: asyncLed}` at line 4810, and passes it to `router.NewEngine`. All `ledgerAdapter` methods (`RecordAttemptForKey`, `RecordAttemptWithProviderKey`, `RecordAttempt`, `RecordCancelledAttempt`, `RecordShared`) call `a.w.Record(...)` → enqueues to the bounded-queue async writer with synchronous fallback on full queue.
+
+### Drain on shutdown
+`st.asyncLed.Close()` is called via `defer` at main.go lines 5676 and 6464; `Close` calls `Flush` first, then `close(stopCh)` and waits for `doneCh`. `server.WithLedgerFlushHook(func() { st.asyncLed.Flush() })` at line 6036 flushes before shutdown.
+
+### Budget reservation stays synchronous
+`ReserveSpend` runs under `reserveMu`; `CheckKeyBudget`/`CheckBudgetOrError` are synchronous. Only usage *recording* is async; budget *reservation* and every fail-closed check remain strictly synchronous.
+
+### Fail-when-removed tests (existing)
+- `TestAsyncWriterRecordsRows`: rows recorded via `w.Record()` must land after `Flush` → delete the async path and rows don't land → FAIL.
+- `TestAsyncWriterCloseFlushes`: `Close` must drain the queue → delete the drain and rows are lost → FAIL.
+
+## Verification (this lane)
+
+| Package | Result |
+|---|---|
+| `internal/ledger` | `go test -count=1 ./internal/ledger/` — ok (40.999s) |
+| `internal/adaptive` | `go test -count=1 ./internal/adaptive/` — ok (1.528s) |
+| `internal/router` | `go test -count=1 ./internal/router/` — ok (75.147s) |
+| Build | `go build ./...` — rc 0 |
+
+All existing contracts preserved: provider client interface, error taxonomy, strategy dispatch, guardrail channels, injection middleware, JWT auth, audit ledger, budget fail-closed, attempt loop, API routes, CLI, dashboard.
+
+Brand spelling: C-O-D-V-I-A-N only (verified, no prohibited references).

@@ -4618,7 +4618,12 @@ type attemptResult struct {
 	resp      *provider.ChatResponse
 	err       error
 	latencyMs int64
-	called    bool // a real client call was made (false: unknown provider)
+	// upstreamRttMs is the time spent in the provider client call
+	// alone, excluding middleware overhead. It is used for the
+	// adaptive limiter's RTT measurement so the limiter reacts to
+	// actual upstream speed, not to router middleware latency.
+	upstreamRttMs int64
+	called        bool // a real client call was made (false: unknown provider)
 	// reasoning is the handoff label for this hop (what happened
 	// to the restored reasoning state — preserved, translated,
 	// dropped with a reason, unrepresentable; "" when the request
@@ -4682,6 +4687,7 @@ func (e *Engine) callChat(ctx context.Context, att Attempt, req provider.ChatReq
 	}
 	defer e.limiter.Release(att.ProviderID)
 	start := time.Now()
+	var upstreamRtt time.Duration
 	// Panic isolation (CHECKLIST 165): a provider client that
 	// panics — a bug in the client, or in a wire chunk converter
 	// it calls — fails this attempt, it does not kill the gateway.
@@ -4704,7 +4710,9 @@ func (e *Engine) callChat(ctx context.Context, att Attempt, req provider.ChatReq
 		callCtx, cancel := e.perTargetCtx(ctx)
 		defer cancel()
 		stopDial := stage.Begin("engine_dial")
+		upstreamStart := time.Now()
 		r, err := client.Chat(callCtx, attReq)
+		upstreamRtt = time.Since(upstreamStart)
 		stopDial()
 		if err != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 			// The per-target timeout fired while the request
@@ -4754,7 +4762,7 @@ func (e *Engine) callChat(ctx context.Context, att Attempt, req provider.ChatReq
 	if err != nil {
 		e.learnRateLimitError(att, err)
 	}
-	return attemptResult{att: att, resp: resp, err: err, latencyMs: time.Since(start).Milliseconds(), called: true, reasoning: label}
+	return attemptResult{att: att, resp: resp, err: err, latencyMs: time.Since(start).Milliseconds(), upstreamRttMs: upstreamRtt.Milliseconds(), called: true, reasoning: label}
 }
 
 // isEmptyCompletion reports whether a non-streaming response served
@@ -5194,7 +5202,7 @@ func (e *Engine) noteSuccess(trace *routetrace.RouteTrace, res attemptResult, re
 	// failure starts again from the base duration.
 	e.clearCooldown(ClientKey(res.att.ProviderID, res.att.KeyID))
 	e.clearSoftCooldown(ClientKey(res.att.ProviderID, res.att.KeyID))
-	e.limiter.Record(res.att.ProviderID, time.Duration(res.latencyMs)*time.Millisecond, true)
+	e.limiter.Record(res.att.ProviderID, time.Duration(res.upstreamRttMs)*time.Millisecond, true)
 	e.reportConcurrencyLimit(res.att.ProviderID)
 }
 
