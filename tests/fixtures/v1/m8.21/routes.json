@@ -46,7 +46,7 @@
     "path": "/dashboard/auth/login",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Operator login with the dashboard password; on success sets an HttpOnly session cookie (12h). Failed attempts are throttled per peer (5 failures \u2192 60s lockout).",
+    "description": "Operator login with the dashboard password; on success sets an HttpOnly session cookie (12h). Failed attempts are throttled per peer (5 failures inside a sliding 15-minute window \u2192 15-minute lockout; at most 5 concurrent in-flight attempts per peer).",
     "auth_exempt": false,
     "scopes": [
       "admin"
