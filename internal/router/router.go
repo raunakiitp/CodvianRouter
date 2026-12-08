@@ -4623,7 +4623,7 @@ type attemptResult struct {
 	// adaptive limiter's RTT measurement so the limiter reacts to
 	// actual upstream speed, not to router middleware latency.
 	upstreamRttMs int64
-	called    bool // a real client call was made (false: unknown provider)
+	called        bool // a real client call was made (false: unknown provider)
 	// reasoning is the handoff label for this hop (what happened
 	// to the restored reasoning state — preserved, translated,
 	// dropped with a reason, unrepresentable; "" when the request

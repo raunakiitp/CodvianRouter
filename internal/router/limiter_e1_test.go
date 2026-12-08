@@ -52,10 +52,10 @@ func TestNoteSuccessRecordsUpstreamRTT(t *testing.T) {
 	)
 
 	res := attemptResult{
-		att:         Attempt{ProviderID: "p", Model: "m"},
-		latencyMs:   1000, // 1 s total attempt time (includes middleware)
-		upstreamRttMs: 1,  // 1 ms true upstream RTT
-		called:      true,
+		att:           Attempt{ProviderID: "p", Model: "m"},
+		latencyMs:     1000, // 1 s total attempt time (includes middleware)
+		upstreamRttMs: 1,    // 1 ms true upstream RTT
+		called:        true,
 	}
 
 	eng.noteSuccess(&routetrace.RouteTrace{}, res, provider.ChatRequest{})
