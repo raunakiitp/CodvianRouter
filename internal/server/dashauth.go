@@ -22,7 +22,9 @@
 //   - Set the first password with POST /dashboard/auth/setup, which
 //     needs an admin gateway key. Log in with POST /dashboard/auth/
 //     login; success sets the JWT cookie. Failed logins are throttled
-//     per peer: 5 failures lock the peer out for 60s. Change with
+//     per peer: 5 failures inside a sliding 15-minute window lock the
+//     peer out for 15 minutes, and at most 5 login attempts per peer
+//     may be in flight at once. Change with
 //     POST /dashboard/auth/change (valid session + current password,
 //     or an admin gateway key); every token is invalidated (epoch
 //     bump). Log out with POST /dashboard/auth/logout, which revokes
@@ -87,12 +89,17 @@ const dashJWTStateFile = "dashboard_jwt_state.json"
 // (30 days).
 const dashSessionCookie = "codvian_dash_session"
 
-// dashLoginMaxFailures / dashLoginLockout are the brute-force
-// throttle: this many failed logins from one peer lock that peer
-// out for this long.
+// dashLoginMaxFailures / dashLoginWindow / dashLoginLockout are the
+// brute-force throttle: this many failed logins from one peer inside
+// a sliding window of this length lock that peer out for the lockout
+// duration. dashLoginMaxInFlight caps concurrent in-flight login
+// attempts per peer; an attempt with no free slot is rejected 429
+// without verifying a password.
 const (
 	dashLoginMaxFailures = 5
-	dashLoginLockout     = 60 * time.Second
+	dashLoginWindow      = 15 * time.Minute
+	dashLoginLockout     = 15 * time.Minute
+	dashLoginMaxInFlight = 5
 )
 
 // dashPasswordMinLen / dashPasswordMaxLen bound the operator
@@ -162,9 +169,10 @@ type dashAuthStore struct {
 	// tokens binds each issued dashboard JWT (keyed by jti) to the
 	// operator account it was minted for ("" = shared password).
 	tokens        map[string]string
-	orgSelections map[string]string    // jti -> operator's selected org (in-memory sidecar)
-	revoked       map[string]time.Time // jti -> revoked at (single-token revocation)
-	failures      map[string]int
+	orgSelections map[string]string      // jti -> operator's selected org (in-memory sidecar)
+	revoked       map[string]time.Time   // jti -> revoked at (single-token revocation)
+	failures      map[string][]time.Time // sliding window of failure timestamps per peer
+	inFlight      map[string]int         // concurrent in-flight login attempts per peer
 	lockedUntil   map[string]time.Time
 }
 
@@ -177,7 +185,8 @@ func newDashAuthStore(dataDir string) (*dashAuthStore, error) {
 		tokens:        map[string]string{},
 		orgSelections: map[string]string{},
 		revoked:       map[string]time.Time{},
-		failures:      map[string]int{},
+		failures:      map[string][]time.Time{},
+		inFlight:      map[string]int{},
 		lockedUntil:   map[string]time.Time{},
 	}
 	if dataDir == "" {
@@ -870,9 +879,14 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	peer := dashLoginPeer(r)
 	if !st.LoginAllowed(peer) {
-		writeError(w, http.StatusTooManyRequests, "too many failed logins — try again in a minute")
+		writeError(w, http.StatusTooManyRequests, "too many failed logins — try again in 15 minutes")
 		return
 	}
+	if !st.ReserveLoginSlot(peer) {
+		writeError(w, http.StatusTooManyRequests, "too many concurrent login attempts — try again shortly")
+		return
+	}
+	defer st.ReleaseLoginSlot(peer)
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req struct {
 		Operator string `json:"operator,omitempty"`
@@ -1043,23 +1057,58 @@ func (st *dashAuthStore) LoginAllowed(peer string) bool {
 	return !locked || time.Now().After(until)
 }
 
-// RecordLoginFailure counts one failed login; at the threshold the
-// peer is locked out for dashLoginLockout. A success clears the
-// count (see RecordLoginSuccess).
+// RecordLoginFailure counts one failed login into the peer's sliding
+// window: only failures inside the last dashLoginWindow count; at
+// dashLoginMaxFailures within the window the peer is locked out for
+// dashLoginLockout. A success clears the peer entirely (see
+// RecordLoginSuccess).
 func (st *dashAuthStore) RecordLoginFailure(peer string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.failures[peer]++
-	if st.failures[peer] >= dashLoginMaxFailures {
-		st.lockedUntil[peer] = time.Now().Add(dashLoginLockout)
-		st.failures[peer] = 0
+	now := time.Now()
+	fresh := st.failures[peer][:0:0]
+	for _, ts := range st.failures[peer] {
+		if now.Sub(ts) < dashLoginWindow {
+			fresh = append(fresh, ts)
+		}
+	}
+	fresh = append(fresh, now)
+	st.failures[peer] = fresh
+	if len(fresh) >= dashLoginMaxFailures {
+		st.lockedUntil[peer] = now.Add(dashLoginLockout)
+		st.failures[peer] = nil
 	}
 }
 
-// RecordLoginSuccess clears a peer's failure count.
+// RecordLoginSuccess clears a peer's failure history and lockout.
 func (st *dashAuthStore) RecordLoginSuccess(peer string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	delete(st.failures, peer)
 	delete(st.lockedUntil, peer)
+}
+
+// ReserveLoginSlot takes one of dashLoginMaxInFlight concurrent
+// in-flight login slots for the peer; false means every slot is busy
+// and the attempt must be rejected 429 without verifying a password.
+func (st *dashAuthStore) ReserveLoginSlot(peer string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.inFlight[peer] >= dashLoginMaxInFlight {
+		return false
+	}
+	st.inFlight[peer]++
+	return true
+}
+
+// ReleaseLoginSlot returns a reserved in-flight slot.
+func (st *dashAuthStore) ReleaseLoginSlot(peer string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.inFlight[peer] > 0 {
+		st.inFlight[peer]--
+	}
+	if st.inFlight[peer] == 0 {
+		delete(st.inFlight, peer)
+	}
 }
