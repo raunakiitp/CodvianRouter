@@ -666,7 +666,7 @@ func (s *Server) handleTotpVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not start dashboard session")
 		return
 	}
-	setDashSessionCookie(w, tok, exp)
+	setDashSessionCookie(w, r, tok, exp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"verified":   true,
 		"expires_at": exp.UTC().Format(time.RFC3339),
