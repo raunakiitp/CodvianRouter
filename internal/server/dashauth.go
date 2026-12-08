@@ -58,6 +58,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -329,13 +330,52 @@ func (st *dashAuthStore) saveJWTStateLocked() error {
 		return err
 	}
 	tmp := st.stateFile + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0600); err != nil {
+	// Write through a handle we then Sync: on Windows, Sync on a
+	// read-only handle fails, so the sync must ride the writing
+	// handle. The caller learns of any durability failure — the
+	// revoke paths log it; nothing is silently dropped on disk.
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, st.stateFile); err != nil {
 		return err
 	}
-	return os.Chmod(st.stateFile, 0600)
+	if err := os.Chmod(st.stateFile, 0600); err != nil {
+		return err
+	}
+	// The rename is atomic, but the directory entry may still be
+	// cached: fsync the directory so a crash right after the revoke
+	// call returns cannot lose the revocation record.
+	return g38SyncDir(filepath.Dir(st.stateFile))
+}
+
+// g38SyncDir flushes a directory entry so the rename that published
+// the new state file is itself durable. POSIX only: Windows has no
+// directory-handle Sync (the handle open fails or Sync reports
+// invalid handle), and on NTFS the rename metadata is journaled, so
+// there the atomic rename alone carries the durability guarantee.
+func g38SyncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 // PasswordSet reports whether an operator password exists.

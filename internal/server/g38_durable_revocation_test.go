@@ -1,0 +1,90 @@
+// G38 acceptance: a per-token revocation is durable before the revoke
+// call returns, so a crash in that window cannot resurrect the token.
+//
+// TestRevocationSurvivesRestart revokes a token, then rebuilds the
+// store from the persisted state file ONLY (simulating a restart with
+// no in-memory state) and proves the revoked token is rejected while a
+// token that was never revoked still works.
+//
+// TestRevocationCorruptStateFileFailsClosed truncates the state file
+// and proves the rebuild refuses to start (fail closed) rather than
+// silently dropping the revocation record.
+package server
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestRevocationSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	st, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("newDashAuthStore: %v", err)
+	}
+
+	tok, _, err := st.MintDashboardJWT("", time.Now())
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	keep, _, err := st.MintDashboardJWT("", time.Now())
+	if err != nil {
+		t.Fatalf("mint keep: %v", err)
+	}
+
+	claims, err := st.parseDashboardJWT(tok, time.Now())
+	if err != nil {
+		t.Fatalf("parse minted token: %v", err)
+	}
+	// The revoke call must persist BEFORE it returns.
+	st.RevokeToken(claims.ID, tok)
+
+	// Simulate the crash window: a fresh process rebuilds the store
+	// from disk only.
+	st2, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("rebuild after revoke: %v", err)
+	}
+	if _, err := st2.parseDashboardJWT(tok, time.Now()); err == nil {
+		t.Fatalf("revoked token accepted after rebuild from disk; want rejected")
+	}
+	if _, err := st2.parseDashboardJWT(keep, time.Now()); err != nil {
+		t.Fatalf("never-revoked token rejected after rebuild: %v", err)
+	}
+}
+
+func TestRevocationCorruptStateFileFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	st, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("newDashAuthStore: %v", err)
+	}
+	tok, _, err := st.MintDashboardJWT("", time.Now())
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err := st.parseDashboardJWT(tok, time.Now())
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	st.RevokeToken(claims.ID, tok)
+
+	// Truncate the persisted state file the way a torn write would.
+	statePath := filepath.Join(dir, dashJWTStateFile)
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if err := os.WriteFile(statePath, raw[:len(raw)/2], 0600); err != nil {
+		t.Fatalf("truncate state: %v", err)
+	}
+
+	// Fail closed: the rebuild must refuse to start on a corrupt
+	// revocation record — never silently continue without it, which
+	// would resurrect the revoked token.
+	if _, err := newDashAuthStore(dir); err == nil {
+		t.Fatalf("corrupt state file: rebuild succeeded; want fail-closed error")
+	}
+}
