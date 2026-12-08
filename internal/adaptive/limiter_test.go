@@ -168,7 +168,6 @@ func TestLimiterSnapshotSorted(t *testing.T) {
 	}
 }
 
-
 // TestDefaultInitialLimitIs50 is a fail-when-removed test for the
 // raised DefaultInitialLimit (20 -> 50). If the constant is restored
 // to 20, this test fails because the 21st acquire would be refused.
@@ -221,4 +220,3 @@ func TestShardedLimiterConcurrentDifferentKeys(t *testing.T) {
 		}
 	}
 }
-
