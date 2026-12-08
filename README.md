@@ -303,6 +303,13 @@ instead of degrading to chat.
 - Token counting and budget estimation feed the budget and cost paths.
 - Compression savings are recorded per request in the ledger and
   surfaced in the dashboard.
+- Compression factors are ratcheted by CI: `TestCompressionBudgetGate`
+  measures all seven modes over the fixed 13-case real-BPE corpus with
+  exact BPE counts and fails if any factor drifts more than 2% from
+  `internal/compress/evalharness/compression_budget.json`. A
+  legitimate factor change refreshes the pin in the same PR with a
+  reason (`COMPRESSION_BUDGET_UPDATE=1
+  COMPRESSION_BUDGET_REASON="..."`).
 
 ## MCP and A2A
 
@@ -653,7 +660,8 @@ ledger's own usage rows, not estimated twice. Re-run with
   music) are tested against deterministic mock upstreams, and this README
   says so rather than implying live verification.
 - GitHub Actions runs on every push: `ci` (build, vet, test, gofmt, route
-  guards, secrets), `windows`, `secret-scan` (gitleaks), `fuzz` (30 s per
+  guards, secrets), `compression-budget` (compression-factor ratchet,
+  2% tolerance), `windows`, `secret-scan` (gitleaks), `fuzz` (30 s per
   target), `redis` (live-Redis cache test), `playwright` and
   `client-smoke` (browser/CLI smoke), `bench-smoke`, `sbom-and-vuln`,
   `supply-chain`.
