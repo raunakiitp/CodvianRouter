@@ -189,6 +189,10 @@ are classified honestly (see
 above are pinned by tests (`TestCatalogExecutableMatrixCounts`,
 `TestCategoryOAuthInventoryPinsTheTruth`).
 
+### Key-creation pages (KeyCreationURL)
+
+Each catalog entry that a provider docs link a key-management, signup, or console page records that page as a per-entry KeyCreationURL (https, never the provider homepage). The dashboard surfaces it as a Get API key link. TestKeyCreationURLs pins the count (37) and that no URL equals the website. Providers with no key page - the local, no-auth and web-cookie categories (65 entries) - record none; their IDs and reasons are in the gap(G4) PR.
+
 ### ToS-grey providers and the risk-acknowledgement gate
 
 Some catalog entries are marked ToS-grey: connecting one means handing
