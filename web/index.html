@@ -1576,7 +1576,7 @@ resp = client.chat.completions.create(
           <div class="card-body" id="stratChainEmpty" style="color:var(--text-2)">No providers connected yet — add one to see chains here.</div>
           <div class="table-wrap" style="margin-top:10px">
             <table>
-              <thead><tr><th>Chain (model)</th><th>Strategy</th><th>Effective now</th><th>Cost / 1M tokens</th><th>Quality (measured)</th></tr></thead>
+              <thead><tr><th>Chain (model)</th><th>Strategy</th><th>Effective now</th><th>Cost / 1M tokens</th><th>Quality (measured)</th><th>Output quality (measured)</th></tr></thead>
               <tbody id="stratChainBody"></tbody>
             </table>
           </div>
@@ -14469,10 +14469,14 @@ function go(view){
       var tdCost = document.createElement("td");
       tdCost.innerHTML = fmtCost(c.cost_usd_per_1m);
       var tdQuality = document.createElement("td");
-      tdQuality.innerHTML = (c.quality == null)
-        ? '<span style="color:var(--text-3)">No attempts yet</span>'
-        : '<span class="mono">' + Math.round(c.quality * 100) + '%</span> <span style="font-size:12px; color:var(--text-3)">(' + fmtNum(c.quality_samples) + ' attempts)</span>';
-      tr.appendChild(tdModel); tr.appendChild(tdSel); tr.appendChild(tdEff); tr.appendChild(tdCost); tr.appendChild(tdQuality);
+            tdQuality.innerHTML = (c.quality == null)
+              ? '<span style="color:var(--text-3)">No attempts yet</span>'
+              : '<span class="mono">' + Math.round(c.quality * 100) + '%</span> <span style="font-size:12px; color:var(--text-3)">(' + fmtNum(c.quality_samples) + ' attempts)</span>';
+            var tdOutQuality = document.createElement("td");
+            tdOutQuality.innerHTML = (c.output_quality == null)
+              ? '<span style="color:var(--text-3)">Unknown</span>'
+              : '<span class="mono">' + Math.round(c.output_quality * 100) + '%</span> <span style="font-size:12px; color:var(--text-3)">(' + fmtNum(c.output_quality_samples) + ' outputs)</span>';
+            tr.appendChild(tdModel); tr.appendChild(tdSel); tr.appendChild(tdEff); tr.appendChild(tdCost); tr.appendChild(tdQuality); tr.appendChild(tdOutQuality);
       if(body) body.appendChild(tr);
     });
     var empty = $("#stratChainEmpty");

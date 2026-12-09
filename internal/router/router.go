@@ -1591,6 +1591,13 @@ type Engine struct {
 	// attemptStats is the live per-provider attempt record behind
 	// ProviderStats: real attempts only.
 	attemptStats map[string]*providerStats
+	// outputQuality is the live per-(provider, model) output-quality
+	// record (Lane G9, outputquality.go): outputs observed and how
+	// many were defective (empty success, refusal, truncated,
+	// malformed tool call, invalid JSON). It sits beside
+	// attemptStats — the success loop asks "did the call succeed?",
+	// this asks "was the output usable?". Guarded by e.mu.
+	outputQuality map[string]*outputQualityStat
 	// keyAttempts counts real attempts per (provider, key)
 	// (ClientKey) behind the account-level "least-used"
 	// fallback ordering (M3 Area 1, row 388): real attempts
@@ -1756,6 +1763,7 @@ func NewEngine(clients map[string]provider.Client, ledger Ledger, cfg Config) *E
 		runtimeChains:         make(map[string]string),
 		fallbackChains:        make(map[string][]FallbackEntry),
 		attemptStats:          make(map[string]*providerStats),
+		outputQuality:         make(map[string]*outputQualityStat),
 		keyAttempts:           make(map[string]int),
 		accountRR:             make(map[string]int),
 		accountDecks:          make(map[string]*accountDeck),
@@ -5217,6 +5225,15 @@ func (e *Engine) noteSuccess(trace *routetrace.RouteTrace, res attemptResult, re
 	e.captureReasoning(req, res.resp)
 	if res.called {
 		e.noteAttemptStats(res.att.ProviderID, res.att.Model, res.att.KeyID, true, res.latencyMs)
+		// Lane G9: beside the success-rate loop, record what the
+		// SUCCESSFUL output actually looked like — an empty success,
+		// a refusal, a truncated answer, a malformed tool call or
+		// invalid JSON is a success by status but useless to the
+		// caller. Keyed per (provider, model), read back by the
+		// auto-router ranker and the engine's ordering hook.
+		if obs, ok := outputObservationFrom(res); ok {
+			e.noteOutputQuality(res.att.ProviderID, res.att.Model, obs)
+		}
 	}
 	if e.ledger != nil && res.called {
 		usage := provider.Usage{}

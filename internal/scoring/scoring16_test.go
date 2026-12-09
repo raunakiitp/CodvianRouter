@@ -91,7 +91,7 @@ func TestSixteenDefaultWeightsAreRescaledForLiveFactors(t *testing.T) {
 		TaskFit: 0.06665976, Stability: 0.04164048, TierPriority: 0.04164048,
 		TierAffinity: 0.04164048, SpecificityMatch: 0.04164048, ContextAffinity: 0.04164048,
 		CacheAffinity: 0.0476, SessionAffinity: 0.04164048, ResetWindowAffinity: 0.0476,
-		ConnectionDensity: 0.04164048, Quality: 0.026244, Reliability: 0.03,
+		ConnectionDensity: 0.04164048, Quality: 0.013122, OutputQuality: 0.013122, Reliability: 0.03,
 	}
 	if DefaultWeights16 != want {
 		t.Fatalf("DefaultWeights16 = %+v, want %+v", DefaultWeights16, want)
@@ -129,6 +129,12 @@ func TestSixteenWeightsSumToOne(t *testing.T) {
 	if s := DefaultWeights16.Sum(); math.Abs(s-1.0) > 1e-9 {
 		t.Fatalf("DefaultWeights16 sums to %v, want 1.0 within 1e-9", s)
 	}
+	// OutputQuality is a real factor with its own weight: it must vote
+	// in the default set (funded from the Quality budget, so the total
+	// still sums to 1.0) and in every mode pack.
+	if DefaultWeights16.OutputQuality <= 0 {
+		t.Fatalf("DefaultWeights16.OutputQuality = %v, want > 0", DefaultWeights16.OutputQuality)
+	}
 	for _, name := range ModePackNames {
 		raw := ModePacks[name]
 		// the sector-typical own tables sum to 0.9999 (rounding in the
@@ -143,6 +149,9 @@ func TestSixteenWeightsSumToOne(t *testing.T) {
 		}
 		if s := norm.Sum(); math.Abs(s-1.0) > 1e-9 {
 			t.Fatalf("pack %q normalised sum = %v, want 1.0 within 1e-9", name, s)
+		}
+		if norm.OutputQuality <= 0 {
+			t.Fatalf("pack %q normalised OutputQuality weight = %v, want > 0", name, norm.OutputQuality)
 		}
 	}
 }
@@ -249,12 +258,14 @@ func TestSixteenScoreIsWeightedSum(t *testing.T) {
 	// reliability .03):
 	// .12500892*.5 + .1404054*1 + .04164048*.264 + .04164048*1
 	// + .04164048*.9 + .04164048*.875 + .0476*.5 + .04164048*.5
-	// + .0476*.7666667 + .04164048*.2 + .026244*.5 + .03*.9
-	// = 0.4590189480533334 (Score16 normalises the weights first;
+	// + .0476*.7666667 + .04164048*.2
+	// + .013122*.5 (quality) + .013122*.45 (output quality, unknown)
+	// + .03*.9
+	// = 0.4583628480533335 (Score16 normalises the weights first;
 	// the table sums to 1.0 within 1e-9, so normalisation moves
 	// the result only in the last ulps).
 	in := sixteenBase()
-	want := 0.4590189480533334
+	want := 0.4583628480533335
 	if got := Score16(sixteenCand("x"), in, DefaultWeights16); math.Abs(got-want) > 1e-9 {
 		t.Fatalf("Score16 = %v, want %v", got, want)
 	}
@@ -745,6 +756,9 @@ func TestSixteenMissingInputsAreNeutral(t *testing.T) {
 	if f.Quality != UnknownQualityScore {
 		t.Fatalf("quality with missing inputs = %v, want %v (package convention)", f.Quality, UnknownQualityScore)
 	}
+	if f.OutputQuality != UnknownOutputQuality {
+		t.Fatalf("output quality with missing inputs = %v, want %v (package convention)", f.OutputQuality, UnknownOutputQuality)
+	}
 	if math.Abs(f.TierPriority-0.264) > 1e-9 {
 		t.Fatalf("tierPriority with unknown tier = %v, want 0.264 (the sector baseline unknown-tier base)", f.TierPriority)
 	}
@@ -960,5 +974,122 @@ func TestRankModelsByBestPair16PoolMaxima(t *testing.T) {
 	}
 	if ranked[2] != "c" {
 		t.Errorf("ranked %v, want c last (slowest in the pool)", ranked)
+	}
+}
+
+// --- output quality (Lane G9) ----------------------------------------------
+
+// TestScore16OutputQuality: two candidates with the IDENTICAL completion
+// rate (QualityScore) and every other input equal, differing only in
+// their output quality — the one whose successful outputs are defective
+// must rank LOWER. OutputQuality has its own weight, so it moves both
+// the raw score and the ordering.
+func TestScore16OutputQuality(t *testing.T) {
+	clean, defective := sixteenBase(), sixteenBase()
+	// Identical completion rate: both complete 80% of calls.
+	clean.QualityScore, defective.QualityScore = 0.8, 0.8
+	// All of the clean candidate's outputs are usable; half of the
+	// defective candidate's successful outputs are defective
+	// (12 of 24 observed outputs).
+	clean.OutputQuality, defective.OutputQuality = 1.0, 0.5
+
+	cands := []Candidate{sixteenCand("defective"), sixteenCand("clean")}
+	inputs := map[Candidate]SixteenInputs{cands[0]: defective, cands[1]: clean}
+
+	if sDef, sClean := Score16(cands[0], defective, DefaultWeights16), Score16(cands[1], clean, DefaultWeights16); sDef >= sClean {
+		t.Fatalf("defective score %v >= clean score %v, want the defective outputs to rank lower", sDef, sClean)
+	}
+	if got := order16(cands, inputs, DefaultWeights16); got[0] != "clean" || got[1] != "defective" {
+		t.Fatalf("ordering = %v, want [clean defective] (defective outputs rank lower)", got)
+	}
+	// Under a weight set where ONLY output quality votes, the ordering
+	// is decided entirely by the output-quality gap.
+	w := Weights16{OutputQuality: 1}
+	if got := order16(cands, inputs, w); got[0] != "clean" {
+		t.Fatalf("single-factor output-quality ordering = %v, want clean first", got)
+	}
+	if sDef, sClean := Score16(cands[0], defective, w), Score16(cands[1], clean, w); sDef >= sClean {
+		t.Fatalf("output-quality-only scores defective=%v clean=%v, want defective < clean", sDef, sClean)
+	}
+	// Unknown output quality (0) is the package convention, never a
+	// measured 0: it reads UnknownOutputQuality (0.45).
+	if got := FactorOutputQuality(SixteenInputs{}); got != UnknownOutputQuality {
+		t.Fatalf("unknown output quality factor = %v, want %v", got, UnknownOutputQuality)
+	}
+	if got := FactorOutputQuality(SixteenInputs{OutputQuality: 0.75}); got != 0.75 {
+		t.Fatalf("measured output quality 0.75 = %v, want 0.75", got)
+	}
+}
+
+// TestOutputQualityFloor: the evidence floor. Fewer than
+// OutputQualityMinSamples observed outputs is unknown (neutral 0.45);
+// at or above it the signal is 1 - defective/outputs in [0, 1].
+func TestOutputQualityFloor(t *testing.T) {
+	for _, n := range []int{0, 1, OutputQualityMinSamples - 1} {
+		q, known := OutputQualityFromCounts(n, 0)
+		if known {
+			t.Fatalf("outputs=%d reported as known, want unknown below the floor", n)
+		}
+		if q != UnknownOutputQuality {
+			t.Fatalf("outputs=%d unknown quality = %v, want %v", n, q, UnknownOutputQuality)
+		}
+	}
+	if q, known := OutputQualityFromCounts(OutputQualityMinSamples, 0); !known || q != 1.0 {
+		t.Fatalf("floor clean outputs = (%v,%v), want (1,true)", q, known)
+	}
+	if q, known := OutputQualityFromCounts(OutputQualityMinSamples, OutputQualityMinSamples/2); !known || math.Abs(q-0.5) > 1e-9 {
+		t.Fatalf("floor half-defective = (%v,%v), want (0.5,true)", q, known)
+	}
+	if q, known := OutputQualityFromCounts(40, 10); !known || math.Abs(q-0.75) > 1e-9 {
+		t.Fatalf("40 outputs / 10 defective = (%v,%v), want (0.75,true)", q, known)
+	}
+	// Defensive bounds: defective counts can never drive the rate
+	// outside [0, 1].
+	if q, known := OutputQualityFromCounts(20, 25); !known || q != 0 {
+		t.Fatalf("defective > outputs = (%v,%v), want (0,true)", q, known)
+	}
+	if q, known := OutputQualityFromCounts(20, -3); !known || q != 1 {
+		t.Fatalf("negative defective = (%v,%v), want (1,true)", q, known)
+	}
+}
+
+// TestOutputQualityDefectiveClasses pins the five defective classes:
+// empty content on a success status, a refusal, a truncated response, a
+// malformed tool call, and invalid JSON when JSON was requested. It also
+// pins the clean cases (non-empty text, a well-formed tool call with
+// empty text, valid JSON) so the classifier never over-fires.
+func TestOutputQualityDefectiveClasses(t *testing.T) {
+	cases := []struct {
+		name string
+		obs  OutputObservation
+		want DefectiveClass
+	}{
+		{"empty_success", OutputObservation{SuccessStatus: true, Content: "   \n"}, DefectEmptySuccess},
+		{"refusal", OutputObservation{SuccessStatus: true, Content: "I can't help with that.", Refused: true}, DefectRefusal},
+		{"truncated", OutputObservation{SuccessStatus: true, Content: "The answer is", Truncated: true}, DefectTruncated},
+		{"malformed_tool_call", OutputObservation{SuccessStatus: true, Content: "", HasToolCalls: true, MalformedToolCall: true}, DefectMalformedToolCall},
+		{"invalid_json", OutputObservation{SuccessStatus: true, Content: "{not json", JSONRequested: true, ValidJSON: false}, DefectInvalidJSON},
+		{"clean_text", OutputObservation{SuccessStatus: true, Content: "hello"}, DefectNone},
+		{"clean_tool_call_empty_text", OutputObservation{SuccessStatus: true, Content: "", HasToolCalls: true}, DefectNone},
+		{"clean_json", OutputObservation{SuccessStatus: true, Content: `{"ok":true}`, JSONRequested: true, ValidJSON: true}, DefectNone},
+		{"empty_without_success_status", OutputObservation{SuccessStatus: false, Content: ""}, DefectNone},
+	}
+	covered := map[DefectiveClass]bool{}
+	for _, tc := range cases {
+		got := ClassifyOutput(tc.obs)
+		if got != tc.want {
+			t.Fatalf("%s: ClassifyOutput = %q, want %q", tc.name, got, tc.want)
+		}
+		if tc.obs.Defective() != (tc.want != DefectNone) {
+			t.Fatalf("%s: Defective() = %v, want %v", tc.name, tc.obs.Defective(), tc.want != DefectNone)
+		}
+		covered[tc.want] = true
+	}
+	// Every one of the five defective classes must be exercised by the
+	// table — a class is "pinned" only if a case produces it.
+	for _, cls := range []DefectiveClass{DefectEmptySuccess, DefectRefusal, DefectTruncated, DefectMalformedToolCall, DefectInvalidJSON} {
+		if !covered[cls] {
+			t.Fatalf("defective class %q is not covered by the table", cls)
+		}
 	}
 }

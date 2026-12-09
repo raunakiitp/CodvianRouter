@@ -7532,6 +7532,14 @@ type strategyReporter interface {
 	SetChainStrategy(model, strategy string)
 }
 
+// outputQualityReporter is optionally implemented by engines that
+// expose the live per-model output quality (1 - defective/outputs,
+// Lane G9) for the dashboard's measured-output column. The router.Engine
+// implements it; a test fake that does not simply reports unknown.
+type outputQualityReporter interface {
+	ModelOutputQuality(model string) (quality float64, samples int, known bool)
+}
+
 // strategyWeightsJSON is one weight set in the strategies feed.
 type strategyWeightsJSON struct {
 	Latency float64 `json:"latency"`
@@ -7567,6 +7575,14 @@ type chainStrategy struct {
 	CostUSDPer1M   *float64 `json:"cost_usd_per_1m,omitempty"`
 	Quality        *float64 `json:"quality,omitempty"`
 	QualitySamples int      `json:"quality_samples"`
+	// OutputQuality is the measured fraction of USABLE outputs across
+	// the model's providers (1 - defective/outputs, Lane G9) — a
+	// distinct signal from Quality (the error-free completion rate).
+	// Nil with OutputQualitySamples 0 when unknown (below the evidence
+	// floor or no observation): the dashboard then says "unknown",
+	// never a fabricated 0%.
+	OutputQuality        *float64 `json:"output_quality,omitempty"`
+	OutputQualitySamples int      `json:"output_quality_samples"`
 }
 
 // lastRoutingJSON is the last real request's routing record, or
@@ -7698,9 +7714,22 @@ func (s *Server) strategiesFeed(r *http.Request) strategiesResponse {
 			priced++
 		}
 		q := qualityByModel[model]
+		// Output quality (Lane G9): the measured fraction of usable
+		// outputs across this model's providers. Unknown stays nil —
+		// the dashboard says "unknown", never 0%.
+		var oq *float64
+		oqSamples := 0
+		if rep, ok := s.engine.(outputQualityReporter); ok {
+			if v, n, known := rep.ModelOutputQuality(model); known {
+				vv := v
+				oq = &vv
+				oqSamples = n
+			}
+		}
 		chains = append(chains, chainStrategy{
 			Model: model, Strategy: override, Effective: effective,
 			CostUSDPer1M: cost, Quality: q.Rate, QualitySamples: q.Samples,
+			OutputQuality: oq, OutputQualitySamples: oqSamples,
 		})
 	}
 	priceSource := "none"

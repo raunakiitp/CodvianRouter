@@ -439,6 +439,11 @@ func SixteenInputsFromSignals(s scoring.Signals) scoring.SixteenInputs {
 	} else {
 		in.QualityScore = s.QualityScore
 	}
+	// Output quality is a SEPARATE measured signal from the router's
+	// live per-(provider, model) record (usable outputs vs merely
+	// successful calls). 0 means unknown (neutral 0.45) — the same
+	// convention as QualityScore above, never a fabricated value.
+	in.OutputQuality = s.OutputQuality
 	return in
 }
 
