@@ -64,6 +64,11 @@ jobs:
           cache: true
 
       - name: Run the CI gate
+        env:
+          # The chromedp browser-driver tests launch real headless Chrome;
+          # ubuntu-24.04 runners disable unprivileged user namespaces, so
+          # the driver opts into --no-sandbox for CI only (see browser.go).
+          CODVIAN_WEBEXEC_NO_SANDBOX: "1"
         run: bash scripts/ci.sh
   # P2-TEST-03: the Windows-only paths (tray supervisor, TCP fast-open, host
   # RAM detection, binary lifecycle) are compiled and tested here. Windows

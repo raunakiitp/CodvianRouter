@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -54,13 +55,23 @@ type chromedpSession struct {
 // bound to it. A missing Chrome binary, a launch failure, or a browser that
 // cannot be started is returned as an error — a session is never faked.
 func newChromedpSession(parent context.Context) (BrowserSession, error) {
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(parent,
-		append(chromedp.DefaultExecAllocatorOptions[:],
-			chromedp.Headless,
-			chromedp.DisableGPU,
-			chromedp.WindowSize(1280, 900),
-		)...,
+	opts := append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.Headless,
+		chromedp.DisableGPU,
+		chromedp.WindowSize(1280, 900),
 	)
+	// CI runners on Ubuntu 23.10+ ship with unprivileged user namespaces
+	// disabled (AppArmor), which kills Chrome's sandbox before the
+	// browser starts. CODVIAN_WEBEXEC_NO_SANDBOX=1 opts into --no-sandbox
+	// for exactly that environment: the driver is capture-only, loads
+	// operator-configured or loopback mock origins, and holds no secrets
+	// beyond the session it was given — the trade-off is documented in
+	// doc.go. Outside CI the sandbox stays on.
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CODVIAN_WEBEXEC_NO_SANDBOX"))) {
+	case "1", "true":
+		opts = append(opts, chromedp.Flag("no-sandbox", true))
+	}
+	allocCtx, cancelAlloc := chromedp.NewExecAllocator(parent, opts...)
 	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
 	// Open the initial page so a broken/browser-less environment fails
 	// here, at launch, instead of at the first real navigation.
