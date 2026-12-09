@@ -79,6 +79,66 @@
   },
   {
     "method": "GET",
+    "path": "/dashboard/auth/passkey/status",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Reports the effective dashboard passkey mode (off/on/only); answers 404 when passkeys are off. Read-only, no secrets.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/dashboard/auth/passkey/register/begin",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Begins WebAuthn registration: returns a server-issued single-use challenge and the publicKey options the client passes to navigator.credentials.create. Requires a dashboard session or an admin gateway key.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/dashboard/auth/passkey/register/finish",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Finishes WebAuthn registration: verifies the attestation object and client data, then stores the credential public key bound to the operator. Requires a dashboard session or an admin gateway key.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/dashboard/auth/passkey/authenticate/begin",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Begins WebAuthn authentication (passkey sign-in): returns a single-use challenge and the list of registered credentials for the operator. No credential required \u2014 this is the login surface.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/dashboard/auth/passkey/authenticate/finish",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Finishes WebAuthn authentication: verifies the assertion signature against the stored public key, updates the sign count and mints a dashboard session cookie on success. No credential required \u2014 this is the login surface.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
     "path": "/dashboard/auth/totp/status",
     "tier": "MANAGEMENT",
     "spawn_capable": false,

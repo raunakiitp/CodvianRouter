@@ -466,7 +466,7 @@ func (s *Server) handlePasskeyStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.passkeyAvailable(w) {
+	if !s.passkeyAvailable(w, r) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"mode": s.dashboardPasskeyMode()})
@@ -477,7 +477,7 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.passkeyAvailable(w) {
+	if !s.passkeyAvailable(w, r) {
 		return
 	}
 	body := passkeyBeginRequest{}
@@ -535,7 +535,7 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.passkeyAvailable(w) {
+	if !s.passkeyAvailable(w, r) {
 		return
 	}
 	body, err := passkeyDecodeRegisterFinish(r, w)
@@ -599,7 +599,7 @@ func (s *Server) handlePasskeyAuthenticateBegin(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.passkeyAvailable(w) {
+	if !s.passkeyAvailable(w, r) {
 		return
 	}
 	body := passkeyBeginRequest{}
@@ -633,7 +633,7 @@ func (s *Server) handlePasskeyAuthenticateFinish(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.passkeyAvailable(w) {
+	if !s.passkeyAvailable(w, r) {
 		return
 	}
 	body, err := passkeyDecodeAuthenticateFinish(r, w)
@@ -822,7 +822,12 @@ func (s *Server) passkeyRegistrationActor(r *http.Request, requestedOperator str
 // passkeyAvailable enforces the mode gate on every passkey route:
 // off means the route exists in the table but answers 404, so a
 // disabled dashboard exposes no passkey endpoint at all.
-func (s *Server) passkeyAvailable(w http.ResponseWriter) bool {
+func (s *Server) passkeyAvailable(w http.ResponseWriter, r *http.Request) bool {
+	p := s.principalFor(r)
+	if !p.Presented {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return false
+	}
 	if s.dashboardPasskeyMode() == passkeyModeOff {
 		writeError(w, http.StatusNotFound, "passkey sign-in is disabled in this deployment")
 		return false
