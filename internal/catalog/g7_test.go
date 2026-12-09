@@ -102,14 +102,98 @@ func TestBaseURLCoverage(t *testing.T) {
 	if cov.Routable+cov.TemplateOnly != cov.WithBaseURL {
 		t.Fatalf("routable %d + template-only %d != with-base-URL %d", cov.Routable, cov.TemplateOnly, cov.WithBaseURL)
 	}
-	// A1 batches 1-15 filled 78 of the 105 api-key entries and batch 16
-	// filled six of the audio/search rows, so the API-capable-without-base-URL
-	// figure drops 138 -> 53 (api-key 26 + audio 10 + search 17).
-	if cov.APICapableWithout != 53 {
-		t.Fatalf("API-capable without base URL = %d, want 53 (api-key 26 + audio 10 + search 17; 138 originally)", cov.APICapableWithout)
+	// Lane G1 (provider base URLs, 2026-12-09) researched and filled a
+	// concrete base URL on 44 of the 53 API-capable-without rows — 20 of
+	// the 26 api-key, 9 of the 10 audio and all 15 filled search rows
+	// that own a single published HTTPS base. The 9 that remain have no
+	// single provider-owned base URL: per-instance/per-region/
+	// per-deployment templates (sap, cerebrium, aws-polly), self-hosted
+	// (searxng-search), a web-only product (codex-search, udio), a
+	// per-instance gateway (gitlab) or no published API base at all
+	// (llamagate, fenayai). So the gap drops 53 -> 9
+	// (api-key 6 + audio 1 + search 2).
+	if cov.APICapableWithout != 9 {
+		t.Fatalf("API-capable without base URL = %d, want 9 (api-key 6 + audio 1 + search 2; 138 originally, 53 before lane G1)", cov.APICapableWithout)
 	}
-	if cov.WithoutByCategory[CategoryAPIKey] != 26 {
-		t.Fatalf("api-key without base URL = %d, want 26 (105 originally; 99 after batch 1; 98 after D2; 92 after batch 2; 87 after batch 3; 84 after batch 4; 79 after batch 5; 75 after batch 6; 71 after batch 7; 69 after batch 8; 64 after batch 9; 60 after batch 10; 58 after batch 11; 55 after batch 12; 52 after batch 13; 50 after batch 14; 26 after batch 15)", cov.WithoutByCategory[CategoryAPIKey])
+	if cov.WithoutByCategory[CategoryAPIKey] != 6 {
+		t.Fatalf("api-key without base URL = %d, want 6 (26 after batch 15; 6 after lane G1: llamagate, fenayai, cerebrium, sap, udio, gitlab)", cov.WithoutByCategory[CategoryAPIKey])
+	}
+}
+
+// TestBaseURLsHTTPSAndRoutable (lane G1) pins every base URL this lane
+// added: each of the 44 API-capable providers that own a single
+// published HTTPS base must carry exactly that base, and it must be
+// https and Routable() (concrete, no template placeholder) so a key is
+// the only thing left before the router can call it. The nine entries
+// still without a base are the ones with no single provider-owned base
+// URL (see TestBaseURLCoverage) and are deliberately absent here.
+func TestBaseURLsHTTPSAndRoutable(t *testing.T) {
+	filled := map[string]string{
+		// api-key
+		"crof":             "https://crof.ai/v1",
+		"g4f-groq":         "https://g4f.space/api/groq",
+		"g4f-gemini":       "https://g4f.space/api/gemini",
+		"g4f-pollinations": "https://g4f.space/api/pollinations",
+		"g4f-ollama":       "https://g4f.space/api/ollama",
+		"g4f-nvidia":       "https://g4f.space/api/nvidia",
+		"getgoapi":         "https://getgoapi.com/v1",
+		"thebai":           "https://api.theb.ai/v1",
+		"tabitoken":        "https://tabitoken.com/v1",
+		"pioneer":          "https://api.pioneer.ai/v1",
+		"codestral":        "https://codestral.mistral.ai/v1",
+		"nube":             "https://ai.nube-api.com/v1",
+		"replicate":        "https://api.replicate.com/v1",
+		"monsterapi":       "https://api.monsterapi.ai",
+		"datarobot":        "https://app.datarobot.com/api/v2",
+		"baichuan":         "https://api.baichuan-ai.com/v1",
+		"coze":             "https://api.coze.com",
+		"v0-vercel":        "https://api.v0.dev/v1",
+		"typesafe":         "https://api.typesafe.ai",
+		"tinyfish":         "https://api.fetch.tinyfish.ai",
+		// audio
+		"deepgram":     "https://api.deepgram.com/v1",
+		"assemblyai":   "https://api.assemblyai.com/v2",
+		"soniox":       "https://api.soniox.com/v1",
+		"elevenlabs":   "https://api.elevenlabs.io/v1",
+		"cartesia":     "https://api.cartesia.ai",
+		"playht":       "https://api.play.ht",
+		"gladia":       "https://api.gladia.io",
+		"rev-ai":       "https://api.rev.ai",
+		"speechmatics": "https://eu1.asr.api.speechmatics.com/v2",
+		// search
+		"serper-search":     "https://google.serper.dev",
+		"brave-search":      "https://api.search.brave.com/res/v1",
+		"tavily-search":     "https://api.tavily.com",
+		"anysearch-search":  "https://api.anysearch.com",
+		"firecrawl":         "https://api.firecrawl.dev/v2",
+		"google-pse-search": "https://www.googleapis.com/customsearch/v1",
+		"nimble-search":     "https://sdk.nimbleway.com/v2",
+		"parallel-search":   "https://api.parallel.ai",
+		"keenable-search":   "https://api.keenable.ai",
+		"linkup-search":     "https://api.linkup.so/v1",
+		"searchapi-search":  "https://www.searchapi.io/api/v1",
+		"youcom-search":     "https://api.you.com/v1",
+		"xquik-search":      "https://xquik.com/api/v1",
+		"ollama-search":     "https://ollama.com/v1",
+		"context7":          "https://context7.com/api",
+	}
+	if len(filled) != 44 {
+		t.Fatalf("lane-G1 filled table has %d entries, want 44", len(filled))
+	}
+	for id, wantURL := range filled {
+		p, ok := ByID(id)
+		if !ok {
+			t.Fatalf("%q not in catalog", id)
+		}
+		if len(p.BaseURLs) != 1 || p.BaseURLs[0] != wantURL {
+			t.Fatalf("%q base URLs = %v, want [%q]", id, p.BaseURLs, wantURL)
+		}
+		if !strings.HasPrefix(wantURL, "https://") {
+			t.Fatalf("%q base URL %q is not https", id, wantURL)
+		}
+		if !p.Routable() {
+			t.Fatalf("%q base URL %v is not Routable()", id, p.BaseURLs)
+		}
 	}
 }
 

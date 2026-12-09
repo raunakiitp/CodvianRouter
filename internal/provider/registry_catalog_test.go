@@ -407,10 +407,11 @@ func TestRegistryAddCatalogRefusals(t *testing.T) {
 		{"openrouter jwt exchange", "openrouter", CatalogAddOptions{Variant: "jwt", BaseURL: srv.URL}, "exchange"},
 		{"unknown id", "no-such-provider", CatalogAddOptions{BaseURL: srv.URL}, "unknown catalog provider"},
 		// oneminai gained a docs-verified base URL in A1 batch 15
-		// (api.1min.ai/openai/v1); codestral is a documented permanent
-		// nil (no own-docs OpenAI-wire base) and keeps this refusal
-		// fixture off the live network.
-		{"no base url", "codestral", CatalogAddOptions{}, "no known base URL"},
+		// (api.1min.ai/openai/v1); codestral gained its documented base in
+		// lane G1 (codestral.mistral.ai/v1). udio publishes no public API
+		// at all, so it stays nil and keeps this refusal fixture off the
+		// live network.
+		{"no base url", "udio", CatalogAddOptions{}, "no known base URL"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

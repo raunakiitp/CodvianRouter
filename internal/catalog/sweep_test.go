@@ -78,6 +78,37 @@ var sweepAllowList = map[string]string{
 	"opencode-server": "wire format unknown: the documented surface is opencode's own REST/SSE API, not chat completions",
 	"sdwebui":         "wire format unknown: the documented surface is the /sdapi image-generation REST API, not chat completions",
 	"comfyui":         "wire format unknown: the documented surface is the workflow-graph API (/prompt), not chat completions",
+
+	// Lane G1 (2026-12-09) filled these search/audio providers' base URLs
+	// from their own docs, but their documented surfaces are search or
+	// speech APIs, not chat completions: no chat wire exists to build a
+	// request in, and inventing one would breach the honesty rules. If a
+	// provider later documents a chat wire and the entry declares it,
+	// sweepAllowListStale fails the build and the entry must leave here.
+	"serper-search":     "wire format unknown: the documented surface is the Google-SERP search API, not chat completions",
+	"brave-search":      "wire format unknown: the documented surface is the Brave web-search API, not chat completions",
+	"tavily-search":     "wire format unknown: the documented surface is the Tavily search/extract API, not chat completions",
+	"anysearch-search":  "wire format unknown: the documented surface is the AnySearch search API, not chat completions",
+	"firecrawl":         "wire format unknown: the documented surface is the Firecrawl scrape/search API, not chat completions",
+	"google-pse-search": "wire format unknown: the documented surface is the Google Custom Search JSON API, not chat completions",
+	"nimble-search":     "wire format unknown: the documented surface is the Nimble search API, not chat completions",
+	"parallel-search":   "wire format unknown: the documented surface is the Parallel search API, not chat completions",
+	"keenable-search":   "wire format unknown: the documented surface is the Keenable search/fetch API, not chat completions",
+	"linkup-search":     "wire format unknown: the documented surface is the Linkup search API, not chat completions",
+	"searchapi-search":  "wire format unknown: the documented surface is the SearchApi SERP API, not chat completions",
+	"youcom-search":     "wire format unknown: the documented surface is the You.com search API, not chat completions",
+	"xquik-search":      "wire format unknown: the documented surface is the Xquik X-search API, not chat completions",
+	"ollama-search":     "wire format unknown: the documented surface is Ollama's cloud model API, not a chat-completions shape this entry declares",
+	"context7":          "wire format unknown: the documented surface is the Context7 documentation API, not chat completions",
+	"deepgram":          "wire format unknown: the documented surface is the Deepgram speech API, not chat completions",
+	"assemblyai":        "wire format unknown: the documented surface is the AssemblyAI transcription API, not chat completions",
+	"soniox":            "wire format unknown: the documented surface is the Soniox speech API, not chat completions",
+	"elevenlabs":        "wire format unknown: the documented surface is the ElevenLabs speech API, not chat completions",
+	"cartesia":          "wire format unknown: the documented surface is the Cartesia speech API, not chat completions",
+	"playht":            "wire format unknown: the documented surface is the PlayHT speech API, not chat completions",
+	"gladia":            "wire format unknown: the documented surface is the Gladia transcription API, not chat completions",
+	"rev-ai":            "wire format unknown: the documented surface is the Rev AI speech API, not chat completions",
+	"speechmatics":      "wire format unknown: the documented surface is the Speechmatics transcription API, not chat completions",
 }
 
 // sweepAllowListStale reports whether the allow-list entry for id is

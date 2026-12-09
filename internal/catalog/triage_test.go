@@ -86,14 +86,17 @@ func TestTriageBaseURLFills(t *testing.T) {
 			t.Errorf("fill target %q verification = %q, want reference-only", fix.ID, p.Verification)
 		}
 	}
-	// pioneer is deliberately NOT filled: models.dev points it at
-	// api.fastino.ai, which belongs to a different provider.
+	// pioneer was originally left unfilled because models.dev pointed it
+	// at api.fastino.ai, a different provider's host. Lane G1 filled it
+	// from Pioneer's own docs (docs.pioneer.ai): https://api.pioneer.ai/v1.
+	// The models.dev fastino URL stays rejected; this is the provider's
+	// documented base, not the bad models.dev datum.
 	p, ok := ByID("pioneer")
 	if !ok {
 		t.Fatal("pioneer not in catalog")
 	}
-	if len(p.BaseURLs) != 0 {
-		t.Errorf("pioneer base URLs = %v, want none (fastino URL rejected as a models.dev data error)", p.BaseURLs)
+	if len(p.BaseURLs) != 1 || p.BaseURLs[0] != "https://api.pioneer.ai/v1" {
+		t.Errorf("pioneer base URLs = %v, want [https://api.pioneer.ai/v1] (provider docs; the fastino models.dev URL is still rejected)", p.BaseURLs)
 	}
 }
 

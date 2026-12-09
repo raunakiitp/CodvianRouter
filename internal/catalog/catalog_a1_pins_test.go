@@ -63,12 +63,12 @@ func TestA1Batch1EntriesFilled(t *testing.T) {
 func TestCatalogShapePins(t *testing.T) {
 	const wantTotal = 607 // 609 before the Item-6 anyscale/kluster retirements
 	nilByCategory := map[Category]int{
-		CategoryAPIKey:        26, // 105 originally; 99 after A1 batch 1; 98 after D2; 92 after batch 2; 87 after batch 3; 84 after batch 4; 79 after batch 5; 75 after batch 6; 71 after batch 7; 69 after batch 8; 64 after batch 9; 60 after batch 10; 58 after batch 11; 55 after batch 12; 52 after batch 13; 50 after batch 14; 26 after batch 15
+		CategoryAPIKey:        6, // 105 originally; 99 after A1 batch 1; 98 after D2; 92 after batch 2; 87 after batch 3; 84 after batch 4; 79 after batch 5; 75 after batch 6; 71 after batch 7; 69 after batch 8; 64 after batch 9; 60 after batch 10; 58 after batch 11; 55 after batch 12; 52 after batch 13; 50 after batch 14; 26 after batch 15; 6 after lane G1 (20 filled; llamagate, fenayai, cerebrium, sap, udio, gitlab remain with no single provider-owned base)
 		CategoryWebCookie:     37,
 		CategoryOAuth:         15, // 28 originally; 15 after the A3 item 7 batch (13 docs-verified fills; the 15 that remain have no documented base in their own docs)
-		CategorySearch:        17, // 21 originally; 17 after batch 16 (exa, x-search, perplexity, kimi-search)
+		CategorySearch:        2,  // 21 originally; 17 after batch 16 (exa, x-search, perplexity, kimi-search); 2 after lane G1 (15 filled; codex-search is web-only, searxng-search is self-hosted)
 		CategoryLocal:         0,  // 13 originally; 5 after batch 16 (vllm, llama-cpp, xinference, docker-model-runner, lemonade, oobabooga, mlx-gemma, mlx-qwen); 0 after the A3 item 7 batch (opencode-server, llamafile, triton, sdwebui, comfyui)
-		CategoryAudio:         10, // 12 originally; 10 after batch 16 (fishaudio, inworld)
+		CategoryAudio:         1,  // 12 originally; 10 after batch 16 (fishaudio, inworld); 1 after lane G1 (9 filled; aws-polly is a per-region {region} template)
 		CategoryNoAuth:        10, // A3 item 5 (2026-11-27): all ten stay nil - the five CT-4 entry-403 rows must stay un-addable (ct4_test.go), the five CLI bridges own their endpoints (mechanisms in internal/noauth), and the three web surfaces have no documented endpoint
 		CategoryCloudAgent:    3,
 		CategoryUpstreamProxy: 2,
