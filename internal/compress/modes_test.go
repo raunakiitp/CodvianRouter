@@ -66,7 +66,7 @@ func TestResolveModeTable(t *testing.T) {
 		{ModeLite, lossless, true, false, nil},
 		{ModeStandard, append(append([]string{}, lossless...), EngineSessionDedup, EngineHeadroom, EngineCaveman), true, false, nil},
 		{ModeAggressive, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineHeadroom, EngineMessageAging, EngineSummarization), true, true, nil},
-		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineHeadroom, EngineHeuristicPrune), true, true, nil},
+		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineHeadroom, EngineHeuristicPrune, EngineSLMTier), true, true, nil},
 		{ModeRTK, []string{EngineRTK}, true, true, nil},
 		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineRTK, EngineCaveman), true, true, nil},
 	}

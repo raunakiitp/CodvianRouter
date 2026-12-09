@@ -46,17 +46,35 @@ type ModeTotals struct {
 var measuredModes = []string{"off", "lite", "standard", "aggressive", "ultra", "rtk", "stacked"}
 
 // MeasureMode runs every named mode over every corpus case and returns
-// the measured rowscars the harness recounts independently via
+// the measured rows; the harness recounts independently via
 // tokencount and fails loudly if a case inflates or a count is
-// estimated (exact BPE counts only).
+// estimated (exact BPE counts only). It is MeasureModeWithOptions with
+// no options (the default, tier-free pipeline).
 func MeasureMode(model string, cases []Case) ([]ModeResult, error) {
+	return MeasureModeWithOptions(model, cases, MeasureModeOptions{})
+}
+
+// MeasureModeOptions carries caller-supplied compression options into
+// the measurement — the seam the A7.3 SLM/LLM tier test uses to drive
+// ultra through a stub tier endpoint. The zero value is byte-identical
+// to the plain MeasureMode path.
+type MeasureModeOptions struct {
+	// Apply is passed to compress.ApplyWithOptions for every (mode,
+	// case) run. A zero value means compress.Apply's behaviour.
+	Apply compress.ApplyOptions
+}
+
+// MeasureModeWithOptions is MeasureMode with caller-supplied
+// compression options. Every named mode still runs over every corpus
+// case; only modes whose pipeline consults an option are affected.
+func MeasureModeWithOptions(model string, cases []Case, opts MeasureModeOptions) ([]ModeResult, error) {
 	if model == "" {
 		model = DefaultModel
 	}
 	var out []ModeResult
 	for _, c := range cases {
 		for _, m := range measuredModes {
-			r, err := measureOneMode(model, c, m)
+			r, err := measureOneMode(model, c, m, opts)
 			if err != nil {
 				return out, err
 			}
@@ -74,7 +92,7 @@ var lossyBudgetModes = map[string]bool{
 	"standard": true, "aggressive": true, "ultra": true, "rtk": true, "stacked": true,
 }
 
-func measureOneMode(model string, c Case, mode string) (ModeResult, error) {
+func measureOneMode(model string, c Case, mode string, opts MeasureModeOptions) (ModeResult, error) {
 	// off must genuinely do nothing — never hand it a lossy budget, or
 	// Decide treats it as a lossy opt-in and runs the lossless steps
 	// (which would make off look like lite). lite is lossless-only, so
@@ -84,7 +102,7 @@ func measureOneMode(model string, c Case, mode string) (ModeResult, error) {
 	if lossyBudgetModes[mode] {
 		req.LossyMaxPromptTokens = c.LossyBudget
 	}
-	compressed, res := compress.Apply(model, c.Messages, req, nil, nil)
+	compressed, res := compress.ApplyWithOptions(model, c.Messages, req, nil, nil, opts.Apply)
 	if res == nil {
 		return ModeResult{}, fmt.Errorf("case %s mode %s: compress.Apply returned a nil stamp", c.Name, mode)
 	}
