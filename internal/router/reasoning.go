@@ -29,8 +29,11 @@
 // The store is in-memory only (TTL 2h, cap 200): a restart loses
 // it, and the next turn then simply misses — never wrongly
 // replays. Replay-exempt requests (embeddings, images, rerank,
-// Responses, continuations, warm-ups) never touch the store:
+// search, ocr, video, music, warm-ups) never touch the store:
 // their reasoning state is neither captured nor injected.
+// Responses requests are NOT replay-exempt: like chat completions
+// they capture and inject reasoning (G14) — the endpoint carries no
+// upstream-held state, so a replay cannot double-apply anything.
 package router
 
 import (
