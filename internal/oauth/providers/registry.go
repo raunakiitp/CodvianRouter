@@ -101,6 +101,10 @@ func init() {
 	register(&zedHandler{info: zedHostedInfo()})
 	register(&traeHandler{})
 	register(&freebuffHandler{})
+	register(&openferenceHandler{})
+	register(&workbuddyHandler{})
+	register(gatewayDeviceHandler{info: kilocodeInfo(), base: "https://api.kilo.ai"})
+	register(gatewayDeviceHandler{info: megabrainInfo(), base: "https://api.getmegabrain.com"})
 	registerImportOnly(Info{
 		ID:          "antigravity",
 		Name:        "Antigravity",
@@ -120,7 +124,7 @@ func init() {
 		DocsURL:     pasteImportDocsURL,
 		Reason:      "",
 	})
-	// The remaining 11 catalog OAuth providers have no publicly
+	// The remaining 7 catalog OAuth providers have no publicly
 	// documented OAuth surface; the registry lists them with the
 	// reason so the refusal is explainable, never silent.
 	for _, u := range unimplemented {
