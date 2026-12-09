@@ -82,8 +82,6 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /dashboard/models", "POST /dashboard/models/refresh", "GET /dashboard/memstats", "GET /dashboard/catalog-audit", "GET /dashboard/logs",
 		"GET /dashboard/usage", "GET /dashboard/keys",
 		"POST /dashboard/auth/setup", "POST /dashboard/auth/login", "POST /dashboard/auth/logout", "POST /dashboard/auth/change",
-		// Lane G24: opt-in passkey dashboard sign-in (off -> 404 for every passkey route).
-		"GET /dashboard/auth/passkey/status", "POST /dashboard/auth/passkey/register/begin", "POST /dashboard/auth/passkey/register/finish", "POST /dashboard/auth/passkey/authenticate/begin", "POST /dashboard/auth/passkey/authenticate/finish",
 		// PR #51 TOTP endpoints
 		"GET /dashboard/auth/totp/status", "POST /dashboard/auth/totp/enroll", "POST /dashboard/auth/totp/confirm",
 		"POST /dashboard/auth/totp/verify", "POST /dashboard/auth/totp/disable", "POST /dashboard/auth/totp/backup-codes",
@@ -101,12 +99,13 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /dashboard/benchmark", "GET /dashboard/benchmark/history", "GET /dashboard/release-verify", "GET /dashboard/readiness", "GET /dashboard/streaming", "GET /dashboard/key-budgets", "POST /dashboard/key-budgets", "GET /dashboard/quota-pools", "POST /dashboard/quota-pools", "GET /dashboard/quota/{provider}", "GET /dashboard/quota-schedules", "POST /dashboard/quota-schedules", "GET /dashboard/internal-budgets", "POST /dashboard/internal-budgets", "GET /dashboard/teams", "POST /dashboard/teams", "POST /dashboard/teams/{id}/members", "GET /dashboard/request-budgets", "GET /dashboard/reasoning", "GET /dashboard/responses", "GET /dashboard/responses/tree", "GET /dashboard/groups", "GET /dashboard/stream-lifetime", "GET /dashboard/headless", "GET /dashboard/plugins", "GET /dashboard/verification", "GET /openapi.json",
 		"GET /dashboard/feedback", "POST /dashboard/feedback", "GET /dashboard/learned", "GET /dashboard/code-outcomes",
 		"GET /dashboard/intent-tiers", "POST /dashboard/intent-tiers", "GET /dashboard/suggestions", "POST /dashboard/suggestions",
+		"GET /dashboard/settings/modality-bridge", "GET /dashboard/feeds/modality-bridge",
 		"GET /api/providers", "POST /api/providers", "DELETE /api/providers/{id}", "POST /api/providers/{id}/keys", "DELETE /api/providers/{id}/keys/{keyId}", "POST /api/providers/{id}/keys/{keyId}/role", "POST /api/providers/{id}/keys/{keyId}/rotate", "POST /api/providers/{id}/enabled", "POST /api/providers/{id}/risk-acknowledgement", "GET /api/catalog", "GET /api/usage/budget", "POST /api/usage/budget", "GET /api/usage/budget/forecast", "GET /api/usage/om-usage", "GET /api/cache/stats", "GET /api/telemetry/model-latency-stats", "GET /metrics",
 		"GET /api/analytics/summary", "GET /api/analytics/by-provider", "GET /api/analytics/by-model", "GET /api/analytics/costs", "GET /api/analytics/compression", "GET /api/analytics/diversity", "GET /api/analytics/auto-routing", "GET /api/analytics/combo-health", "GET /api/resilience", "GET /api/resilience/settings", "PATCH /api/resilience/settings", "POST /api/resilience/breakers/reset", "POST /api/resilience/cooldowns", "DELETE /api/resilience/cooldowns/{model...}", "GET /api/logs", "POST /api/guardrails/test", "GET /api/fallback/chains", "POST /api/fallback/chains", "DELETE /api/fallback/chains",
 		"GET /api/teams", "POST /api/teams", "GET /api/teams/{id}", "PATCH /api/teams/{id}", "DELETE /api/teams/{id}", "GET /api/quota-pools", "POST /api/quota-pools", "GET /api/quota-pools/{id}", "PATCH /api/quota-pools/{id}", "DELETE /api/quota-pools/{id}",
 		"POST /api/webhooks", "GET /api/webhooks", "GET /api/webhooks/{id}", "PUT /api/webhooks/{id}", "DELETE /api/webhooks/{id}", "POST /api/webhooks/{id}/test",
 		"GET /api/pricing", "PATCH /api/pricing", "DELETE /api/cache",
-		"GET /v1/models", "POST /v1/chat/completions", "GET /v1/ws", "POST /a2a", "GET /api/a2a/status", "GET /.well-known/agent.json", "POST /v1/embeddings", "POST /v1/multimodal-embeddings", "POST /v1/rerank", "POST /v1/messages", "POST /v1/antigravity/chat/completions", "POST /v1/responses", "GET /v1/responses/{id}", "GET /v1/responses", "DELETE /v1/responses/{id}", "GET /v1/me/status", "GET /v1/me/sessions", "GET /v1/me/usage", "GET /v1/me/quota/{provider}", "PATCH /api/v1/me/quota/{provider}", "GET /v1/auto-combo/{channel}/candidates",
+		"GET /v1/models", "POST /v1/chat/completions", "GET /v1/ws", "POST /a2a", "GET /api/a2a/status", "GET /.well-known/agent.json", "POST /v1/embeddings", "POST /v1/multimodal-embeddings", "POST /v1/rerank", "POST /v1/messages", "POST /v1/responses", "GET /v1/responses/{id}", "GET /v1/responses", "DELETE /v1/responses/{id}", "GET /v1/me/status", "GET /v1/me/sessions", "GET /v1/me/usage", "GET /v1/me/quota/{provider}", "PATCH /api/v1/me/quota/{provider}", "GET /v1/auto-combo/{channel}/candidates",
 		"GET /v1/models/query", "GET /v1/models/health", "GET /v1/models/{model...}", "POST /v1/providers/{provider}/chat/completions", "GET /v1/providers/{provider}/models", "GET /v1/providers/{provider}/status", "GET /v1beta/models", "POST /v1beta/models/{rest...}",
 		"POST /v1/completions", "POST /v1/relay/chat/completions", "GET /v1/classify", "GET /v1/explain/routing", "GET /v1/segment", "POST /v1/images/generations", "POST /v1/images/edits",
 		"POST /v1/audio/speech", "POST /v1/audio/text-to-speech", "POST /v1/audio/text-to-speech/{voiceId}", "POST /v1/audio/transcriptions", "POST /v1/audio/speech-to-text", "POST /v1/audio/translations",
@@ -133,7 +132,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/settings/cors", "PATCH /api/settings/cors",
 		"GET /api/settings/blocked-providers", "PATCH /api/settings/blocked-providers",
 		"GET /api/settings/ai", "PATCH /api/settings/ai",
-		"GET /api/settings/modality", "PATCH /api/settings/modality",
+		"PATCH /api/settings/modality",
 		"POST /api/pricing/sync", "GET /api/pricing/sync/status",
 		"GET /api/settings/transform", "PUT /api/settings/transform",
 		"GET /api/settings/sidebar", "PUT /api/settings/sidebar",
@@ -273,8 +272,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 84 || counts[TierManagement] != 322 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/84/322: +5 MANAGEMENT for the Lane G24 passkey dashboard sign-in routes; +1 MANAGEMENT for the antigravity intake route)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 84 || counts[TierManagement] != 317 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/84/317: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G28 modality-bridge settings surface)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 

@@ -21,13 +21,13 @@ import (
 // status line (including the exact config key used to enable it), and the
 // pinned model/endpoint the modality can use.
 type modalityBridgeRow struct {
-	Modality   string `json:"modality"`
-	Label      string `json:"label,omitempty"`
-	Enabled    bool   `json:"enabled"`
-	Status     string `json:"status"`
-	ConfigKey  string `json:"config_key,omitempty"`
-	Model      string `json:"model,omitempty"`
-	Provider   string `json:"provider,omitempty"`
+	Modality  string `json:"modality"`
+	Label     string `json:"label,omitempty"`
+	Enabled   bool   `json:"enabled"`
+	Status    string `json:"status"`
+	ConfigKey string `json:"config_key,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Provider  string `json:"provider,omitempty"`
 }
 
 // modalityBridgeStats is the modality.Stats snapshot in feed-friendly names.
@@ -48,7 +48,7 @@ type modalityBridgeStats struct {
 }
 
 type modalityBridgeFeed struct {
-	Modalities []modalityBridgeRow   `json:"modalities"`
+	Modalities []modalityBridgeRow `json:"modalities"`
 	Stats      modalityBridgeStats `json:"stats"`
 }
 
@@ -130,34 +130,34 @@ func (s *Server) handleModalityBridgeFeed(w http.ResponseWriter, r *http.Request
 
 	rows := []modalityBridgeRow{
 		{
-			Modality:   "vision",
-			Label:      "Vision",
-			Enabled:    bridgeEffective(b, modality.Vision),
+			Modality: "vision",
+			Label:    "Vision",
+			Enabled:  bridgeEffective(b, modality.Vision),
 			Status: status(bridgeEffective(b, modality.Vision), b != nil && b.Enable,
 				"not enabled — set bridges.describe.enabled (and bridges.enable=true)"),
-			ConfigKey:  "bridges.describe.enabled (requires bridges.enable=true)",
-			Model:      describeModel,
-			Provider:   describeProvider,
+			ConfigKey: "bridges.describe.enabled (requires bridges.enable=true)",
+			Model:     describeModel,
+			Provider:  describeProvider,
 		},
 		{
-			Modality:   "audio",
-			Label:      "Audio",
-			Enabled:    bridgeEffective(b, modality.Audio),
+			Modality: "audio",
+			Label:    "Audio",
+			Enabled:  bridgeEffective(b, modality.Audio),
 			Status: status(bridgeEffective(b, modality.Audio), b != nil && b.Enable,
 				"not enabled — set bridges.transcribe.enabled (and bridges.enable=true)"),
-			ConfigKey:  "bridges.transcribe.enabled (requires bridges.enable=true)",
-			Model:      transcribeModel,
-			Provider:   transcribeProvider,
+			ConfigKey: "bridges.transcribe.enabled (requires bridges.enable=true)",
+			Model:     transcribeModel,
+			Provider:  transcribeProvider,
 		},
 		{
-			Modality:   "video",
-			Label:      "Video",
-			Enabled:    bridgeEffective(b, modality.Video),
+			Modality: "video",
+			Label:    "Video",
+			Enabled:  bridgeEffective(b, modality.Video),
 			Status: status(bridgeEffective(b, modality.Video), b != nil && b.Enable,
 				"not enabled — set bridges.video (and bridges.enable=true)"),
-			ConfigKey:  "bridges.video (requires bridges.enable=true)",
-			Model:      "",
-			Provider:   "",
+			ConfigKey: "bridges.video (requires bridges.enable=true)",
+			Model:     "",
+			Provider:  "",
 		},
 	}
 	writeJSON(w, http.StatusOK, modalityBridgeFeed{Modalities: rows, Stats: modalityBridgeStats{
@@ -181,11 +181,11 @@ func (s *Server) handleModalityBridgeFeed(w http.ResponseWriter, r *http.Request
 // is optional and only present fields are applied, so a toggle can flip one
 // modality without touching the rest.
 type bridgesPatch struct {
-	Enable     *bool              `json:"enable,omitempty"`
-	Video      *bool              `json:"video,omitempty"`
-	Describe   *bridgeModelPatch  `json:"describe,omitempty"`
-	Transcribe *bridgeModelPatch  `json:"transcribe,omitempty"`
-	Scope      *string            `json:"scope,omitempty"`
+	Enable     *bool             `json:"enable,omitempty"`
+	Video      *bool             `json:"video,omitempty"`
+	Describe   *bridgeModelPatch `json:"describe,omitempty"`
+	Transcribe *bridgeModelPatch `json:"transcribe,omitempty"`
+	Scope      *string           `json:"scope,omitempty"`
 }
 
 type bridgeModelPatch struct {

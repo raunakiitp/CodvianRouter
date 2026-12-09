@@ -112,10 +112,10 @@ func TestModalityBridgePageTabs(t *testing.T) {
 func TestModalityBridgePageFeed(t *testing.T) {
 	cfg := config.DefaultConfig(t.TempDir())
 	cfg.Bridges = &config.BridgesConfig{
-		Enable: true,
-		Describe: &config.BridgeModel{Enabled: true, Model: "gpt-4o", Provider: "openai"},
+		Enable:     true,
+		Describe:   &config.BridgeModel{Enabled: true, Model: "gpt-4o", Provider: "openai"},
 		Transcribe: &config.BridgeModel{Enabled: true, Model: "whisper-1", Provider: "openai"},
-		Video: true,
+		Video:      true,
 	}
 	st := &modality.Stats{}
 	st.RecordDescribe(true)
@@ -181,7 +181,7 @@ func TestModalityBridgePageFeed(t *testing.T) {
 func TestModalityBridgePageTogglePersists(t *testing.T) {
 	cfg := config.DefaultConfig(t.TempDir())
 	cfg.Bridges = &config.BridgesConfig{
-		Enable: true,
+		Enable:   true,
 		Describe: &config.BridgeModel{Enabled: false, Model: "gpt-4o", Provider: "openai"},
 	}
 	var persisted int
