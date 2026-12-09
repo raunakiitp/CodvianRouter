@@ -918,6 +918,16 @@ func (s *Server) handleDashAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	peer := dashLoginPeer(r)
+	// Lane G24: passkey-only mode keeps the password as loopback-only
+	// recovery — any remote (non-loopback) password login is refused
+	// 403 before any password is checked, and the refusal is recorded
+	// in the login audit log. Passkey authentication works from
+	// anywhere; loopback password login keeps working.
+	if s.dashboardPasskeyMode() == passkeyModeOnly && !isLoopbackPeer(r) {
+		s.recordDashLoginAudit(r, "password_login", "failure", http.StatusForbidden, "", "", "remote password login refused in passkey-only mode")
+		writeError(w, http.StatusForbidden, "passkey-only mode: remote password login is refused; sign in with a passkey, or use the password from loopback")
+		return
+	}
 	if !st.LoginAllowed(peer) {
 		writeError(w, http.StatusTooManyRequests, "too many failed logins — try again in 15 minutes")
 		return

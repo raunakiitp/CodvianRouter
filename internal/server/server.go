@@ -578,6 +578,12 @@ type Server struct {
 	dashAuthMu  sync.Mutex
 	dashAuth    *dashAuthStore
 	dashAuthErr error
+	// passkeyAuth is the lazy dashboard passkey store (Lane G24,
+	// passkey_store.go): created on first passkey-auth use from
+	// cfg.DataDir (in-memory only when cfg is nil or has no data
+	// dir). Guarded by dashAuthMu, like dashAuth and totpAuth.
+	passkeyAuth    *passkeyStore
+	passkeyAuthErr error
 	// totpAuth is the lazy dashboard TOTP store (PR #51): created on first
 	// TOTP use from cfg.DataDir (in-memory only when cfg is nil or has no
 	// data dir). Guarded by dashAuthMu.
@@ -1893,6 +1899,15 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/dashboard/auth/login", s.handleDashAuthLogin)
 	s.register(mux, "POST", "/dashboard/auth/logout", s.handleDashAuthLogout)
 	s.register(mux, "POST", "/dashboard/auth/change", s.handleDashAuthChange)
+	// Lane G24: opt-in passkey dashboard sign-in. Registration binds
+	// a WebAuthn credential to an operator (session or admin key);
+	// authenticate is the login itself and needs no credential. All
+	// five routes are mode-gated: in mode "off" they answer 404.
+	s.register(mux, "GET", "/dashboard/auth/passkey/status", s.handlePasskeyStatus)
+	s.register(mux, "POST", "/dashboard/auth/passkey/register/begin", s.handlePasskeyRegisterBegin)
+	s.register(mux, "POST", "/dashboard/auth/passkey/register/finish", s.handlePasskeyRegisterFinish)
+	s.register(mux, "POST", "/dashboard/auth/passkey/authenticate/begin", s.handlePasskeyAuthenticateBegin)
+	s.register(mux, "POST", "/dashboard/auth/passkey/authenticate/finish", s.handlePasskeyAuthenticateFinish)
 	// PR #51 TOTP endpoints:
 	s.register(mux, "GET", "/dashboard/auth/totp/status", s.handleTotpStatus)
 	s.register(mux, "POST", "/dashboard/auth/totp/enroll", s.handleTotpEnroll)
