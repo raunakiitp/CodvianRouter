@@ -12,19 +12,13 @@ type unimplementedInfo struct {
 	id, name, alias, reason string
 }
 
-// unimplemented lists the 11 catalog OAuth providers whose flow is not
-// publicly documented as of this registry's research (2026-11). Each
+// unimplemented lists the 7 catalog OAuth providers whose flow is not
+// publicly documented as of this registry's research (2026-12). Each
 // reason records WHAT WAS CHECKED and what was missing — the proof the
 // entry stays honest. Endpoints are never invented for these — the
 // provider gets added the day its docs (or an official open-source
 // client) publish the surface.
 var unimplemented = []unimplementedInfo{
-	{
-		id:   "openference",
-		name: "Openference",
-		reason: "web search for the provider's own docs (site, OAuth/API pages) found no Openference documentation at all outside aggregator listings; " +
-			"no OAuth endpoints, no client registration, no API-key docs to build from.",
-	},
 	{
 		id:   "renderhour",
 		name: "RenderHour",
@@ -35,23 +29,9 @@ var unimplemented = []unimplementedInfo{
 		id:    "qoder",
 		name:  "Qoder",
 		alias: "if",
-		reason: "docs.qoder.cn documents IDE login via Alibaba Cloud accounts (RAM/SSO onboarding pages) but publishes no OAuth endpoint paths or client registration; " +
-			"the sign-in is internal to the IDE.",
-	},
-	{
-		id:    "kilocode",
-		name:  "Kilo Code",
-		alias: "kc",
-		reason: "kilo.ai/docs documents account sign-in (email/SSO browser flow) and API keys; the OAuth client.json at kilo.ai/docs/oauth/kilo/client.json is " +
-			"Kilo's OWN MCP-client registration (client_id = the metadata URL, loopback MCP callback) — not a provider surface for third parties; " +
-			"no authorize/token endpoints for the Kilo account are published.",
-	},
-	{
-		id:    "megabrain",
-		name:  "MegaBrain",
-		alias: "mb",
-		reason: "getmegabrain.com/help documents an OpenAI-compatible API with API keys and a browser consent sign-in for gateway tools, but publishes no OAuth endpoint paths, " +
-			"client ID or token endpoint — the exchange is internal to its client.",
+		reason: "docs.qoder.com (cli/authentication, qoderwake/cli-reference) documents the IDE/CLI browser sign-in at /login and a Personal Access Token (QODER_PERSONAL_ACCESS_TOKEN), " +
+			"but publishes no authorize/token endpoint paths and no client registration for third parties. The device-flow endpoints (openapi.qoder.sh) appear only in third-party " +
+			"reverse-engineered clients (CLIProxyAPI and its plugin ports), which is not a provider-published surface — encoding that private protocol would be inventing a flow, not documenting one.",
 	},
 	{
 		id:   "devin-desktop",
@@ -79,12 +59,6 @@ var unimplemented = []unimplementedInfo{
 		alias: "cbai",
 		reason: "Tencent's CodeBuddy docs (codebuddy.ai, tencentcloud.com) document IAM with API keys for the CLI; no OAuth endpoint paths or client registration are published " +
 			"for the international deployment.",
-	},
-	{
-		id:     "workbuddy",
-		name:   "WorkBuddy",
-		alias:  "wb",
-		reason: "Tencent WorkBuddy Enterprise docs (tencentcloud.com) document IAM with API keys; no OAuth endpoint paths or client registration are published.",
 	},
 	{
 		id:    "muse-code",

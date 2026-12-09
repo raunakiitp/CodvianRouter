@@ -106,6 +106,9 @@ func deviceStartMock(t *testing.T) *httptest.Server {
 			// freebuff's login-code offer (loginUrl + fingerprint continuity)
 			"loginUrl": "https://example.com/login?auth_code=mock", "fingerprintHash": "mock-fingerprint-hash",
 			"expiresAt": 1893456000,
+			// Kilo-Gateway device authorization (kilocode, megabrain):
+			// {code, verificationUrl, expiresIn}.
+			"code": deviceCode, "verificationUrl": "https://example.com/device",
 		}
 	}
 	mux.HandleFunc("/device", func(w http.ResponseWriter, r *http.Request) {
@@ -136,6 +139,9 @@ func TestEveryImplementedOAuthHandlerIsRouteCovered(t *testing.T) {
 	t.Setenv("CODVIAN_OAUTH_CURSOR_CLIENT_ID", "coverage-test-client")
 	t.Setenv("CODVIAN_OAUTH_CURSOR_CLIENT_SECRET", "coverage-test-secret")
 	t.Setenv("CODVIAN_OAUTH_GHE_HOST", "octocorp.ghe.com")
+	t.Setenv("CODVIAN_OAUTH_OPENFERENCE_CLIENT_ID", "coverage-test-client")
+	t.Setenv("CODVIAN_OAUTH_WORKBUDDY_CLIENT_ID", "coverage-test-client")
+	t.Setenv("CODVIAN_OAUTH_WORKBUDDY_CLIENT_SECRET", "coverage-test-secret")
 
 	// One local mock stands in for every device provider's documented
 	// device endpoint.
