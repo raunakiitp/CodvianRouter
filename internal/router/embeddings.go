@@ -449,6 +449,12 @@ func (e *Engine) singleAttempt(
 			addTraceAttempt(trace, att, 0, "skipped_breaker", nil)
 			continue
 		}
+		// Lane G8: a terminal (dead) credential is skipped for every
+		// endpoint — the credential itself is dead, not one model.
+		if _, terminal := e.terminalStateFor(att.ProviderID, att.KeyID); terminal {
+			addTraceAttempt(trace, att, 0, "skipped_terminal_credential", nil)
+			continue
+		}
 		client, ok := e.clientForAttempt(att)
 		if !ok {
 			addTraceAttempt(trace, att, 0, "skipped_no_client", nil)

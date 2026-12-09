@@ -1400,6 +1400,30 @@
     "bootstrap": false
   },
   {
+    "method": "GET",
+    "path": "/api/terminal-credentials",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Live persistent terminal credential states: one row per dead (provider, key) credential classified banned / expired / credits_exhausted. These survive restarts and cooldown expiry and exclude the credential for every model until cleared or the credential changes. 501 when the engine exposes no reporter. Management auth (admin scope) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/terminal-credentials/clear",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Clears one dead credential's terminal state ({provider_id, key_id}), every key on one provider ({provider_id}), or all ({\"all\": true}); a specific clear with nothing terminal is 404. A real clear against the production engine \u2014 router.Engine implements ClearTerminalCredential / ClearTerminalCredentialsForProvider / ClearAllTerminalCredentials (internal/router/terminal_state.go). Management auth (admin scope) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
     "method": "POST",
     "path": "/api/resilience/cooldowns",
     "tier": "MANAGEMENT",
