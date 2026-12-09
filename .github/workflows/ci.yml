@@ -33,6 +33,14 @@
 # (annotated tags need the `^{}` dereference to reach the commit),
 # and update the SHA + the version comment together.
 
+# The `compression-budget` job (G23) ratchets measured compression
+# factors: it runs TestCompressionBudgetGate over the fixed 13-case
+# real-BPE corpus and fails if any factor drifts more than 2% from the
+# checked-in pin in
+# internal/compress/evalharness/compression_budget.json. A legitimate
+# factor change must refresh that pin in the same PR with a reason;
+# the job fails if it does not.
+
 name: ci
 
 on:
@@ -182,3 +190,23 @@ jobs:
 
       - name: Run the permanent regression suite (mock engine)
         run: go test -count=1 -run '^TestEvalMockPermanentSuite$' -v ./internal/eval/
+
+  # G23 compression-budget ratchet: measures every named mode over the
+  # fixed 13-case real-BPE corpus with exact BPE counts and fails if any
+  # factor drifts >2% from compression_budget.json. A legitimate change
+  # refreshes the pin in the same PR with a reason; the update command
+  # refuses to rewrite the pin without one.
+  compression-budget:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Run the compression-budget ratchet (2% tolerance)
+        run: go test -count=1 -v -run '^TestCompressionBudgetGate$' ./internal/compress/evalharness/

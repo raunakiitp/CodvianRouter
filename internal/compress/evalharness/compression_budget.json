@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "model": "gpt-4o",
+  "corpus": "internal/compress/evalharness/corpus.go",
+  "corpus_cases": 13,
+  "measured_on": "2026-12-09",
+  "last_reason": "Initial budget ratchet on the fixed 13-case real-BPE corpus.",
+  "modes": [
+    {"mode": "off", "factor": 1.000, "input_tokens": 1200, "output_tokens": 1200},
+    {"mode": "lite", "factor": 0.902, "input_tokens": 1200, "output_tokens": 1082},
+    {"mode": "standard", "factor": 0.631, "input_tokens": 1200, "output_tokens": 757},
+    {"mode": "aggressive", "factor": 0.599, "input_tokens": 1200, "output_tokens": 719},
+    {"mode": "ultra", "factor": 0.690, "input_tokens": 1200, "output_tokens": 828},
+    {"mode": "rtk", "factor": 0.680, "input_tokens": 1200, "output_tokens": 816},
+    {"mode": "stacked", "factor": 0.677, "input_tokens": 1200, "output_tokens": 812}
+  ]
+}
