@@ -2013,6 +2013,9 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "GET", "/api/resilience/settings", s.handleResilienceSettings)
 	s.register(mux, "PATCH", "/api/resilience/settings", s.handleResilienceSettingsPatch)
 	s.register(mux, "POST", "/api/resilience/breakers/reset", s.handleResilienceBreakerReset)
+	// G7: model lockouts, live list + operator re-enable.
+	s.register(mux, "GET", "/api/model-lockouts", s.handleModelLockouts)
+	s.register(mux, "POST", "/api/model-lockouts/re-enable", s.handleModelLockoutReEnable)
 	s.register(mux, "POST", "/api/resilience/cooldowns", s.handleResilienceCooldownSet)
 	s.register(mux, "DELETE", "/api/resilience/cooldowns/{model...}", s.handleResilienceCooldownClear)
 	// G11 fallback chains (guard rows in guard.go).
