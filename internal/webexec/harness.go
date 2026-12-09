@@ -71,10 +71,11 @@ var (
 )
 
 // RegisterBrowserFactory plugs a headless-browser implementation into
-// the harness. This is THE seam for a future chromedp/playwright-go
-// driver: none ships by default (the repo has no Go headless-browser
-// dependency and Go-test CI has no Chrome — see doc.go), so capture
-// answers ErrNoBrowser until one is registered.
+// the harness. This is THE seam for the headless-browser driver: the real
+// chromedp driver (internal/webexec/browser.go) registers itself under
+// "chromedp" in an init() in the same package, so a real headless Chrome
+// can launch and capture storage state. Capture never fakes a state: with
+// no factory registered under a name, capture answers ErrNoBrowser.
 func RegisterBrowserFactory(name string, f BrowserSessionFactory) {
 	browserMu.Lock()
 	defer browserMu.Unlock()

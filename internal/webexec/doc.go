@@ -32,16 +32,19 @@
 //     UI supports it, so executed prompts leave no persistent
 //     conversation in the operator's account.
 //
-// Headless-browser limitation, stated honestly: the repo's existing
-// browser tooling is the Node/Playwright suite under tests/playwright
-// (driven by the browser-smoke CI workflow), which cannot be invoked
-// from Go tests. No Go headless-browser dependency exists in go.mod and
-// the Go-test CI runners do not ship Chrome or Playwright chromium.
-// The harness therefore defines BrowserSessionFactory as the seam and
-// ships NO browser-backed implementation by default: any future
-// chromedp/playwright-go driver registers itself with
-// RegisterBrowserFactory and becomes available to every executor.
-// Without a registered factory, session capture answers ErrNoBrowser
-// with the reason. All executor behavior is exercised in tests against
-// mock web surfaces (httptest), never against live provider web UIs.
+// Headless-browser driver (real): the harness seam
+// (BrowserSessionFactory/RegisterBrowserFactory in harness.go) is wired to
+// a real headless-browser driver — chromedp drives a real headless Chrome
+// through the Chrome DevTools Protocol (see browser.go). It is CAPTURE
+// ONLY: the operator logs in in the browser, and ImportStorageState hands
+// back exactly the browser's storage state (cookies + localStorage) for
+// the origin as a SessionState. No MITM, no root-CA, no stealth: the
+// driver reads what the operator's own browser holds; execution always
+// goes through the surface executor, never through the browser. Session
+// capture answers ErrNoBrowser if no factory is registered (this package
+// registers "chromedp" at init), and never fakes a state. Driver tests
+// launch/load/close a real Chrome against loopback mock surfaces —
+// never against live provider web UIs; the driver requires a Chrome/Edge
+// binary on the machine. All executor behavior is exercised in tests
+// against mock web surfaces (httptest), never against live provider web UIs.
 package webexec
