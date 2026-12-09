@@ -1113,8 +1113,8 @@ func TestExemptRoutesAreReadOnlyGet(t *testing.T) {
 	// guard.go:223 — plus POST /oauth/token and POST /oauth/revoke
 	// in B3-07: public by design, client auth is the code_verifier
 	// / client secret, not a gateway key).
-	if exempt != 66 {
-		t.Errorf("exempt routes = %d, want 66 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004 + GET /api/mcp/tools and GET /api/mcp/audit/stats in A5-C6 + GET /dashboard/quota/{provider} in G6)", exempt)
+	if exempt != 68 {
+		t.Errorf("exempt routes = %d, want 68 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004 + GET /api/mcp/tools and GET /api/mcp/audit/stats in A5-C6 + GET /dashboard/quota/{provider} in G6 + GET /dashboard/settings/modality-bridge and GET /dashboard/feeds/modality-bridge in G28)", exempt)
 	}
 }
 

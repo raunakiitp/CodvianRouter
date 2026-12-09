@@ -2311,6 +2311,14 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/v1/modality/video/extract", s.handleVideoExtract)
 	s.register(mux, "GET", "/v1/modality/video/handles/{id}/frames/{n}", s.handleVideoFrame)
 
+	// G28: modality-bridge settings page + live feed + the real settings-save path.
+	// GET /dashboard/settings/modality-bridge serves the dashboard SPA (the direct URL works),
+	// GET /dashboard/feeds/modality-bridge is the live JSON feed, and
+	// PATCH /api/settings/modality persists per-modality bridge toggles to the config file.
+	s.register(mux, "GET", "/dashboard/settings/modality-bridge", s.handleDashboard)
+	s.register(mux, "GET", "/dashboard/feeds/modality-bridge", s.handleModalityBridgeFeed)
+	s.register(mux, "PATCH", "/api/settings/modality", s.handleModalitySettingsPatch)
+
 	s.handler = s.withLogging(s.withIPControl(s.withAudit(injectionMiddleware(mux))))
 	return s
 }
