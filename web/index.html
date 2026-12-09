@@ -6260,7 +6260,7 @@ function go(view){
    feed. Toggles PATCH /api/settings/modality with the gateway key typed in the
    card's own field — sent once with the request, never stored. */
 function mbOpenTab(mod){
-  $$("#mbTabs [role="tab"]").forEach(function(t){
+  $$('#mbTabs [role="tab"]').forEach(function(t){
     var on = t.getAttribute("data-mb-tab") === mod;
     t.classList.toggle("on", on);
     t.setAttribute("aria-selected", on);
