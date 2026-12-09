@@ -301,6 +301,22 @@ var flatVariant = map[string]VariantResolution{
 	"pro-vision":       {Strategy: "balanced", Category: "vision", TierFilter: "pro"},
 	"pro-chat":         {Strategy: "balanced", Tier: TierChat, Category: "chat", TierFilter: "pro"},
 	"pro-fast":         {Strategy: "ship-fast", TierFilter: "pro"},
+	// G10 entry points (PARITY rows "Router strategy rules" /
+	// "Router strategy score"): two explicit flat variants over the
+	// same 16-factor scorer the plain-auto balanced pick already
+	// uses (main.go's rankModels closure: Score16 under
+	// DefaultWeights16 over the live signals).
+	//
+	// auto/rules — the rule-based default: the balanced strategy,
+	// ranked by the 16-factor scorer exactly like plain auto's
+	// balanced pick (no separate scorer path, so the two agree by
+	// construction).
+	"rules": {Strategy: "balanced"}, // rules|score: rule-based default
+	// auto/score — the explicit 16-factor scored ranking: the same
+	// balanced strategy, but resolved through the ranker path
+	// explicitly and annotated with the winning model's score and its
+	// top contributing factor (see resolveFlat and ScoreReporter).
+	"score": {Strategy: "balanced"}, // rules|score: explicit 16-factor scored ranking
 }
 
 // tierStrategy maps a suffix tier to its scoring strategy
@@ -407,6 +423,29 @@ func IsKnownAutoID(id string) bool {
 	return ok
 }
 
+// ScoreDetail is one model's explicit 16-factor breakdown as the
+// caller's scorer reports it: the pool-relative Score16 under the
+// caller's weights, and the name of the single factor that
+// contributed most to that score. The numbers are supplied by the
+// process that owns internal/scoring — autorouter cannot import it
+// (scoring imports router, which imports autorouter), so they reach
+// the resolver through a ScoreReporter and are never invented here.
+type ScoreDetail struct {
+	// Score is the winner's pool-relative best-pair Score16.
+	Score float64
+	// TopFactor is the factor name (e.g. "quality", "cost-inv")
+	// that contributed most to Score.
+	TopFactor string
+}
+
+// ScoreReporter reports the explicit 16-factor score detail for the
+// winner of one tier's pool. models is the full pool the resolver
+// ranked (the same list handed to the ModelRanker); winner is the
+// model it picked. ok=false when the pool carries no scoreable
+// signals for winner — the note then says the detail is unavailable,
+// never a guessed number.
+type ScoreReporter func(tier Tier, models []string, winner string) (ScoreDetail, bool)
+
 // ResolveAutoVariant resolves one auto/* id against catalog.
 //
 // catalog is the caller's current candidate pool (every Model in it
@@ -451,7 +490,23 @@ func ResolveAutoVariantWithPolicy(autoID string, catalog []CatalogModel, lastGoo
 // permutation of its input; a ranker that drops, duplicates or
 // panics is ignored and catalog order stands (the same
 // enforcement as Router.modelFor).
+//
+// This is ResolveAutoVariantWithPolicyRankerAndScorer with no
+// scorer: the auto/score variant's note then omits the numeric
+// score detail (never a guessed number).
 func ResolveAutoVariantWithPolicyAndRanker(autoID string, catalog []CatalogModel, lastGood string, policy sla.Policy, ranker ModelRanker) (VariantResolution, error) {
+	return ResolveAutoVariantWithPolicyRankerAndScorer(autoID, catalog, lastGood, policy, ranker, nil)
+}
+
+// ResolveAutoVariantWithPolicyRankerAndScorer is
+// ResolveAutoVariantWithPolicyAndRanker with a caller-supplied
+// ScoreReporter: the auto/score variant (and only it) reads the
+// scorer to state the winning model's 16-factor score and top
+// contributing factor in the decision note. A nil scorer leaves
+// auto/score's note without the numeric detail — never a guessed
+// number. Every other variant ignores the scorer entirely, so their
+// behaviour is identical to ResolveAutoVariantWithPolicyAndRanker.
+func ResolveAutoVariantWithPolicyRankerAndScorer(autoID string, catalog []CatalogModel, lastGood string, policy sla.Policy, ranker ModelRanker, scorer ScoreReporter) (VariantResolution, error) {
 	if autoID == "auto" {
 		// Plain auto needs a prompt classification before any
 		// model can be named (Router.Classify). This pure
@@ -479,7 +534,7 @@ func ResolveAutoVariantWithPolicyAndRanker(autoID string, catalog []CatalogModel
 	if base, ok := flatVariant[suffix]; ok {
 		res := base
 		res.AutoID = autoID
-		return resolveFlat(res, catalog, lastGood, policy, ranker)
+		return resolveFlat(res, catalog, lastGood, policy, ranker, scorer)
 	}
 	// Category x tier composition.
 	if category, tier, ok := parseAutoSuffix(suffix); ok {
@@ -500,7 +555,12 @@ func ResolveAutoVariantWithPolicyAndRanker(autoID string, catalog []CatalogModel
 }
 
 // resolveFlat resolves a flat-variant base against the catalog.
-func resolveFlat(res VariantResolution, catalog []CatalogModel, lastGood string, policy sla.Policy, ranker ModelRanker) (VariantResolution, error) {
+// ranker supplies the 16-factor pool order for the balanced
+// (auto/rules) and score (auto/score) strategies; scorer supplies
+// the auto/score note's winning score and top factor (see
+// ScoreReporter). Both may be nil — the picks then stay honest
+// about the missing signal instead of inventing one.
+func resolveFlat(res VariantResolution, catalog []CatalogModel, lastGood string, policy sla.Policy, ranker ModelRanker, scorer ScoreReporter) (VariantResolution, error) {
 	if len(catalog) == 0 {
 		return VariantResolution{}, fmt.Errorf("%s: empty catalog: no model to resolve", res.AutoID)
 	}
@@ -523,6 +583,41 @@ func resolveFlat(res VariantResolution, catalog []CatalogModel, lastGood string,
 		return resolveSubscription(res, catalog)
 	case "auto/thrifty":
 		return resolveThrifty(res, catalog), nil
+	}
+
+	// auto/score (G10): the explicit 16-factor scored ranking. It has
+	// no pool filter (no category, no tier), so the pool is the whole
+	// catalog. The pick is the caller's Score16/Rank16 ranker's first
+	// model; the note states the winning model's score and top
+	// contributing factor, which can only come from the caller's
+	// scorer (the process that owns internal/scoring) — the resolver
+	// never invents one.
+	if res.AutoID == "auto/score" {
+		pool := catalog
+		if model, ok := rankedFirst(ranker, res.Tier, pool); ok {
+			res.Model = model
+			res.Ordered = []string{model}
+			notes := "explicit 16-factor scored ranking (Score16/Rank16 over live signals, DefaultWeights16)"
+			if scorer != nil {
+				if det, ok := scorer(res.Tier, modelsOf(pool), model); ok {
+					notes += fmt.Sprintf("; winning score %.4f, top factor %s", det.Score, det.TopFactor)
+				} else {
+					notes += "; score detail unavailable: the scorer reports no live signals for the winning model (never a guessed score)"
+				}
+			} else {
+				notes += "; score detail unavailable: no 16-factor scorer is installed (never a guessed score)"
+			}
+			res.Notes = notes
+			return res, nil
+		}
+		// No ranker (or a non-permutation ranker the resolver
+		// ignored): the explicit ranked pick could not run, so catalog
+		// order decides and the note says so — never a silent
+		// downgrade to a different objective.
+		res.Model = pool[0].Model
+		res.Ordered = []string{res.Model}
+		res.Notes = "explicit 16-factor scored ranking requested, but no live ranker is installed — catalog order decides (no silent downgrade)"
+		return res, nil
 	}
 
 	pool := catalog
@@ -591,6 +686,16 @@ func resolveFlat(res VariantResolution, catalog []CatalogModel, lastGood string,
 			notes += "; "
 		}
 		notes += "quality-first + 10% exploration at dispatch (exploration is a per-request draw, not applied here)"
+	}
+	if res.AutoID == "auto/rules" {
+		// Rule-based default (G10): the balanced strategy over the
+		// full pool, ranked by the same 16-factor scorer plain auto
+		// uses. No separate scorer path, so the two agree by
+		// construction.
+		if notes != "" {
+			notes += "; "
+		}
+		notes += "rule-based default: balanced strategy, 16-factor ranking under DefaultWeights16 (same as plain auto)"
 	}
 	model, pickNote := pickByStrategyWithPolicy(res.Strategy, pool, policy, ranker, res.Tier)
 	res.Model = model

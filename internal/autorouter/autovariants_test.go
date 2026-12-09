@@ -3,6 +3,8 @@ package autorouter
 import (
 	"strings"
 	"testing"
+
+	"github.com/raunakiitp/codvian-router/internal/sla"
 )
 
 // fixedCatalog is the shared fixture for every auto-variant test.
@@ -380,6 +382,130 @@ func TestAutoVariantIsKnownAutoID(t *testing.T) {
 	for _, id := range unknown {
 		if IsKnownAutoID(id) {
 			t.Errorf("IsKnownAutoID(%q) = true, want false", id)
+		}
+	}
+}
+
+// reverseOrderRanker reverses its input. The resolver must take its
+// first element (the LAST catalog model), so a pick that ignores the
+// ranker (catalog order) serves the FIRST model — the two are
+// distinguishable. Defined here so the rules and score cases exercise
+// the exact same ranker path.
+func reverseOrderRanker(tier Tier, models []string) []string {
+	out := append([]string(nil), models...)
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// TestAutoRulesAndScoreKnown pins the two G10 entry points as known
+// auto/* ids that resolve (the candidate endpoint's 404-vs-pool
+// decision keys on IsKnownAutoID).
+func TestAutoRulesAndScoreKnown(t *testing.T) {
+	for _, id := range []string{"auto/rules", "auto/score"} {
+		if !IsKnownAutoID(id) {
+			t.Errorf("IsKnownAutoID(%q) = false, want true", id)
+		}
+		if _, err := ResolveAutoVariant(id, fixedCatalog(), ""); err != nil {
+			t.Errorf("ResolveAutoVariant(%q) error: %v", id, err)
+		}
+	}
+}
+
+// TestAutoRulesScoreResolve pins how the two entry points resolve:
+// auto/rules is the rule-based balanced default (the same pick plain
+// auto's balanced path makes), auto/score is the explicit scored
+// ranking whose note carries the winning score and top factor from the
+// caller's scorer — never an invented number.
+func TestAutoRulesScoreResolve(t *testing.T) {
+	cat := fixedCatalog()
+	pol := sla.DefaultPolicy()
+	// The reversing ranker's first element is the LAST catalog model.
+	rankedFirst := cat[len(cat)-1].Model // xai/grok
+
+	// auto/rules: balanced strategy, and the exact pick plain auto's
+	// balanced path (auto/chat over the same full pool) makes.
+	rules, err := ResolveAutoVariantWithPolicyRankerAndScorer("auto/rules", cat, "", pol, reverseOrderRanker, nil)
+	if err != nil {
+		t.Fatalf("auto/rules: %v", err)
+	}
+	if rules.Strategy != "balanced" {
+		t.Errorf("auto/rules strategy = %q, want balanced", rules.Strategy)
+	}
+	if rules.Model != rankedFirst {
+		t.Errorf("auto/rules model = %q, want %q (the ranker's first, not catalog order)", rules.Model, rankedFirst)
+	}
+	if !strings.Contains(rules.Notes, "rule-based default") {
+		t.Errorf("auto/rules notes %q do not name the rule-based default", rules.Notes)
+	}
+	plain, err := ResolveAutoVariantWithPolicyRankerAndScorer("auto/chat", cat, "", pol, reverseOrderRanker, nil)
+	if err != nil {
+		t.Fatalf("auto/chat: %v", err)
+	}
+	if rules.Model != plain.Model {
+		t.Errorf("auto/rules picked %q but plain-auto balanced (auto/chat) picked %q — they must agree", rules.Model, plain.Model)
+	}
+
+	// auto/score: balanced strategy through the explicit ranker path,
+	// note states the winning score and top factor from the scorer.
+	scorer := func(tier Tier, models []string, winner string) (ScoreDetail, bool) {
+		return ScoreDetail{Score: 0.8123, TopFactor: "quality"}, true
+	}
+	score, err := ResolveAutoVariantWithPolicyRankerAndScorer("auto/score", cat, "", pol, reverseOrderRanker, scorer)
+	if err != nil {
+		t.Fatalf("auto/score: %v", err)
+	}
+	if score.Strategy != "balanced" {
+		t.Errorf("auto/score strategy = %q, want balanced (the score path reuses the balanced strategy)", score.Strategy)
+	}
+	if score.Model != rankedFirst {
+		t.Errorf("auto/score model = %q, want %q (the explicit ranker's first)", score.Model, rankedFirst)
+	}
+	if !strings.Contains(score.Notes, "explicit 16-factor scored ranking") {
+		t.Errorf("auto/score notes %q do not name the explicit scored ranking", score.Notes)
+	}
+	if !strings.Contains(score.Notes, "winning score 0.8123") || !strings.Contains(score.Notes, "top factor quality") {
+		t.Errorf("auto/score notes %q do not state the winning score and top factor", score.Notes)
+	}
+
+	// Without a scorer the pick still happens but the note says the
+	// numeric detail is unavailable — never a fabricated score.
+	noScorer, err := ResolveAutoVariantWithPolicyRankerAndScorer("auto/score", cat, "", pol, reverseOrderRanker, nil)
+	if err != nil {
+		t.Fatalf("auto/score (no scorer): %v", err)
+	}
+	if noScorer.Model != rankedFirst {
+		t.Errorf("auto/score (no scorer) model = %q, want %q", noScorer.Model, rankedFirst)
+	}
+	if !strings.Contains(noScorer.Notes, "score detail unavailable") {
+		t.Errorf("auto/score (no scorer) notes %q do not say the detail is unavailable", noScorer.Notes)
+	}
+	if strings.Contains(noScorer.Notes, "winning score") {
+		t.Errorf("auto/score (no scorer) notes %q claim a winning score with no scorer installed", noScorer.Notes)
+	}
+
+	// Without a ranker the explicit ranking cannot run: catalog order
+	// decides and the note says so (no silent downgrade, no invented
+	// score).
+	noRanker, err := ResolveAutoVariantWithPolicyRankerAndScorer("auto/score", cat, "", pol, nil, scorer)
+	if err != nil {
+		t.Fatalf("auto/score (no ranker): %v", err)
+	}
+	if noRanker.Model != cat[0].Model {
+		t.Errorf("auto/score (no ranker) model = %q, want %q (catalog order)", noRanker.Model, cat[0].Model)
+	}
+	if !strings.Contains(noRanker.Notes, "no silent downgrade") {
+		t.Errorf("auto/score (no ranker) notes %q do not record the honest fallback", noRanker.Notes)
+	}
+
+	// Empty catalog fails closed for both with the honest error.
+	for _, id := range []string{"auto/rules", "auto/score"} {
+		_, err := ResolveAutoVariantWithPolicyRankerAndScorer(id, nil, "", pol, reverseOrderRanker, nil)
+		if err == nil {
+			t.Errorf("%s with an empty catalog: expected an error, got none", id)
+		} else if !strings.Contains(err.Error(), "empty catalog") {
+			t.Errorf("%s empty-catalog error %q does not say empty catalog", id, err.Error())
 		}
 	}
 }

@@ -94,6 +94,8 @@ var (
 	autoLastGoodFn func() string
 	autoRankerMu   sync.RWMutex
 	autoRankerFn   autorouter.ModelRanker
+	autoScorerMu   sync.RWMutex
+	autoScorerFn   autorouter.ScoreReporter
 )
 
 // SetAutoCatalog installs the live variant-catalog supplier: the
@@ -137,6 +139,40 @@ func (e *Engine) autoRanker() autorouter.ModelRanker {
 	fn := autoRankerFn
 	autoRankerMu.RUnlock()
 	return fn
+}
+
+// SetAutoScorer installs the live 16-factor score-detail supplier
+// for auto/score: the same scorer the pool ranker is built from
+// (main.go's rankModels closure — Score16 under DefaultWeights16
+// over the live signals), reporting the winning model's score and
+// top contributing factor for the decision note. A nil scorer
+// clears it: the auto/score note then says the detail is
+// unavailable, never a guessed number. Safe for concurrent use with
+// the request path; install once at startup.
+func SetAutoScorer(fn autorouter.ScoreReporter) {
+	autoScorerMu.Lock()
+	defer autoScorerMu.Unlock()
+	autoScorerFn = fn
+}
+
+// autoScorer returns the installed score-detail reporter, or nil
+// when none is installed.
+func (e *Engine) autoScorer() autorouter.ScoreReporter {
+	autoScorerMu.RLock()
+	fn := autoScorerFn
+	autoScorerMu.RUnlock()
+	return fn
+}
+
+// autoCatalogInstalled reports whether a live-catalog supplier is
+// installed (SetAutoCatalog with a non-nil func). It is distinct
+// from an installed supplier that reports zero candidates: the
+// former means variant dispatch is OFF (the AutoRoute path serves as
+// before), the latter is a fail-closed empty-catalog condition.
+func (e *Engine) autoCatalogInstalled() bool {
+	autoCatalogMu.RLock()
+	defer autoCatalogMu.RUnlock()
+	return autoCatalogFn != nil
 }
 
 // autoLastGood returns the recorded last-good model id, "" when
@@ -235,21 +271,48 @@ func (e *Engine) slaPolicy() sla.Policy {
 // dispatchAutoVariant resolves one request's auto/* model through
 // the Phase C variant resolver. It returns handled=false when the
 // model is not a known variant id, when it is plain "auto" (which
-// needs a prompt classification via the AutoRoute path), or when
-// no live catalog is installed — in all three cases the caller
-// runs the existing AutoRoute path unchanged. When handled, the
-// returned request carries the resolved model and the dispatch
+// needs a prompt classification via the AutoRoute path), or when NO
+// live-catalog supplier is installed — in all three cases the
+// caller runs the existing AutoRoute path unchanged. When handled,
+// the returned request carries the resolved model and the dispatch
 // carries the effective strategy, the panel/ordered list, or the
 // resolver's error (fail-closed: the caller must surface Err,
 // never fall back).
+//
+// An installed supplier that reports an EMPTY catalog is a
+// fail-closed condition, not the "not wired" state: the resolver's
+// own honest empty-catalog error is returned with handled=true, so
+// a known auto/* id can never silently downgrade to another path or
+// a billable model. This covers the flat entry points auto/rules
+// and auto/score as well as every other variant.
 func (e *Engine) dispatchAutoVariant(ctx context.Context, req provider.ChatRequest) (provider.ChatRequest, autoDispatch, bool) {
 	id := strings.TrimSpace(req.Model)
 	if id == "auto" || !autorouter.IsKnownAutoID(id) {
 		return req, autoDispatch{}, false
 	}
+	if !e.autoCatalogInstalled() {
+		// No live-catalog supplier installed: variant dispatch is
+		// off and the existing AutoRoute path serves exactly as
+		// before (the "feature not wired" state).
+		return req, autoDispatch{}, false
+	}
 	catalog := e.liveAutoCatalog()
 	if len(catalog) == 0 {
-		return req, autoDispatch{}, false
+		// A supplier IS installed but reports nothing to score. That
+		// is a fail-closed condition, never a silent downgrade: the
+		// resolver's own honest empty-catalog error is surfaced and
+		// the request fails — it never falls open to another path or
+		// a billable model.
+		_, err := autorouter.ResolveAutoVariantWithPolicyRankerAndScorer(id, catalog, e.autoLastGood(), e.slaPolicy(), e.autoRanker(), e.autoScorer())
+		if err == nil {
+			err = fmt.Errorf("%s: empty catalog: no model to resolve", id)
+		}
+		dec := autorouter.Decision{VirtualModel: id, Reason: err.Error()}
+		e.setLastAutoDecision(&dec)
+		if att := AttributionFrom(ctx); att != nil {
+			att.PublishDecision(&dec)
+		}
+		return req, autoDispatch{Err: err}, true
 	}
 	// auto/nadir (M3 Area 1, PARITY row 396): model selection
 	// needs a live decision endpoint, so it cannot go through
@@ -270,7 +333,7 @@ func (e *Engine) dispatchAutoVariant(ctx context.Context, req provider.ChatReque
 		req.Model = model
 		return req, autoDispatch{Strategy: "nadir", Ordered: ordered, OrderedExplicit: len(ordered) > 1}, true
 	}
-	res, err := autorouter.ResolveAutoVariantWithPolicyAndRanker(id, catalog, e.autoLastGood(), e.slaPolicy(), e.autoRanker())
+	res, err := autorouter.ResolveAutoVariantWithPolicyRankerAndScorer(id, catalog, e.autoLastGood(), e.slaPolicy(), e.autoRanker(), e.autoScorer())
 	if err != nil {
 		dec := autorouter.Decision{VirtualModel: id, Reason: err.Error()}
 		e.setLastAutoDecision(&dec)

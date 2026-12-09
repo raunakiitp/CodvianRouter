@@ -206,8 +206,8 @@ func TestUtteranceDefaultsPresent(t *testing.T) {
 			t.Errorf("tier %s has no utterances", tier)
 		}
 	}
-	if got := len(VirtualModels); got != 6 {
-		t.Errorf("VirtualModels = %d entries; want 6", got)
+	if got := len(VirtualModels); got != 8 {
+		t.Errorf("VirtualModels = %d entries; want 8", got)
 	}
 	for _, name := range VirtualModels {
 		if !IsVirtualModel(name) {
