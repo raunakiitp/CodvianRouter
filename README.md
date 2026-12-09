@@ -689,10 +689,11 @@ ledger's own usage rows, not estimated twice. Re-run with
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 <<<<<<< HEAD
 >>>>>>> 12550a9 (feat(oauth): wire interactive OAuth for openference, kilocode, megabrain, workbuddy (lane G5))
-- **66 packages with tests** (of **67** packages), **6,087 test functions** (6,087 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **66 packages with tests** (of **67** packages), **6,091 test functions** (6,091 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 =======
 - **66 packages with tests** (of **67** packages), **6,082 test functions** (6,082 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 >>>>>>> 46493f7 (gap(G8): persistent terminal states for dead credentials)
@@ -721,6 +722,9 @@ ledger's own usage rows, not estimated twice. Re-run with
 - **66 packages with tests** (of **67** packages), **6,079 test functions** (6,079 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 >>>>>>> 136f558 (gap(G10): add auto/rules and auto/score entry points)
 >>>>>>> be33f4a (gap(G10): add auto/rules and auto/score entry points)
+=======
+- **66 packages with tests** (of **67** packages), **6,077 test functions** (6,077 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+>>>>>>> 27ce4c3 (gap(G9): feed live output quality into routing scores)
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

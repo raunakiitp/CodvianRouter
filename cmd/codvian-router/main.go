@@ -3491,6 +3491,14 @@ func openStack(opts options) (*stack, error) {
 				// Hierarchical fallback: pair eval -> model eval -> pair success rate -> provider success rate -> neutral
 				qualityScore := computeQualityScore(engine, providerID, model, st.SuccessRate, evalSignal.get())
 				sig.QualityScore = qualityScore
+				// Lane G9: the measured fraction of usable outputs for
+				// THIS pair (1 - defective/outputs), a distinct signal
+				// from success rate/quality. Unknown (below the
+				// evidence floor) stays 0 => neutral 0.45 at the
+				// scorer, never a fabricated value.
+				if oq, _, known := engine.OutputQualityFor(providerID, model); known {
+					sig.OutputQuality = oq
+				}
 				// Attempt count from the pair stats (per pair, not per provider)
 				sig.Attempts = st.Attempts
 				// Live attempt stats are authoritative: skip the

@@ -86,6 +86,18 @@ type Signals struct {
 	// failed) cannot be distinguished from "no signal" and is
 	// treated the same way.
 	QualityScore float64
+	// OutputQuality is the MEASURED fraction of completed outputs
+	// that were usable (not defective), 0..1 — a DISTINCT signal from
+	// QualityScore. QualityScore asks "did the call succeed?";
+	// OutputQuality asks "was the successful output usable?" — not an
+	// empty success, not a refusal, not truncated, not a malformed
+	// tool call, and not invalid JSON when JSON was requested (see
+	// scoring.ClassifyOutput). 0 means unknown (no observation, or
+	// fewer than scoring.OutputQualityMinSamples of them), the same
+	// convention as QualityScore. The caller supplies it from the
+	// router's live per-(provider, model) output-quality record
+	// (router.Engine.OutputQualityFor).
+	OutputQuality float64
 	// Eval is the per-model quality signal derived from scheduled
 	// evaluation results (internal/eval, Store.ModelSignal): the mean
 	// pass rate and latency over recent completed runs attributed to
@@ -1061,6 +1073,11 @@ func Inputs16FromSignals(s Signals) SixteenInputs {
 	} else {
 		in.QualityScore = s.QualityScore
 	}
+	// Output quality is a SEPARATE measured signal (usable outputs vs
+	// merely successful calls). The caller sets it from the router's
+	// live record; 0 means unknown (neutral 0.45), never a fabricated
+	// value, matching the QualityScore convention above.
+	in.OutputQuality = s.OutputQuality
 	return in
 }
 

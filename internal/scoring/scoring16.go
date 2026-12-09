@@ -173,6 +173,20 @@ type SixteenInputs struct {
 	// -> the package's UnknownQualityScore (0.45), via
 	// qualityComponent.
 	QualityScore float64
+	// OutputQuality is the measured fraction of completed outputs
+	// that were NOT defective, 0..1 (1 - defective/outputs, see
+	// ClassifyOutput / OutputQualityFromCounts). It is a DISTINCT
+	// signal from QualityScore: QualityScore asks "did the call
+	// succeed?", OutputQuality asks "was the successful output
+	// usable?" — not empty on a success status, not a refusal, not
+	// truncated, not a malformed tool call, and not invalid JSON
+	// when JSON was requested. 0 means unknown (no observation, or
+	// fewer than OutputQualityMinSamples of them) -> the package's
+	// UnknownOutputQuality (0.45), the same convention as
+	// QualityScore; a genuinely measured 0 cannot be told apart
+	// from "no signal" and reads the same way, exactly like
+	// QualityScore.
+	OutputQuality float64
 	// LatencyStdDevMs is the standard deviation of the candidate's
 	// latency in ms. Negative means unknown -> neutral 0.5.
 	LatencyStdDevMs float64
@@ -261,6 +275,7 @@ type Factors16 struct {
 	ResetWindowAffinity float64
 	ConnectionDensity   float64
 	Quality             float64
+	OutputQuality       float64
 	Reliability         float64
 }
 
@@ -283,6 +298,7 @@ type Weights16 struct {
 	ResetWindowAffinity float64
 	ConnectionDensity   float64
 	Quality             float64
+	OutputQuality       float64
 	Reliability         float64
 }
 
@@ -292,7 +308,7 @@ func (w Weights16) Sum() float64 {
 		w.TaskFit + w.Stability + w.TierPriority + w.TierAffinity +
 		w.SpecificityMatch + w.ContextAffinity + w.CacheAffinity +
 		w.SessionAffinity + w.ResetWindowAffinity + w.ConnectionDensity +
-		w.Quality + w.Reliability
+		w.Quality + w.OutputQuality + w.Reliability
 }
 
 // NormalizeWeights16 scales w to sum to 1. It reports false when the
@@ -304,7 +320,7 @@ func NormalizeWeights16(w Weights16) (Weights16, bool) {
 		w.Quota, w.Health, w.CostInv, w.LatencyInv, w.TaskFit,
 		w.Stability, w.TierPriority, w.TierAffinity, w.SpecificityMatch,
 		w.ContextAffinity, w.CacheAffinity, w.SessionAffinity,
-		w.ResetWindowAffinity, w.ConnectionDensity, w.Quality, w.Reliability,
+		w.ResetWindowAffinity, w.ConnectionDensity, w.Quality, w.OutputQuality, w.Reliability,
 	}
 	total := 0.0
 	for _, p := range parts {
@@ -328,7 +344,8 @@ func NormalizeWeights16(w Weights16) (Weights16, bool) {
 		SessionAffinity:     w.SessionAffinity * scale,
 		ResetWindowAffinity: w.ResetWindowAffinity * scale,
 		ConnectionDensity:   w.ConnectionDensity * scale,
-		Quality:             w.Quality * scale, Reliability: w.Reliability * scale,
+		Quality:             w.Quality * scale, OutputQuality: w.OutputQuality * scale,
+		Reliability: w.Reliability * scale,
 	}, true
 }
 
@@ -397,7 +414,7 @@ var DefaultWeights16 = Weights16{
 	TaskFit: 0.06665976, Stability: 0.04164048, TierPriority: 0.04164048,
 	TierAffinity: 0.04164048, SpecificityMatch: 0.04164048, ContextAffinity: 0.04164048,
 	CacheAffinity: 0.0476, SessionAffinity: 0.04164048, ResetWindowAffinity: 0.0476,
-	ConnectionDensity: 0.04164048, Quality: 0.026244, Reliability: 0.03,
+	ConnectionDensity: 0.04164048, Quality: 0.013122, OutputQuality: 0.013122, Reliability: 0.03,
 }
 
 // ModePacks is the sector-typical MODE_PACKS (modePacks.ts), keyed by
@@ -482,42 +499,42 @@ var ModePacks = map[string]Weights16{
 		TaskFit: 0.08613696, Stability: 0, TierPriority: 0.03402048,
 		TierAffinity: 0, SpecificityMatch: 0, ContextAffinity: 0.0085956,
 		CacheAffinity: 0.04759524, SessionAffinity: 0.04306848, ResetWindowAffinity: 0.04759524,
-		ConnectionDensity: 0.04306848, Quality: 0.018096, Reliability: 0.027144,
+		ConnectionDensity: 0.04306848, Quality: 0.009048, OutputQuality: 0.009048, Reliability: 0.027144,
 	},
 	"cost-saver": {
 		Quota: 0.10251384, Health: 0.1637688, CostInv: 0.30075552, LatencyInv: 0.04306848,
 		TaskFit: 0.08613696, Stability: 0.04306848, TierPriority: 0.03402048,
 		TierAffinity: 0, SpecificityMatch: 0, ContextAffinity: 0,
 		CacheAffinity: 0.04759524, SessionAffinity: 0.04306848, ResetWindowAffinity: 0.04759524,
-		ConnectionDensity: 0.04306848, Quality: 0.018096, Reliability: 0.027144,
+		ConnectionDensity: 0.04306848, Quality: 0.009048, OutputQuality: 0.009048, Reliability: 0.027144,
 	},
 	"quality-first": {
 		Quota: 0.06804096, Health: 0.15508272, CostInv: 0.02497248, LatencyInv: 0.04306848,
 		TaskFit: 0.31885152, Stability: 0.12929592, TierPriority: 0.02497248,
 		TierAffinity: 0, SpecificityMatch: 0, ContextAffinity: 0,
 		CacheAffinity: 0.04759524, SessionAffinity: 0.04306848, ResetWindowAffinity: 0.04759524,
-		ConnectionDensity: 0.04306848, Quality: 0.027144, Reliability: 0.027144,
+		ConnectionDensity: 0.04306848, Quality: 0.013572, OutputQuality: 0.013572, Reliability: 0.027144,
 	},
 	"offline-friendly": {
 		Quota: 0.30075552, Health: 0.24131016, CostInv: 0.06804096, LatencyInv: 0.04306848,
 		TaskFit: 0, Stability: 0.08613696, TierPriority: 0.03402048,
 		TierAffinity: 0, SpecificityMatch: 0, ContextAffinity: 0,
 		CacheAffinity: 0.04759524, SessionAffinity: 0.04306848, ResetWindowAffinity: 0.04759524,
-		ConnectionDensity: 0.04306848, Quality: 0.018096, Reliability: 0.027144,
+		ConnectionDensity: 0.04306848, Quality: 0.009048, OutputQuality: 0.009048, Reliability: 0.027144,
 	},
 	"reliability-first": {
 		Quota: 0.10251384, Health: 0.31885152, CostInv: 0.01637688, LatencyInv: 0.04306848,
 		TaskFit: 0.08613696, Stability: 0.1723644, TierPriority: 0.02497248,
 		TierAffinity: 0, SpecificityMatch: 0, ContextAffinity: 0,
 		CacheAffinity: 0.04759524, SessionAffinity: 0.04306848, ResetWindowAffinity: 0.04759524,
-		ConnectionDensity: 0.04306848, Quality: 0.018096, Reliability: 0.036192,
+		ConnectionDensity: 0.04306848, Quality: 0.009048, OutputQuality: 0.009048, Reliability: 0.036192,
 	},
 	"chaos-mode": {
 		Quota: 0.03402048, Health: 0.36192, CostInv: 0.0126672, LatencyInv: 0.01682928,
 		TaskFit: 0.1723644, Stability: 0.15508272, TierPriority: 0.0036192,
 		TierAffinity: 0, SpecificityMatch: 0, ContextAffinity: 0.01682928,
 		CacheAffinity: 0.04759524, SessionAffinity: 0.04306848, ResetWindowAffinity: 0.04759524,
-		ConnectionDensity: 0.04306848, Quality: 0.018096, Reliability: 0.027144,
+		ConnectionDensity: 0.04306848, Quality: 0.009048, OutputQuality: 0.009048, Reliability: 0.027144,
 	},
 }
 
@@ -827,6 +844,22 @@ func FactorQuality(in SixteenInputs) float64 {
 	return qualityComponent(in.QualityScore)
 }
 
+// FactorOutputQuality scores the measured fraction of usable outputs,
+// 0..1 (1 - defective/outputs). OutputQuality 0 means unknown (no
+// observation, or fewer than OutputQualityMinSamples) -> the package's
+// UnknownOutputQuality (0.45), the same convention as FactorQuality.
+// This is a DISTINCT factor from quality: a provider can complete every
+// call (quality 1) and still return empty, refused or truncated bodies
+// (low output quality), and only this factor sees that. A measured 0
+// (every output defective) cannot be told apart from "no signal" and
+// reads the same way, exactly like FactorQuality.
+func FactorOutputQuality(in SixteenInputs) float64 {
+	if in.OutputQuality <= 0 || math.IsNaN(in.OutputQuality) {
+		return UnknownOutputQuality
+	}
+	return clamp01(in.OutputQuality)
+}
+
 // FactorReliability scores the observed success share: the
 // SuccessRate itself, 0..1. 1 -> 1, 0 (every attempt failed) -> 0,
 // unknown (negative) -> 0.5.
@@ -861,6 +894,7 @@ func ComputeFactors16(c Candidate, in SixteenInputs) Factors16 {
 		ResetWindowAffinity: FactorResetWindowAffinity(in),
 		ConnectionDensity:   FactorConnectionDensity(in),
 		Quality:             FactorQuality(in),
+		OutputQuality:       FactorOutputQuality(in),
 		Reliability:         FactorReliability(in),
 	}
 }
@@ -893,6 +927,7 @@ func Score16(c Candidate, in SixteenInputs, w Weights16) float64 {
 			nw.ResetWindowAffinity*f.ResetWindowAffinity +
 			nw.ConnectionDensity*f.ConnectionDensity +
 			nw.Quality*f.Quality +
+			nw.OutputQuality*f.OutputQuality +
 			nw.Reliability*f.Reliability,
 	)
 }
