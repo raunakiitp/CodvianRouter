@@ -3252,7 +3252,7 @@ resp = client.chat.completions.create(
                     </div>
                     <div class="set-row">
                       <div class="txt"><b>Bridge toggle</b><span class="mono">Config key: <span class="mono">bridges.describe.enabled</span> (master switch: <span class="mono">bridges.enable</span>)</span></div>
-                      <button class="switch" id="mbToggle-vision" role="switch" aria-label="Enable vision bridging" aria-checked="false"></button>
+                      <button class="mb-toggle" id="mbToggle-vision" role="switch" aria-label="Enable vision bridging" aria-checked="false"></button>
                     </div>
                     <div class="set-row">
                       <div class="txt"><b>Models / endpoints it can use</b><span id="mbModel-vision">…</span></div>
@@ -3272,7 +3272,7 @@ resp = client.chat.completions.create(
                     </div>
                     <div class="set-row">
                       <div class="txt"><b>Bridge toggle</b><span class="mono">Config key: <span class="mono">bridges.transcribe.enabled</span> (master switch: <span class="mono">bridges.enable</span>)</span></div>
-                      <button class="switch" id="mbToggle-audio" role="switch" aria-label="Enable audio bridging" aria-checked="false"></button>
+                      <button class="mb-toggle" id="mbToggle-audio" role="switch" aria-label="Enable audio bridging" aria-checked="false"></button>
                     </div>
                     <div class="set-row">
                       <div class="txt"><b>Models / endpoints it can use</b><span id="mbModel-audio">…</span></div>
@@ -3292,7 +3292,7 @@ resp = client.chat.completions.create(
                     </div>
                     <div class="set-row">
                       <div class="txt"><b>Bridge toggle</b><span class="mono">Config key: <span class="mono">bridges.video</span> (master switch: <span class="mono">bridges.enable</span>)</span></div>
-                      <button class="switch" id="mbToggle-video" role="switch" aria-label="Enable video bridging" aria-checked="false"></button>
+                      <button class="mb-toggle" id="mbToggle-video" role="switch" aria-label="Enable video bridging" aria-checked="false"></button>
                     </div>
                     <div class="set-row">
                       <div class="txt"><b>Endpoint it can use</b><span id="mbModel-video">Video extraction + frame drilldown: POST /v1/modality/video/extract, GET /v1/modality/video/handles/{id}/frames/{n}</span></div>

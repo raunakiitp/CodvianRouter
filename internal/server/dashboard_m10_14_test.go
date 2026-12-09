@@ -226,7 +226,7 @@ func TestDashboardM10_14FoldedIntoSettings(t *testing.T) {
 		`function loadGuard()`,
 		`function loadGuardrails()`,
 		`function loadSettingsStatus()`,
-		`if(view === "settings"){ loadStrategies(); loadHeadless(); loadGuard(); loadGuardrails(); loadSettingsStatus(); }`,
+		`if(view === "settings"){ loadStrategies(); loadHeadless(); loadGuard(); loadGuardrails(); loadSettingsStatus(); loadModalityBridge(); }`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("served script lacks %q", want)
