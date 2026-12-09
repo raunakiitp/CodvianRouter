@@ -78,7 +78,7 @@ const (
 //     lives on a different host from the inference API, so the spec
 //     carries the absolute URL).
 func Specs() map[string]Spec {
-	return map[string]Spec{
+	specs := map[string]Spec{
 		"openrouter": {
 			Provider: "openrouter",
 			Path:     "/key",
@@ -117,6 +117,14 @@ func Specs() map[string]Spec {
 			Parse:    parseChutesBalance,
 		},
 	}
+	// The breadth set: one live spec + dedicated parser per provider
+	// that publishes a usage / quota / balance endpoint (see
+	// providers_live.go). A provider absent from both maps has no
+	// fetcher, so its quota stays unknown — never read as headroom.
+	for id, spec := range liveSpecs() {
+		specs[id] = spec
+	}
+	return specs
 }
 
 // SpecFor returns the shipped spec for one provider id.

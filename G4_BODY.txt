@@ -1,0 +1,19 @@
+## Gap
+Key-creation URLs came from a sector-baseline seed map (18 entries)
+instead of per-entry literals on the catalog entries.
+
+## Change
+The 18 seed-map URLs are converted to per-entry KeyCreationURL
+literals, and 19 more per-entry URLs are recorded from each provider's
+own docs (console / manage / apikey pages). The seed map is now empty;
+the TestKeyCreationURLs pin is raised 18 -> 37. Providers with no key
+page (local, no-auth, web-cookie categories) record no URL.
+
+## Note on provenance
+The original lane branch (4e295ed) was based on a stale A11-era ref;
+this branch cherry-picks its content onto current main and re-verifies.
+
+## Acceptance
+go test ./internal/catalog/ -run TestKeyCreationURLs -count=1 -> ok on
+a fresh clone of current main. Build + vet clean; tree test count
+6,064 matches the README pin.

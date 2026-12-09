@@ -1,0 +1,21 @@
+## Gap
+Session-dedup existed as an engine (B4-23) and as a server pre-pass, but
+DefaultAvailability().SessionDedup reported false and no named mode
+included the step, so the mode layer never deduped.
+
+## Change
+DefaultAvailability().SessionDedup is now true: the engine runs in the
+mode pipelines, and without a configured cross-turn store
+DeduplicateSession no-ops. ResolveMode adds the step to standard,
+aggressive, ultra and stacked after the lossless prefix; lite stays the
+pure lossless 3-step, rtk is exactly the filter, off is nothing.
+ApplyWithOptions runs the step and records StepSessionDedup only on a
+real change. Stale unavailableReason text corrected; pinned step lists
+and the escalation-ladder live map updated to match.
+
+## Acceptance
+TestNamedModeSessionDedup pins availability and pipeline shape for all
+seven modes. TestNamedModeSessionDedupRuns proves the step runs through
+ApplyWithOptions across two turns of one session and no-ops without a
+store. Both PASS on a fresh clone of current main; count pinned 6,066,
+verified by TestCLIDocsReadmeTestFuncCount.

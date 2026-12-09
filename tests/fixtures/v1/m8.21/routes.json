@@ -812,6 +812,16 @@
     "bootstrap": false
   },
   {
+    "method": "GET",
+    "path": "/dashboard/quota/{provider}",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Self-contained operator page for one provider's live quota: the server-side rendered reading and the consented-lending form. Every value comes from the live fetcher; a provider with no usage endpoint shows unavailable.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
     "method": "POST",
     "path": "/dashboard/quota-pools",
     "tier": "MANAGEMENT",
@@ -2427,6 +2437,38 @@
     "description": "Authenticated gateway-key introspection: the caller's key id/fingerprint, created/expiry, spend this period, budget remaining, traffic limits and live usage \u2014 never the key value itself. Gateway-key auth required; an expired key answers 401 naming the expiry.",
     "auth_exempt": false,
     "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/v1/me/usage",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Self-service live usage: one row per provider with a live quota fetcher, each carrying the reading fetched from the provider's own usage endpoint or an explicit unavailable state. Never a static figure; any authenticated key may read it.",
+    "auth_exempt": false,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/v1/me/quota/{provider}",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Self-service live quota for one provider: the reading the zero-spend gate uses (unit, remaining, limit, fraction, reset, source) plus the operator's lending consent. A provider with no live usage endpoint answers 404 and a failed fetch answers 502, never a zero balance. Any authenticated key.",
+    "auth_exempt": false,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/me/quota/{provider}",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Records consented lending for one provider: body {\"lend\": bool, \"reserve\": number} sets whether unused quota above the reserve may be offered to the shared pool, and returns the live reading beside the consent. Lend defaults off; admin scope required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
     "bootstrap": false
   },
   {

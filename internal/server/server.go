@@ -632,9 +632,19 @@ type Server struct {
 	// (B2-15, autocombo_route.go): operator-managed JSON in
 	// cfg.DataDir (in-memory empty when cfg is nil or has no data
 	// dir). autoOverridesMu guards its lazy creation.
-	autoOverridesMu        sync.Mutex
-	autoOverrides          *autoCandidateOverrideStore
-	registry               ModelRegistry
+	autoOverridesMu sync.Mutex
+	autoOverrides   *autoCandidateOverrideStore
+	registry        ModelRegistry
+	// quotaService is the LIVE quota service (G6 self-service
+	// surface): the SAME service the zero-spend verifier reads, so
+	// the per-provider figure the operator sees is the one the
+	// router acted on. Nil = the surface answers 503, never an
+	// invented number.
+	quotaService quotaSurface
+	// quotaConsentMu guards quotaConsent, the per-provider lending
+	// consent the PATCH route records (G6 "consented lending").
+	quotaConsentMu         sync.Mutex
+	quotaConsent           map[string]quotaConsent
 	dashboardProviders     DashboardProviderLister // nil = no provider feed
 	providerAdder          ProviderAdder           // nil = POST /api/providers answers 503; set by WithProviderRegistry
 	providerAddedHook      ProviderAddedHook       // nil = added providers do not route until restart (honest routing_live=false)
@@ -1958,6 +1968,9 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/dashboard/key-budgets", s.handleKeyBudgetUpdate)
 	s.register(mux, "GET", "/dashboard/quota-pools", s.handleQuotaPools)
 	s.register(mux, "POST", "/dashboard/quota-pools", s.handleQuotaPoolUpdate)
+	// G6: the per-provider live quota page (self-contained HTML; the
+	// reading is rendered server-side from the live fetcher).
+	s.register(mux, "GET", "/dashboard/quota/{provider}", s.handleQuotaProviderPage)
 	s.register(mux, "GET", "/dashboard/quota-schedules", s.handleQuotaSchedules)
 	s.register(mux, "POST", "/dashboard/quota-schedules", s.handleQuotaScheduleUpdate)
 	s.register(mux, "GET", "/dashboard/internal-budgets", s.handleInternalBudgets)
@@ -2186,6 +2199,12 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "DELETE", "/v1/batches/delete-completed", s.handleBatches)
 	s.register(mux, "GET", "/v1/me/status", s.handleMeStatus)
 	s.register(mux, "GET", "/v1/me/sessions", s.handleMeSessions)
+	// G6 self-service quota surface: the live reading per provider,
+	// the usage rollup, and the consented-lending PATCH. Every value
+	// comes from the live quota service the zero-spend gate reads.
+	s.register(mux, "GET", "/v1/me/usage", s.handleMyUsage)
+	s.register(mux, "GET", "/v1/me/quota/{provider}", s.handleMyQuotaProvider)
+	s.register(mux, "PATCH", "/api/v1/me/quota/{provider}", s.handleMyQuotaConsent)
 	// M8.11 session detail + pre-flight quota check.
 	s.register(mux, "GET", "/v1/me/sessions/{id}", s.handleMeSessionDetail)
 	s.register(mux, "POST", "/v1/quotas/check", s.handleQuotasCheck)
