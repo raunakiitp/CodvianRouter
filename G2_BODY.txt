@@ -1,0 +1,21 @@
+## Gap
+The 37 web-cookie surfaces had no real execution path: 0 documented
+endpoints, 4 community entries, and no headless-browser dependency, so
+every surface answered ErrEndpointUndocumented.
+
+## Change
+- internal/webexec/browser.go: chromedp v0.24.6 + cdproto headless
+  driver on the BrowserSessionFactory seam (RegisterBrowserFactory);
+  capture-only - cookies + per-origin localStorage, no MITM, no root
+  CA, no stealth; risk-acknowledgement gate untouched
+- internal/webexec/browser_test.go: driver launch/load/close clean and
+  idempotent; captured state replays against real executors
+- surface_test.go: TestWebCookieSurfacesAllLive - all 37 surfaces
+  executed live per-ID against loopback mock surfaces with the driver
+  registered: zero ErrEndpointUndocumented
+- docs + README: executor documented, feature-status rows corrected
+
+## Acceptance
+go test ./internal/webexec/... -run TestWebCookieSurfacesAllLive -count=1
+-> ok on a fresh clone of current main. Count pinned 6,072, verified by
+TestCLIDocsReadmeTestFuncCount.

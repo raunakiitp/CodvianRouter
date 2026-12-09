@@ -1,0 +1,22 @@
+## Gap
+No session-limit reset handling existed: a Claude OAuth credential that
+hit its 5-hour limit stayed excluded only by a generic transient
+cooldown, and the banked-window remainder was never claimed into the
+new window.
+
+## Change
+- internal/oauth/sessionlimit.go: SessionLimitTracker records
+  (provider, key, resetAt), excludes until the reset, auto re-enables
+  after (no manual step); a zero reset time records only a transient
+  cooldown - never an invented reset; trace name session-limit-reset
+  with reset_at
+- internal/ledger/bankedreset.go: ClaimBankedReset carries the unused
+  remainder of the old 5-hour window into the new one, capped at one
+  window, Claude-only (bankedResetProvider), recorded in
+  learned_rate_limits as kind banked-reset
+- README: test-count pin at 6,069
+
+## Acceptance
+TestClaudeSessionReset, TestClaudeSessionResetNoTime,
+TestClaudeBankedResetClaim - all PASS on a fresh clone of current
+main. Build clean, count verified by TestCLIDocsReadmeTestFuncCount.

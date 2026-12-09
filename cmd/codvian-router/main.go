@@ -1589,8 +1589,12 @@ type stack struct {
 	// Server's EvalModelSignal into it once the Server exists.
 	evalSignal *evalSignalHolder
 	serving    server.Engine // degrade-wrapped engine: what serve() serves
-	exact      cache.ExactStore
-	semantic   cache.SemanticStore
+	// quota is the live quota service built in openStack (G6): the
+	// self-service surface and the zero-spend verifier read the SAME
+	// fetchers + cache.
+	quota    *quota.Service
+	exact    cache.ExactStore
+	semantic cache.SemanticStore
 	// persistExact / persistSemantic are the persistent wrappers
 	// behind exact / semantic when persistence is configured
 	// (nil = memory-only). Kept so the shutdown path can run a
@@ -5218,6 +5222,7 @@ func openStack(opts options) (*stack, error) {
 		cfg: cfg, path: path, listen: listen,
 		reg: reg, clients: clients,
 		engine: engine, serving: serving, exact: exact, semantic: semantic,
+		quota:        quotaService,
 		evalSignal:   evalSignal,
 		persistExact: persistExact, persistSemantic: persistSemantic, persistReasoning: persistReasoning,
 		autoRouter:   autoRouter,
@@ -5838,6 +5843,11 @@ func runServe(opts options) int {
 		// reads (built from it on demand), so the two can never
 		// disagree about a model's recorded capabilities.
 		server.WithCapabilityRegistry(st.reg),
+		// G6 self-service quota surface: the live quota service built
+		// above (the same fetchers + cache the zero-spend verifier
+		// reads) backs GET /v1/me/usage, GET /v1/me/quota/{provider},
+		// PATCH /api/v1/me/quota/{provider} and the dashboard page.
+		server.WithQuotaService(st.quota),
 		server.WithShortlist(st.cfg.Shortlist),
 		// Native relay + readiness (CHECKLIST 143-144): the
 		// readiness gate above; cache-serving on, with the gateway

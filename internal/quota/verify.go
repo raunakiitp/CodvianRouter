@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -266,4 +267,48 @@ func IsLoopbackURL(raw string) bool {
 // provider, or nil when the provider has no live usage endpoint.
 func FetcherFor(providerID, baseURL, apiKey string, client *http.Client) Fetcher {
 	return NewFetcher(providerID, baseURL, apiKey, client)
+}
+
+// ReadingFor returns the LIVE cached reading for one provider.
+//
+// It returns ErrNoFetcher when the provider publishes no live usage
+// endpoint, and the fetcher's own error when the last fetch failed —
+// never a fabricated zero reading. A reading is served from the cache
+// under the same TTL / stale-while-revalidate rules the verification
+// path uses, so the self-service surface and the zero-spend gate read
+// the ONE live observation.
+func (s *Service) ReadingFor(ctx context.Context, providerID string) (Reading, error) {
+	if s == nil {
+		return Reading{}, ErrNoFetcher
+	}
+	f, ok := s.fetchers[providerID]
+	if !ok {
+		return Reading{}, ErrNoFetcher
+	}
+	return s.cache.Get(ctx, f)
+}
+
+// HasFetcher reports whether the provider has a live usage endpoint in
+// the shipped set.
+func (s *Service) HasFetcher(providerID string) bool {
+	if s == nil {
+		return false
+	}
+	_, ok := s.fetchers[providerID]
+	return ok
+}
+
+// ProviderIDs returns the ids with a live fetcher, sorted. The bridge
+// the self-service surface walks to enumerate every measurable
+// provider — always the live set, never a hard-coded list.
+func (s *Service) ProviderIDs() []string {
+	if s == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(s.fetchers))
+	for id := range s.fetchers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }

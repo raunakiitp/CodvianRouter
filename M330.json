@@ -1,0 +1,1 @@
+{"merge_method":"merge","commit_title":"gap(G23): add compression-budget CI gate with 2 percent ratchet (#330)","commit_message":"Checked-in factor ratchet + gate test on the fixed 13-case real-BPE corpus + compression-budget CI job. Both gate proofs verified (pass on pins, fail on deliberate shift); the temporary shift commit was reverted before merge."}
