@@ -1510,9 +1510,13 @@ func reasoningToolCallRefs(calls []provider.ToolCall) []cache.ReasoningToolCall 
 //     protection from THIS layer (the router's own store still
 //     captures it — internal/router/reasoning.go applies no
 //     temperature gate).
-//   - Responses requests are excluded (a Responses create mints
-//     a distinct stateful object per call; its reasoning belongs
-//     to that object, not to a replayable transcript).
+//   - Responses requests are INCLUDED (G14): the gateway never
+//     sends a Responses request upstream — it translates the
+//     call into a plain chat request and holds the transcript
+//     itself — so a Responses create or continuation has the
+//     same replayable transcript as a chat completion, and
+//     reasoning captured on one Responses turn is injected on
+//     the next exactly like chat completions.
 //   - A bypass / no-store request never stores (per-request
 //     cache controls, same as the content layers).
 //   - A routing-contract request never stores (same rule as
@@ -1550,9 +1554,6 @@ func (e *StaleEngine) storeReasoning(ctx context.Context, req provider.ChatReque
 	rc := e.reasoningCache
 	e.mu.Unlock()
 	if rc == nil || resp == nil || resp.Reasoning == nil || resp.Reasoning.Empty() {
-		return
-	}
-	if req.Endpoint == provider.EndpointResponses || req.PreviousResponseID != "" {
 		return
 	}
 	if !req.CacheControls.AllowStore() {
@@ -1627,8 +1628,12 @@ func reasoningHasOpaquePayload(st *reasoning.State) bool {
 // for X-Codvian-Cache purposes — no response is served from
 // cache — so it touches neither LastCacheHit nor the metrics.
 //
-// Gates: Responses requests and routing-contract requests are
-// excluded, for the same reasons as storeReasoning. A bypass
+// Gates: routing-contract requests are excluded, for the same
+// reason as storeReasoning. Responses requests are NOT excluded
+// (G14): they take part in the same capture + inject flow as chat
+// completions — the gateway never sends a Responses request
+// upstream, so there is no upstream-held state a replay could
+// double-apply. A bypass
 // request is NOT excluded: bypass means "no cached ANSWER", and
 // injection restores protocol-required state for a call that
 // still goes upstream — without it the call would 400, not
@@ -1663,9 +1668,6 @@ func (e *StaleEngine) injectReasoning(ctx context.Context, req provider.ChatRequ
 	rc := e.reasoningCache
 	e.mu.Unlock()
 	if rc == nil || len(req.Messages) == 0 {
-		return req
-	}
-	if req.Endpoint == provider.EndpointResponses || req.PreviousResponseID != "" {
 		return req
 	}
 	if hasRoutingContract(req) {
