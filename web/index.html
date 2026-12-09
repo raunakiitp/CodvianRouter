@@ -6275,7 +6275,11 @@ function mbStat(mod, name, n){
   if(el) el.textContent = n == null ? "—" : String(n);
 }
 function loadModalityBridge(){
-  fetch("/dashboard/feeds/modality-bridge").then(function(r){
+  var keyEl = $("#mbKeyInput");
+  var key = keyEl ? keyEl.value.trim() : "";
+  fetch("/dashboard/feeds/modality-bridge", {
+    headers: {"Authorization": "Bearer " + key}
+  }).then(function(r){
     if(!r.ok) throw new Error("HTTP "+r.status);
     return r.json();
   }).then(function(d){
