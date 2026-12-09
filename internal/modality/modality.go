@@ -446,6 +446,12 @@ func isMediaPart(p provider.ContentPart, mod Modality) bool {
 	}
 }
 
+// IsMediaPart is the exported form of isMediaPart: the router uses it to
+// locate the media parts of one modality in a request.
+func IsMediaPart(p provider.ContentPart, mod Modality) bool {
+	return isMediaPart(p, mod)
+}
+
 // DescribePrompt is the instruction sent to a capable model with
 // the media parts: describe what the media shows (vision/video)
 // or transcribe it exactly (audio). The reply is text only — the
@@ -878,4 +884,78 @@ func DescribeMedia(ctx context.Context, d MediaDescriber, cache *Cache, stats *S
 		descs = append(descs, Description{MsgIdx: mp.msgIdx, PartIdx: mp.partIdx, Text: text})
 	}
 	return ReplaceMedia(msgs, mod, descs), len(descs), nil
+}
+
+// TranscribeFunc transcribes one media part's payload through the same
+// engine as POST /v1/audio/transcriptions and returns the transcript text.
+type TranscribeFunc func(ctx context.Context, part provider.ContentPart, payload MediaPayloadEntry) (string, error)
+
+// DescribeFramesFunc returns one video part's frame description from the
+// G27 video bridge: frame extraction plus vision describe of the frames.
+type DescribeFramesFunc func(ctx context.Context, part provider.ContentPart, payload MediaPayloadEntry) (string, error)
+
+// MediaPayloadEntry is one media part's payload the wire does not carry:
+// input_audio base64 data (+ format) or a video_url/video URL.
+type MediaPayloadEntry = provider.MediaPayloadEntry
+
+// TranscribeMedia is the chat-path in-pipeline transcribe step: each media
+// part of mod in msgs that carries a payload is transcribed and replaced
+// with a text part carrying the transcript ("[Audio transcript: ...]");
+// video parts additionally keep the frame description from the G27 video
+// bridge alongside the transcript
+// ("[Audio transcript: ...] [Video description: ...]").
+// msgs is never mutated: the returned slice is a copy. The caller must have
+// verified every transformed part carries a payload; parts without one are
+// left untouched, so a transform is only ever applied to genuine media
+// bytes — never an invented transcript. On any transcribe or describe error
+// it returns the original messages and the error: fail closed, never
+// half-bridged.
+func TranscribeMedia(ctx context.Context, stats *Stats, mod Modality, msgs []provider.Message, payloads map[[2]int]MediaPayloadEntry,
+	transcribe TranscribeFunc, describeFrames DescribeFramesFunc) ([]provider.Message, int, error) {
+	if len(msgs) == 0 {
+		return msgs, 0, nil
+	}
+	out := make([]provider.Message, len(msgs))
+	for i, m := range msgs {
+		out[i] = m
+		out[i].Parts = append([]provider.ContentPart{}, m.Parts...)
+	}
+	n := 0
+	for i := range out {
+		for j := range out[i].Parts {
+			p := out[i].Parts[j]
+			if !isMediaPart(p, mod) {
+				continue
+			}
+			payload, ok := payloads[[2]int{i, j}]
+			if !ok {
+				continue
+			}
+			tr, err := transcribe(ctx, p, payload)
+			if err != nil {
+				stats.RecordTranscribe(false)
+				return msgs, 0, fmt.Errorf("modality: transcribe %s: %w", mod, err)
+			}
+			if strings.TrimSpace(tr) == "" {
+				stats.RecordTranscribe(false)
+				return msgs, 0, fmt.Errorf("modality: transcribe %s: empty reply", mod)
+			}
+			stats.RecordTranscribe(true)
+			text := fmt.Sprintf("[%s: %s]", Audio.mediaNoun(), tr)
+			if mod == Video {
+				fd, err := describeFrames(ctx, p, payload)
+				if err != nil {
+					stats.RecordDescribe(false)
+					return msgs, 0, fmt.Errorf("modality: transcribe %s: %w", mod, err)
+				}
+				stats.RecordDescribe(true)
+				if fd != "" {
+					text += " " + fmt.Sprintf("[%s: %s]", mod.mediaNoun(), fd)
+				}
+			}
+			out[i].Parts[j] = provider.ContentPart{Type: "text", Text: text}
+			n++
+		}
+	}
+	return out, n, nil
 }

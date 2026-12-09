@@ -575,40 +575,40 @@ func (e *Engine) maybeBridgeModality(ctx context.Context, chain []Attempt, req p
 		bt := &BridgeTrace{Decision: "reroute", Provider: alt.ProviderID, Model: alt.ModelID}
 		return newChain, req, bt, nil
 	case modality.Describe, modality.Transcribe:
-		// The bridge decision is per blocked modality, but the chat path
-		// can only transform ONE modality at a time and only when the part
-		// carries a payload the describer can actually send upstream. The
-		// wire ContentPart carries a payload only for image_url parts
-		// (ImageURL.URL); input_audio and video_url/video parts decode with
-		// no data payload. Describing or transcribing such a part would send
-		// the capable model an instruction with no media bytes — the reply
-		// would be invented, not a real description or transcript. So this
-		// path REFUSES honestly whenever the transformed modality is Audio or
-		// Video: a chat request cannot genuinely bridge media the wire does
-		// not carry. Real audio transcription is served by the dedicated
-		// POST /v1/audio/transcriptions endpoint (raw upload through
-		// provider.AudioPoster); real video extraction is served by
-		// POST /v1/modality/video/extract (ffmpeg frames). Vision describe
-		// runs here because an image part carries a real URL the capable
-		// model can fetch.
+		// The bridge decision is per blocked modality; the chat path
+		// transforms one modality at a time. Vision describe runs through
+		// the describe bridge: an image_url part carries a real URL the
+		// capable model can fetch. Audio transcribe and video transcribe
+		// plus frame description run through the same engine as POST
+		// /v1/audio/transcriptions (Engine.AudioPassthrough) and replace
+		// each media part with transcript text before the request is
+		// routed — the wire ContentPart keeps its existing shape; the
+		// media payload rides the router-internal message payload carrier.
 		mod := modality.Vision
 		if decision == modality.Transcribe {
 			mod = modality.Audio
-		}
-		// Detect the modalities actually present. A Describe decision can
-		// cover Vision (image_url) or Video (video_url/video); Transcribe
-		// covers Audio (input_audio). Of these only image parts carry a
-		// payload the describer can genuinely send. If the request also
-		// requires Audio or Video, refuse with a clear error rather than
-		// silently passing the media through to a confirmed-incapable
-		// target. (Vision describe is the only chat-path transform whose
-		// parts carry a payload.)
-		for _, m := range required {
-			if m == modality.Audio || m == modality.Video {
-				return chain, req, nil, fmt.Errorf("router: %s requires a media payload the chat wire does not carry; use the dedicated audio/video endpoint", m)
+		} else if decision == modality.Describe {
+			// If Video was the transformed modality (the last one in
+			// required that was blocked and enabled), mod should be
+			// Video. Vision describe and Video describe both yield a
+			// Describe decision; we disambiguate by preferring Video
+			// when it was present in the required modalities.
+			for _, m := range required {
+				if m == modality.Video {
+					mod = modality.Video
+					break
+				}
 			}
 		}
-		msgs, n, err := modality.DescribeMedia(ctx, e.Describer(), e.cfg.ModalityCache, e.cfg.ModalityStats, alt, mod, req.Messages)
+		var msgs []provider.Message
+		var n int
+		var err error
+		switch mod {
+		case modality.Vision:
+			msgs, n, err = modality.DescribeMedia(ctx, e.Describer(), e.cfg.ModalityCache, e.cfg.ModalityStats, alt, modality.Vision, req.Messages)
+		case modality.Audio, modality.Video:
+			msgs, n, err = e.transcribeMedia(ctx, alt, mod, req.Messages, req.CallerID)
+		}
 		if err != nil {
 			// Fail closed: never send raw media to a model that
 			// cannot take it. Refuse the request honestly.
