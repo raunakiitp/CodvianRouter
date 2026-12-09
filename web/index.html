@@ -3537,6 +3537,24 @@ resp = client.chat.completions.create(
           </div>
         </div>
 
+        <!-- Lane G8: persistent terminal credential states -->
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Terminal credentials</h3><div class="right"><span class="sub">Live — GET /api/terminal-credentials</span><span class="sub" id="terminalCredsMeta">Load to read</span></div></div>
+          <div class="card-body">
+            <p style="font-size:13.5px; color:var(--text-2); margin-top:0">Dead credentials (banned / expired / credits_exhausted) are excluded for every model until the credential changes (key rotation / re-add) or you clear it below. They survive restarts and cooldown expiry — unlike a lockout, they never auto-expire.</p>
+            <table>
+              <thead><tr><th>Provider</th><th>Key</th><th>State</th><th>Reason</th><th>Since</th><th>Clear</th></tr></thead>
+              <tbody id="terminalCredsBody"></tbody>
+            </table>
+            <div id="terminalCredsEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No terminal credentials — dead keys appear here once the router classifies one.</div>
+            <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; align-items:center">
+              <button class="btn" id="terminalCredsLoadBtn">Load terminal credentials</button>
+              <button class="btn" id="terminalCredsClearAllBtn">Clear all</button>
+              <span id="terminalCredsStatus" style="font-weight:600"></span>
+            </div>
+          </div>
+        </div>
+
         <div class="card" style="margin-bottom:14px">
           <div class="card-head"><h3>Hedge</h3><div class="right"><span class="sub">Honest unknown — no hedge counter is exposed</span></div></div>
           <div class="card-body" style="font-size:13.5px; color:var(--text-2)" id="m10_11ResilienceHedge">Loading live data…</div>
@@ -5607,7 +5625,7 @@ function go(view){
     /* Same for combos: live CRUD list, refreshed on open. */
     if(view === "combos"){ combosViewLoad(combosViewKeyed); }
     /* Same for Resilience: live breaker/cooldown state, refreshed on open. */
-    if(view === "resilience"){ m10_11LoadResilience(m10_11ResilienceKeyed); }
+    if(view === "resilience"){ m10_11LoadResilience(m10_11ResilienceKeyed); terminalCredsLoad(m10_11ResilienceKeyed); }
     /* Same for Health: live process health + readiness + benchmark, refreshed on open. */
     if(view === "health"){ m10_11LoadHealth(); }
     /* Same for webhooks: live registration list, refreshed on open. */
@@ -12761,7 +12779,83 @@ function go(view){
       if(st){ st.style.display = "block"; st.textContent = "Could not load benchmark history — the feed did not answer."; }
     });
   }
-  var m10_11ResilienceRefreshBtn = $("#m10_11ResilienceRefreshBtn");
+    /* Lane G8: persistent terminal credential states. Read through
+       adminGetHeaders (no key -> the server's 401 shows the hint),
+       clear through adminHeaders (writes need the operator key). */
+    function terminalCredsLoad(useKey){
+      var headers = useKey ? adminGetHeaders() : null;
+      var opts = headers ? {headers: headers} : undefined;
+      fetch("/api/terminal-credentials", opts).then(function(r){
+        if(r.status === 401 || r.status === 403){ var e = new Error("HTTP " + r.status); e.auth = true; throw e; }
+        if(!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      }).then(function(d){
+        terminalCredsRender((d && Array.isArray(d.terminal_credentials)) ? d.terminal_credentials : []);
+        m10_11bStatus("#terminalCredsStatus", "", false);
+      }).catch(function(err){
+        m10_11bStatus("#terminalCredsStatus", (err && err.auth) ? "Terminal credentials need an admin gateway key — type it in the sidebar Operator key field, then Load." : "Could not load terminal credentials — the feed did not answer.", true);
+        var meta = $("#terminalCredsMeta"); if(meta) meta.textContent = "Not loaded";
+      });
+    }
+    function terminalCredsRender(list){
+      var body = $("#terminalCredsBody");
+      if(body){
+        body.innerHTML = "";
+        list.forEach(function(t){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(t.provider_id || "—") + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(t.key_id || "—") + '</td>' +
+            '<td style="font-size:12.5px"><span class="status-chip warn">' + escHtml(t.state || "—") + '</span></td>' +
+            '<td style="font-size:12.5px; color:var(--text-2)">' + escHtml(t.reason || "—") + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(t.since || "—") + '</td>';
+          var td = document.createElement("td");
+          var btn = document.createElement("button");
+          btn.type = "button"; btn.className = "btn small"; btn.textContent = "Clear";
+          btn.setAttribute("data-terminal-clear", t.provider_id || "");
+          btn.addEventListener("click", function(){ terminalCredsClear(t.provider_id || "", t.key_id || "", btn); });
+          td.appendChild(btn); tr.appendChild(td); body.appendChild(tr);
+        });
+      }
+      var empty = $("#terminalCredsEmpty"); if(empty) empty.style.display = list.length === 0 ? "block" : "none";
+      var meta = $("#terminalCredsMeta"); if(meta) meta.textContent = fmtNum(list.length) + " terminal credential" + (list.length === 1 ? "" : "s");
+    }
+    function terminalCredsClear(providerID, keyID, btn){
+      var headers = adminHeaders(); if(!headers) return;
+      if(btn){ btn.disabled = true; }
+      var payload = keyID ? {provider_id: providerID, key_id: keyID} : {provider_id: providerID};
+      fetch("/api/terminal-credentials/clear", {method: "POST", headers: headers, body: JSON.stringify(payload)}).then(function(r){
+        if(!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      }).then(function(d){
+        toast("Terminal credential cleared: " + (providerID || "?") + (keyID ? "/" + keyID : ""));
+        terminalCredsLoad(true);
+      }).catch(function(err){
+        if(btn){ btn.disabled = false; }
+        m10_11bStatus("#terminalCredsStatus", "Clear failed (" + err.message + ").", true);
+      });
+    }
+    function terminalCredsClearAll(){
+      if(!window.confirm("Clear every terminal credential state? Dead keys will be retried until they are reclassified.")) return;
+      var headers = adminHeaders(); if(!headers) return;
+      var btn = $("#terminalCredsClearAllBtn"); if(btn) btn.disabled = true;
+      fetch("/api/terminal-credentials/clear", {method: "POST", headers: headers, body: JSON.stringify({all: true})}).then(function(r){
+        if(!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      }).then(function(d){
+        toast("Cleared " + ((d && d.cleared) || 0) + " terminal credential state(s)");
+        if(btn) btn.disabled = false;
+        terminalCredsLoad(true);
+      }).catch(function(err){
+        if(btn) btn.disabled = false;
+        m10_11bStatus("#terminalCredsStatus", "Clear-all failed (" + err.message + ").", true);
+      });
+    }
+    var terminalCredsLoadBtn = $("#terminalCredsLoadBtn");
+    if(terminalCredsLoadBtn){ terminalCredsLoadBtn.addEventListener("click", function(){ terminalCredsLoad(true); }); }
+    var terminalCredsClearAllBtn = $("#terminalCredsClearAllBtn");
+    if(terminalCredsClearAllBtn){ terminalCredsClearAllBtn.addEventListener("click", terminalCredsClearAll); }
+    var m10_11ResilienceRefreshBtn = $("#m10_11ResilienceRefreshBtn");
   if(m10_11ResilienceRefreshBtn){ m10_11ResilienceRefreshBtn.addEventListener("click", function(){ m10_11LoadResilience(m10_11ResilienceKeyed); }); }
   var m10_11ResilienceLoadBtn = $("#m10_11ResilienceLoadBtn");
   if(m10_11ResilienceLoadBtn){ m10_11ResilienceLoadBtn.addEventListener("click", function(){ m10_11LoadResilience(true); }); }

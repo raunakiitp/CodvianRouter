@@ -687,15 +687,20 @@ ledger's own usage rows, not estimated twice. Re-run with
 
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 <<<<<<< HEAD
 >>>>>>> 12550a9 (feat(oauth): wire interactive OAuth for openference, kilocode, megabrain, workbuddy (lane G5))
-- **66 packages with tests** (of **67** packages), **6,078 test functions** (6,078 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **66 packages with tests** (of **67** packages), **6,084 test functions** (6,084 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+=======
+- **66 packages with tests** (of **67** packages), **6,082 test functions** (6,082 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+>>>>>>> 46493f7 (gap(G8): persistent terminal states for dead credentials)
 =======
 - **66 packages with tests** (of **67** packages), **6,074 test functions** (6,074 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 <<<<<<< HEAD
 >>>>>>> 34afb26 (gap(G15): build the ultra SLM/LLM refine tier so ultra beats aggressive)
 =======
+<<<<<<< HEAD
 <<<<<<< HEAD
 >>>>>>> 8f32f40 (gap(G1): give all API-capable providers a real base URL)
 >>>>>>> 854f4e3 (gap(G1): give all API-capable providers a real base URL)
@@ -703,6 +708,10 @@ ledger's own usage rows, not estimated twice. Re-run with
 - **66 packages with tests** (of **67** packages), **6,074 test functions** (6,074 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 >>>>>>> d85c4f9 (feat(oauth): wire interactive OAuth for openference, kilocode, megabrain, workbuddy (lane G5))
 >>>>>>> 12550a9 (feat(oauth): wire interactive OAuth for openference, kilocode, megabrain, workbuddy (lane G5))
+=======
+- **66 packages with tests** (of **67** packages), **6,079 test functions** (6,079 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+>>>>>>> 003e732 (gap(G8): persistent terminal states for dead credentials)
+>>>>>>> 46493f7 (gap(G8): persistent terminal states for dead credentials)
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

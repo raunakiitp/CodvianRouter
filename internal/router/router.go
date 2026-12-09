@@ -394,6 +394,12 @@ type Config struct {
 	// "" (default) disables persistence entirely. See
 	// breaker_store.go.
 	BreakerStorePath string
+	// TerminalStateStorePath is the JSON file the persistent terminal
+	// credential states (dead keys: banned / expired /
+	// credits_exhausted) persist to and reload from (Lane G8). ""
+	// (default) disables persistence, exactly like
+	// BreakerStorePath. See terminal_state.go.
+	TerminalStateStorePath string
 	// DeadlineFailureMax is the readiness-deadline failure
 	// sub-budget (row 4): this many per-target deadline
 	// failures in one request end the combo with a clean 504.
@@ -1431,6 +1437,18 @@ type Engine struct {
 	// by a caller: saves take it first, then e.mu briefly for
 	// the snapshot, so no lock ordering can deadlock.
 	breakerStoreMu sync.Mutex
+	// terminalStates is the live persistent terminal credential table
+	// (Lane G8): dead credentials keyed by (provider, key). A terminal
+	// credential is excluded from candidate selection for EVERY model
+	// until the credential changes or an operator clears it — it
+	// survives restarts and cooldown expiry (see terminal_state.go).
+	// Guarded by e.mu, like breakers.
+	terminalStates map[terminalKey]*terminalEntry
+	// terminalStoreMu serialises whole terminal-store saves (snapshot
+	// + write), mirroring breakerStoreMu: it is never held together
+	// with e.mu by a caller (saves take it first, then e.mu briefly for
+	// the snapshot), so no lock ordering can deadlock.
+	terminalStoreMu sync.Mutex
 	// windowBreakers is the live provider-level failure-window
 	// breaker state (M4.2, providerbreaker.go): one entry per
 	// provider with recent breaker-counted failures. Guarded by
@@ -1723,6 +1741,7 @@ func NewEngine(clients map[string]provider.Client, ledger Ledger, cfg Config) *E
 		ledger:                ledger,
 		cfg:                   cfg,
 		breakers:              make(map[string]*breakerState),
+		terminalStates:        make(map[terminalKey]*terminalEntry),
 		windowBreakers:        make(map[string]*windowBreakerState),
 		lockouts:              NewModelLockout(cfg.ModelLockout),
 		ttft:                  make(map[string]*ttftStats),
@@ -1750,6 +1769,11 @@ func NewEngine(clients map[string]provider.Client, ledger Ledger, cfg Config) *E
 	// starts clean; see breaker_store.go.
 	eng.qualityExplorationEpsilon = qualityExplorationEpsilonDefault
 	eng.loadBreakerStore()
+	// Lane G8: restore persistent terminal credential states when a
+	// store path is configured — a dead credential stays dead across a
+	// restart; a missing/unreadable file starts clean. See
+	// terminal_state.go.
+	eng.loadTerminalStore()
 	eng.sessionDedupStore = compress.NewSessionDedupStore()
 	eng.compressionPool = compress.NewCompressionPool(compress.PoolConfig{})
 	// Start the background breaker prober for eager recovery.
@@ -3881,6 +3905,16 @@ func (e *Engine) preScreenAttempts(ordered []Attempt, mode string, trace *routet
 			}
 			continue
 		}
+		// Lane G8: a terminal (dead) credential is excluded for every
+		// model — the failure is a property of the (provider, key),
+		// never of one model, and it persists past cooldowns.
+		// Caller holds e.mu, so use the locked read.
+		if e.terminalStateLocked(att.ProviderID, att.KeyID) {
+			if trace != nil {
+				addTraceAttempt(trace, att, 0, "skipped_terminal_credential", nil)
+			}
+			continue
+		}
 		filtered = append(filtered, att)
 	}
 	return filtered
@@ -5269,6 +5303,9 @@ func (e *Engine) noteFailure(trace *routetrace.RouteTrace, res attemptResult, co
 	// client-error branches below all return early, and a 404
 	// dead model must lock exactly like a 429 does.
 	e.lockoutRecord(res.att, res.err)
+	// Lane G8: classify a dead credential (banned / expired /
+	// credits_exhausted) at the same failure site, beside the lockout.
+	e.markCredentialTerminal(res.att, res.err)
 	if !e.hasClient(res.att.ProviderID) {
 		addTraceAttempt(trace, res.att, res.latencyMs, "error", res.err)
 		return false, 0, false
@@ -6056,6 +6093,13 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 		// lockout is disabled, so this changes nothing there.
 		if _, locked := e.lockoutLocked(att); locked {
 			addTraceAttempt(trace, att, 0, "skipped_model_lockout", nil)
+			idx++
+			continue
+		}
+		// Lane G8: a terminal (dead) credential is skipped for every
+		// model — the credential itself is dead, not one model.
+		if _, terminal := e.terminalStateFor(att.ProviderID, att.KeyID); terminal {
+			addTraceAttempt(trace, att, 0, "skipped_terminal_credential", nil)
 			idx++
 			continue
 		}
@@ -7183,6 +7227,9 @@ func (e *Engine) noteStreamStartFailure(trace *routetrace.RouteTrace, res attemp
 	// Model lockout (M4.3): same record as noteFailure — a dead
 	// model on a stream start locks the triple too.
 	e.lockoutRecord(res.att, res.err)
+	// Lane G8: classify a dead credential (banned / expired /
+	// credits_exhausted) at the same failure site, beside the lockout.
+	e.markCredentialTerminal(res.att, res.err)
 	if ra, present, ok := rateLimitHint(res.err); ok {
 		wait := e.rateLimitWait(ra, present, 1)
 		if NormalizeCooldownMode(mode) == CooldownSoftDemote {
@@ -7568,6 +7615,13 @@ attemptLoop:
 		// loop — a locked triple is never dialled.
 		if _, locked := e.lockoutLocked(att); locked {
 			addTraceAttempt(trace, att, 0, "skipped_model_lockout", nil)
+			idx++
+			continue attemptLoop
+		}
+		// Lane G8: a terminal (dead) credential is skipped for every
+		// model — same rule as the non-streaming loop.
+		if _, terminal := e.terminalStateFor(att.ProviderID, att.KeyID); terminal {
+			addTraceAttempt(trace, att, 0, "skipped_terminal_credential", nil)
 			idx++
 			continue attemptLoop
 		}
@@ -8062,6 +8116,8 @@ attemptLoop:
 			// Model lockout (M4.3): a failed stream records on
 			// the triple exactly like a failed chat call.
 			e.lockoutRecord(streamAtt, serr)
+			// Lane G8: same dead-credential classification.
+			e.markCredentialTerminal(streamAtt, serr)
 			if ra, present, ok := rateLimitHint(serr); ok {
 				// rateLimitWait is 0 for an abandoned target
 				// (Retry-After >= 60s), so the same-provider

@@ -4265,6 +4265,14 @@ func openStack(opts options) (*stack, error) {
 	if cfg.DataDir != "" {
 		engCfg.BreakerStorePath = filepath.Join(cfg.DataDir, "breaker_state.json")
 	}
+	// Lane G8: persistent terminal credential states (dead keys —
+	// banned / expired / credits_exhausted) persist beside the breaker
+	// state and reload at engine start, so a dead credential is not
+	// retried after a restart. Cleared only on a credential change (the
+	// provider-key-changed hook below) or an explicit operator clear.
+	if cfg.DataDir != "" {
+		engCfg.TerminalStateStorePath = filepath.Join(cfg.DataDir, "terminal_credential_state.json")
+	}
 	// E1 limiter verdict (CHECKLIST 233): CODVIAN_ROUTER_NO_ADAPTIVE_LIMITER=1
 	// disables the Gradient2 adaptive limiter for measurement only
 	// (limiter-off vs limiter-on back-to-back on the same tree, via
@@ -5955,6 +5963,13 @@ func runServe(opts options) int {
 					st.engine.RemoveClientForKey(p.ID, kid)
 				}
 			}
+			// Lane G8: a key add / remove / re-role / rotation is a
+			// credential change for this provider's pool, so any
+			// persistent terminal credential state (a key previously
+			// classified banned / expired / credits_exhausted) is
+			// cleared — a rotated or re-added key gets a fresh chance
+			// instead of staying excluded forever.
+			st.engine.ClearTerminalCredentialsForProvider(p.ID)
 			return nil
 		}),
 		server.WithAutoRouter(st.autoRouter),

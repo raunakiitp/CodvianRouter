@@ -2016,6 +2016,10 @@ func New(engine Engine, opts ...Option) *Server {
 	// G7: model lockouts, live list + operator re-enable.
 	s.register(mux, "GET", "/api/model-lockouts", s.handleModelLockouts)
 	s.register(mux, "POST", "/api/model-lockouts/re-enable", s.handleModelLockoutReEnable)
+	// Lane G8: persistent terminal credential states, live list +
+	// operator clear (guard rows in guard.go; Tier 2 admin).
+	s.register(mux, "GET", "/api/terminal-credentials", s.handleTerminalCredentials)
+	s.register(mux, "POST", "/api/terminal-credentials/clear", s.handleTerminalCredentialClear)
 	s.register(mux, "POST", "/api/resilience/cooldowns", s.handleResilienceCooldownSet)
 	s.register(mux, "DELETE", "/api/resilience/cooldowns/{model...}", s.handleResilienceCooldownClear)
 	// G11 fallback chains (guard rows in guard.go).
