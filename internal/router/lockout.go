@@ -51,6 +51,61 @@ type LockoutConfig struct {
 // (provider, key, model) triple (the sector baseline DEFAULT_MODEL_LOCKOUT_SETTINGS).
 var DefaultModelLockoutCodes = []int{403, 404, 429, 502, 503, 504}
 
+// DefaultQuotaFamilyLockoutCodes are the statuses that lock the whole
+// QUOTA FAMILY of a model, not just the one triple: 402 (payment
+// required), 403 (forbidden) and 429 (rate limited) are account- or
+// pool-level failures — every model that shares the quota pool is
+// dying the same death, so locking only the one triple would just
+// burn attempts on its siblings. 404 (unknown model) is model-specific
+// and stays a bare-model lock; 502/503/504 are transport failures and
+// stay exact-triple locks; 500 stays out entirely (the breaker owns
+// provider failures).
+var DefaultQuotaFamilyLockoutCodes = []int{402, 403, 429}
+
+// FamilyOf reports the quota family of a model: the pool of models
+// that share one upstream quota bucket. The deterministic rule strips
+// the dated/preview variants that providers hang off one base quota
+// ("-20241120", "-2024-11-20", "-latest", "-preview", "-exp", "-beta",
+// "-rc"); anything else is its own family, which keeps the behaviour
+// conservative — an unusual name never widens the lock.
+func FamilyOf(model string) string {
+	m := model
+	for {
+		trimmed := false
+		for _, suffix := range []string{"-latest", "-preview", "-exp", "-beta", "-rc"} {
+			if len(m) > len(suffix) && m[len(m)-len(suffix):] == suffix {
+				m = m[:len(m)-len(suffix)]
+				trimmed = true
+			}
+		}
+		// Trailing date stamps: 8 digits, or a -YYYY-MM-DD tail.
+		if n := len(m); n > 9 && allDigits(m[n-8:]) {
+			m = m[:n-9] // drop the '-' too
+			trimmed = true
+		} else if n > 11 && m[n-11] == '-' && allDigits(m[n-10:n-6]) && m[n-6] == '-' && allDigits(m[n-5:n-3]) && m[n-3] == '-' && allDigits(m[n-2:]) {
+			m = m[:n-11]
+			trimmed = true
+		}
+		if !trimmed {
+			break
+		}
+	}
+	return m
+}
+
+// allDigits reports whether s is a non-empty run of ASCII digits.
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // DefaultModelLockoutBase is the first lockout cooldown (120 s).
 const DefaultModelLockoutBase = 120 * time.Second
 
@@ -76,13 +131,24 @@ type lockoutEntry struct {
 	until    time.Time
 }
 
+// quotaFamilyKey is one quota family: (provider, key, family). A
+// 402/403/429 on any member locks the family — every member shares
+// the same upstream quota bucket, so they are dying the same death.
+type quotaFamilyKey struct {
+	provider string
+	keyID    string
+	family   string
+}
+
 // ModelLockout is the live per-triple lockout table. The zero value
 // is unusable — build it with NewModelLockout. Safe for concurrent use.
 type ModelLockout struct {
-	mu      sync.Mutex
-	cfg     LockoutConfig
-	codes   map[int]bool
-	entries map[lockoutKey]*lockoutEntry
+	mu       sync.Mutex
+	cfg      LockoutConfig
+	codes    map[int]bool
+	famCodes map[int]bool
+	entries  map[lockoutKey]*lockoutEntry
+	families map[quotaFamilyKey]*lockoutEntry
 }
 
 // NewModelLockout builds a lockout table from cfg, filling defaults
@@ -109,7 +175,11 @@ func NewModelLockout(cfg LockoutConfig) *ModelLockout {
 	for _, c := range cfg.ErrorCodes {
 		codes[c] = true
 	}
-	return &ModelLockout{cfg: cfg, codes: codes, entries: map[lockoutKey]*lockoutEntry{}}
+	famCodes := make(map[int]bool, len(DefaultQuotaFamilyLockoutCodes))
+	for _, c := range DefaultQuotaFamilyLockoutCodes {
+		famCodes[c] = true
+	}
+	return &ModelLockout{cfg: cfg, codes: codes, famCodes: famCodes, entries: map[lockoutKey]*lockoutEntry{}, families: map[quotaFamilyKey]*lockoutEntry{}}
 }
 
 // Enabled reports whether the lockout is on.
@@ -141,11 +211,32 @@ func (m *ModelLockout) cooldownFor(n int) time.Duration {
 // the lockout is off, when the status is not lockout-eligible, or
 // when the error is nil.
 func (m *ModelLockout) Record(providerID, keyID, model string, status int) (bool, time.Time) {
-	if !m.Enabled() || !m.codes[status] {
+	if !m.Enabled() || (!m.codes[status] && !m.famCodes[status]) {
 		return false, time.Time{}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	now := time.Now()
+	// Quota-family statuses lock every model sharing the family's
+	// quota bucket: the sibling triples did not fail yet, but they
+	// are the same dead pool, and the engine consults the family
+	// lock before dialing any of them.
+	if m.famCodes[status] {
+		fk := quotaFamilyKey{providerID, keyID, FamilyOf(model)}
+		fe := m.families[fk]
+		if fe == nil {
+			fe = &lockoutEntry{}
+			m.families[fk] = fe
+		}
+		if !fe.until.IsZero() && now.After(fe.until) {
+			fe.failures = 0
+		}
+		fe.failures++
+		fe.until = now.Add(m.cooldownFor(fe.failures))
+		return true, fe.until
+	}
+	// 404 and the transport codes stay exact-triple locks: an
+	// unknown model is one name, a transport blip is one endpoint.
 	k := lockoutKey{providerID, keyID, model}
 	e := m.entries[k]
 	if e == nil {
@@ -155,15 +246,16 @@ func (m *ModelLockout) Record(providerID, keyID, model string, status int) (bool
 	// A lock that already expired restarts the ladder: the model
 	// recovered, failed again, and earns the base cooldown — not
 	// the rung it died on last time.
-	if !e.until.IsZero() && time.Now().After(e.until) {
+	if !e.until.IsZero() && now.After(e.until) {
 		e.failures = 0
 	}
 	e.failures++
-	e.until = time.Now().Add(m.cooldownFor(e.failures))
+	e.until = now.Add(m.cooldownFor(e.failures))
 	return true, e.until
 }
 
-// Clear removes any lockout on the triple (a success on it).
+// Clear removes any lockout on the triple AND its quota family (a
+// success on the model proves the pool is alive again).
 func (m *ModelLockout) Clear(providerID, keyID, model string) {
 	if !m.Enabled() {
 		return
@@ -171,25 +263,54 @@ func (m *ModelLockout) Clear(providerID, keyID, model string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.entries, lockoutKey{providerID, keyID, model})
+	delete(m.families, quotaFamilyKey{providerID, keyID, FamilyOf(model)})
 }
 
-// Locked reports whether the triple is locked right now, and until
-// when. An expired lock reports unlocked (and is pruned).
+// ReEnable removes every lock on one model manually: the triple lock
+// and the quota-family lock. This is the operator's re-enable button —
+// a cooldown believed wrong (upstream fixed early) ends now. Reports
+// whether anything was actually removed.
+func (m *ModelLockout) ReEnable(providerID, keyID, model string) bool {
+	if !m.Enabled() {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, hadTriple := m.entries[lockoutKey{providerID, keyID, model}]
+	fk := quotaFamilyKey{providerID, keyID, FamilyOf(model)}
+	_, hadFamily := m.families[fk]
+	delete(m.entries, lockoutKey{providerID, keyID, model})
+	delete(m.families, fk)
+	return hadTriple || hadFamily
+}
+
+// Locked reports whether the triple is locked right now — either by
+// its own record or by a quota-family lock on any sibling model — and
+// until when. An expired lock reports unlocked (and is pruned).
 func (m *ModelLockout) Locked(providerID, keyID, model string) (time.Time, bool) {
 	if !m.Enabled() {
 		return time.Time{}, false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e := m.entries[lockoutKey{providerID, keyID, model}]
-	if e == nil || e.until.IsZero() {
-		return time.Time{}, false
+	now := time.Now()
+	until := time.Time{}
+	locked := false
+	if e := m.entries[lockoutKey{providerID, keyID, model}]; e != nil && !e.until.IsZero() {
+		if now.After(e.until) {
+			delete(m.entries, lockoutKey{providerID, keyID, model})
+		} else {
+			until, locked = e.until, true
+		}
 	}
-	if time.Now().After(e.until) {
-		delete(m.entries, lockoutKey{providerID, keyID, model})
-		return time.Time{}, false
+	if fe := m.families[quotaFamilyKey{providerID, keyID, FamilyOf(model)}]; fe != nil && !fe.until.IsZero() {
+		if now.After(fe.until) {
+			delete(m.families, quotaFamilyKey{providerID, keyID, FamilyOf(model)})
+		} else if !locked || fe.until.After(until) {
+			until, locked = fe.until, true
+		}
 	}
-	return e.until, true
+	return until, locked
 }
 
 // LockoutStatus is one triple's live lockout, for observability.
@@ -210,12 +331,18 @@ func (m *ModelLockout) Locks() []LockoutStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
-	out := make([]LockoutStatus, 0, len(m.entries))
+	out := make([]LockoutStatus, 0, len(m.entries)+len(m.families))
 	for k, e := range m.entries {
 		if e.until.IsZero() || now.After(e.until) {
 			continue
 		}
 		out = append(out, LockoutStatus{ProviderID: k.provider, KeyID: k.keyID, Model: k.model, Failures: e.failures, Until: e.until})
+	}
+	for k, e := range m.families {
+		if e.until.IsZero() || now.After(e.until) {
+			continue
+		}
+		out = append(out, LockoutStatus{ProviderID: k.provider, KeyID: k.keyID, Model: k.family, Failures: e.failures, Until: e.until})
 	}
 	return out
 }
@@ -250,6 +377,17 @@ func (e *Engine) lockoutLocked(att Attempt) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return e.lockouts.Locked(att.ProviderID, att.KeyID, att.Model)
+}
+
+// ReEnableModelLockout is the operator's re-enable button: removes
+// the triple lock and the quota-family lock on one model. Reports
+// whether a lock was actually removed (false means nothing was
+// locked — the API layer answers 404 on that).
+func (e *Engine) ReEnableModelLockout(providerID, keyID, model string) bool {
+	if e == nil || e.lockouts == nil {
+		return false
+	}
+	return e.lockouts.ReEnable(providerID, keyID, model)
 }
 
 // ModelLockouts returns every live (unexpired) model lockout, for
