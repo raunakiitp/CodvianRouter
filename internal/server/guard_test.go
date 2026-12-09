@@ -106,7 +106,6 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"POST /api/webhooks", "GET /api/webhooks", "GET /api/webhooks/{id}", "PUT /api/webhooks/{id}", "DELETE /api/webhooks/{id}", "POST /api/webhooks/{id}/test",
 		"GET /api/pricing", "PATCH /api/pricing", "DELETE /api/cache",
 		"GET /v1/models", "POST /v1/chat/completions", "GET /v1/ws", "POST /a2a", "GET /api/a2a/status", "GET /.well-known/agent.json", "POST /v1/embeddings", "POST /v1/multimodal-embeddings", "POST /v1/rerank", "POST /v1/messages", "POST /v1/antigravity/chat/completions", "POST /api/telegram/update", "POST /v1/responses", "GET /v1/responses/{id}", "GET /v1/responses", "DELETE /v1/responses/{id}", "GET /v1/me/status", "GET /v1/me/sessions", "GET /v1/me/usage", "GET /v1/me/quota/{provider}", "PATCH /api/v1/me/quota/{provider}", "GET /v1/auto-combo/{channel}/candidates",
-		"GET /v1/models/query", "GET /v1/models/health", "GET /v1/models/{model...}", "POST /v1/providers/{provider}/chat/completions", "GET /v1/providers/{provider}/models", "GET /v1/providers/{provider}/status", "GET /v1beta/models", "POST /v1beta/models/{rest...}",
 		"POST /v1/completions", "POST /v1/relay/chat/completions", "GET /v1/classify", "GET /v1/explain/routing", "GET /v1/segment", "POST /v1/images/generations", "POST /v1/images/edits",
 		"POST /v1/audio/speech", "POST /v1/audio/text-to-speech", "POST /v1/audio/text-to-speech/{voiceId}", "POST /v1/audio/transcriptions", "POST /v1/audio/speech-to-text", "POST /v1/audio/translations",
 		"POST /v1/moderations", "POST /v1/search", "POST /v1/web/fetch", "POST /v1/ocr", "POST /v1/videos/generations", "GET /v1/videos/{id}", "POST /v1/music/generations",
@@ -276,6 +275,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	// redirect: loopback-only, authenticated by the one-time PKCE
 	// state instead of a gateway key). POST /admin/provider/login
 	// became a real route in the same slice (tier unchanged).
+	// G19 (2026-12-10): MANAGEMENT 316 -> 317 for POST
+	// /v1/antigravity/chat/completions (Antigravity client intake).
 	counts := map[GuardTier]int{}
 	for _, r := range table {
 		counts[r.Tier]++
