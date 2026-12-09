@@ -462,6 +462,16 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 					continue
 				}
 				switch step.Engine {
+				case EngineSessionDedup:
+					// B4-23 cross-turn dedup (G18): lossless
+					// repeated-block markerisation against the
+					// request's store. Without a store or a
+					// session id it no-ops — nothing recorded.
+					deduped := DeduplicateSession(out, opts.DedupStore, opts.SessionID)
+					if !reflect.DeepEqual(out, deduped) {
+						res.Steps = append(res.Steps, StepSessionDedup)
+					}
+					out = deduped
 				case EngineRTK:
 					filtered, _ := FilterRTKMessages(out, rtkLevel)
 					if !reflect.DeepEqual(out, filtered) {

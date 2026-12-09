@@ -64,11 +64,11 @@ func TestResolveModeTable(t *testing.T) {
 	}{
 		{ModeOff, nil, true, false, nil},
 		{ModeLite, lossless, true, false, nil},
-		{ModeStandard, append(append([]string{}, lossless...), EngineHeadroom, EngineCaveman), true, false, nil},
-		{ModeAggressive, append(append(append([]string{}, lossless...), lossy...), EngineHeadroom, EngineMessageAging, EngineSummarization), true, true, nil},
-		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineHeadroom, EngineHeuristicPrune), true, true, nil},
+		{ModeStandard, append(append([]string{}, lossless...), EngineSessionDedup, EngineHeadroom, EngineCaveman), true, false, nil},
+		{ModeAggressive, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineHeadroom, EngineMessageAging, EngineSummarization), true, true, nil},
+		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineHeadroom, EngineHeuristicPrune), true, true, nil},
 		{ModeRTK, []string{EngineRTK}, true, true, nil},
-		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineRTK, EngineCaveman), true, true, nil},
+		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineRTK, EngineCaveman), true, true, nil},
 	}
 	for _, c := range cases {
 		p, err := ResolveMode(c.mode, 0, avail)
@@ -149,7 +149,7 @@ func TestResolveModeAvailabilityToggle(t *testing.T) {
 	if len(p.Unavailable) != 1 || p.Unavailable[0] != EngineCaveman {
 		t.Fatalf("standard with Caveman unavailable: Unavailable=%v, want [%q]", p.Unavailable, EngineCaveman)
 	}
-	equalStrings(t, stepEngines(t, p), []string{StepWhitespace, StepDedupeSystem, StepToolResults, EngineHeadroom, EngineCaveman})
+	equalStrings(t, stepEngines(t, p), []string{StepWhitespace, StepDedupeSystem, StepToolResults, EngineSessionDedup, EngineHeadroom, EngineCaveman})
 
 	avail2 := DefaultAvailability()
 	avail2.Lossless = false
@@ -218,7 +218,7 @@ func TestEscalationLadder(t *testing.T) {
 	// wired the tabular engines, aging and pruning in Wave 12);
 	// every other stage reports unavailable WITH a reason — never
 	// silently absent.
-	live := map[string]bool{EngineLite: true, EngineRTK: true, EngineHeadroom: true, EngineCaveman: true, EngineMessageAging: true, EngineHeuristicPrune: true}
+	live := map[string]bool{EngineLite: true, EngineRTK: true, EngineHeadroom: true, EngineCaveman: true, EngineMessageAging: true, EngineHeuristicPrune: true, EngineSessionDedup: true}
 	for _, s := range ladder {
 		if live[s.Engine] {
 			if !s.Available {
