@@ -213,6 +213,38 @@ provider, that you accept the risk.
 Evidence: [docs/catalog-audit-2026-11-21.md](docs/catalog-audit-2026-11-21.md),
 [docs/PROVIDER_AUTH_MATRIX.md](docs/PROVIDER_AUTH_MATRIX.md).
 
+### Web-cookie execution: captured sessions, the headless driver, and the endpoint gate
+
+The 37 `web-cookie` catalog entries have a real executor path
+(`internal/webexec`). Each catalog entry has a surface descriptor pinning
+its web origin and, where the provider publishes one, its chat endpoint;
+the executor replays your captured session state (cookies + per-origin
+localStorage) — encrypted at rest with the data-dir Vault, 30-day staleness
+refused as a stale session (upstream 401 semantics) — and executes the
+prompt through the provider's web UI.
+
+**Session capture uses a real headless browser.** The harness seam
+(`BrowserSessionFactory` / `RegisterBrowserFactory`) ships a real driver:
+chromedp drives headless Chrome over the Chrome DevTools Protocol
+(`internal/webexec/browser.go`). It is **capture only** — the operator
+logs in by hand in the browser (or on the loopback mock surfaces in
+tests), and `ImportStorageState` reads back exactly what the browser holds
+for the origin as a `SessionState`. No MITM proxy, no root-CA
+installation, no stealth/anti-detection tricks: the driver reads the
+operator's own browser state and execution never goes through the browser.
+
+**The endpoint risk gate is not bypassed.** An execution against a live
+provider origin is refused with `ErrEndpointUndocumented` unless the
+provider officially documents a cookie-session chat endpoint — the 4
+community-observed endpoints in the registry stay refused for live wiring
+too, because community observations are facts, not provider docs. Tests
+exercise every one of the 37 surfaces live against mock web surfaces
+(`TestWebCookieSurfacesAllLive`: all 37 execute, zero `ErrEndpointUndocumented`
+with the driver registered), and the browser driver is proven to
+launch/load/capture/close cleanly (`TestBrowserDriverLaunchLoadClose`).
+Self-hosted mock surfaces use the fixed mock-surface contract
+(`POST /api/chat`); production wiring drives documented endpoints only.
+
 ## Authentication and OAuth
 
 Two identities, kept strictly apart: **your clients** authenticate to the
@@ -674,7 +706,7 @@ ledger's own usage rows, not estimated twice. Re-run with
 | Implemented and verified (tests + local run) | OpenAI-compatible chat, models, embeddings, rerank, Responses; the 40 routing strategies and combos; failover, hedging, health checks, cooldowns; exact and semantic cache; compression; ledger, cost tracking, reservations, per-key budgets and quota pools; guardrails; gateway keys and OAuth/JWT clients; `/admin/restart` (real relaunch); `/admin/update` (release check only); SSRF-safe `/v1/web/fetch`; OpenRouter OAuth PKCE and Azure Entra ID login (deterministic mock auth-host tests — see the auth matrix for evidence tiers) |
 | Implemented, mock-tested upstream | Provider-specific wires (Anthropic, Gemini, Vertex, Bedrock, Cohere), audio, images, video, music, OCR and search passthroughs |
 | Supported with external login | Claude — you obtain the subscription token; the router dials with it and does not perform the login |
-| Metadata only | 120 catalog entries without a base URL, web-cookie entries, and subscription-OAuth entries that would need an unbuilt sign-in flow |
+| Metadata only | 120 catalog entries without a base URL and subscription-OAuth entries that would need an unbuilt sign-in flow; the 37 `web-cookie` entries have the web-cookie executor path above, but only execute live once their provider documents a cookie-session chat endpoint (otherwise the mock-surface contract is used by tests/self-hosted mocks and live origins are refused by the endpoint gate) |
 | Unsupported or deferred (`501 feature_unavailable`) | System service install, dynamic plugin loading, and 63 dashboard-era routes whose settings were never applied |
 
 `scripts/audit-fake.sh` enforces this contract statically: a canned
@@ -692,7 +724,9 @@ success, a fixed metric or an undocumented `501` fails the audit.
   [Cache and performance](#cache-and-performance)).
 - 120 catalog entries are metadata only (down from 231 across the A1 base-URL batches
   A1 base-URL batch); interactive subscription sign-in
-  (device code / browser cookie) is not built.
+  (device code / built-in login) is not built — the router never performs
+  the login; web-cookie sessions are captured by the operator in a real
+  headless browser via the web-cookie executor path (see above).
 - Dynamic (loadable) plugins are not supported; built-in capabilities are
   compiled in.
 - The latest dashboard UI has not had a manual owner review.
