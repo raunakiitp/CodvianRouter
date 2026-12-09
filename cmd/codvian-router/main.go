@@ -3612,35 +3612,69 @@ func openStack(opts options) (*stack, error) {
 		}
 		return out
 	}
-	rankModels := func(tier autorouter.Tier, models []string) []string {
-		offers := func(model string) []scoring.Candidate {
-			var out []scoring.Candidate
-			for _, p := range reg.List() {
-				if !p.Enabled {
-					continue
-				}
-				// Removed providers never rank (G19 Area 1,
-				// CT-2): a removed variant cannot win the
-				// auto pool even if it still offers the model.
-				if _, ok := p.IsRemovedVariant(); ok {
-					continue
-				}
-				if !hasClient(p) {
-					continue
-				}
-				if len(p.Models) == 0 {
+	// rankOffers maps a model to its candidate (provider, model) pairs —
+	// the same candidate set the auto pool ranker scores, shared so the
+	// auto/score detail reporter scores the exact pool the ranking used.
+	rankOffers := func(model string) []scoring.Candidate {
+		var out []scoring.Candidate
+		for _, p := range reg.List() {
+			if !p.Enabled {
+				continue
+			}
+			// Removed providers never rank (G19 Area 1,
+			// CT-2): a removed variant cannot win the
+			// auto pool even if it still offers the model.
+			if _, ok := p.IsRemovedVariant(); ok {
+				continue
+			}
+			if !hasClient(p) {
+				continue
+			}
+			if len(p.Models) == 0 {
+				out = append(out, scoring.Candidate{ProviderID: p.ID, Model: model})
+				continue
+			}
+			for _, m := range p.Models {
+				if m.ID == model {
 					out = append(out, scoring.Candidate{ProviderID: p.ID, Model: model})
-					continue
-				}
-				for _, m := range p.Models {
-					if m.ID == model {
-						out = append(out, scoring.Candidate{ProviderID: p.ID, Model: model})
-						break
-					}
+					break
 				}
 			}
-			return out
 		}
+		return out
+	}
+	// rankInputs16 is the live-signal -> 16-factor input converter the auto
+	// pool ranker and the auto/score detail reporter both use, so the score
+	// auto/score reports is the number the ranking compared, never an invented one.
+	rankInputs16 := func(c scoring.Candidate) scoring.SixteenInputs {
+		in := strategy.SixteenInputsFromSignals(signalsFn(c.ProviderID, c.Model))
+		// Live intelligence (B2-14): the TaskFit factor reads
+		// the Intelligence store — user_override > arena_elo
+		// > models_dev_tier — for this model at the default
+		// task category. The ranking closure has no
+		// per-request task category, so the default row
+		// votes (the text leaderboard and every tier both
+		// carry one); the per-request hook layers a category
+		// when one exists. A miss leaves the factor on its
+		// tag Jaccard, never on an invented score.
+		if score, _, ok := intel.TaskFit(c.Model, modelsync.CategoryDefault); ok {
+			in.TaskFitScore = score
+			in.TaskFitKnown = true
+		}
+		// Session affinity comes from the last-known-good
+		// record that is still HEALTHY (B7 RT-2): a DEGRADED
+		// or OPEN pin is skipped, falling back to the most
+		// recent healthy record — a degrading provider must
+		// not hoist above healthy targets on the
+		// session-affinity boost. TTL filtering is inside
+		// LatestHealthyRecord, as in LatestRecord.
+		if rec, ok := strategy.DefaultLKGPRegistry.LatestHealthyRecord(signalsFn); ok {
+			in.SessionProvider = rec.Provider
+			in.SessionModel = rec.Model
+		}
+		return in
+	}
+	rankModels := func(tier autorouter.Tier, models []string) []string {
 		// 16-factor ranking (G19 Area 1, PARITY rows \"auto
 		// 16-factor scoring\" / \"Router strategy rules\" /
 		// \"Router strategy score\"): each model inherits its
@@ -3671,34 +3705,18 @@ func openStack(opts options) (*stack, error) {
 		// would defeat its purpose — the per-request chain
 		// hook (StrategyHookForRequest) carries warmth for
 		// the chain that actually runs.
-		return scoring.RankModelsByBestPair16(models, offers, func(c scoring.Candidate) scoring.SixteenInputs {
-			in := strategy.SixteenInputsFromSignals(signalsFn(c.ProviderID, c.Model))
-			// Live intelligence (B2-14): the TaskFit factor reads
-			// the Intelligence store — user_override > arena_elo
-			// > models_dev_tier — for this model at the default
-			// task category. The ranking closure has no
-			// per-request task category, so the default row
-			// votes (the text leaderboard and every tier both
-			// carry one); the per-request hook layers a category
-			// when one exists. A miss leaves the factor on its
-			// tag Jaccard, never on an invented score.
-			if score, _, ok := intel.TaskFit(c.Model, modelsync.CategoryDefault); ok {
-				in.TaskFitScore = score
-				in.TaskFitKnown = true
-			}
-			// Session affinity comes from the last-known-good
-			// record that is still HEALTHY (B7 RT-2): a DEGRADED
-			// or OPEN pin is skipped, falling back to the most
-			// recent healthy record — a degrading provider must
-			// not hoist above healthy targets on the
-			// session-affinity boost. TTL filtering is inside
-			// LatestHealthyRecord, as in LatestRecord.
-			if rec, ok := strategy.DefaultLKGPRegistry.LatestHealthyRecord(signalsFn); ok {
-				in.SessionProvider = rec.Provider
-				in.SessionModel = rec.Model
-			}
-			return in
-		}, scoring.DefaultWeights16)
+		return scoring.RankModelsByBestPair16(models, rankOffers, rankInputs16, scoring.DefaultWeights16)
+	}
+	// rankScoreDetail is the auto/score score-detail reporter: for the
+	// winning model it returns the pool-relative best-pair Score16 and the
+	// top contributing factor, from the SAME rankOffers/rankInputs16 the
+	// ranker uses, so the note's number is the number the ranking compared.
+	rankScoreDetail := func(tier autorouter.Tier, models []string, winner string) (autorouter.ScoreDetail, bool) {
+		score, top, ok := scoring.BestPair16Detail(models, rankOffers, rankInputs16, scoring.DefaultWeights16, winner)
+		if !ok {
+			return autorouter.ScoreDetail{}, false
+		}
+		return autorouter.ScoreDetail{Score: score, TopFactor: top}, true
 	}
 
 	// Routing engine: fallback chains come from the registry — enabled
@@ -3722,6 +3740,7 @@ func openStack(opts options) (*stack, error) {
 	// empty it falls back to the first model of the first enabled
 	// provider, so a fresh install with providers still routes.
 	autoRouter := buildAutoRouter(cfg, reg, priceBook, rankModels)
+	router.SetAutoScorer(rankScoreDetail)
 	// Region-aware failover order (CHECKLIST 257): after the
 	// same-model providers, the chain appends the operator's
 	// declared equivalents for this model
@@ -6292,7 +6311,7 @@ func runServe(opts options) int {
 		fmt.Printf("routing strategies: ON (global %s, per-chain overrides + auto:<axis> aliases, deadline budget %s)\n", global, deadline)
 	}
 	if st.autoRouter != nil {
-		fmt.Println("auto-router: ON (local hashed bag-of-words matching, threshold 0.5, no LLM call, no network — virtual models auto, auto/fast, auto/cheap, auto/coding, auto/reasoning)")
+		fmt.Println("auto-router: ON (local hashed bag-of-words matching, threshold 0.5, no LLM call, no network — virtual models auto, auto/fast, auto/cheap, auto/coding, auto/code, auto/reasoning, auto/rules, auto/score)")
 	} else {
 		fmt.Println("auto-router: OFF (no model configured to resolve auto/* to)")
 	}

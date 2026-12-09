@@ -46,6 +46,16 @@
 // expected cost per solved task (see code.go) instead of the
 // generic ranker — a different objective, not a tweak.
 //
+// "auto/rules" and "auto/score" are the two explicit 16-factor
+// entry points (PARITY rows "Router strategy rules" / "Router
+// strategy score"). They resolve through the flat-variant path in
+// autovariants.go, not the tier table below: "auto/rules" is the
+// rule-based default — the balanced strategy ranked by the same
+// 16-factor scorer (Score16 under DefaultWeights16) plain auto
+// uses; "auto/score" is the explicit scored ranking, whose
+// decision note states the winning model's 16-factor score and its
+// top contributing factor (see ScoreReporter).
+//
 // The shipped utterance sets are CONFIG DEFAULTS, not measured
 // traffic and not results: they are the examples the matcher
 // compares against, labelled as such wherever they are shown.
@@ -208,10 +218,20 @@ var virtualModels = map[string]virtualModel{
 	"auto/coding":    {candidates: []Tier{TierCoding, TierReasoning}, fallback: TierCoding},
 	"auto/code":      {candidates: []Tier{TierCoding, TierReasoning}, fallback: TierCoding},
 	"auto/reasoning": {candidates: []Tier{TierReasoning, TierCoding}, fallback: TierReasoning},
+	// G10 flat entry points: they carry no tier restriction (the
+	// 16-factor ranking is the axis), so they list every tier with
+	// the default fallback — exactly like plain "auto". With a live
+	// catalog they resolve through the flat-variant path in
+	// autovariants.go; this entry only lets the no-catalog AutoRoute
+	// fallback treat them like any other virtual model.
+	"auto/rules": {candidates: AllTiers, fallback: DefaultTier},
+	"auto/score": {candidates: AllTiers, fallback: DefaultTier},
 }
 
 // VirtualModels lists every supported "auto/*" name in a stable order.
-var VirtualModels = []string{"auto", "auto/fast", "auto/cheap", "auto/coding", "auto/code", "auto/reasoning"}
+// The two G10 flat entry points (auto/rules, auto/score) are appended
+// after the tier-table names so every existing order stays put.
+var VirtualModels = []string{"auto", "auto/fast", "auto/cheap", "auto/coding", "auto/code", "auto/reasoning", "auto/rules", "auto/score"}
 
 // IsVirtualModel reports whether model is a supported auto-router
 // name ("auto" or "auto/<name>") or an intent virtual model

@@ -719,3 +719,105 @@ func TestChainForModelsKeepsDistinctKeys(t *testing.T) {
 		t.Errorf("chain keys = %q, %q; want k1, k2", chain[0].KeyID, chain[1].KeyID)
 	}
 }
+
+// TestAutoRulesScoreDispatch drives the two G10 entry points through
+// the real dispatch seam (Engine.Chat), proving they resolve via the
+// flat-variant path with the installed 16-factor ranker/scorer and
+// never fall through to the AutoRoute stub. auto/rules is the
+// balanced rule-based default; auto/score is the explicit scored
+// ranking whose decision note carries the scorer's winning score and
+// top factor. An installed-but-empty catalog must fail closed.
+func TestAutoRulesScoreDispatch(t *testing.T) {
+	// The reversing ranker's first element is the LAST catalog model,
+	// distinct from catalog order (the first) — so the served model
+	// proves the ranker drove the pick.
+	catalog := autoVariantCatalog()
+	rankedFirst := catalog[len(catalog)-1].Model // keyless-model
+
+	t.Run("rules serves the ranker's first with balanced strategy", func(t *testing.T) {
+		eng, fakes := newAutoVariantTestEngine(t)
+		installAutoCatalog(t, catalog)
+		SetAutoRanker(reverseRanker)
+		t.Cleanup(func() { SetAutoRanker(nil) })
+
+		_, err := autoChat(t, eng, "auto/rules", "Write a Python function to reverse a string")
+		if err != nil {
+			t.Fatalf("Chat(auto/rules) error: %v", err)
+		}
+		if got := servedModel(t, fakes); got != rankedFirst {
+			t.Errorf("served model = %q; want %q (the 16-factor ranker's first, not catalog order)", got, rankedFirst)
+		}
+		if fakes["provFallback"].chats != 0 {
+			t.Errorf("fallback provider chats = %d; want 0 (dispatch must not fall through to AutoRoute)", fakes["provFallback"].chats)
+		}
+		routing, ok := eng.LastRouting()
+		if !ok {
+			t.Fatal("LastRouting: no routing recorded")
+		}
+		if routing.Strategy != "balanced" {
+			t.Errorf("routing strategy = %q; want balanced (rule-based default)", routing.Strategy)
+		}
+		dec, ok := eng.LastAutoDecision()
+		if !ok {
+			t.Fatal("LastAutoDecision: no decision recorded")
+		}
+		if !strings.Contains(dec.Reason, "rule-based default") {
+			t.Errorf("decision reason = %q; want it to name the rule-based default", dec.Reason)
+		}
+	})
+
+	t.Run("score serves the ranker's first and states score and top factor", func(t *testing.T) {
+		eng, fakes := newAutoVariantTestEngine(t)
+		installAutoCatalog(t, catalog)
+		SetAutoRanker(reverseRanker)
+		t.Cleanup(func() { SetAutoRanker(nil) })
+		SetAutoScorer(func(tier autorouter.Tier, models []string, winner string) (autorouter.ScoreDetail, bool) {
+			return autorouter.ScoreDetail{Score: 0.7345, TopFactor: "cost-inv"}, true
+		})
+		t.Cleanup(func() { SetAutoScorer(nil) })
+
+		_, err := autoChat(t, eng, "auto/score", "What is two plus two")
+		if err != nil {
+			t.Fatalf("Chat(auto/score) error: %v", err)
+		}
+		if got := servedModel(t, fakes); got != rankedFirst {
+			t.Errorf("served model = %q; want %q (the explicit ranker's first)", got, rankedFirst)
+		}
+		if fakes["provFallback"].chats != 0 {
+			t.Errorf("fallback provider chats = %d; want 0 (dispatch must not fall through to AutoRoute)", fakes["provFallback"].chats)
+		}
+		routing, ok := eng.LastRouting()
+		if !ok {
+			t.Fatal("LastRouting: no routing recorded")
+		}
+		if routing.Strategy != "balanced" {
+			t.Errorf("routing strategy = %q; want balanced (the score path reuses the balanced strategy)", routing.Strategy)
+		}
+		dec, ok := eng.LastAutoDecision()
+		if !ok {
+			t.Fatal("LastAutoDecision: no decision recorded")
+		}
+		if !strings.Contains(dec.Reason, "explicit 16-factor scored ranking") {
+			t.Errorf("decision reason = %q; want it to name the explicit scored ranking", dec.Reason)
+		}
+		if !strings.Contains(dec.Reason, "winning score 0.7345") || !strings.Contains(dec.Reason, "top factor cost-inv") {
+			t.Errorf("decision reason = %q; want the winning score and top factor from the scorer", dec.Reason)
+		}
+	})
+
+	t.Run("empty catalog fails closed", func(t *testing.T) {
+		eng, fakes := newAutoVariantTestEngine(t)
+		// A supplier IS installed but reports nothing to score.
+		installAutoCatalog(t, nil)
+		_, err := autoChat(t, eng, "auto/score", "hi")
+		if err == nil {
+			t.Fatal("Chat(auto/score) with an installed-but-empty catalog: got nil error, want a fail-closed error")
+		}
+		if !strings.Contains(err.Error(), "empty catalog") {
+			t.Errorf("error = %q; want it to name the empty catalog", err.Error())
+		}
+		if n := totalChats(fakes); n != 0 {
+			t.Errorf("upstream chats = %d; want 0 (fail closed, no provider called, no AutoRoute fallback)", n)
+		}
+	})
+}

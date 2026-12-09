@@ -1929,7 +1929,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: auto_router.thresholds[%q] must be in (0, 1] (got %v)", name, th)
 		}
 		if !autorouter.IsVirtualModel(name) {
-			return fmt.Errorf("config: auto_router.thresholds[%q] is not a known virtual model (auto, auto/fast, auto/cheap, auto/coding, auto/code, auto/reasoning)", name)
+			return fmt.Errorf("config: auto_router.thresholds[%q] is not a known virtual model (auto, auto/fast, auto/cheap, auto/coding, auto/code, auto/reasoning, auto/rules, auto/score)", name)
 		}
 	}
 	if c.AutoRouter.DefaultTier != "" && !autorouter.IsTier(c.AutoRouter.DefaultTier) {

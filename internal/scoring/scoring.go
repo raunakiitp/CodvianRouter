@@ -802,6 +802,108 @@ func RankModelsByBestPair16(models []string, offers func(model string) []Candida
 	return out
 }
 
+// BestPair16Detail reports, for one model in the pool, the same
+// pool-relative best-pair Score16 that RankModelsByBestPair16 ranks it
+// by — plus the name of the factor that contributed most to that
+// score under w. It is the detail auto/score's decision note states
+// (through the resolver's ScoreReporter): the actual number the
+// ranking used, never an invented one. Pool maxima follow
+// RankModelsByBestPair16 exactly (over every pair of every model), so
+// the returned score is the number that ranking compared. ok is false
+// when models is empty or model is not a member.
+func BestPair16Detail(models []string, offers func(model string) []Candidate, inputs func(Candidate) SixteenInputs, w Weights16, model string) (score float64, topFactor string, ok bool) {
+	type pairInputs struct {
+		c  Candidate
+		in SixteenInputs
+	}
+	perModel := make(map[string][]pairInputs, len(models))
+	maxLatency, maxCost, maxStdDev := -1.0, -1.0, -1.0
+	found := false
+	for _, m := range models {
+		pairs := offers(m)
+		if len(pairs) == 0 {
+			pairs = []Candidate{{Model: m}}
+		}
+		for _, c := range pairs {
+			if c.Model == "" {
+				c.Model = m
+			}
+			in := inputs(c)
+			if in.LatencyP95Ms > maxLatency {
+				maxLatency = in.LatencyP95Ms
+			}
+			if in.CostPer1M > maxCost {
+				maxCost = in.CostPer1M
+			}
+			if in.LatencyStdDevMs > maxStdDev {
+				maxStdDev = in.LatencyStdDevMs
+			}
+			perModel[m] = append(perModel[m], pairInputs{c: c, in: in})
+			if m == model {
+				found = true
+			}
+		}
+	}
+	if !found {
+		return 0, "", false
+	}
+	best := math.Inf(-1)
+	var bestC Candidate
+	var bestIn SixteenInputs
+	for _, pi := range perModel[model] {
+		in := pi.in
+		in.MaxLatencyMs = maxLatency
+		in.MaxCostPer1M = maxCost
+		in.MaxStdDevMs = maxStdDev
+		if s := Score16(pi.c, in, w); s > best {
+			best = s
+			bestC = pi.c
+			bestIn = in
+		}
+	}
+	return best, topFactorName16(bestC, bestIn, w), true
+}
+
+// topFactorName16 names the factor with the largest weighted
+// contribution to one candidate's Score16 under w (weights normalised
+// the same way Score16 does).
+func topFactorName16(c Candidate, in SixteenInputs, w Weights16) string {
+	nw, ok := NormalizeWeights16(w)
+	if !ok {
+		nw = DefaultWeights16
+	}
+	f := ComputeFactors16(c, in)
+	type weighted struct {
+		name string
+		v    float64
+	}
+	fs := []weighted{
+		{"quota", nw.Quota * f.Quota},
+		{"health", nw.Health * f.Health},
+		{"cost-inv", nw.CostInv * f.CostInv},
+		{"latency-inv", nw.LatencyInv * f.LatencyInv},
+		{"task-fit", nw.TaskFit * f.TaskFit},
+		{"stability", nw.Stability * f.Stability},
+		{"tier-priority", nw.TierPriority * f.TierPriority},
+		{"tier-affinity", nw.TierAffinity * f.TierAffinity},
+		{"specificity-match", nw.SpecificityMatch * f.SpecificityMatch},
+		{"context-affinity", nw.ContextAffinity * f.ContextAffinity},
+		{"cache-affinity", nw.CacheAffinity * f.CacheAffinity},
+		{"session-affinity", nw.SessionAffinity * f.SessionAffinity},
+		{"reset-window-affinity", nw.ResetWindowAffinity * f.ResetWindowAffinity},
+		{"connection-density", nw.ConnectionDensity * f.ConnectionDensity},
+		{"quality", nw.Quality * f.Quality},
+		{"reliability", nw.Reliability * f.Reliability},
+	}
+	bestName, bestV := fs[0].name, fs[0].v
+	for _, x := range fs[1:] {
+		if x.v > bestV {
+			bestName, bestV = x.name, x.v
+		}
+	}
+	return bestName
+}
+
 // ---------------------------------------------------------------------------
 // 16-factor default scoring (Stage 1, B2-05/B2-10/B2-11/B2-12/B2-16:
 // the M3-gate unlock — Area 1 weighted 79.4% -> >= 80%).
