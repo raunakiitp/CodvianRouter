@@ -617,6 +617,18 @@ func allIncludingRetired() []Provider {
 			}
 		}
 	}
+	// Static model lists (Lane G3): fill Models from the models.dev seed
+	// only where the entry records none, exactly like the key-creation
+	// fill. A per-entry literal (or a merged verified list) always wins;
+	// a live /v1/models probe at add time still wins over both (see
+	// provider.addProvider). Unknown entries stay empty — never invented.
+	for i := range out {
+		if len(out[i].Models) == 0 {
+			if models, ok := staticModelsByID[out[i].ID]; ok {
+				out[i].Models = append([]string(nil), models...)
+			}
+		}
+	}
 	return out
 }
 
