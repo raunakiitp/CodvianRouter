@@ -151,17 +151,21 @@ type EngineAvailability struct {
 // / B4-28 / B4-29 headroom tabular engines (SmartCrusher
 // lossless columnar rewrite, Ionizer lossy row sampling,
 // Relevance lossy sentence scoring — wired into Apply by this
-// merge). Still false only the SLM tier (ultra's optional refine tier — not
-// implemented; ultra ships re-gated to heuristic-only, decision
-// docs/decisions/a7-3-ultra-slm.md). Session-dedup and the
-// B4-34 extractive summariser are wired.
+// merge). The B4-34 extractive summariser and the B4-23
+// session-dedup engine are wired: session-dedup availability
+// is TRUE — the engine runs in the mode pipelines, and with
+// no cross-turn store configured DeduplicateSession no-ops
+// (nothing recorded, nothing changed). Still false only the
+// SLM tier (ultra's optional refine tier — not implemented;
+// ultra ships re-gated to heuristic-only, decision
+// docs/decisions/a7-3-ultra-slm.md).
 func DefaultAvailability() EngineAvailability {
 	return EngineAvailability{
 		Lossless:          true,
 		LossyDropTruncate: true,
 		RTK:               true,
 		Caveman:           true,
-		SessionDedup:      false,
+		SessionDedup:      true,
 		Headroom:          true,
 		MessageAging:      true,
 		Summarization:     true,
@@ -217,7 +221,7 @@ func (a EngineAvailability) unavailableReason(engine string) string {
 	case EngineCaveman:
 		return "Caveman-lite prose condensation not available under this availability"
 	case EngineSessionDedup:
-		return "no cross-turn session store: content-addressed dedup across turns not built"
+		return "cross-turn session-dedup wired (B4-23); without a configured store the step no-ops"
 	case EngineHeadroom:
 		return "no tabular JSON compaction engine"
 	case EngineMessageAging:
@@ -330,9 +334,10 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		steps = losslessSteps(avail)
 	case ModeStandard:
 		// the sector baseline standard IS Caveman (filler removal). The lite
-		// prefix runs first (lossless-first rule), then the headroom tabular
+		// prefix runs first (lossless-first rule), then session-dedup
+		// (lossless, no-ops without a store), the headroom tabular
 		// crusher (lossless), then Caveman.
-		steps = append(losslessSteps(avail), buildStep(EngineHeadroom, 0, avail, false), buildStep(EngineCaveman, 0, avail, false))
+		steps = append(losslessSteps(avail), buildStep(EngineSessionDedup, 0, avail, false), buildStep(EngineHeadroom, 0, avail, false), buildStep(EngineCaveman, 0, avail, false))
 	case ModeAggressive:
 		// the sector baseline aggressive: message aging + tool-result
 		// compression + summarisation. Ours today: lite prefix,
@@ -342,6 +347,7 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		// available and runs on the chat path.
 		steps = append(losslessSteps(avail), lossySteps(budgetTokens, avail)...)
 		steps = append(steps,
+			buildStep(EngineSessionDedup, 0, avail, false),
 			buildStep(EngineHeadroom, 0, avail, true),
 			buildStep(EngineMessageAging, 0, avail, false),
 			buildStep(EngineSummarization, 0, avail, false))
@@ -356,6 +362,7 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		// for real instead of being refused as "missing engine(s)".
 		steps = append(losslessSteps(avail), lossySteps(budgetTokens, avail)...)
 		steps = append(steps,
+			buildStep(EngineSessionDedup, 0, avail, false),
 			buildStep(EngineHeadroom, 0, avail, true),
 			buildStep(EngineHeuristicPrune, 0, avail, false))
 	case ModeRTK:
@@ -372,6 +379,7 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		// coordinator does not "fix" it back silently.
 		steps = append(losslessSteps(avail), lossySteps(budgetTokens, avail)...)
 		steps = append(steps,
+			buildStep(EngineSessionDedup, 0, avail, false),
 			buildStep(EngineRTK, 0, avail, false),
 			buildStep(EngineCaveman, 0, avail, false))
 	default:
