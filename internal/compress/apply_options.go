@@ -123,6 +123,11 @@ type ApplyOptions struct {
 	// independently, so fan-out cannot change the output. Nil means
 	// serial.
 	Pool *CompressionPool
+	// Tier, when non-nil and active (at least one endpoint set), runs
+	// the A7.3 SLM/LLM refine tier for the ultra mode after heuristic
+	// pruning. Nil means no tier: ultra stays heuristic-only and its
+	// measured factor is unchanged. See tier.go.
+	Tier *TierClient
 }
 
 // ApplyWithOptions is Apply with caller-supplied options (see

@@ -131,6 +131,12 @@ const (
 	// pruning step ran (code thinning + binary-search truncation
 	// + oldest-first dropping) as part of the ultra mode.
 	StepHeuristicPrune = "heuristic_pruned_tokens"
+	// StepSLMTier records that the A7.3 SLM/LLM refine tier ran
+	// (post-heuristic pruning, per-message small-model rewrite, full
+	// LLM where the SLM could not meet the reduction target). Only
+	// stamped when an operator tier endpoint is configured; with no
+	// endpoint the step is a no-op and ultra stays heuristic-only.
+	StepSLMTier = "slm_llm_tier_refined"
 	// StepSummarization records that the B4-34 extractive summariser
 	// ran (a long plain-text message was reduced to its highest-
 	// scoring sentences inside a [COMPRESSED: ...] marker).
@@ -512,6 +518,22 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 						lossyChanged = true
 					}
 					out = pruned
+				case EngineSLMTier:
+					// Ultra's optional A7.3 SLM/LLM refine tier:
+					// after heuristic pruning, each eligible message
+					// is offered to the operator-configured small
+					// model, then to the full LLM where the SLM
+					// cannot meet the reduction target. A no-op when
+					// no tier endpoint is configured, so ultra stays
+					// heuristic-only by default.
+					if opts.Tier.Active() {
+						refined, tierChanged := opts.Tier.RefineUltra(model, out)
+						if tierChanged {
+							res.Steps = append(res.Steps, StepSLMTier)
+							lossyChanged = true
+						}
+						out = refined
+					}
 				case EngineSummarization:
 					// Aggressive's extractive summariser (B4-34):
 					// long plain-text messages are reduced to their

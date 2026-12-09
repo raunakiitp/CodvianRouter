@@ -685,7 +685,11 @@ ledger's own usage rows, not estimated twice. Re-run with
 
 ## Testing and CI
 
-- **66 packages with tests** (of **67** packages), **6,075 test functions** (6,075 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+<<<<<<< HEAD
+- **66 packages with tests** (of **67** packages), **6,076 test functions** (6,076 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+=======
+- **66 packages with tests** (of **67** packages), **6,074 test functions** (6,074 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+>>>>>>> 34afb26 (gap(G15): build the ultra SLM/LLM refine tier so ultra beats aggressive)
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

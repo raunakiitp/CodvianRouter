@@ -36,10 +36,9 @@
 //     (M7.5, landed), the headroom tabular engines (B4-27/28/29:
 //     SmartCrusher, Ionizer, Relevance), message aging (B4-31,
 //     Wave 12), the extractive summariser (B4-34) and heuristic
-//     pruning (B4-33, Wave 12) — all wired into Apply. Still
-//     unavailable: session-dedup (store exists, flag off by
-//     default), and the SLM tier (ultra's optional tier, not
-//     implemented; ultra ships re-gated to heuristic-only).
+//     pruning (B4-33, Wave 12) and the SLM/LLM refine tier (A7.3,
+//     tier.go) — all wired into Apply. Session-dedup is wired too:
+//     with no cross-turn store configured it no-ops.
 //   - Estimates are labelled by source. Every mode factor is MEASURED
 //     on the fixed A7.2 corpus (internal/compress/evalharness/corpus.go,
 //     13 cases, real tokencount BPE counts), not a published planning
@@ -139,7 +138,7 @@ type EngineAvailability struct {
 	MessageAging      bool // aggressive: progressive compression of older turns
 	Summarization     bool // aggressive: extractive summariser (B4-34)
 	HeuristicPruning  bool // ultra: score-based token pruning
-	SLMTier           bool // ultra: optional small-local-model refine tier
+	SLMTier           bool // ultra: optional SLM/LLM refine tier (no-op without an operator endpoint)
 }
 
 // DefaultAvailability returns the engines that exist in this repo
@@ -147,18 +146,19 @@ type EngineAvailability struct {
 // compress.go, plus the M7.4 RTK tool-output filter, the M7.5
 // Caveman-lite prose condensation (both landed and wired into
 // Apply by the M7 merge wave), the Wave 12 heuristic pruning
-// (B4-31) and progressive aging (B4-33) engines, and the B4-27
+// (B4-31) and progressive aging (B4-33) engines, the B4-27
 // / B4-28 / B4-29 headroom tabular engines (SmartCrusher
 // lossless columnar rewrite, Ionizer lossy row sampling,
 // Relevance lossy sentence scoring — wired into Apply by this
-// merge). The B4-34 extractive summariser and the B4-23
-// session-dedup engine are wired: session-dedup availability
-// is TRUE — the engine runs in the mode pipelines, and with
-// no cross-turn store configured DeduplicateSession no-ops
-// (nothing recorded, nothing changed). Still false only the
-// SLM tier (ultra's optional refine tier — not implemented;
-// ultra ships re-gated to heuristic-only, decision
-// docs/decisions/a7-3-ultra-slm.md).
+// merge), and the A7.3 SLM/LLM refine tier (tier.go). The B4-34
+// extractive summariser and the B4-23 session-dedup engine are
+// wired: session-dedup availability is TRUE — the engine runs in
+// the mode pipelines, and with no cross-turn store configured
+// DeduplicateSession no-ops (nothing recorded, nothing changed).
+// The SLM/LLM tier availability is TRUE — the engine exists and is
+// wired into ultra, and with no operator tier endpoint configured
+// it no-ops, so ultra stays heuristic-only until an operator opts
+// in (see docs/decisions/a7-3-ultra-slm.md).
 func DefaultAvailability() EngineAvailability {
 	return EngineAvailability{
 		Lossless:          true,
@@ -170,7 +170,7 @@ func DefaultAvailability() EngineAvailability {
 		MessageAging:      true,
 		Summarization:     true,
 		HeuristicPruning:  true,
-		SLMTier:           false,
+		SLMTier:           true,
 	}
 }
 
@@ -231,7 +231,7 @@ func (a EngineAvailability) unavailableReason(engine string) string {
 	case EngineHeuristicPrune:
 		return "heuristic token pruning not implemented"
 	case EngineSLMTier:
-		return "optional small-local-model refine tier not implemented"
+		return "SLM/LLM refine tier not available under this availability"
 	default:
 		return fmt.Sprintf("unknown engine %q", engine)
 	}
@@ -353,18 +353,22 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 			buildStep(EngineSummarization, 0, avail, false))
 	case ModeUltra:
 		// the sector baseline ultra is heuristic pruning (+ an optional SLM
-		// refine tier). We ship ultra WITHOUT the optional SLM tier — the tier
-		// was never built (decision docs/decisions/a7-3-ultra-slm.md records that
-		// an in-router small local model is out of scope), so ultra is honestly
-		// re-gated to heuristic-only: lite prefix, extractive lossy pair, the
-		// lossy headroom tabular engines (Ionizer + Relevance), then heuristic
-		// pruning. Every step is available, so ultra now runs on the chat path
-		// for real instead of being refused as "missing engine(s)".
+		// refine tier). Ours ships BOTH now: the heuristic pruner is the
+		// defining step, and the optional SLM/LLM refine tier runs after it
+		// when an operator-configured tier endpoint is set (tier.go). With
+		// no endpoint configured the tier step is a no-op, so ultra is
+		// heuristic-only exactly as before and its measured factor is
+		// unchanged; with an endpoint active the tier pushes ultra below the
+		// aggressive factor (decision docs/decisions/a7-3-ultra-slm.md).
+		// Steps: lite prefix, extractive lossy pair, the lossy headroom
+		// tabular engines (Ionizer + Relevance), heuristic pruning, then the
+		// optional SLM/LLM refine tier.
 		steps = append(losslessSteps(avail), lossySteps(budgetTokens, avail)...)
 		steps = append(steps,
 			buildStep(EngineSessionDedup, 0, avail, false),
 			buildStep(EngineHeadroom, 0, avail, true),
-			buildStep(EngineHeuristicPrune, 0, avail, false))
+			buildStep(EngineHeuristicPrune, 0, avail, false),
+			buildStep(EngineSLMTier, 0, avail, false))
 	case ModeRTK:
 		// RTK mode is exactly the RTK engine (command-output
 		// filtering). It has no lite prefix: on a tool-output
