@@ -178,7 +178,7 @@ const ROUTES = [
     "path": "/dashboard/auth/login",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Operator login with the dashboard password; on success sets an HttpOnly session cookie (12h). Failed attempts are throttled per peer (5 failures inside a sliding 15-minute window \u2192 15-minute lockout; at most 5 concurrent in-flight attempts per peer).",
+    "description": "Operator login with the dashboard password; on success sets an HttpOnly session cookie (12h). Failed attempts are throttled per peer (5 failures \u2192 60s lockout).",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -1501,6 +1501,30 @@ const ROUTES = [
     "tier": "MANAGEMENT",
     "spawn_capable": false,
     "description": "Resets one provider's circuit breaker, or all breakers with {\"all\": true}; unknown provider is 404. A real reset against the production engine \u2014 router.Engine implements ResetBreaker/ResetAllBreakers (internal/router/router.go) \u2014 501 only when the engine lacks the breaker-reset interface. Management auth (admin scope) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/model-lockouts",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Live model lockouts: one row per locked (provider, key, model) triple plus one row per locked quota family (the Model field carries the family name \u2014 a 402/403/429 on any family member locks the pool). 501 when the engine exposes no lockout reporter. Management auth (admin scope) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/model-lockouts/re-enable",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Re-enables one model now: clears its triple lock and its quota-family lock ({\"provider_id\", \"key_id\", \"model\"}); nothing locked is 404. A real clear against the production engine \u2014 router.Engine implements ReEnableModelLockout (internal/router/lockout.go) \u2014 501 only when the engine lacks the re-enable interface. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"

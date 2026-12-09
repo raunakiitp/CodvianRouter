@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 404
+# Routes: 406
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -141,6 +141,8 @@ GET /api/resilience | MANAGEMENT | scopes=admin | auth=key | Live resilience fee
 GET /api/resilience/settings | MANAGEMENT | scopes=admin | auth=key | Live resilience settings: effective cooldown mode (global + per-model overrides), cooling targets and breaker states from the engine, plus the list of settings with no runtime backing. Management auth (admin scope) required.
 PATCH /api/resilience/settings | MANAGEMENT | scopes=admin | auth=key | Updates resilience settings: cooldown mode (global + per-model overrides) is applied live and persisted; breaker_threshold, breaker_open_for_seconds and cooldown_seconds are validated for range first (400 on a bad range) and then answer 501 naming the field — they have no runtime backing. Management auth (admin scope) required.
 POST /api/resilience/breakers/reset | MANAGEMENT | scopes=admin | auth=key | Resets one provider's circuit breaker, or all breakers with {"all": true}; unknown provider is 404. A real reset against the production engine — router.Engine implements ResetBreaker/ResetAllBreakers (internal/router/router.go) — 501 only when the engine lacks the breaker-reset interface. Management auth (admin scope) required.
+GET /api/model-lockouts | MANAGEMENT | scopes=admin | auth=key | Live model lockouts: one row per locked (provider, key, model) triple plus one row per locked quota family (the Model field carries the family name — a 402/403/429 on any family member locks the pool). 501 when the engine exposes no lockout reporter. Management auth (admin scope) required.
+POST /api/model-lockouts/re-enable | MANAGEMENT | scopes=admin | auth=key | Re-enables one model now: clears its triple lock and its quota-family lock ({"provider_id", "key_id", "model"}); nothing locked is 404. A real clear against the production engine — router.Engine implements ReEnableModelLockout (internal/router/lockout.go) — 501 only when the engine lacks the re-enable interface. Management auth (admin scope) required.
 POST /api/resilience/cooldowns | MANAGEMENT | scopes=admin | auth=key | Sets one model's cooldown mode (hard / soft-demote); an empty mode is 400 — clearing an override is DELETE /api/resilience/cooldowns/{model...}. Management auth (admin scope) required.
 DELETE /api/resilience/cooldowns/{model...} | MANAGEMENT | scopes=admin | auth=key | Clears one model's cooldown-mode override so it inherits the global mode again; idempotent — a model with no override still answers 200. The model id uses the multi-segment wildcard because model ids contain a slash. Management auth (admin scope) required.
 GET /api/logs | MANAGEMENT | scopes=admin | auth=key | Recent server log lines, double-redacted, newest first (?limit, default 50, max 500); captured:false with an empty list only when no capture ring is attached — the shipped binary wires WithAPILogCapture(NewAPILogRing(1000)), so lines are captured. Management auth (admin scope) required.
