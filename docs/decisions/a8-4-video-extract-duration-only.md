@@ -1,5 +1,12 @@
 # Video extract stays duration-only (recorded decision)
 
+> **SUPERSEDED** by `g27-video-bridge` (docs/decisions/g27-video-bridge.md): the
+> video bridge now extracts real, evenly spaced frames (ffmpeg), composes a
+> contact sheet with per-frame timestamps, transcribes the audio track when one
+> exists (STT), serves frame-carrying drilldown handles, and routes raw video
+> only through the promotion allowlist (default empty: everything bridged). This
+> note remains as the record of the earlier duration-only decision.
+
 Date: 2026-12-02. Area A8.3.
 
 ## What exists

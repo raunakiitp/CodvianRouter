@@ -212,6 +212,31 @@ func Bridge(target provider.Model, required []Modality, pool []Candidate, policy
 			reasons = append(reasons, mod.String()+": bridging not enabled")
 			continue
 		}
+
+		// Video: native raw video only to a promotion-allowlisted,
+		// confirmed video-capable pool model. Everything else goes
+		// through the frame-extraction bridge (frames + contact
+		// sheet + audio transcript -> text), decided Describe.
+		if mod == Video {
+			if native := nativeVideoCandidate(target, required, pool, policy); native != nil {
+				chosen = *native
+				decision = Reroute
+				transformed++
+				reasons = append(reasons, "video: native raw video via promotion allowlist")
+				continue
+			}
+			cand := transformCandidate(target, required, mod, pool, policy)
+			if cand == nil {
+				reasons = append(reasons, "video: no capable model in pool for frame-extraction bridge")
+				continue
+			}
+			chosen = *cand
+			decision = Describe
+			transformed++
+			reasons = append(reasons, "video: frame-extraction bridge (frames + contact sheet + transcript)")
+			continue
+		}
+
 		cand := transformCandidate(target, required, mod, pool, policy)
 		if cand == nil {
 			reasons = append(reasons, mod.String()+": no capable model in pool")
@@ -285,6 +310,39 @@ func transformCandidate(target provider.Model, required []Modality, mod Modality
 	return nil
 }
 
+// videoAllowed reports whether one candidate is on the promotion
+// allowlist for raw video playback: a bare model id or a
+// "provider/model" entry matches.
+func (p BridgePolicy) videoAllowed(c Candidate) bool {
+	if len(p.VideoAllowlist) == 0 {
+		return false
+	}
+	for _, entry := range p.VideoAllowlist {
+		if entry == c.ModelID || entry == c.ProviderID+"/"+c.ModelID {
+			return true
+		}
+	}
+	return false
+}
+
+// nativeVideoCandidate returns the first pool model confirmed
+// video-capable, incapable of none of the required modalities, and on
+// the promotion allowlist: it may receive the clip raw.
+func nativeVideoCandidate(target provider.Model, required []Modality, pool []Candidate, policy BridgePolicy) *Candidate {
+	for _, c := range pool {
+		if !policy.videoAllowed(c) {
+			continue
+		}
+		if ok, known := Supports(c.Model, Video); !known || !ok {
+			continue
+		}
+		if incapableOfNone(c.Model, required) {
+			return &c
+		}
+	}
+	return nil
+}
+
 // BridgePolicy is the operator's modality bridge configuration:
 // which media-to-text transformations are allowed, which models
 // are forced for them, and which gateway-key scope a caller must
@@ -300,6 +358,12 @@ type BridgePolicy struct {
 	// Video enables the video bridge (extraction, contact sheet,
 	// drilldown) outcome for video input.
 	Video bool
+	// VideoAllowlist lists the models/endpoints promoted to receive
+	// raw video natively, as bare model ids or "provider/model"
+	// entries. Empty (default): nothing is promoted, so every video
+	// the target cannot serve natively is routed through the
+	// frame-extraction bridge — bridge for everything.
+	VideoAllowlist []string
 	// ForcedDescribeCandidate pins the model used for describe:
 	// resolved by the router from the operator-configured model +
 	// provider and checked against the capability declaration.
@@ -584,6 +648,12 @@ type Snapshot struct {
 	Unbridged            int
 	Describe             int
 	Transcribe           int
+	VideosExtracted      int
+	VideosBridged        int
+	VideosNative         int
+	STTAttempted         int
+	STSucceeded          int
+	STFailed             int
 }
 
 // RecordDescribe records one describe attempt (vision/video).
@@ -613,6 +683,47 @@ func (s *Stats) RecordTranscribe(ok bool) {
 		s.snapshot.TranscribesSucceeded++
 	} else {
 		s.snapshot.TranscribesFailed++
+	}
+}
+
+// RecordVideosExtracted records one extraction's frame count.
+func (s *Stats) RecordVideosExtracted(n int) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.snapshot.VideosExtracted += n
+}
+
+// RecordVideoBridge records one video bridge decision: native=true when
+// the clip was granted raw video through the promotion allowlist,
+// native=false when it went through the frame-extraction bridge.
+func (s *Stats) RecordVideoBridge(native bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if native {
+		s.snapshot.VideosNative++
+	} else {
+		s.snapshot.VideosBridged++
+	}
+}
+
+// RecordSTT records one audio-track transcription attempt for a video.
+func (s *Stats) RecordSTT(ok bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.snapshot.STTAttempted++
+	if ok {
+		s.snapshot.STSucceeded++
+	} else {
+		s.snapshot.STFailed++
 	}
 }
 

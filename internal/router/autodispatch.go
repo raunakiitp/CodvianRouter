@@ -537,9 +537,30 @@ func (e *Engine) maybeBridgeModality(ctx context.Context, chain []Attempt, req p
 		policy = &modality.BridgePolicy{}
 	}
 
-	decision, alt, _ := modality.Bridge(target, required, pool, *policy)
+	decision, alt, reasons := modality.Bridge(target, required, pool, *policy)
 	if e.cfg.ModalityStats != nil {
 		e.cfg.ModalityStats.RecordDecision(decision)
+		// Per-video bridge stats: Describe is the frame-extraction
+		// bridge (frames + contact sheet + transcript); Reroute with
+		// an allowlist reason is native raw video via the promotion
+		// allowlist. Anything else (legacy reroute, unbridged) is not
+		// a video bridge decision.
+		for _, m := range required {
+			if m != modality.Video {
+				continue
+			}
+			switch decision {
+			case modality.Describe:
+				e.cfg.ModalityStats.RecordVideoBridge(false)
+			case modality.Reroute:
+				for _, r := range reasons {
+					if strings.Contains(r, "promotion allowlist") {
+						e.cfg.ModalityStats.RecordVideoBridge(true)
+					}
+				}
+			}
+			break
+		}
 	}
 
 	switch decision {
