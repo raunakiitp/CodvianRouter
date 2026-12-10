@@ -1,11 +1,14 @@
 # Nightly evaluation run.
 #
-# Runs the built-in eval suites against the MOCK engine only — never
-# spends provider credits — and publishes the scorecard as a workflow
-# artifact, so the eval wiring's health is reviewable every day with no
-# provider cost. The scorecard is the honest output of running the
-# built-in suites against localMockEngine: per-case pass/fail with the
-# reason, never a claimed score.
+# Runs the permanent regression set (the harness wiring check) plus ALL
+# SEVEN built-in eval suites (G41) — general-quality, coding,
+# reasoning-logic, multilingual, safety-guardrails, instruction-following,
+# codex-comparison — against the MOCK engine only, never spends provider
+# credits, and publishes ONE scorecard as a workflow artifact, so the eval
+# wiring's health is reviewable every day with no provider cost. The
+# scorecard is the honest output of running those suites against
+# localMockEngine: per-case pass/fail with the reason, never a claimed
+# score.
 #
 # PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
 # full 40-char commit SHA of a tagged release, with the version in a
@@ -34,7 +37,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
 
-      - name: Run the built-in eval suites (mock engine) and write the scorecard
+      - name: Run the permanent set plus all 7 built-in eval suites (mock engine) and write the scorecard
         env:
           CODVIAN_EVAL_SCORECARD: scorecard.json
         run: go test -count=1 -run '^TestEvalMockScorecardArtifact$' -v ./internal/eval/

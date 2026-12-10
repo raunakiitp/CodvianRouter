@@ -404,10 +404,12 @@ func TestA12TrendEndpointsFromRealRuns(t *testing.T) {
 			}
 			t.Fatalf("run %s never completed (never recorded)", started.RunID)
 		}
-		if run.Total != 6 {
-			t.Fatalf("run = %+v, want a real 6-case run", run)
+		// G41 grew the general-quality suite to 10 cases (every built-in
+		// suite now has at least 10, pinned by eval.TestBuiltinSuites).
+		if run.Total != 10 {
+			t.Fatalf("run = %+v, want a real 10-case run", run)
 		}
-		if run.Model != "model-a" || len(run.CaseResults) != 6 {
+		if run.Model != "model-a" || len(run.CaseResults) != 10 {
 			t.Fatalf("run = %+v, want model-a and per-case results", run)
 		}
 		if run.CostUSD != nil && *run.CostUSD <= 0 {

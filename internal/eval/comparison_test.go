@@ -125,9 +125,15 @@ func TestComparisonRunsOneSuiteAgainstTwoModels(t *testing.T) {
 		}
 		byModel[r.Model] = r
 	}
+	// G41 grew the general-quality suite to 10 cases (every built-in
+	// suite now has at least 10, pinned by TestBuiltinSuites): cheap
+	// answers all 10 correctly, pricey misses exactly the one-word-colour
+	// case.
+	gq, _ := (&Store{}).SuiteDefinition("general-quality")
+	wantPasses := len(gq.Cases)
 	cheap, pricey := byModel["cheap-model"], byModel["pricey-model"]
-	if cheap.Passed != 6 || pricey.Passed != 5 {
-		t.Fatalf("passes = cheap %d/6, pricey %d/6; want 6 and 5", cheap.Passed, pricey.Passed)
+	if cheap.Passed != wantPasses || pricey.Passed != wantPasses-1 {
+		t.Fatalf("passes = cheap %d/%d, pricey %d/%d; want %d and %d", cheap.Passed, wantPasses, pricey.Passed, wantPasses, wantPasses, wantPasses-1)
 	}
 	if pricey.PassRate >= cheap.PassRate {
 		t.Fatalf("pricey pass rate %v >= cheap %v, want strictly lower", pricey.PassRate, cheap.PassRate)
@@ -139,8 +145,8 @@ func TestComparisonRunsOneSuiteAgainstTwoModels(t *testing.T) {
 	if card.Runs != 2 || len(card.Models) != 2 {
 		t.Fatalf("scorecard runs=%d models=%d, want 2/2", card.Runs, len(card.Models))
 	}
-	if len(card.Cases) != 6 {
-		t.Fatalf("scorecard cases = %d, want the suite's 6", len(card.Cases))
+	if len(card.Cases) != wantPasses {
+		t.Fatalf("scorecard cases = %d, want the suite's %d", len(card.Cases), wantPasses)
 	}
 	for _, ms := range card.Models {
 		if ms.Runs != 1 || ms.CompletedRuns != 1 {

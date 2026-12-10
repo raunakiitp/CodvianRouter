@@ -615,7 +615,7 @@ auth-exempt `/healthz` unauthenticated.
 
 ## CLI commands
 
-**67 leaf commands** — every fully-qualified command the binary answers, counted
+**69 leaf commands** — every fully-qualified command the binary answers, counted
 by a test straight from `usage()`/`--help` and kept in lockstep with the
 generated [docs/CLI.md](docs/CLI.md). They sit under 36 top-level first words:
 `serve`, `init`, `run`, `wizard`, `keygen`, `eval`, `eval-feedback`,
@@ -685,7 +685,7 @@ ledger's own usage rows, not estimated twice. Re-run with
 
 ## Testing and CI
 
-- **67 packages with tests** (of **69** packages), **6,174 test functions** (6174 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **67 packages with tests** (of **69** packages), **6,182 test functions** (6182 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

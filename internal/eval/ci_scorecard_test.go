@@ -83,10 +83,17 @@ type scorecard struct {
 	Suites      []scorecardSuite `json:"suites"`
 }
 
-// builtInSuites is the set of suites the nightly job runs. CasesForSuite
-// resolves each; an unknown suite is never invented, it is a failure.
+// builtInSuites is the set of suites the nightly job runs: the permanent
+// regression set (the harness wiring check) plus ALL SEVEN shipped
+// suites (G41) — the scorecard therefore exercises the full built-in
+// breadth, one artifact. CasesForSuite resolves each; an unknown suite is
+// never invented, it is a failure.
 func builtInSuites() []string {
-	return []string{"permanent"}
+	out := []string{PermanentSuiteID}
+	for _, su := range BuiltinSuites() {
+		out = append(out, su.ID)
+	}
+	return out
 }
 
 // TestEvalMockScorecardArtifact is the nightly CI entry point: it runs
