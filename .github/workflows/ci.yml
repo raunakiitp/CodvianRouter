@@ -215,3 +215,25 @@ jobs:
 
       - name: Run the compression-budget ratchet (2% tolerance)
         run: go test -count=1 -v -run '^TestCompressionBudgetGate$' ./internal/compress/evalharness/
+
+  # G44: the bug-fix validation rule (CONTRIBUTING.md). A pull request that
+  # links an issue AND changes non-docs non-test production code must record
+  # its validation in the PR body -- a failing-then-passing test, or a
+  # documented live test with commands and output. Docs-only pull requests
+  # and pull requests with no linked issue are exempt, and the gate prints
+  # the exemption reason instead of failing. scripts/check-pr-evidence.test.sh
+  # pins this decision logic; scripts/ci.sh runs it on every push, so the gate
+  # cannot rot on non-PR events.
+  pr-evidence:
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run the pr-evidence gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash scripts/check-pr-evidence.sh

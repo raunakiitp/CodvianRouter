@@ -21,6 +21,7 @@ bug reports, and ideas.
 - Describe what changed and why, and how you tested it.
 - Add or update tests for behaviour changes. A PR that changes routing
   or failover behaviour without a test will be asked for one.
+- Every fix for a reported issue must be validated by a failing-then-passing test (test-driven development, preferred) OR by a documented live test on a running build, and the validation must be recorded in the pull request. It worked locally without a test does not count.
 - Update docs (README / ROADMAP) when user-visible behaviour changes.
 - **Never commit secrets.** No `.env` files, API keys, tokens, or
   credentials — in code, tests, fixtures, or logs. Use placeholders.
