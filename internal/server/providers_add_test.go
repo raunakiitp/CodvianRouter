@@ -421,6 +421,16 @@ func TestCatalogFeed(t *testing.T) {
 	if !groq.HasFreeTier {
 		t.Errorf("groq entry = %+v, want has_free_tier=true", groq)
 	}
+	// Lane G3: the feed carries the entry's static model list (models.dev
+	// snapshot), never a URL. groq is a seeded provider; openai is too.
+	if len(groq.Models) == 0 {
+		t.Errorf("groq entry carries no static models; the models.dev seed is not reaching the feed")
+	}
+	for _, m := range groq.Models {
+		if strings.Contains(m, "http") || strings.Contains(m, "://") {
+			t.Errorf("groq static model %q looks like a URL", m)
+		}
+	}
 	if az, ok := byID["azure-openai"]; ok {
 		if !az.TemplatedBaseURL || az.Routable {
 			t.Errorf("azure-openai entry = %+v, want templated=true, routable=false", az)

@@ -93,9 +93,15 @@ func TestIndexLookupMissIsNotAnEmptySet(t *testing.T) {
 // map; readers never see a partially built one (mutation happens under
 // the write lock after the build completes).
 func TestIndexRefreshReplacesSnapshotAtomically(t *testing.T) {
-	idx := NewIndex(Builder{})
-	if idx.Size() != 0 {
-		t.Fatalf("empty builder produced %d entries", idx.Size())
+	// Builder{} enumerates the live catalog's models, so its size is NOT zero
+	// now that entries carry static model lists (models.dev seed, Lane G3).
+	// The invariant here is that Size() reflects the whole built matrix and
+	// the swap below replaces it atomically — not that the catalog is empty.
+	b := Builder{}
+	want := len(b.Build())
+	idx := NewIndex(b)
+	if idx.Size() != want {
+		t.Fatalf("size = %d, want the built matrix size %d", idx.Size(), want)
 	}
 	idx.mu.Lock()
 	idx.matrix = map[string]ModelCapabilities{"p|m": {}}

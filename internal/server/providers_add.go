@@ -347,6 +347,12 @@ func classifyAddError(err error) (int, string) {
 // concrete-base flag (catalog.Provider.Routable): true only when at
 // least one base URL is a concrete http(s) URL — a templated-only
 // entry is not routable as-is, even though HasBaseURL is true.
+//
+// Models is the entry's static model list (catalog.Provider.StaticModels):
+// the model IDs the provider is published as serving, when a static list
+// is known (sourced from models.dev — see providers_models.go). Model IDs,
+// never URLs; empty means "no static list known", and live /v1/models
+// discovery at add time covers the entry.
 type catalogEntryView struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
@@ -358,6 +364,10 @@ type catalogEntryView struct {
 	Routable         bool   `json:"routable"`
 	HasFreeTier      bool   `json:"has_free_tier"`
 	Category         string `json:"category"`
+	// Models is the entry's static model list, or omitted when none is
+	// known (live discovery covers it). Model IDs only — no URLs, so
+	// TestCatalogFeed's no-URL invariant still holds.
+	Models []string `json:"models,omitempty"`
 	// UnroutableReason is the honest, category-specific reason the
 	// entry cannot be dialed; empty exactly when Routable is true.
 	// Zero live entries are silently unroutable — the reason is
@@ -458,6 +468,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 			HasBaseURL: hasBase, TemplatedBaseURL: templated,
 			Routable:    e.Routable(),
 			HasFreeTier: e.HasFreeTier, Category: string(e.Category),
+			Models:           e.StaticModels(),
 			UnroutableReason: e.UnroutableReason(),
 		})
 	}
