@@ -11,14 +11,15 @@
 // is a handler error, never an empty-looking success.
 //
 // Endpoints and tokens:
-//   kb       — KB_TOKEN, KB_API_BASE (default the real kb API host)
-//   repo     — REPO_TOKEN (optional; public read works without),
-//              REPO_API_BASE (default the real repo API host)
-//   web      — web_fetch needs nothing; web_search uses
-//              WEB_SEARCH_API_BASE (default the real search HTML
-//              endpoint); social uses SOCIAL_TOKEN + SOCIAL_API_BASE
-//   research — RESEARCH_TOKEN, RESEARCH_API_BASE (default the real
-//              research API host)
+//
+//	kb       — KB_TOKEN, KB_API_BASE (default the real kb API host)
+//	repo     — REPO_TOKEN (optional; public read works without),
+//	           REPO_API_BASE (default the real repo API host)
+//	web      — web_fetch needs nothing; web_search uses
+//	           WEB_SEARCH_API_BASE (default the real search HTML
+//	           endpoint); social uses SOCIAL_TOKEN + SOCIAL_API_BASE
+//	research — RESEARCH_TOKEN, RESEARCH_API_BASE (default the real
+//	           research API host)
 package mcp
 
 import (
