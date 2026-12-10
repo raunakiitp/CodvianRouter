@@ -53,11 +53,13 @@ func TestRunStackedOrderAndAccounting(t *testing.T) {
 	if !res.Applied {
 		t.Fatalf("pipeline applied nothing; want compressed output")
 	}
-	// Stage order is lossless, RTK, Caveman — the M7.6 order.
-	if len(res.Stages) != 3 {
-		t.Fatalf("got %d stages, want 3: %+v", len(res.Stages), res.Stages)
+	// Stage order is lossless, RTK, Caveman, then the G16 lane
+	// engines (context-image, read-lifecycle, llm) — the M7.6
+	// order with the G16 lossless compaction stages appended.
+	if len(res.Stages) != 6 {
+		t.Fatalf("got %d stages, want 6: %+v", len(res.Stages), res.Stages)
 	}
-	wantOrder := []string{StageLossless, StageRTK, StageCaveman}
+	wantOrder := []string{StageLossless, StageRTK, StageCaveman, EngineContextImage, EngineReadLifecycle, EngineLLM}
 	for i, want := range wantOrder {
 		if res.Stages[i].Engine != want {
 			t.Errorf("stage %d: engine %q, want %q", i, res.Stages[i].Engine, want)
@@ -152,8 +154,8 @@ func TestRunStackedUnavailableEnginesSkipped(t *testing.T) {
 	// merge wave (both engines landed and are wired into Apply):
 	// under the default the pipeline runs all three stages.
 	res := RunStacked(msgs, StackedConfig{})
-	if len(res.Stages) != 3 {
-		t.Fatalf("got %d stages, want 3: %+v", len(res.Stages), res.Stages)
+	if len(res.Stages) != 6 {
+		t.Fatalf("got %d stages, want 6: %+v", len(res.Stages), res.Stages)
 	}
 	for _, s := range res.Stages {
 		if s.Skipped {
@@ -171,18 +173,30 @@ func TestRunStackedUnavailableEnginesSkipped(t *testing.T) {
 	// (RTK never ran).
 	lossyOff := &EngineAvailability{Lossless: true, LossyDropTruncate: true}
 	skipped := RunStacked(msgs, StackedConfig{Availability: lossyOff})
-	if len(skipped.Stages) != 3 {
-		t.Fatalf("got %d stages, want 3: %+v", len(skipped.Stages), skipped.Stages)
+	if len(skipped.Stages) != 6 {
+		t.Fatalf("got %d stages, want 6: %+v", len(skipped.Stages), skipped.Stages)
 	}
 	if skipped.Stages[0].Skipped {
 		t.Errorf("lossless stage skipped under lossy-off availability: %s", skipped.Stages[0].SkipReason)
 	}
-	for _, s := range skipped.Stages[1:] {
-		if !s.Skipped {
-			t.Errorf("stage %q ran under lossy-off availability, want skipped", s.Engine)
+	// RTK and Caveman are off: skipped with a reason. The G16
+	// lossless stages still run (they are keyed to the Lossless
+	// flag, not to the lossy engines); on this fixture they
+	// change nothing, so they are applied-but-unchanged, not
+	// skipped.
+	if !skipped.Stages[1].Skipped || skipped.Stages[1].Engine != StageRTK {
+		t.Errorf("stage[1] = %+v, want RTK skipped", skipped.Stages[1])
+	}
+	if !skipped.Stages[2].Skipped || skipped.Stages[2].Engine != StageCaveman {
+		t.Errorf("stage[2] = %+v, want Caveman skipped", skipped.Stages[2])
+	}
+	for i := 3; i < 6; i++ {
+		s := skipped.Stages[i]
+		if s.Skipped {
+			t.Errorf("G16 stage %q skipped under lossy-off availability, want ran", s.Engine)
 		}
-		if s.SkipReason == "" {
-			t.Errorf("stage %q skipped with no reason", s.Engine)
+		if s.SkipReason != "" {
+			t.Errorf("G16 stage %q ran with a skip reason %q", s.Engine, s.SkipReason)
 		}
 	}
 	// Only the lossless dedupe applied: 3 messages (the

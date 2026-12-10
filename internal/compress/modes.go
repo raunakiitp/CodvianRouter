@@ -199,6 +199,8 @@ func (a EngineAvailability) engineAvailable(engine string) bool {
 		return a.HeuristicPruning
 	case EngineSLMTier:
 		return a.SLMTier
+	case EngineContextImage, EngineReadLifecycle, EngineLLM:
+		return a.Lossless
 	default:
 		return false
 	}
@@ -232,6 +234,8 @@ func (a EngineAvailability) unavailableReason(engine string) string {
 		return "heuristic token pruning not implemented"
 	case EngineSLMTier:
 		return "SLM/LLM refine tier not available under this availability"
+	case EngineContextImage, EngineReadLifecycle, EngineLLM:
+		return engine + " engine not available under this availability"
 	default:
 		return fmt.Sprintf("unknown engine %q", engine)
 	}
@@ -431,6 +435,9 @@ func EscalationLadder(avail EngineAvailability) []LadderStep {
 		{EngineCaveman, "full"},
 		{EngineMessageAging, ""},   // "aggressive" stage: aging is its defining step
 		{EngineHeuristicPrune, ""}, // "ultra" stage: heuristic pruning is its defining step
+		{EngineContextImage, ""},   // G16: context-image context compaction
+		{EngineReadLifecycle, ""},  // G16: read-lifecycle line compaction
+		{EngineLLM, ""},            // G16: llm content compaction
 	}
 	// NOTE on the "lite" stage: the stage is named "lite" directly
 	// and is Available exactly when the lossless steps are. The
