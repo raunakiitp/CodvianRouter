@@ -24,7 +24,7 @@ func TestModelLockout404BareModel(t *testing.T) {
 		t.Fatal("m-preview must be locked after its 404")
 	}
 	if _, locked := m.Locked("p", "k", "m"); locked {
-			t.Fatal("sibling family member m must NOT be locked by a 404 (exact-triple, not family)")
+		t.Fatal("sibling family member m must NOT be locked by a 404 (exact-triple, not family)")
 	}
 	m.Clear("p", "k", "m-preview")
 	if _, locked := m.Locked("p", "k", "m"); locked {
