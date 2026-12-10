@@ -375,7 +375,9 @@ func TestChatCompletionsCompressionInvalid(t *testing.T) {
 
 // TestChatCompletionsCompressionInvalidMode (M7 merge wave):
 // an unknown compression.mode is a 400 naming the field, refused
-// before any provider call; a known mode passes validation.
+// before any provider call; a known available mode passes validation;
+// a known mode whose engine is unavailable (context-image, G16 not
+// landed) is refused with a 400 naming the missing engine.
 func TestChatCompletionsCompressionInvalidMode(t *testing.T) {
 	f := newCompressionFixture(t, nil, nil)
 	rec := f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"medium"}}`)
@@ -388,10 +390,32 @@ func TestChatCompletionsCompressionInvalidMode(t *testing.T) {
 	if f.mock.hits() != 0 {
 		t.Fatalf("mock hits = %d, want 0 (refused before any provider call)", f.mock.hits())
 	}
-	// A known mode passes validation (the mock answers 200).
+	// A known available mode passes validation.
 	rec = f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"standard"}}`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("known mode: status = %d, want 200", rec.Code)
+		t.Fatalf("known available mode: status = %d, want 200", rec.Code)
+	}
+	// codex-responses is a known available mode (lossless + RTK on
+	// existing engine).
+	rec = f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"codex-responses"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("codex-responses: status = %d, want 200", rec.Code)
+	}
+	// context-image is a known mode name but its engine (G16) has not
+	// landed: the server must refuse it with a 400 naming the missing
+	// engine, not a generic unknown-mode error.
+	rec = f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"context-image"}}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("context-image (unavailable engine): status = %d, want 400", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "unavailable") || !strings.Contains(body, "context-image") {
+		t.Fatalf("context-image 400 body = %s, want it to name the missing engine", body)
+	}
+	// The context-image request must be refused at validation — no
+	// provider call. Verify mock hits didn't increase.
+	if f.mock.hits() != 2 {
+		t.Fatalf("mock hits = %d, want 2 (only standard + codex-responses reached the mock)", f.mock.hits())
 	}
 }
 
@@ -584,15 +608,15 @@ func TestChatCompletionsWorkerPoolProven(t *testing.T) {
 }
 
 // TestChatCompletionsEveryModeRunnable proves the A7.1 requirement
-// that every named mode (off/lite/standard/aggressive/ultra/rtk/stacked)
-// genuinely runs on the HTTP chat path. The HTTP validator used to
-// refuse aggressive and ultra as "missing engine(s)" — both are now
-// live (aggressive gained the B4-34 extractive summariser; ultra was
-// re-gated to heuristic-only), so every mode must answer 200 and reach
-// the provider.
+// that every named mode (off/lite/codex-responses/standard/aggressive/
+// ultra/rtk/stacked) genuinely runs on the HTTP chat path. The HTTP
+// validator used to refuse aggressive and ultra as "missing engine(s)"
+// — both are now live (aggressive gained the B4-34 extractive
+// summariser; ultra was re-gated to heuristic-only), so every mode must
+// answer 200 and reach the provider.
 func TestChatCompletionsEveryModeRunnable(t *testing.T) {
 	f := newCompressionFixture(t, nil, nil)
-	for _, mode := range []string{"off", "lite", "standard", "aggressive", "ultra", "rtk", "stacked"} {
+	for _, mode := range []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked"} {
 		body := "{\"model\":\"gate-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"compression\":{\"mode\":\"" + mode + "\",\"lossy_max_prompt_tokens\":500}}"
 		rec := f.post(t, body)
 		if rec.Code != http.StatusOK {

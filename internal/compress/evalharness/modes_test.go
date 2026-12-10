@@ -16,13 +16,14 @@ func TestMeasureModeTotalsPinned(t *testing.T) {
 	}
 	totals := ModeTotalsFor(results)
 	want := map[string]float64{
-		"off":        1.000,
-		"lite":       0.902,
-		"standard":   0.631,
-		"aggressive": 0.599,
-		"ultra":      0.690,
-		"rtk":        0.680,
-		"stacked":    0.677,
+		"off":             1.000,
+		"lite":            0.902,
+		"codex-responses": 0.902,
+		"standard":        0.631,
+		"aggressive":      0.599,
+		"ultra":           0.690,
+		"rtk":             0.680,
+		"stacked":         0.677,
 	}
 	if len(totals) != len(want) {
 		t.Fatalf("got %d modes, want %d", len(totals), len(want))

@@ -27,7 +27,7 @@ func equalStrings(t *testing.T, got, want []string) {
 }
 
 func TestParseMode(t *testing.T) {
-	for _, in := range []string{"off", "lite", "standard", "aggressive", "ultra", "rtk", "stacked"} {
+	for _, in := range []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image"} {
 		m, err := ParseMode(in)
 		if err != nil {
 			t.Fatalf("ParseMode(%q): %v", in, err)
@@ -69,6 +69,8 @@ func TestResolveModeTable(t *testing.T) {
 		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineHeadroom, EngineHeuristicPrune, EngineSLMTier), true, true, nil},
 		{ModeRTK, []string{EngineRTK}, true, true, nil},
 		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineRTK, EngineCaveman), true, true, nil},
+		{ModeCodexResponses, append(append([]string{}, lossless...), EngineRTK), true, true, nil},
+		{ModeContextImage, append(append([]string{}, lossless...), EngineContextImage), false, false, []string{EngineContextImage}},
 	}
 	for _, c := range cases {
 		p, err := ResolveMode(c.mode, 0, avail)

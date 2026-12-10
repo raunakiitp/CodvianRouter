@@ -4,7 +4,7 @@
   "corpus": "internal/compress/evalharness/corpus.go",
   "corpus_cases": 13,
   "measured_on": "2026-12-09",
-  "last_reason": "Initial budget ratchet on the fixed 13-case real-BPE corpus.",
+  "last_reason": "G23 initial ratchet on the fixed 13-case real-BPE corpus; G22 added the codex-responses named mode (lossless + RTK tool-output filter on the existing engine), measured factor 0.902 on the same corpus. context-image awaits its G16 engine.",
   "modes": [
     {"mode": "off", "factor": 1.000, "input_tokens": 1200, "output_tokens": 1200},
     {"mode": "lite", "factor": 0.902, "input_tokens": 1200, "output_tokens": 1082},
@@ -12,6 +12,7 @@
     {"mode": "aggressive", "factor": 0.599, "input_tokens": 1200, "output_tokens": 719},
     {"mode": "ultra", "factor": 0.690, "input_tokens": 1200, "output_tokens": 828},
     {"mode": "rtk", "factor": 0.680, "input_tokens": 1200, "output_tokens": 816},
-    {"mode": "stacked", "factor": 0.677, "input_tokens": 1200, "output_tokens": 812}
+    {"mode": "stacked", "factor": 0.677, "input_tokens": 1200, "output_tokens": 812},
+    {"mode": "codex-responses", "factor": 0.902, "input_tokens": 1200, "output_tokens": 1082}
   ]
 }
