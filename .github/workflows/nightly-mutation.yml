@@ -1,0 +1,63 @@
+# Nightly mutation-testing run (G39).
+#
+# Runs scripts/mutation.sh: gremlins over internal/router,
+# internal/strategy and internal/compress/evalharness, gated against
+# docs/mutation-baseline.json (the committed first MEASURED counts).
+# The script exits non-zero only when the killed rate falls below the
+# recorded baseline; the machine-readable run report is uploaded as an
+# artifact either way. Advisory nightly: no PR blocking.
+#
+# PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
+# full 40-char commit SHA of a tagged release, with the version in a
+# comment. Go is pinned to the exact patch release.yml pins (1.27.4);
+# the runner is pinned to ubuntu-24.04.
+name: nightly-mutation
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # 03:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutation-gate:
+    runs-on: ubuntu-24.04
+    env:
+      MUTATION_REPORT: mutation-report/mutation-report.json
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Install gremlins (pinned mutation tool)
+        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
+
+      - name: Run the mutation gate, logging the run
+        run: bash scripts/mutation.sh > mutation-run.log 2>&1
+
+      - name: Print the run log on failure
+        if: failure()
+        run: cat mutation-run.log
+
+      - name: Upload the mutation run log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: mutation-run-log
+          path: mutation-run.log
+          if-no-files-found: error
+
+      - name: Upload the mutation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: mutation-report
+          path: mutation-report/mutation-report.json
+          if-no-files-found: error

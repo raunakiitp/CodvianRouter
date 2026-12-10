@@ -1,0 +1,97 @@
+# Nightly Schemathesis run (G39).
+#
+# Builds the server, starts it on localhost, points Schemathesis at the
+# LIVE OpenAPI document the server itself serves from
+# internal/server/openapi.go (GET /openapi.json — auth-exempt per the
+# guard table), with a bounded case count (--max-examples 100), and
+# uploads the report as an artifact. Advisory nightly: no PR blocking.
+#
+# The gateway is local-only and auth-ON by design: unauthenticated
+# probes get 401s, which Schemathesis treats as expected 4xx behaviour —
+# what the run is watching for is 5xx responses and contract breaks,
+# never provider credits (the server starts with zero providers).
+#
+# PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
+# full 40-char commit SHA of a tagged release, with the version in a
+# comment. Go is pinned to the exact patch release.yml pins (1.27.4);
+# the runner is pinned to ubuntu-24.04.
+name: nightly-schemathesis
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # 03:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  schemathesis:
+    runs-on: ubuntu-24.04
+    env:
+      G39_DIR: ${{ runner.temp }}/g39
+      G39_PORT: 8791
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Schemathesis (pinned minor)
+        run: pip install "schemathesis>=4,<5"
+
+      - name: Build the server
+        run: go build -o "$G39_DIR/codvian-router" ./cmd/codvian-router
+
+      - name: Initialise an empty config (no providers — never spends credits)
+        run: |-
+          "$G39_DIR/codvian-router" --config "$G39_DIR/config.json" init --key-file "$G39_DIR/gateway-key.txt"
+
+      - name: Start the server on localhost and wait for it to serve
+        run: |-
+          "$G39_DIR/codvian-router" --config "$G39_DIR/config.json" --port "$G39_PORT" serve > "$G39_DIR/server.log" 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS "http://127.0.0.1:$G39_PORT/openapi.json" > "$G39_DIR/openapi.json" 2>/dev/null; then
+              echo "server is up; OpenAPI document fetched"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "server did not serve /openapi.json within 60s"; cat "$G39_DIR/server.log"; exit 1
+
+      - name: Run Schemathesis against the live document (bounded)
+        run: |-
+          schemathesis run "http://127.0.0.1:$G39_PORT/openapi.json" \
+            --max-examples 100 \
+            --report junit,har \
+            --report-dir "$G39_DIR/schemathesis-report" \
+            > schemathesis-run.log 2>&1
+
+      - name: Print the run log on failure
+        if: failure()
+        run: cat schemathesis-run.log
+
+      - name: Upload the Schemathesis report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: schemathesis-report
+          path: ${{ runner.temp }}/g39/schemathesis-report/
+          if-no-files-found: error
+
+      - name: Upload the Schemathesis run log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: schemathesis-run-log
+          path: schemathesis-run.log
+          if-no-files-found: error
