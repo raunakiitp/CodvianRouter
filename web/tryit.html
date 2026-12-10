@@ -4864,7 +4864,7 @@ const ROUTES = [
     "path": "/v1/modality/video/extract",
     "tier": "LOCAL_ONLY",
     "spawn_capable": true,
-    "description": "Probes an uploaded video's duration with ffmpeg and reports a frame timeline at the requested interval plus a TTL'd drilldown handle; refuses with a named error when ffmpeg is not installed. Duration-only: no pixels are extracted (recorded decision a8-4-video-extract-duration-only). Localhost only; admin gateway key required.",
+    "description": "Extracts evenly spaced frames from an uploaded video with ffmpeg/ffprobe (default 8, configurable 1-32), composes a timestamped contact sheet cached by video hash, detects an audio track and returns a TTL'd frame-carrying drilldown handle; refuses with a named error when ffmpeg is not installed \u2014 no frames are ever faked. Localhost only; admin gateway key required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4876,7 +4876,7 @@ const ROUTES = [
     "path": "/v1/modality/video/handles/{id}/frames/{n}",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Drilldown for one extracted video frame: the frame's offset in the source video, from a TTL'd bridge handle.",
+    "description": "Drilldown for one extracted video frame: the frame's offset in the source video, from a TTL'd frame-carrying bridge handle (which also references the contact sheet and the frame indices to re-send).",
     "auth_exempt": true,
     "scopes": [],
     "bootstrap": false

@@ -16,16 +16,25 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/modality"
 )
 
-// fakeVideoExtractor returns a fixed two-frame timeline for any input, so
+// fakeVideoExtractor returns a fixed two-frame extraction for any input, so
 // the drilldown test needs no real ffmpeg.
 type fakeVideoExtractor struct{}
 
-func (fakeVideoExtractor) Extract(ctx context.Context, src string, opts modality.ExtractOpts) (*modality.Timeline, error) {
-	return &modality.Timeline{
+func (fakeVideoExtractor) Extract(ctx context.Context, src string, opts modality.ExtractOpts) (*modality.Extraction, error) {
+	tl := &modality.Timeline{
 		Start:    0,
 		End:      2 * time.Second,
 		Interval: 1 * time.Second,
 		Frames:   []modality.Frame{{Index: 0, Offset: 0}, {Index: 1, Offset: time.Second}},
+	}
+	return &modality.Extraction{
+		Timeline: tl,
+		Frames: []modality.ExtractedFrame{
+			{Index: 0, Offset: 0},
+			{Index: 1, Offset: time.Second},
+		},
+		Sheet:    []byte("<svg>contact sheet</svg>"),
+		HasAudio: false,
 	}, nil
 }
 

@@ -111,28 +111,43 @@ func (s *Server) handleVideoExtract(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusPaymentRequired, "video extract exceeds the principal's byte cap")
 		return
 	}
-	tl, err := ext.Extract(r.Context(), tmp.Name(), modality.ExtractOpts{Interval: interval})
+	extraction, err := ext.Extract(r.Context(), tmp.Name(), modality.ExtractOpts{Interval: interval})
 	if err != nil {
-		if errors.Is(err, modality.ErrFFmpegMissing) {
+		if errors.Is(err, modality.ErrFFmpegMissing) || errors.Is(err, modality.ErrFFprobeMissing) {
 			writeError(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
 		writeError(w, http.StatusBadGateway, "video extract failed: "+err.Error())
 		return
 	}
-	if !store.AllowExtraction(principal, len(tl.Frames), size) {
+	tl := extraction.Timeline
+	if !store.AllowExtraction(principal, len(extraction.Frames), size) {
 		writeError(w, http.StatusPaymentRequired, "video extract exceeds the principal's frame cap")
 		return
 	}
-	store.RecordExtraction(principal, len(tl.Frames), size)
-	var cs *modality.ContactSheet
-	cs, _ = modality.ContactSheetLayout(len(tl.Frames), 1280, 720, 160, 90)
-	handle, expires := store.CreateHandle(principal, fileName, tl, videoBridgeTTL)
+	store.RecordExtraction(principal, len(extraction.Frames), size)
+	indices := make([]int, len(extraction.Frames))
+	for i := range indices {
+		indices[i] = i
+	}
+	handle, expires := store.CreateBridgeHandle(principal, fileName, tl, extraction.Sheet, indices, videoBridgeTTL)
+	type frameInfo struct {
+		Index    int
+		OffsetMS int64
+		Path     string
+	}
+	frames := make([]frameInfo, len(extraction.Frames))
+	for i, f := range extraction.Frames {
+		frames[i] = frameInfo{Index: f.Index, OffsetMS: f.Offset.Milliseconds(), Path: f.Path}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"handle":        handle,
 		"expires_at":    expires,
 		"timeline":      tl,
-		"contact_sheet": cs,
+		"frames":        frames,
+		"contact_sheet": extraction.SheetPath,
+		"has_audio":     extraction.HasAudio,
+		"audio_path":    extraction.AudioPath,
 	})
 }
 
@@ -155,7 +170,12 @@ func (s *Server) handleVideoFrame(w http.ResponseWriter, r *http.Request) {
 	if store == nil {
 		store = modality.NewStore(time.Now)
 	}
-	video, tl, ok := store.GetHandle(id)
+	video, tl, sheet, frameIndices, ok := store.GetBridgeHandle(id)
+	if !ok {
+		// Legacy (frameless) handles minted before the
+		// frame-carrying handles: still resolve offset metadata.
+		video, tl, ok = store.GetHandle(id)
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "video handle unknown or expired")
 		return
@@ -164,10 +184,15 @@ func (s *Server) handleVideoFrame(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "video frame unknown")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	frame := map[string]any{
 		"handle":    id,
 		"frame":     n,
 		"video":     video,
 		"offset_ms": tl.Frames[n].Offset.Milliseconds(),
-	})
+	}
+	if sheet != nil {
+		frame["contact_sheet"] = true
+		frame["frames"] = frameIndices
+	}
+	writeJSON(w, http.StatusOK, frame)
 }

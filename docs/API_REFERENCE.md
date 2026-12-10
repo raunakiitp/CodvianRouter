@@ -1524,7 +1524,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required, AND loopback-only (checked before auth)
 - **Spawn-capable:** yes
-- **Description:** Probes an uploaded video's duration with ffmpeg and reports a frame timeline at the requested interval plus a TTL'd drilldown handle; refuses with a named error when ffmpeg is not installed. Duration-only: no pixels are extracted (recorded decision a8-4-video-extract-duration-only). Localhost only; admin gateway key required.
+- **Description:** Extracts evenly spaced frames from an uploaded video with ffmpeg/ffprobe (default 8, configurable 1-32), composes a timestamped contact sheet cached by video hash, detects an audio track and returns a TTL'd frame-carrying drilldown handle; refuses with a named error when ffmpeg is not installed — no frames are ever faked. Localhost only; admin gateway key required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -1540,7 +1540,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** any authenticated key (no scope listed)
 - **Auth:** None — auth-exempt (Tier 3, explicitly off)
 - **Spawn-capable:** no
-- **Description:** Drilldown for one extracted video frame: the frame's offset in the source video, from a TTL'd bridge handle.
+- **Description:** Drilldown for one extracted video frame: the frame's offset in the source video, from a TTL'd frame-carrying bridge handle (which also references the contact sheet and the frame indices to re-send).
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
