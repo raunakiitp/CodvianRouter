@@ -4806,10 +4806,22 @@ resp = client.chat.completions.create(
             </table>
           </div>
           <div class="card-body" id="opListEmpty" style="display:none; color:var(--text-2)">No operator accounts yet — the first <span class="mono">POST /api/operators</span> bootstraps the first one as owner.</div>
-          <div class="card-body" style="font-size:13.5px; color:var(--text-2); border-top:1px solid var(--line)">Disable ends the account's dashboard sessions at once and blocks future logins; re-enable restores it. Reset password replaces the stored hash and also ends that operator's sessions. The router exposes no separate browser-session list — an operator account is the identity its sessions carry, so revoking here is revoking that account's sessions.</div>
+          <div class="card-body" style="font-size:13.5px; color:var(--text-2); border-top:1px solid var(--line)">Disable ends the account's dashboard sessions at once and blocks future logins; re-enable restores it. Reset password replaces the stored hash and also ends that operator's sessions. Individual browser sessions are listed in the Sessions card below and revoked one at a time — revoking one session ends exactly that session, while the account's other sessions keep working.</div>
           <div class="card-body" id="opListMsg" style="display:none; font-size:13.5px; font-weight:600"></div>
         </div>
 
+<div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Sessions</h3><span class="sub">Every live dashboard sign-in, revocable one at a time</span><div class="right"><button class="btn small" id="opSessionsBtn">Refresh sessions</button></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Operator</th><th>Role</th><th>Issued</th><th>Last seen</th><th>Peer</th><th>Token id</th><th>Actions</th></tr></thead>
+              <tbody id="opSessionsBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="opSessionsEmpty" style="display:none; color:var(--text-2)">No active dashboard sessions.</div>
+          <div class="card-body" id="opSessionsMsg" style="display:none; font-size:13.5px; font-weight:600"></div>
+          <div class="card-body" style="font-size:13.5px; color:var(--text-2); border-top:1px solid var(--line)">Each row is one signed-in browser: the operator, role, issued and last-seen times, peer address and the session's token id (jti) — the token value itself is never shown. Revoke ends exactly that session at once; the operator's other sessions keep working. Revoking needs the admin operator key from the sidebar field, like the account actions above.</div>
+        </div>
         <div class="card">
           <div class="card-head"><h3>Create operator</h3><span class="sub">Owner-only after the first bootstrap</span></div>
           <div class="card-body">
@@ -16841,6 +16853,75 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
     opWrite("/api/operators", {name: name, password: pw, role: role}, "#opCreateMsg", $("#opCreateBtn"));
   }
   function opDisable(name, btn){ opWrite("/api/operators/" + encodeURIComponent(name) + "/disable", {}, "#opListMsg", btn); }
+  /* ---------- Lane G36: operator sessions ----------
+     Wired to the live feed: GET /dashboard/operator-sessions lists every
+     active session (operator, role, issued, last seen, peer, jti — never
+     the token value), and Revoke posts /dashboard/operator-sessions/{jti}/revoke
+     with the admin operator key. Every value rendered is one the feed
+     returned; an empty feed reads as empty. */
+  function opSessionsMsg(text, isErr){
+    var el = $("#opSessionsMsg"); if(!el) return;
+    if(text){ el.style.display = ""; el.textContent = text; el.style.color = isErr ? "var(--red)" : ""; }
+    else { el.style.display = "none"; el.textContent = ""; }
+  }
+  function loadOpSessions(){
+    fetch("/dashboard/operator-sessions").then(function(r){
+      if(r.status === 401 || r.status === 403) throw new Error("needs-login");
+      if(!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function(d){
+      var list = (d && Array.isArray(d.sessions)) ? d.sessions : [];
+      var body = $("#opSessionsBody");
+      if(body){
+        body.innerHTML = "";
+        list.forEach(function(s){
+          var jti = s && s.jti ? String(s.jti) : "";
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(s && s.operator ? s.operator : "\u2014") + '</td>' +
+            '<td>' + escHtml(s && s.role ? s.role : "\u2014") + '</td>' +
+            '<td>' + escHtml(s && s.issued_at ? new Date(s.issued_at).toLocaleString() : "\u2014") + '</td>' +
+            '<td>' + escHtml(s && s.last_seen ? new Date(s.last_seen).toLocaleString() : "\u2014") + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(s && s.peer ? s.peer : "\u2014") + '</td>' +
+            '<td class="mono" style="font-size:12px">' + escHtml(jti) + '</td>';
+          var td = document.createElement("td");
+          var btn = document.createElement("button");
+          btn.type = "button"; btn.className = "btn small";
+          btn.textContent = "Revoke";
+          btn.addEventListener("click", function(){ opRevokeSession(jti, btn); });
+          td.appendChild(btn);
+          tr.appendChild(td);
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#opSessionsEmpty");
+      if(empty) empty.style.display = list.length ? "none" : "block";
+      opSessionsMsg("");
+    }).catch(function(err){
+      var b = $("#opSessionsBody"); if(b) b.innerHTML = "";
+      var e2 = $("#opSessionsEmpty");
+      if(e2){ e2.style.display = "block"; e2.textContent = (err && err.message === "needs-login") ? "Dashboard sign-in (or an admin key) is required to list sessions." : "Could not load operator sessions \u2014 the feed did not answer."; }
+    });
+  }
+  function opRevokeSession(jti, btn){
+    if(!jti){ opSessionsMsg("No session token id on this row.", true); return; }
+    var headers = adminHeaders();
+    if(!headers){ opSessionsMsg("Revoke needs the admin operator key \u2014 type it in the sidebar Operator key field and retry.", true); return; }
+    if(btn) btn.disabled = true;
+    fetch("/dashboard/operator-sessions/" + encodeURIComponent(jti) + "/revoke", {method: "POST", headers: headers, body: "{}"}).then(function(r){
+      if(!r.ok) return r.json().catch(function(){ return {}; }).then(function(d){
+        var m = d && d.error ? (typeof d.error === "string" ? d.error : d.error.message) : ("HTTP " + r.status);
+        throw new Error(m);
+      });
+      return r.json();
+    }).then(function(){
+      opSessionsMsg("Session revoked.", false);
+      loadOpSessions();
+    }).catch(function(err){ opSessionsMsg(err && err.message ? err.message : "revoke failed", true); })
+      .then(function(){ if(btn) btn.disabled = false; });
+  }
+  var opSessionsBtnEl = $("#opSessionsBtn"); if(opSessionsBtnEl){ opSessionsBtnEl.addEventListener("click", loadOpSessions); }
+
   function opEnable(name, btn){ opWrite("/api/operators/" + encodeURIComponent(name) + "/enable", {}, "#opListMsg", btn); }
   function opReset(name, btn){
     var pw = window.prompt("New password for operator " + name + " (at least 12 characters):");

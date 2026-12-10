@@ -129,6 +129,13 @@ var guardRouteTable = []GuardRoute{
 	{Method: "POST", Path: "/dashboard/auth/totp/verify", Tier: TierManagement, Description: "Verifies a TOTP or backup code for login step 2; on success sets the session cookie.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/dashboard/auth/totp/disable", Tier: TierManagement, Description: "Disables TOTP. Requires a valid session plus current password and TOTP/backup code, or an admin gateway key.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/dashboard/auth/totp/backup-codes", Tier: TierManagement, Description: "Regenerates single-use backup codes. Requires a valid session and current password.", Scopes: []string{"admin"}},
+	// Lane G36: the operator session list and per-session revoke. The
+	// list is a read-only session-gated feed like the other /dashboard
+	// feeds; the revoke mutates persisted revocation state, so it is
+	// ALWAYS_PROTECTED with the admin scope, and the handler additionally
+	// enforces the owner/admin rule on the resolved caller identity.
+	{Method: "GET", Path: "/dashboard/operator-sessions", Tier: TierManagement, Description: "Every active operator dashboard session: operator name, role, issued time, last-seen time, peer and the session's token id (jti) — never the token value itself. Session-gated feed (dashboard session or gateway key).", AuthExempt: true},
+	{Method: "POST", Path: "/dashboard/operator-sessions/{jti}/revoke", Tier: TierAlwaysProtected, Description: "Revokes exactly one operator dashboard session by token id (jti): the revoked session's next request fails auth while the operator's other sessions keep working. Owner/admin only — the handler enforces the caller identity; management auth (admin gateway key) required.", Scopes: []string{"admin"}},
 	// PR #52 OAuth provider connections: session + key protected; all mutate state.
 	{Method: "GET", Path: "/dashboard/oauth/connect/{provider}", Tier: TierManagement, Description: "Starts an OAuth authorization flow for the given provider (github, google, microsoft). Redirects to the provider's authorization URL. Requires CODVIAN_OAUTH_<PROVIDER>_CLIENT_ID/SECRET env vars.", Scopes: []string{"admin"}},
 	{Method: "GET", Path: "/dashboard/oauth/callback/{provider}", Tier: TierManagement, Description: "OAuth callback: exchanges the authorization code for tokens and stores the encrypted connection. Requires a valid state cookie (CSRF protection).", Scopes: []string{"admin"}},

@@ -343,6 +343,28 @@ const ROUTES = [
   },
   {
     "method": "GET",
+    "path": "/dashboard/operator-sessions",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Every active operator dashboard session: operator name, role, issued time, last-seen time, peer and the session's token id (jti) \u2014 never the token value itself. Session-gated feed (dashboard session or gateway key).",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/dashboard/operator-sessions/{jti}/revoke",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Revokes exactly one operator dashboard session by token id (jti): the revoked session's next request fails auth while the operator's other sessions keep working. Owner/admin only \u2014 the handler enforces the caller identity; management auth (admin gateway key) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
     "path": "/dashboard/oauth/connect/{provider}",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
