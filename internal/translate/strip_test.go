@@ -2,7 +2,11 @@ package translate
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/raunakiitp/codvian-router/internal/wire"
 )
 
 func withStripConfig(t *testing.T, f Format, cfg *StripConfig) {
@@ -317,5 +321,254 @@ func TestTranslateRequestClampsMaxTokens(t *testing.T) {
 	}
 	if cr.MaxTokens != 256 {
 		t.Errorf("maxTokens = %d, want 256 (clamped to model max output end-to-end)", cr.MaxTokens)
+	}
+}
+
+func stripParamDropped(out wire.ChatCompletionRequest, name string) bool {
+	switch name {
+	case "max_tokens":
+		return out.MaxTokens == 0
+	case "temperature":
+		return out.Temperature == nil
+	case "top_p":
+		return out.TopP == nil
+	case "stop":
+		return out.Stop == nil
+	case "stream":
+		return !out.Stream
+	case "tools":
+		return out.Tools == nil
+	case "tool_choice":
+		return out.ToolChoice == nil
+	}
+	return false
+}
+
+// stripParamPreserved reports whether the canonical param survived
+// untouched, using testOpenAIRequest's values as the baseline.
+func stripParamPreserved(out wire.ChatCompletionRequest, name string) bool {
+	switch name {
+	case "max_tokens":
+		return out.MaxTokens == 512
+	case "temperature":
+		return out.Temperature != nil && *out.Temperature == 0.7
+	case "top_p":
+		return out.TopP == nil
+	case "stop":
+		return len(out.Stop) == 1 && out.Stop[0] == "\n\n"
+	case "stream":
+		return !out.Stream
+	case "tools":
+		return len(out.Tools) == 1
+	case "tool_choice":
+		return out.ToolChoice != nil && out.ToolChoice == "auto"
+	}
+	return false
+}
+
+var stripRuleTargets = map[string]Format{
+	"claude":           FormatClaude,
+	"gemini":           FormatGemini,
+	"clova":            FormatClova,
+	"antigravity":      FormatAntigravity,
+	"openai":           FormatOpenAI,
+	"openai-responses": FormatOpenAIResponses,
+	"openai-response":  FormatOpenAIResponse,
+}
+
+// TestParamStripRules verifies the 20 model/provider-matched strip rules:
+// one rule per model/provider pair, each naming provider and model, the
+// params stripped, and a reason; every rule applies end-to-end through
+// StripCanonical (the production stripping path).
+func TestParamStripRules(t *testing.T) {
+	if got := len(ModelStripRules); got != 20 {
+		t.Fatalf("ModelStripRules = %d rules, want 20 model/provider-matched rules", got)
+	}
+	seen := make(map[string]bool)
+	for i, r := range ModelStripRules {
+		if r.Provider == "" {
+			t.Errorf("rule %d: provider must name the provider", i)
+			continue
+		}
+		if _, ok := stripRuleTargets[r.Provider]; !ok {
+			t.Errorf("rule %d: unknown provider %q (want one of claude, gemini, clova, antigravity, openai)", i, r.Provider)
+		}
+		if r.Model == "" {
+			t.Errorf("rule %d: model must name the model", i)
+		}
+		if len(r.Params) == 0 {
+			t.Errorf("rule %s/%s: must strip at least one param", r.Provider, r.Model)
+		}
+		for name, rule := range r.Params {
+			if !rule.Drop {
+				t.Errorf("rule %s/%s: param %q must be dropped, not %v", r.Provider, r.Model, name, rule)
+			}
+			switch name {
+			case "max_tokens", "temperature", "top_p", "stop", "stream", "tools", "tool_choice":
+			default:
+				t.Errorf("rule %s/%s: unknown canonical parameter %q", r.Provider, r.Model, name)
+			}
+		}
+		if strings.TrimSpace(r.Reason) == "" {
+			t.Errorf("rule %s/%s: reason must document why params are stripped", r.Provider, r.Model)
+		}
+		key := r.Provider + "/" + r.Model
+		if seen[key] {
+			t.Errorf("duplicate rule %q (one rule per model/provider pair)", key)
+		}
+		seen[key] = true
+	}
+
+	// Apply every rule end-to-end: the named params are dropped for the
+	// named model on the named target; everything else survives.
+	withMaxOutputLookup(t, nil) // keep the clamp out of this pure stripping test
+	for _, r := range ModelStripRules {
+		to, ok := stripRuleTargets[r.Provider]
+		if !ok {
+			t.Fatalf("no target format for provider %q", r.Provider)
+		}
+		withStripConfig(t, to, &StripConfig{})
+		req := testOpenAIRequest()
+		req.Model = r.Model
+		out, err := StripCanonical(to, req)
+		if err != nil {
+			t.Fatalf("StripCanonical(%s, %s) failed: %v", to, r.Model, err)
+		}
+		if out.Model != r.Model {
+			t.Errorf("rule %s/%s: model = %q, want %q (model must be preserved)", r.Provider, r.Model, out.Model, r.Model)
+		}
+		for name := range r.Params {
+			if !stripParamDropped(out, name) {
+				t.Errorf("rule %s/%s: %s = %v, want dropped (stripped per rule: %s)", r.Provider, r.Model, name, paramValue(out, name), r.Reason)
+			}
+		}
+		// max_tokens is not stripped by any rule: it must survive intact.
+		if out.MaxTokens != 512 {
+			t.Errorf("rule %s/%s: max_tokens = %d, want 512 (untouched by rule)", r.Provider, r.Model, out.MaxTokens)
+		}
+	}
+}
+
+// TestParamStripRulesGPT5ReasoningGuard covers the GPT-5-style reasoning
+// case: the reasoning param is preserved per model (never stripped), and
+// a reasoning_effort above the per-model cap is clamped down to it.
+func TestParamStripRulesGPT5ReasoningGuard(t *testing.T) {
+	var gpt5 *ModelStripRule
+	for i := range ModelStripRules {
+		if ModelStripRules[i].Provider == "openai" && ModelStripRules[i].Model == "gpt-5" {
+			gpt5 = &ModelStripRules[i]
+		}
+	}
+	if gpt5 == nil {
+		t.Fatal("gpt-5/openai reasoning rule missing from ModelStripRules")
+	}
+	if gpt5.ReasoningEffortCap == "" {
+		t.Fatal("gpt-5/openai rule must clamp reasoning effort per model")
+	}
+	// Effort above the cap steps down to it; at or below is preserved.
+	for _, c := range []struct{ in, want string }{
+		{"high", "medium"}, {"xhigh", "medium"}, {"medium", "medium"}, {"low", "low"}, {"minimal", "minimal"},
+	} {
+		if got := clampReasoningEffort(c.in, gpt5.ReasoningEffortCap); got != c.want {
+			t.Errorf("clampReasoningEffort(%q, %q) = %q, want %q", c.in, gpt5.ReasoningEffortCap, got, c.want)
+		}
+	}
+	// End to end through the production stripping path: gpt-5 drops the
+	// sampling params, keeps reasoning_effort (clamped to the cap).
+	withMaxOutputLookup(t, nil)
+	withStripConfig(t, FormatOpenAI, &StripConfig{})
+	req := testOpenAIRequest()
+	req.Model = "gpt-5"
+	req.ReasoningEffort = "high"
+	out, err := StripCanonical(FormatOpenAI, req)
+	if err != nil {
+		t.Fatalf("StripCanonical(openai, gpt-5) failed: %v", err)
+	}
+	if out.Temperature != nil || out.TopP != nil {
+		t.Errorf("gpt-5: sampling params not stripped: %+v", out)
+	}
+	if out.ReasoningEffort != "medium" {
+		t.Errorf("gpt-5: reasoning_effort = %q, want medium (clamped to per-model cap)", out.ReasoningEffort)
+	}
+	// An effort at/below the cap is preserved, never stripped.
+	req = testOpenAIRequest()
+	req.Model = "gpt-5"
+	req.ReasoningEffort = "low"
+	out, err = StripCanonical(FormatOpenAI, req)
+	if err != nil {
+		t.Fatalf("StripCanonical(openai, gpt-5, low) failed: %v", err)
+	}
+	if out.ReasoningEffort != "low" {
+		t.Errorf("gpt-5: reasoning_effort = %q, want low (preserved, below cap)", out.ReasoningEffort)
+	}
+}
+
+// paramValue renders a canonical param for failure messages only.
+func paramValue(out wire.ChatCompletionRequest, name string) string {
+	switch name {
+	case "max_tokens":
+		return fmt.Sprintf("%d", out.MaxTokens)
+	case "temperature":
+		if out.Temperature == nil {
+			return "nil"
+		}
+		return fmt.Sprintf("%g", *out.Temperature)
+	case "top_p":
+		if out.TopP == nil {
+			return "nil"
+		}
+		return fmt.Sprintf("%g", *out.TopP)
+	case "stop":
+		return fmt.Sprintf("%v", out.Stop)
+	case "stream":
+		return fmt.Sprintf("%v", out.Stream)
+	case "tools":
+		return fmt.Sprintf("%d", len(out.Tools))
+	case "tool_choice":
+		return fmt.Sprintf("%v", out.ToolChoice)
+	}
+	return name
+}
+
+// TestMaxOutputLookupClamp verifies the live max-output clamp: MaxOutputLookup
+// is assigned in the production stripping path, so an over-limit max_tokens is
+// clamped to the looked-up per-model maximum, below-limit values are untouched,
+// and models without a looked-up maximum are never clamped (limits are never
+// invented).
+func TestMaxOutputLookupClamp(t *testing.T) {
+	prev := MaxOutputLookup
+	t.Cleanup(func() { MaxOutputLookup = prev })
+	MaxOutputLookup = maxOutputForModel
+	withStripConfig(t, FormatGemini, &StripConfig{ClampMaxOutput: true, MaxOutputField: "max_tokens"})
+
+	over := testOpenAIRequest() // model gpt-4o -> looked-up maximum 4096
+	over.MaxTokens = 50000
+	out, err := StripCanonical(FormatGemini, over)
+	if err != nil {
+		t.Fatalf("StripCanonical failed: %v", err)
+	}
+	if out.MaxTokens != 4096 {
+		t.Errorf("max_tokens = %d, want 4096 (over-limit value clamped to looked-up maximum)", out.MaxTokens)
+	}
+
+	under := testOpenAIRequest()
+	under.MaxTokens = 512
+	out, err = StripCanonical(FormatGemini, under)
+	if err != nil {
+		t.Fatalf("StripCanonical failed: %v", err)
+	}
+	if out.MaxTokens != 512 {
+		t.Errorf("max_tokens = %d, want 512 (below the looked-up maximum: no clamp)", out.MaxTokens)
+	}
+
+	unknown := testOpenAIRequest()
+	unknown.Model = "no-such-model"
+	unknown.MaxTokens = 50000
+	out, err = StripCanonical(FormatGemini, unknown)
+	if err != nil {
+		t.Fatalf("StripCanonical failed: %v", err)
+	}
+	if out.MaxTokens != 50000 {
+		t.Errorf("max_tokens = %d, want 50000 (unknown model: limit never invented)", out.MaxTokens)
 	}
 }
