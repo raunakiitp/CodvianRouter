@@ -375,6 +375,11 @@ type requestKeyPayload struct {
 	// a sequential walk), so they must never share one flight.
 	Strategy string                   `json:"strategy,omitempty"`
 	Routing  *provider.RequestRouting `json:"routing,omitempty"`
+	// MediaPayloads are the media payloads the wire shape cannot carry
+	// (input_audio base64 data, video URLs): two requests whose messages
+	// carry different media bytes must never share a flight, since one
+	// flight serves one transcript to every waiter.
+	MediaPayloads []string `json:"media_payloads,omitempty"`
 }
 
 // RequestKey derives the canonical flight key for req: SHA-256 of
@@ -384,14 +389,21 @@ type requestKeyPayload struct {
 // use RequestKeyForTenant when the caller's tenant is known, so
 // different tenants never share a flight.
 func RequestKey(req provider.ChatRequest) (string, error) {
+	var media []string
+	for _, m := range req.Messages {
+		for _, pl := range m.MediaPayload {
+			media = append(media, fmt.Sprintf("%d:%s:%s:%s:%s", pl.PartIdx, pl.Kind, pl.Data, pl.Format, pl.URL))
+		}
+	}
 	b, err := json.Marshal(requestKeyPayload{
-		Model:       req.Model,
-		Messages:    req.Messages,
-		MaxTokens:   req.MaxTokens,
-		Temperature: req.Temperature,
-		TopP:        req.TopP,
-		Stop:        req.Stop,
-		Routing:     req.Routing,
+		Model:         req.Model,
+		Messages:      req.Messages,
+		MaxTokens:     req.MaxTokens,
+		Temperature:   req.Temperature,
+		TopP:          req.TopP,
+		Stop:          req.Stop,
+		Routing:       req.Routing,
+		MediaPayloads: media,
 	})
 	if err != nil {
 		return "", err

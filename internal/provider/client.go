@@ -53,6 +53,22 @@ type Message struct {
 	ToolCallID string           `json:"tool_call_id,omitempty"`
 	Name       string           `json:"name,omitempty"`
 	Reasoning  *reasoning.State `json:"-"`
+	// MediaPayload is per-message media payloads the OpenAI wire shape
+	// cannot carry (input_audio base64 data, video_url/video source URL):
+	// populated at decode, router-internal, never serialised — json:"-".
+	// wire.ContentPart keeps its existing shape; providers see exactly the
+	// parts they always saw, and clients never receive these back.
+	MediaPayload []MediaPayloadEntry `json:"-"`
+}
+
+// MediaPayloadEntry is one media part's payload the OpenAI wire shape
+// drops: input_audio base64 data (+ format) or a video_url/video URL.
+type MediaPayloadEntry struct {
+	PartIdx int    // index of the part in Message.Parts this payload belongs to
+	Kind    string // "input_audio" | "video_url" | "video"
+	Data    string // base64-encoded audio bytes (input_audio)
+	Format  string // audio format (input_audio, e.g. "wav", "mp3")
+	URL     string // video source URL (video_url / video)
 }
 
 // messageJSON is the decode/encode shape for Message.
@@ -105,9 +121,52 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 		m.Content = asString
 		return nil
 	}
-	var parts []ContentPart
-	if err := json.Unmarshal(raw.Content, &parts); err != nil {
+	var partRaws []json.RawMessage
+	if err := json.Unmarshal(raw.Content, &partRaws); err != nil {
 		return fmt.Errorf("provider: message content is neither a string nor a content-part array: %w", err)
+	}
+	var parts []ContentPart
+	for i, pr := range partRaws {
+		var p ContentPart
+		if err := json.Unmarshal(pr, &p); err != nil {
+			return fmt.Errorf("provider: message content part %d is not a content part: %w", i, err)
+		}
+		parts = append(parts, p)
+		// Capture the media payloads the wire shape cannot carry:
+		// input_audio base64 data (+ format) and video_url/video URLs.
+		// wire.ContentPart itself is unchanged — this lives router-internal.
+		switch p.Type {
+		case "input_audio":
+			var aux struct {
+				InputAudio *struct {
+					Data   string `json:"data"`
+					Format string `json:"format"`
+				} `json:"input_audio"`
+			}
+			if err := json.Unmarshal(pr, &aux); err == nil && aux.InputAudio != nil && aux.InputAudio.Data != "" {
+				m.MediaPayload = append(m.MediaPayload, MediaPayloadEntry{PartIdx: i, Kind: "input_audio", Data: aux.InputAudio.Data, Format: aux.InputAudio.Format})
+			}
+		case "video_url", "video":
+			var aux struct {
+				VideoURL *struct {
+					URL string `json:"url"`
+				} `json:"video_url"`
+				Video *struct {
+					URL string `json:"url"`
+				} `json:"video"`
+			}
+			if err := json.Unmarshal(pr, &aux); err == nil {
+				var url string
+				if p.Type == "video_url" && aux.VideoURL != nil {
+					url = aux.VideoURL.URL
+				} else if p.Type == "video" && aux.Video != nil {
+					url = aux.Video.URL
+				}
+				if url != "" {
+					m.MediaPayload = append(m.MediaPayload, MediaPayloadEntry{PartIdx: i, Kind: p.Type, URL: url})
+				}
+			}
+		}
 	}
 	m.Parts = parts
 	var sb strings.Builder

@@ -4129,7 +4129,13 @@ func openStack(opts options) (*stack, error) {
 		ModalityPool:       router.ModalityPoolFunc(reg),
 		ModalityCache:      modality.NewCache(modality.DefaultCacheMaxEntries, modality.DefaultCacheTTL),
 		ModalityStats:      &modality.Stats{},
-		BridgePolicy:       bridgePolicy(cfg, reg),
+		// G27 video bridge extractor for chat-path video parts: the
+		// same ffmpeg-backed extractor the video extraction endpoint
+		// uses (it is stateless), so a chat-path video part gets the
+		// same frame timeline and the same honest refusal when ffmpeg
+		// is missing from the host.
+		VideoExtractor: modality.FFmpegExtractor{},
+		BridgePolicy:   bridgePolicy(cfg, reg),
 		// P1.5 capability gate: a live lookup (never a stale snapshot)
 		// plus the operator's verified-capability requirements from
 		// config. Empty requirements leave the chain untouched.

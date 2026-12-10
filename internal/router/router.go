@@ -614,6 +614,11 @@ type Config struct {
 	// ModalityStats tallies bridge outcomes for the dashboard.
 	// Nil disables recording. Safe for concurrent use; nil-safe.
 	ModalityStats *modality.Stats
+	// VideoExtractor is the G27 video bridge extractor used to
+	// sample frames of chat-path video parts for their frame
+	// description. Nil means video parts get no frame description
+	// (the transcribe step still runs).
+	VideoExtractor modality.Extractor
 	// ReversibleVault, when set, is the reversible PII token vault
 	// (guardrails) threaded into the engine-direct Chat path. The
 	// server-facing request flow already restores vault tokens when it
