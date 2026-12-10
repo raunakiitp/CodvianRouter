@@ -1880,6 +1880,18 @@
     "bootstrap": false
   },
   {
+    "method": "POST",
+    "path": "/v1/antigravity/chat/completions",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Antigravity client intake \u2014 Antigravity-format requests translated to canonical OpenAI at the server edge. Gateway-key auth required.",
+    "auth_exempt": false,
+    "scopes": [
+      "chat"
+    ],
+    "bootstrap": false
+  },
+  {
     "method": "GET",
     "path": "/v1/ws",
     "tier": "MANAGEMENT",

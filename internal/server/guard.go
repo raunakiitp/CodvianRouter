@@ -319,6 +319,7 @@ var guardRouteTable = []GuardRoute{
 	{Method: "GET", Path: "/v1beta/models", Tier: TierManagement, Description: "Gemini-native model list — gateway-key auth required.", Scopes: []string{"models"}},
 	{Method: "POST", Path: "/v1beta/models/{rest...}", Tier: TierManagement, Description: "Gemini-native generateContent / streamGenerateContent — gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/chat/completions", Tier: TierManagement, Description: "Chat completions — gateway-key auth required.", Scopes: []string{"chat"}},
+	{Method: "POST", Path: "/v1/antigravity/chat/completions", Tier: TierManagement, Description: "Antigravity client intake — Antigravity-format requests translated to canonical OpenAI at the server edge. Gateway-key auth required.", Scopes: []string{"chat"}},
 	// C2: WebSocket streaming endpoint — /v1/ws upgrades to WebSocket
 	// and streams chat completions over WebSocket frames. Gateway-key
 	// auth required with chat scope.
