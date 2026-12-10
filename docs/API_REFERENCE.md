@@ -8,9 +8,9 @@ the per-route sections; regenerate instead:
 python3 scripts/gen-api-docs.py
 ```
 
-Coverage: **421 routes** (210 GET, 150 POST, 28 DELETE, 27 PATCH, 6 PUT) —
+Coverage: **422 routes** (210 GET, 151 POST, 28 DELETE, 27 PATCH, 6 PUT) —
 12 `LOCAL_ONLY`, 85 `ALWAYS_PROTECTED`,
-324 `MANAGEMENT`; 69 auth-exempt, 339 scope-gated, 13 key-only (gateway key, no scope).
+325 `MANAGEMENT`; 70 auth-exempt, 339 scope-gated, 13 key-only (gateway key, no scope).
 Enforced by `TestAPIReferenceCoversEveryRoute`
 (`internal/server/api_reference_test.go`): the test reads the guard
 table and this doc and FAILS if any route is missing. That test is
@@ -2794,6 +2794,22 @@ its key field; the key is kept only in page memory, never stored.
 
   ```sh
   curl -X DELETE -H "Authorization: Bearer $CODVIAN_KEY" -d '{}' http://127.0.0.1:8080/api/cache
+  ```
+
+  Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
+
+### `POST /api/telegram/update`
+
+- **Tier:** `MANAGEMENT`
+- **Scope(s):** any authenticated key (no scope listed)
+- **Auth:** None — auth-exempt (Tier 3, explicitly off)
+- **Spawn-capable:** no
+- **Description:** Inbound Telegram chat bot webhook (G32): a verified Telegram-format update is translated to a canonical OpenAI chat completion and served through the same engine as API clients (provider selection, strategy, guardrails, cost accounting, ledger); the reply is sent back to the same Telegram chat. 404 unless telegram_bot.enabled is set in the config; every update is verified against telegram_bot.webhook_secret before any processing — the shared webhook secret, not a gateway key, is this route's credential.
+- **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
+- **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
+
+  ```sh
+  curl -X POST http://127.0.0.1:8080/api/telegram/update
   ```
 
   Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.

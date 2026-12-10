@@ -1316,7 +1316,6 @@ Flags:
                   0.0.0.0). 0.0.0.0 binds all interfaces — trusted networks only.
                   A runtime override; it is never written to the config file.
   --model MODEL   model for eval
-<<<<<<< HEAD
   --suite SUITE   eval replay/compare: the named suite to replay or compare
                   (e.g. general-quality, coding, reasoning-logic, multilingual,
                   safety-guardrails, instruction-following, codex-comparison)
@@ -1325,11 +1324,9 @@ Flags:
   --b CONFIG_B    eval compare: configuration B
   --eval-store PATH  eval replay/compare: eval store to read (default
                   <data-dir>/eval-schedules.json)
-=======
   --ttl DURATION  launch: session-token lifetime (default 1h)
   --arg NAME=VALUE  api call: one path parameter, NAME=VALUE (repeatable)
   --data JSON     api call: the JSON request body
->>>>>>> 794ed9c (gap(G34): expand CLI with completion repl TUI api wrappers setup)
   --key-file PATH write init's once-only gateway key to PATH (0600, atomic, refuses to overwrite) instead of printing it
   --endpoint E    catalog surface for provider add-catalog (default: the entry's default)
   --variant V     catalog surface variant for provider add-catalog (e.g. alt-header, api-key)
