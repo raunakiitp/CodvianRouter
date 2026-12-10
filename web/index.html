@@ -589,6 +589,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>
         Cooldown
       </button>
+      <button class="nav-item" data-view="lockouts">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01"/><path d="M10.3 3.9L2.5 17a2 2 0 001.7 3h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>
+        Model lockouts
+      </button>
       <button class="nav-item" data-view="coalescing">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>
         Coalescing
@@ -1668,6 +1672,43 @@ resp = client.chat.completions.create(
             <p style="margin-top:0">Cooldown: Retry-After, else 5s, doubling to 5 min.</p>
             <p style="margin:4px 0 0">Hard skips the target; soft-demote tries it last.</p>
             <p style="margin-bottom:0">Precedence: chain override, then global mode.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= MODEL LOCKOUTS ================= -->
+      <section class="view" id="view-lockouts">
+        <div class="page-head">
+          <div>
+            <h1>Model lockouts</h1>
+            <p>Locked (provider, key, model) triples and quota-family pools. Re-enable clears the cooldown early — a cooldown believed wrong, or an upstream that fixed itself.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="lockoutRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>Live lockouts</h3><div class="right"><span class="sub" id="lockoutMeta">Loading…</span></div></div>
+          <div class="card-body" id="lockoutBodyWrap">
+            <div id="lockoutEmpty" style="color:var(--text-2)">No lockouts — no model is currently blocked.</div>
+            <div class="table-wrap" id="lockoutTableWrap" style="display:none">
+              <table>
+                <thead><tr><th>Provider</th><th>Key</th><th>Model</th><th>Scope</th><th>Until</th><th></th></tr></thead>
+                <tbody id="lockoutBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><h3>How locking works</h3></div>
+          <div class="card-body" style="font-size:13.5px; color:var(--text-2)">
+            <p style="margin:0 0 8px">A <code>404</code>/<code>403</code>/<code>502</code>/<code>503</code>/<code>504</code> locks the exact <code>(provider, key, model)</code> triple — one model name. A quota-family status (<code>429</code>/<code>402</code>) locks every sibling sharing the pool.</p>
+            <p style="margin:0">Re-enable clears the triple <em>and</em> its family, so the whole pool can be retried at once. The model is retried on the next routed request, not immediately.</p>
           </div>
         </div>
       </section>
@@ -5672,6 +5713,8 @@ function go(view){
     if(view === "strategies"){ loadStrategies(); }
     /* Same for cooldown: live mode + currently cooling targets. */
     if(view === "cooldown"){ loadCooldown(); }
+    /* Same for model lockouts: live triples + family pools. */
+    if(view === "lockouts"){ loadLockouts(); }
     /* The Live routing card shows the live strategy: refresh its
        line whenever Overview opens, so it never shows a stale one. */
     if(view === "overview"){ loadLiveStrategy(); }
@@ -14952,6 +14995,62 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
       saveCooldown({cooldown_mode: globalCoolSel.value});
     });
   }
+
+  /* Model lockouts: live triples + family pools, with a per-row
+     Re-enable that clears the cooldown early and re-renders. */
+  function loadLockouts(){
+    fetch("/api/model-lockouts").then(function(r){ return r.json(); }).then(function(d){
+      renderLockouts(d);
+    }).catch(function(){ /* keep the last honest empty state */ });
+  }
+  function lockoutEsc(x){ return String(x==null?"":x).replace(/[&<>"]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+  function renderLockouts(d){
+    var rows = (d && d.lockouts) ? d.lockouts : [];
+    var body = $("#lockoutBody"), wrap = $("#lockoutTableWrap"), empty = $("#lockoutEmpty"), meta = $("#lockoutMeta");
+    if(!body) return;
+    if(meta) meta.textContent = rows.length + (rows.length === 1 ? " lockout" : " lockouts");
+    if(!rows.length){
+      if(empty) empty.style.display = "";
+      if(wrap) wrap.style.display = "none";
+      body.innerHTML = "";
+      return;
+    }
+    if(empty) empty.style.display = "none";
+    if(wrap) wrap.style.display = "";
+    var html = "";
+    for(var i=0;i<rows.length;i++){
+      var r = rows[i];
+      var scope = r.family ? "family" : "triple";
+      var until = r.until ? new Date(r.until).toLocaleTimeString() : "—";
+      html += "<tr>" +
+        "<td>" + lockoutEsc(r.provider_id) + "</td>" +
+        "<td>" + lockoutEsc(r.key_id) + "</td>" +
+        "<td>" + lockoutEsc(r.model) + "</td>" +
+        "<td>" + scope + "</td>" +
+        "<td>" + until + "</td>" +
+        "<td><button class='btn small' data-lockout-provider='" + lockoutEsc(r.provider_id) + "' data-lockout-key='" + lockoutEsc(r.key_id) + "' data-lockout-model='" + lockoutEsc(r.model) + "'>Re-enable</button></td>" +
+      "</tr>";
+    }
+    body.innerHTML = html;
+    var btns = body.querySelectorAll("[data-lockout-provider]");
+    for(var j=0;j<btns.length;j++){
+      btns[j].addEventListener("click", function(){
+        var b = this;
+        b.disabled = true;
+        fetch("/api/model-lockouts/re-enable", { method:"POST", headers:adminHeaders(),
+          body: JSON.stringify({ provider_id: b.getAttribute("data-lockout-provider"), key_id: b.getAttribute("data-lockout-key"), model: b.getAttribute("data-lockout-model") }) })
+          .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json().catch(function(){ return {}; }); })
+          .then(function(){ loadLockouts(); })
+          .catch(function(){ b.disabled = false; });
+      });
+    }
+  }
+  var lockoutRefreshBtn = $("#lockoutRefreshBtn");
+  if(lockoutRefreshBtn){ lockoutRefreshBtn.addEventListener("click", loadLockouts); }
+  setInterval(function(){
+    var v = $("#view-lockouts");
+    if(v && v.classList.contains("on")) loadLockouts();
+  }, 5000);
 
   /* ---------- Slice 3 live-feed refresh ---------- */
   /* Refresh the Overview / Models / Logs / Costs / Keys feeds while
