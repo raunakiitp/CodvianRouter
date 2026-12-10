@@ -85,13 +85,17 @@ type fakeExtractor struct {
 	err      error
 }
 
-func (f *fakeExtractor) Extract(ctx context.Context, src string, opts modality.ExtractOpts) (*modality.Timeline, error) {
+func (f *fakeExtractor) Extract(ctx context.Context, src string, opts modality.ExtractOpts) (*modality.Extraction, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
 	}
-	return f.timeline, nil
+	frames := make([]modality.ExtractedFrame, 0, len(f.timeline.Frames))
+	for _, fr := range f.timeline.Frames {
+		frames = append(frames, modality.ExtractedFrame{Index: fr.Index, Offset: fr.Offset})
+	}
+	return &modality.Extraction{Timeline: f.timeline, Frames: frames}, nil
 }
 
 // TestChatPathAudioTranscribedInPipeline proves that a chat request
