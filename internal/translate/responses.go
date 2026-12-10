@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -458,13 +459,19 @@ func MapResponsesToOpenAI(err error) error {
 // chunks.
 //
 // Handled events: response.created (captures id/model),
-// response.output_text.delta (content deltas), output_item.added with
-// a function_call item (tool-call start), function_call_arguments.delta
-// (argument fragments, indexed by the item's output_index), response.
+// response.in_progress, response.output_text.delta (content deltas),
+// response.reasoning_summary_text.delta (reasoning summary deltas,
+// emitted with the same chunk shape as output_text.delta and never
+// folded into the reassembled text), output_item.added with a
+// function_call item (tool-call start), function_call_arguments.delta
+// (argument fragments of a custom tool call's input, indexed by the
+// item's output_index and tagged with the call id so a long input
+// arrives progressively as delta events; fragments are reassembled
+// onto StreamResult.ToolCalls at response.completed), response.
 // completed (usage + finish), response.failed and error (errors).
 // Everything else (in_progress, output_text.done, content_part.*,
-// refusal.*, output_item.done) carries no new chat content and is
-// ignored.
+// refusal.*, output_item.done, reasoning_summary_text.done) carries
+// no new chat content and is ignored.
 // ---------------------------------------------------------------------------
 
 // TranslateResponsesStream reads a Responses SSE stream and emits
@@ -481,8 +488,11 @@ func TranslateResponsesStream(r io.Reader, emit func(wire.ChatChunk) error) (wir
 	sawEvent := false
 	// openCalls tracks function_call items by output_index so their
 	// argument deltas map onto the right OpenAI tool-call index.
+	// openArgs reassembles a long call's input from the progressive
+	// function_call_arguments.delta fragments.
 	type openCall struct{ id, name string }
 	openCalls := make(map[int]openCall)
+	openArgs := make(map[int]*strings.Builder)
 	emitChunk := func(delta wire.ChunkDelta, finishReason *string, usage *wire.Usage) error {
 		return emit(wire.ChatChunk{
 			ID:      res.ID,
@@ -543,6 +553,23 @@ func TranslateResponsesStream(r io.Reader, emit func(wire.ChatChunk) error) (wir
 			sawEvent = true
 			content.WriteString(payload.Delta)
 			return emitChunk(wire.ChunkDelta{Role: "assistant", Content: payload.Delta}, nil, nil)
+		case "response.reasoning_summary_text.delta":
+			var payload struct {
+				OutputIndex  int    `json:"output_index"`
+				SummaryIndex int    `json:"summary_index"`
+				Delta        string `json:"delta"`
+			}
+			if err := json.Unmarshal([]byte(data), &payload); err != nil {
+				return fmt.Errorf("translate: malformed reasoning_summary_text.delta event: %w", err)
+			}
+			if payload.Delta == "" {
+				return nil
+			}
+			// Reasoning summaries are surfaced with the same chunk shape
+			// as output_text deltas; they are display text, not chat
+			// content, so they never enter res.Content.
+			sawEvent = true
+			return emitChunk(wire.ChunkDelta{Role: "assistant", Content: payload.Delta}, nil, nil)
 		case "response.output_item.added":
 			var payload struct {
 				OutputIndex int                 `json:"output_index"`
@@ -580,10 +607,25 @@ func TranslateResponsesStream(r io.Reader, emit func(wire.ChatChunk) error) (wir
 				return nil
 			}
 			sawEvent = true
-			return emitChunk(wire.ChunkDelta{ToolCalls: []wire.ChunkToolCall{{
-				Index:    payload.OutputIndex,
-				Function: wire.ChunkFunction{Arguments: payload.Delta},
-			}}}, nil, nil)
+			buf, haveBuf := openArgs[payload.OutputIndex]
+			if !haveBuf {
+				buf = &strings.Builder{}
+				openArgs[payload.OutputIndex] = buf
+			}
+			buf.WriteString(payload.Delta)
+			call, known := openCalls[payload.OutputIndex]
+			toolCall := wire.ChunkToolCall{Index: payload.OutputIndex, Function: wire.ChunkFunction{Arguments: payload.Delta}}
+			if known {
+				// Tag each progressive input delta with the call id so
+				// the client can attribute a long input arriving in
+				// fragments to the right custom tool call.
+				toolCall.ID = call.id
+				toolCall.Type = "function"
+				if call.name != "" {
+					toolCall.Function.Name = call.name
+				}
+			}
+			return emitChunk(wire.ChunkDelta{ToolCalls: []wire.ChunkToolCall{toolCall}}, nil, nil)
 		case "response.completed":
 			var payload struct {
 				Response ResponsesResponse `json:"response"`
@@ -608,6 +650,31 @@ func TranslateResponsesStream(r io.Reader, emit func(wire.ChatChunk) error) (wir
 			} else {
 				finish = "stop"
 			}
+			// Reassemble the custom tool calls whose inputs arrived
+			// progressively as function_call_arguments.delta fragments,
+			// in output-index order.
+			if len(openCalls) > 0 {
+				indices := make([]int, 0, len(openCalls))
+				for index := range openCalls {
+					indices = append(indices, index)
+				}
+				sort.Ints(indices)
+				for _, index := range indices {
+					call := openCalls[index]
+					args := strings.TrimSpace(openArgs[index].String())
+					if args == "" {
+						args = "{}"
+					}
+					res.ToolCalls = append(res.ToolCalls, wire.ToolCall{
+						ID:   call.id,
+						Type: "function",
+						Function: wire.ToolCallFunction{
+							Name:      call.name,
+							Arguments: args,
+						},
+					})
+				}
+			}
 			return nil
 		case "response.failed":
 			var payload struct {
@@ -625,6 +692,7 @@ func TranslateResponsesStream(r io.Reader, emit func(wire.ChatChunk) error) (wir
 			"response.output_text.done", "response.output_text.annotation.added",
 			"response.refusal.delta", "response.refusal.done",
 			"response.function_call_arguments.done",
+			"response.reasoning_summary_text.done",
 			"response.queued":
 			return nil
 		case "":
