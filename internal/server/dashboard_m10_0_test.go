@@ -43,7 +43,7 @@ var m10_0NewNavViews = []string{
 	// A9.2 Organization / Team actions
 	"org-actions",
 	// A9.4 DASH-4: operator accounts, translators, price book, compression
-	"operators", "translators", "prices", "compression",
+	"operators", "translators", "prices", "compression", "lockouts",
 }
 
 // m10_0AdminDashboardPOSTs are the dashboard POST paths that sent no
@@ -134,7 +134,7 @@ func TestDashboardM10_0NavSlots(t *testing.T) {
 	// Quota Intelligence entry, plus 1 A9.2 Organization / Team actions
 	// entry, plus the four A9.4 DASH-4 entries (operators, translators,
 	// prices, compression) = 37.
-	if got := strings.Count(body, "data-view="); got != 37 {
+	if got := strings.Count(body, "data-view="); got != 38 {
 		t.Errorf("nav data-view count = %d, want 37 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4)", got)
 	}
 	// No nav button may point at a missing section: every data-view
