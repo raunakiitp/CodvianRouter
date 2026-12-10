@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 83,
     "error": {
       "code": -32602,
       "message": "strategy: must not be empty"
-    }
+    },
+    "id": 83,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 83,

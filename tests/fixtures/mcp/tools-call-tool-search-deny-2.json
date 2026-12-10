@@ -17,17 +17,17 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 114,
+    "jsonrpc": "2.0",
     "result": {
       "content": [
         {
-          "text": "{\"count\":22,\"query\":\"\",\"tools\":[{\"name\":\"router_status\",\"description\":\"Live Codvian Router status: listen address, provider/model counts, gateway-key count, whether the auto-router is configured, and uptime when known.\",\"scopes\":[\"mcp:read:status\"]},{\"name\":\"provider_list\",\"description\":\"List the providers configured in the router (id, name, wire format, enabled, models, catalog id, verification). Never includes base URLs or API keys.\",\"scopes\":[\"mcp:read:providers\"]},{\"name\":\"model_list\",\"description\":\"List every model offered by the configured providers (id, provider id, provider name). Virtual auto/* models are listed when the auto-router is configured.\",\"scopes\":[\"mcp:read:models\"]},{\"name\":\"best_combo_for_task\",\"description\":\"Recommend a combo for a task, ranked on measured ledger metrics (success rate, cost per request, mean latency) and the task's strategy preference (coding tasks prefer code, fast tasks fastest, cheap tasks cheapest). A combo with no history ranks on strategy match alone and is reported as metrics-unknown. A cost/latency constraint a combo cannot be checked against (unknown price, no latency) does not exclude it — the result reports the constraint as not applied for that combo.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"cache_flush\",\"description\":\"DESTRUCTIVE: evict the caller's own cached entries only. The tenant is the authenticated caller, never an argument — other tenants' entries are untouched. Requires mcp:manage:cache AND mcp:destructive.\",\"scopes\":[\"mcp:manage:cache\",\"mcp:destructive\"]},{\"name\":\"check_quota\",\"description\":\"Quota position for one gateway key from the real ledger: the rolling 5-hour budget (limit, priced spend, remaining, at-limit) plus the daily/weekly/monthly calendar windows and the unpriced-usage policy. A key with no budget is unlimited (has_budget=false, no invented cap). A gateway-key caller may only check its own key id (omit it, or pass your own id — another key's id is rejected).\",\"scopes\":[\"mcp:read:cost\"]},{\"name\":\"cost_report\",\"description\":\"Cost report from the real ledger and price book: requests, tokens, and priced cost over a window, per model. Usage whose price is unknown is reported as UNKNOWN (cost_known=false, unpriced tokens/models listed), never as $0. The local operator may omit key_id for all keys or name any key; a gateway-key caller may only report on its own key id (omit it, or pass your own id — another key's id is rejected).\",\"scopes\":[\"mcp:read:cost\"]},{\"name\":\"create_combo\",\"description\":\"Create a routing combo: a named ordered list of providers (members may carry a reasoning effort as \\\"provider@effort\\\") with a routing strategy. The combo is written to the config routing groups (and the chain-strategy mirror) and persisted to the config file. Members must be configured providers; the strategy must be a known strategy name or a combo execution mode (fusion, pipeline, jev).\",\"scopes\":[\"mcp:manage:routing\"]},{\"name\":\"db_health\",\"description\":\"Health of the router's data-dir databases (ledger, feedback, persistent cache): whether each file exists, opens, and its known tables count cleanly.\",\"scopes\":[\"mcp:manage:ops\"]},{\"name\":\"explain_route\",\"description\":\"Explain how a model would be routed: the effective strategy and its rule, and the attempt order over the providers offering the model (declared order). Dry run — no provider is called. Strategies that re-rank do so at request time from live signals this tool does not observe; the result says so. Optionally restrict the order to one combo's members.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"get_combo_metrics\",\"description\":\"Measured ledger history for one combo's member providers (all time): requests, successes, errors, success rate, tokens, cost, and mean latency over recent successful events (at most the 500 most recent events — older events do not affect the mean). Cost is a lower bound when any of the combo's tokens are unpriced (cost_known=false) — unpriced usage is never reported as $0.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"heartbeat\",\"description\":\"Live liveness snapshot: server uptime, announced tool count, protocol version, and audit-log state (enabled/disabled). Read-only; calls no provider.\",\"scopes\":[\"mcp:read:status\"]},{\"name\":\"list_combos\",\"description\":\"List every configured routing combo (config routing groups) with its members, strategy, and whether it is the session-active combo. Read-only.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"memory_add\",\"description\":\"Store a free-text memory under the caller's own namespace in the local file-backed memory store. No embeddings, no external service — the text is stored as written.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"memory_clear\",\"description\":\"DESTRUCTIVE: delete all of the caller's own stored memories. Other callers' memories are untouched. Requires mcp:manage:memory AND mcp:destructive.\",\"scopes\":[\"mcp:manage:memory\",\"mcp:destructive\"]},{\"name\":\"memory_search\",\"description\":\"Search the caller's own stored memories by case-insensitive substring match. Results are ranked by occurrence count, then recency — the returned matches field is the raw occurrence count, not a relevance score.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"pick_fastest_model\",\"description\":\"Pick the fastest model by MEASURED mean latency over recent successful ledger events. With no measured latency it errors honestly instead of guessing from prices or catalog order; when the latency backend itself is unavailable, the error says the backend is unavailable. Optionally restrict to one provider.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"set_budget_guard\",\"description\":\"Set a budget guard for one gateway key in the real ledger: a rolling 5-hour USD cap (limit_usd, required, \\u003e= 0), optional calendar daily/weekly/monthly USD caps, and the unpriced-usage policy (fail_closed by default — a capped key refuses unpriced models; count_as_zero lets them through counting $0). The guard applies to spend from the moment it is set; existing usage history is untouched. A gateway-key caller may only guard its own key id (omit it, or pass your own id — another key's id is rejected).\",\"scopes\":[\"mcp:manage:cost\"]},{\"name\":\"set_routing_strategy\",\"description\":\"Set the routing strategy: globally (no chain) or for one chain (a model id, or a combo/group name). The strategy must be a known strategy name. The change is written to the config and persisted to the config file.\",\"scopes\":[\"mcp:manage:routing\"]},{\"name\":\"simulate_route\",\"description\":\"Dry-run a route for a model: the fallback tree (one attempt per target, in order, with what happens when each fails) and the first-attempt prompt-cost estimate from the real price book when prompt_tokens is given. No provider is called. Completion cost is never estimated (the completion length is unknown before the call). Unpriced targets report cost_known=false, never $0.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"switch_combos\",\"description\":\"Set the session-active combo (the default combo the routing tools report). The serving router has no single active combo — every group is always addressable — so this selects the MCP session's default only; it never changes what the serving router routes. Pass active=false to clear the active selection.\",\"scopes\":[\"mcp:manage:routing\"]},{\"name\":\"tool_search\",\"description\":\"Search the registered MCP tool catalog by name or description substring; returns matching tools with their descriptions and required scopes. An empty query returns the full catalog.\",\"scopes\":[\"mcp:read:status\"]}]}",
+          "text": "{\"count\":108,\"query\":\"\",\"tools\":[{\"name\":\"router_status\",\"description\":\"Live Codvian Router status: listen address, provider/model counts, gateway-key count, whether the auto-router is configured, and uptime when known.\",\"scopes\":[\"mcp:read:status\"]},{\"name\":\"provider_list\",\"description\":\"List the providers configured in the router (id, name, wire format, enabled, models, catalog id, verification). Never includes base URLs or API keys.\",\"scopes\":[\"mcp:read:providers\"]},{\"name\":\"model_list\",\"description\":\"List every model offered by the configured providers (id, provider id, provider name). Virtual auto/* models are listed when the auto-router is configured.\",\"scopes\":[\"mcp:read:models\"]},{\"name\":\"best_combo_for_task\",\"description\":\"Recommend a combo for a task, ranked on measured ledger metrics (success rate, cost per request, mean latency) and the task's strategy preference (coding tasks prefer code, fast tasks fastest, cheap tasks cheapest). A combo with no history ranks on strategy match alone and is reported as metrics-unknown. A cost/latency constraint a combo cannot be checked against (unknown price, no latency) does not exclude it — the result reports the constraint as not applied for that combo.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"budget_forecasting\",\"description\":\"Burn-rate forecast for one gateway key: 24h spend, active window limit, projected exhaustion time, and status (ok/projected/exhausted/insufficient_data). Computed purely from real ledger spend + stored limit; never fabricates a forecast.\",\"scopes\":[\"mcp:read:budget\"]},{\"name\":\"cache_flush\",\"description\":\"DESTRUCTIVE: evict the caller's own cached entries only. The tenant is the authenticated caller, never an argument — other tenants' entries are untouched. Requires mcp:manage:cache AND mcp:destructive.\",\"scopes\":[\"mcp:manage:cache\",\"mcp:destructive\"]},{\"name\":\"capability_discovery\",\"description\":\"List per-provider/model capability facts with provenance (source, verification status, observation time, confidence). Capabilities reported by the registry: tool_calling. Unknown is reported explicitly — never guessed from a model name.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"ccr_expand\",\"description\":\"Expand the [ccr:ref sha=...] markers in the given text back to their stored content, from the live marker store.\",\"scopes\":[\"mcp:read:compression\"]},{\"name\":\"ccr_get\",\"description\":\"Retrieve stored content by retrieval sha (full or prefix) from the marker store. A miss reads as found=false, never as fabricated content.\",\"scopes\":[\"mcp:read:compression\"]},{\"name\":\"ccr_list\",\"description\":\"The most recent markers in the store with sizes and creation times, read live from the database.\",\"scopes\":[\"mcp:read:compression\"]},{\"name\":\"ccr_prune\",\"description\":\"DESTRUCTIVE: delete expired markers from the store and report how many were removed. Requires mcp:manage:cache AND mcp:destructive.\",\"scopes\":[\"mcp:manage:cache\",\"mcp:destructive\"]},{\"name\":\"ccr_render\",\"description\":\"Store text in the marker store under its real content hash and return the retrieval marker for it — the same mechanism the compression engine uses on the serve path.\",\"scopes\":[\"mcp:manage:cache\"]},{\"name\":\"ccr_status\",\"description\":\"The compression marker store of this process: live marker count and the retrieval TTL, counted from the real store database.\",\"scopes\":[\"mcp:read:compression\"]},{\"name\":\"check_quota\",\"description\":\"Quota position for one gateway key from the real ledger: the rolling 5-hour budget (limit, priced spend, remaining, at-limit) plus the daily/weekly/monthly calendar windows and the unpriced-usage policy. A key with no budget is unlimited (has_budget=false, no invented cap). A gateway-key caller may only check its own key id (omit it, or pass your own id — another key's id is rejected).\",\"scopes\":[\"mcp:read:cost\"]},{\"name\":\"compression_analytics\",\"description\":\"Live compression analytics: layers, original/compressed token counts, savings percentage, inflation rate, and bypass count. No provider call is made.\",\"scopes\":[\"mcp:read:compression\"]},{\"name\":\"corpus_ingest\",\"description\":\"Ingest a real file or directory tree of text files into the local corpus index, replacing earlier documents at the same path. Binary files and unreadable entries are skipped and reported.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"corpus_search\",\"description\":\"Search the ingested corpus by term frequency, with a real snippet from each matching document. Nothing ingested reads as zero results.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"corpus_stats\",\"description\":\"The corpus index totals: document count, bytes, term count and last ingest time, from the persisted index.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"cost_report\",\"description\":\"Cost report from the real ledger and price book: requests, tokens, and priced cost over a window, per model. Usage whose price is unknown is reported as UNKNOWN (cost_known=false, unpriced tokens/models listed), never as $0. The local operator may omit key_id for all keys or name any key; a gateway-key caller may only report on its own key id (omit it, or pass your own id — another key's id is rejected).\",\"scopes\":[\"mcp:read:cost\"]},{\"name\":\"create_combo\",\"description\":\"Create a routing combo: a named ordered list of providers (members may carry a reasoning effort as \\\"provider@effort\\\") with a routing strategy. The combo is written to the config routing groups (and the chain-strategy mirror) and persisted to the config file. Members must be configured providers; the strategy must be a known strategy name or a combo execution mode (fusion, pipeline, jev).\",\"scopes\":[\"mcp:manage:routing\"]},{\"name\":\"db_health\",\"description\":\"Health of the router's data-dir databases (ledger, feedback, persistent cache): whether each file exists, opens, and its known tables count cleanly.\",\"scopes\":[\"mcp:manage:ops\"]},{\"name\":\"eval_management\",\"description\":\"List scheduled evaluation schedules with suite, interval, enabled state, timezone, last run, and next run. Read-only: no schedule mutations through this tool (use the /api/eval/schedules REST API for create/edit/pause/resume/delete).\",\"scopes\":[\"mcp:manage:eval\"]},{\"name\":\"explain_route\",\"description\":\"Explain how a model would be routed: the effective strategy and its rule, and the attempt order over the providers offering the model (declared order). Dry run — no provider is called. Strategies that re-rank do so at request time from live signals this tool does not observe; the result says so. Optionally restrict the order to one combo's members.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"gamification_badges\",\"description\":\"The ladder badges an actor has reached at their current points total.\",\"scopes\":[\"mcp:read:org\"]},{\"name\":\"gamification_event_record\",\"description\":\"Record one scoring event for an actor and persist it to the event store. Unknown event kinds are refused; see gamification_rules.\",\"scopes\":[\"mcp:manage:org\"]},{\"name\":\"gamification_leaderboard\",\"description\":\"All actors ranked by points, aggregated from the real recorded events.\",\"scopes\":[\"mcp:read:org\"]},{\"name\":\"gamification_points\",\"description\":\"An actor's total points and event count, computed from the persisted event log.\",\"scopes\":[\"mcp:read:org\"]},{\"name\":\"gamification_reset\",\"description\":\"DESTRUCTIVE: clear every recorded event and persist the empty log. Requires mcp:manage:org AND mcp:destructive.\",\"scopes\":[\"mcp:manage:org\",\"mcp:destructive\"]},{\"name\":\"gamification_rules\",\"description\":\"The scoring rule table the engine actually uses: event kinds with their point values, and the badge ladder.\",\"scopes\":[\"mcp:read:org\"]},{\"name\":\"gamification_stats\",\"description\":\"Store-wide totals: events, actors, points and per-kind counts, computed from the persisted log.\",\"scopes\":[\"mcp:read:org\"]},{\"name\":\"gamification_streak\",\"description\":\"An actor's consecutive-day event streak computed from the timestamps of their recorded events.\",\"scopes\":[\"mcp:read:org\"]},{\"name\":\"get_combo_metrics\",\"description\":\"Measured ledger history for one combo's member providers (all time): requests, successes, errors, success rate, tokens, cost, and mean latency over recent successful events (at most the 500 most recent events — older events do not affect the mean). Cost is a lower bound when any of the combo's tokens are unpriced (cost_known=false) — unpriced usage is never reported as $0.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"heartbeat\",\"description\":\"Live liveness snapshot: server uptime, announced tool count, protocol version, and audit-log state (enabled/disabled). Read-only; calls no provider.\",\"scopes\":[\"mcp:read:status\"]},{\"name\":\"kb_blocks\",\"description\":\"List the child blocks of a knowledge-base block or page through the real API.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"kb_comments\",\"description\":\"List the comments on a knowledge-base page through the real API. No comments reads as an empty list.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"kb_database_query\",\"description\":\"Query a knowledge-base database through the real API, with an optional structured filter passed through verbatim.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"kb_page_create\",\"description\":\"Create a real page in the knowledge base under a parent page, with a title and optional paragraph text, through the real API.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"kb_page_read\",\"description\":\"Read one knowledge-base page (properties and metadata) through the real API by page id.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"kb_search\",\"description\":\"Search the remote knowledge-base workspace by title or content through its real API. Requires KB_TOKEN; an empty result set reads as zero results.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"list_combos\",\"description\":\"List every configured routing combo (config routing groups) with its members, strategy, and whether it is the session-active combo. Read-only.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"memory_add\",\"description\":\"Store a free-text memory under the caller's own namespace in the local file-backed memory store. No embeddings, no external service — the text is stored as written.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"memory_clear\",\"description\":\"DESTRUCTIVE: delete all of the caller's own stored memories. Other callers' memories are untouched. Requires mcp:manage:memory AND mcp:destructive.\",\"scopes\":[\"mcp:manage:memory\",\"mcp:destructive\"]},{\"name\":\"memory_search\",\"description\":\"Search the caller's own stored memories by case-insensitive substring match. Results are ranked by occurrence count, then recency — the returned matches field is the raw occurrence count, not a relevance score.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"org_reporting\",\"description\":\"Organization/team reporting summary: org count, team count, key count, bound key count, total budget, consumed budget. Read-only.\",\"scopes\":[\"mcp:read:org\"]},{\"name\":\"pick_fastest_model\",\"description\":\"Pick the fastest model by MEASURED mean latency over recent successful ledger events. With no measured latency it errors honestly instead of guessing from prices or catalog order; when the latency backend itself is unavailable, the error says the backend is unavailable. Optionally restrict to one provider.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"plugin_adapters\",\"description\":\"The provider-adapter plugins and the provider id each adapts.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"plugin_errors\",\"description\":\"Plugins with real errors or panics on their hooks; plugins with none are absent.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"plugin_get\",\"description\":\"One plugin's full live registry entry: identity, hooks, per-hook counters and recent response events.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"plugin_health\",\"description\":\"Per-plugin health derived from real counters: healthy (no errors observed), degraded (errors or panics) or unknown (no hook calls yet).\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"plugin_hook_counts\",\"description\":\"Per-plugin hook counters (calls, errors, denials, panics) aggregated across hooks, counted since process start.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"plugin_list\",\"description\":\"The in-process plugin registry: name, description, builtin flag and hooks of every registered plugin, live from the serving process.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"plugin_recent\",\"description\":\"Recent response events reported by plugins implementing the recent-responder capability.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"plugin_summary\",\"description\":\"Registry totals: plugin count, builtin count, total hook calls and hook errors since process start.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"pool_get\",\"description\":\"One fair-share quota pool by id: dimensions, allocations, saturation threshold and account count.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"pool_key_usage\",\"description\":\"A gateway key's measured usage inside every pool it belongs to: per-dimension used, effective limit, percent used and window reset.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"pool_list\",\"description\":\"Every fair-share quota pool in the ledger with its dimensions and member allocations, measured live.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"pool_saturation\",\"description\":\"A pool's saturation by window, measured from the ledger's real consumption rows.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"pricing_sync\",\"description\":\"The live price-book coverage for every model the router serves: which (provider, model) pairs are priced, with the real per-1M prices from the price book, and which are unpriced.\",\"scopes\":[\"mcp:read:cost\"]},{\"name\":\"provider_discovery\",\"description\":\"List every configured provider with its models, wire format, enabled state, catalog id and verification status. Read-only: no provider keys or credentials are ever returned.\",\"scopes\":[\"mcp:read:providers\"]},{\"name\":\"provider_metrics\",\"description\":\"Per-provider request/ok/error totals and measured mean latency, aggregated from the real ledger model stats.\",\"scopes\":[\"mcp:read:cost\"]},{\"name\":\"proxy_check\",\"description\":\"Really probe the configured proxies (all of them, or via the given target URL) by dialling HTTP through each one, and report measured latency and health per proxy.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"proxy_list\",\"description\":\"The configured egress proxy pool with each proxy's last check state. Credentials in proxy URLs are never echoed: URLs are reported scheme+host only.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"proxy_stats\",\"description\":\"Pool totals: configured proxies and the health breakdown (healthy / unhealthy / unknown) from the recorded checks.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"quota_intelligence\",\"description\":\"Unified quota intelligence across key budgets, internal budgets, quota pools, pool schedules and catalog free-tier providers. Each row carries provenance (source, confidence, observation time) and a state: healthy, approaching_limit, exhausted, unavailable, unknown. Unknown is never confused with exhausted.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"repo_file_read\",\"description\":\"Read one file from a remote repository through the code-hosting API: metadata plus decoded content. Works unauthenticated on public repositories (rate-limited); set REPO_TOKEN for private ones.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"repo_issue_list\",\"description\":\"List issues of a remote repository through the code-hosting API, filtered by state. No issues reads as an empty list.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"repo_search\",\"description\":\"Search repositories on the remote code host through its real search API and return the matching repositories.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"research_query\",\"description\":\"Run a real research query through the configured research API and return its answer, results and citations unchanged. Requires RESEARCH_TOKEN.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"resilience_profile\",\"description\":\"The router's live resilience facts: provider counts, auto-router state, database health per file and the cache layer presence/counts, all read at call time.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"route_preview\",\"description\":\"Dry-run route preview: given a model, returns eligible candidates, estimated cost, strategy, and notes. Makes no provider call and consumes no quota.\",\"scopes\":[\"mcp:read:routing_plan\"]},{\"name\":\"route_request\",\"description\":\"Resolve one request to its real route: the live routing decision, the simulated fallback attempts at the given prompt size and the first-attempt cost estimate from the price book. Decision and estimate only: nothing is called and no quota is consumed.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"rtk_detect\",\"description\":\"Classify command/tool output with the real RTK detector: which pack matches (id and score; empty when none does), whether the text reads as tool output at all, and the text's line count. Pure detection — the text is not returned and nothing is filtered or stored.\",\"scopes\":[\"mcp:read:compression\"]},{\"name\":\"rtk_filter\",\"description\":\"Filter command/tool output with the real RTK implementation and report what it actually changed: lines in/out, dropped and omitted line counts, whether output differs, and the matched pack id. Failure and summary lines are always kept and whole lines are never cut mid-string (properties of the underlying filter). Level \\\"\\\" (the default) returns the text unchanged. No provider is called and no quota is spent.\",\"scopes\":[\"mcp:read:compression\"]},{\"name\":\"rtk_packs\",\"description\":\"The RTK tool-output filter's real implemented pack catalog: pack ids in detection-priority order, their count, and the available intensity levels. The count is the real one reported by internal/compress at call time (18 today) — not the number published upstream, and no savings percentage is claimed anywhere in this reply.\",\"scopes\":[\"mcp:read:compression\"]},{\"name\":\"schedule_list\",\"description\":\"Quota schedules for one pool (or every pool when no pool id is given), straight from the ledger.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"schedule_verdict\",\"description\":\"The live schedule verdict for a pool right now: open, closed or unscheduled, with the matching schedule and retry-after when closed.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"session_snapshot\",\"description\":\"A snapshot of this MCP session as it really is: protocol version, server version, caller identity kind and scope count, advertised tool count, active combo and live router status.\",\"scopes\":[\"mcp:read:quota\"]},{\"name\":\"set_budget_guard\",\"description\":\"Set a budget guard for one gateway key in the real ledger: a rolling 5-hour USD cap (limit_usd, required, \\u003e= 0), optional calendar daily/weekly/monthly USD caps, and the unpriced-usage policy (fail_closed by default — a capped key refuses unpriced models; count_as_zero lets them through counting $0). The guard applies to spend from the moment it is set; existing usage history is untouched. A gateway-key caller may only guard its own key id (omit it, or pass your own id — another key's id is rejected).\",\"scopes\":[\"mcp:manage:cost\"]},{\"name\":\"set_routing_strategy\",\"description\":\"Set the routing strategy: globally (no chain) or for one chain (a model id, or a combo/group name). The strategy must be a known strategy name. The change is written to the config and persisted to the config file.\",\"scopes\":[\"mcp:manage:routing\"]},{\"name\":\"simulate_route\",\"description\":\"Dry-run a route for a model: the fallback tree (one attempt per target, in order, with what happens when each fails) and the first-attempt prompt-cost estimate from the real price book when prompt_tokens is given. No provider is called. Completion cost is never estimated (the completion length is unknown before the call). Unpriced targets report cost_known=false, never $0.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"social_search\",\"description\":\"Search recent public posts on the social platform through its real API. Requires SOCIAL_TOKEN; the API reply is passed through.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"switch_combos\",\"description\":\"Set the session-active combo (the default combo the routing tools report). The serving router has no single active combo — every group is always addressable — so this selects the MCP session's default only; it never changes what the serving router routes. Pass active=false to clear the active selection.\",\"scopes\":[\"mcp:manage:routing\"]},{\"name\":\"test_combo\",\"description\":\"Validate a proposed combo against the live model registry without creating anything: each member's existence as a known model and the strategy's validity, plus an overall usable verdict.\",\"scopes\":[\"mcp:read:routing\"]},{\"name\":\"tool_search\",\"description\":\"Search the registered MCP tool catalog by name or description substring; returns matching tools with their descriptions and required scopes. An empty query returns the full catalog.\",\"scopes\":[\"mcp:read:status\"]},{\"name\":\"vault_backlinks\",\"description\":\"Notes whose [[wikilinks]] resolve to the given note.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_daily\",\"description\":\"The daily note for a date (a note file named YYYY-MM-DD.md), with its content when it exists and found=false when it does not.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_folder_notes\",\"description\":\"The notes inside one vault folder.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_folders\",\"description\":\"Folders in the vault with their note counts.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_frontmatter\",\"description\":\"Parsed frontmatter key/value pairs of one note. No frontmatter block reads as empty.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_graph\",\"description\":\"Link-graph summary of the vault: note and link counts, orphan notes, and the top backlink hubs.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_grep\",\"description\":\"Regular-expression search across every note in the vault, reporting file, line number and matching text.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_headings\",\"description\":\"Heading outline of one note, in document order.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_links\",\"description\":\"Outgoing [[wikilinks]] of one note, resolved to actual note paths where the target exists in the vault.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_note_append\",\"description\":\"Append text to the end of a note in the vault, creating the file if it does not exist yet.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"vault_note_create\",\"description\":\"Create a note file in the vault with the given content. Refuses when the note already exists; the write is a real file write.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"vault_note_delete\",\"description\":\"DESTRUCTIVE: delete a note file from the vault. Requires mcp:manage:memory AND mcp:destructive.\",\"scopes\":[\"mcp:manage:memory\",\"mcp:destructive\"]},{\"name\":\"vault_note_list\",\"description\":\"List every note in the vault with path, title, size and modification time, freshly walked from disk.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_note_read\",\"description\":\"Read one note from the vault by path: title, frontmatter, tags, links, headings, tasks and body.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_note_update\",\"description\":\"Replace the full content of an existing note in the vault. The note must already exist; the write is a real file write.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"vault_recent\",\"description\":\"Notes ordered by modification time, newest first, from the real file metadata.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_reindex\",\"description\":\"Re-walk the vault root from disk and report the note count. The index is rebuilt on every vault call anyway; this surfaces the walk result explicitly.\",\"scopes\":[\"mcp:manage:memory\"]},{\"name\":\"vault_search\",\"description\":\"Keyword search over the vault: title, tags and body of every note on disk. Empty vault, empty matches.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_status\",\"description\":\"Live vault index status: the configured root, note count, folder count and total bytes, walked from disk at call time.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_tag_notes\",\"description\":\"The notes carrying one tag (frontmatter or inline), matched case-insensitively.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_tags\",\"description\":\"Every tag in the vault with its note count, parsed from frontmatter and inline tags of the real notes.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"vault_tasks\",\"description\":\"Checkbox tasks parsed from every note, filterable to open or done state.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"web_fetch\",\"description\":\"Fetch a real URL over HTTP(S): status, content type, byte count and the text content (tags stripped from HTML). The reply reports exactly what the server returned.\",\"scopes\":[\"mcp:read:capabilities\"]},{\"name\":\"web_search\",\"description\":\"Run a real web search against the configured search endpoint and return title, URL and snippet per hit. An endpoint that returns no hits reads as zero results.\",\"scopes\":[\"mcp:read:capabilities\"]}]}",
           "type": "text"
         }
       ],
       "structuredContent": {
-        "count": 33,
+        "count": 108,
         "query": "",
         "tools": [
           {
@@ -59,6 +59,13 @@
             ]
           },
           {
+            "name": "budget_forecasting",
+            "description": "Burn-rate forecast for one gateway key: 24h spend, active window limit, projected exhaustion time, and status (ok/projected/exhausted/insufficient_data). Computed purely from real ledger spend + stored limit; never fabricates a forecast.",
+            "scopes": [
+              "mcp:read:budget"
+            ]
+          },
+          {
             "name": "cache_flush",
             "description": "DESTRUCTIVE: evict the caller's own cached entries only. The tenant is the authenticated caller, never an argument — other tenants' entries are untouched. Requires mcp:manage:cache AND mcp:destructive.",
             "scopes": [
@@ -67,10 +74,88 @@
             ]
           },
           {
+            "name": "capability_discovery",
+            "description": "List per-provider/model capability facts with provenance (source, verification status, observation time, confidence). Capabilities reported by the registry: tool_calling. Unknown is reported explicitly — never guessed from a model name.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "ccr_expand",
+            "description": "Expand the [ccr:ref sha=...] markers in the given text back to their stored content, from the live marker store.",
+            "scopes": [
+              "mcp:read:compression"
+            ]
+          },
+          {
+            "name": "ccr_get",
+            "description": "Retrieve stored content by retrieval sha (full or prefix) from the marker store. A miss reads as found=false, never as fabricated content.",
+            "scopes": [
+              "mcp:read:compression"
+            ]
+          },
+          {
+            "name": "ccr_list",
+            "description": "The most recent markers in the store with sizes and creation times, read live from the database.",
+            "scopes": [
+              "mcp:read:compression"
+            ]
+          },
+          {
+            "name": "ccr_prune",
+            "description": "DESTRUCTIVE: delete expired markers from the store and report how many were removed. Requires mcp:manage:cache AND mcp:destructive.",
+            "scopes": [
+              "mcp:manage:cache",
+              "mcp:destructive"
+            ]
+          },
+          {
+            "name": "ccr_render",
+            "description": "Store text in the marker store under its real content hash and return the retrieval marker for it — the same mechanism the compression engine uses on the serve path.",
+            "scopes": [
+              "mcp:manage:cache"
+            ]
+          },
+          {
+            "name": "ccr_status",
+            "description": "The compression marker store of this process: live marker count and the retrieval TTL, counted from the real store database.",
+            "scopes": [
+              "mcp:read:compression"
+            ]
+          },
+          {
             "name": "check_quota",
             "description": "Quota position for one gateway key from the real ledger: the rolling 5-hour budget (limit, priced spend, remaining, at-limit) plus the daily/weekly/monthly calendar windows and the unpriced-usage policy. A key with no budget is unlimited (has_budget=false, no invented cap). A gateway-key caller may only check its own key id (omit it, or pass your own id — another key's id is rejected).",
             "scopes": [
               "mcp:read:cost"
+            ]
+          },
+          {
+            "name": "compression_analytics",
+            "description": "Live compression analytics: layers, original/compressed token counts, savings percentage, inflation rate, and bypass count. No provider call is made.",
+            "scopes": [
+              "mcp:read:compression"
+            ]
+          },
+          {
+            "name": "corpus_ingest",
+            "description": "Ingest a real file or directory tree of text files into the local corpus index, replacing earlier documents at the same path. Binary files and unreadable entries are skipped and reported.",
+            "scopes": [
+              "mcp:manage:memory"
+            ]
+          },
+          {
+            "name": "corpus_search",
+            "description": "Search the ingested corpus by term frequency, with a real snippet from each matching document. Nothing ingested reads as zero results.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "corpus_stats",
+            "description": "The corpus index totals: document count, bytes, term count and last ingest time, from the persisted index.",
+            "scopes": [
+              "mcp:read:capabilities"
             ]
           },
           {
@@ -95,10 +180,74 @@
             ]
           },
           {
+            "name": "eval_management",
+            "description": "List scheduled evaluation schedules with suite, interval, enabled state, timezone, last run, and next run. Read-only: no schedule mutations through this tool (use the /api/eval/schedules REST API for create/edit/pause/resume/delete).",
+            "scopes": [
+              "mcp:manage:eval"
+            ]
+          },
+          {
             "name": "explain_route",
             "description": "Explain how a model would be routed: the effective strategy and its rule, and the attempt order over the providers offering the model (declared order). Dry run — no provider is called. Strategies that re-rank do so at request time from live signals this tool does not observe; the result says so. Optionally restrict the order to one combo's members.",
             "scopes": [
               "mcp:read:routing"
+            ]
+          },
+          {
+            "name": "gamification_badges",
+            "description": "The ladder badges an actor has reached at their current points total.",
+            "scopes": [
+              "mcp:read:org"
+            ]
+          },
+          {
+            "name": "gamification_event_record",
+            "description": "Record one scoring event for an actor and persist it to the event store. Unknown event kinds are refused; see gamification_rules.",
+            "scopes": [
+              "mcp:manage:org"
+            ]
+          },
+          {
+            "name": "gamification_leaderboard",
+            "description": "All actors ranked by points, aggregated from the real recorded events.",
+            "scopes": [
+              "mcp:read:org"
+            ]
+          },
+          {
+            "name": "gamification_points",
+            "description": "An actor's total points and event count, computed from the persisted event log.",
+            "scopes": [
+              "mcp:read:org"
+            ]
+          },
+          {
+            "name": "gamification_reset",
+            "description": "DESTRUCTIVE: clear every recorded event and persist the empty log. Requires mcp:manage:org AND mcp:destructive.",
+            "scopes": [
+              "mcp:manage:org",
+              "mcp:destructive"
+            ]
+          },
+          {
+            "name": "gamification_rules",
+            "description": "The scoring rule table the engine actually uses: event kinds with their point values, and the badge ladder.",
+            "scopes": [
+              "mcp:read:org"
+            ]
+          },
+          {
+            "name": "gamification_stats",
+            "description": "Store-wide totals: events, actors, points and per-kind counts, computed from the persisted log.",
+            "scopes": [
+              "mcp:read:org"
+            ]
+          },
+          {
+            "name": "gamification_streak",
+            "description": "An actor's consecutive-day event streak computed from the timestamps of their recorded events.",
+            "scopes": [
+              "mcp:read:org"
             ]
           },
           {
@@ -113,6 +262,48 @@
             "description": "Live liveness snapshot: server uptime, announced tool count, protocol version, and audit-log state (enabled/disabled). Read-only; calls no provider.",
             "scopes": [
               "mcp:read:status"
+            ]
+          },
+          {
+            "name": "kb_blocks",
+            "description": "List the child blocks of a knowledge-base block or page through the real API.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "kb_comments",
+            "description": "List the comments on a knowledge-base page through the real API. No comments reads as an empty list.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "kb_database_query",
+            "description": "Query a knowledge-base database through the real API, with an optional structured filter passed through verbatim.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "kb_page_create",
+            "description": "Create a real page in the knowledge base under a parent page, with a title and optional paragraph text, through the real API.",
+            "scopes": [
+              "mcp:manage:memory"
+            ]
+          },
+          {
+            "name": "kb_page_read",
+            "description": "Read one knowledge-base page (properties and metadata) through the real API by page id.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "kb_search",
+            "description": "Search the remote knowledge-base workspace by title or content through its real API. Requires KB_TOKEN; an empty result set reads as zero results.",
+            "scopes": [
+              "mcp:read:capabilities"
             ]
           },
           {
@@ -145,6 +336,13 @@
             ]
           },
           {
+            "name": "org_reporting",
+            "description": "Organization/team reporting summary: org count, team count, key count, bound key count, total budget, consumed budget. Read-only.",
+            "scopes": [
+              "mcp:read:org"
+            ]
+          },
+          {
             "name": "pick_fastest_model",
             "description": "Pick the fastest model by MEASURED mean latency over recent successful ledger events. With no measured latency it errors honestly instead of guessing from prices or catalog order; when the latency backend itself is unavailable, the error says the backend is unavailable. Optionally restrict to one provider.",
             "scopes": [
@@ -152,8 +350,232 @@
             ]
           },
           {
+            "name": "plugin_adapters",
+            "description": "The provider-adapter plugins and the provider id each adapts.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "plugin_errors",
+            "description": "Plugins with real errors or panics on their hooks; plugins with none are absent.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "plugin_get",
+            "description": "One plugin's full live registry entry: identity, hooks, per-hook counters and recent response events.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "plugin_health",
+            "description": "Per-plugin health derived from real counters: healthy (no errors observed), degraded (errors or panics) or unknown (no hook calls yet).",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "plugin_hook_counts",
+            "description": "Per-plugin hook counters (calls, errors, denials, panics) aggregated across hooks, counted since process start.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "plugin_list",
+            "description": "The in-process plugin registry: name, description, builtin flag and hooks of every registered plugin, live from the serving process.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "plugin_recent",
+            "description": "Recent response events reported by plugins implementing the recent-responder capability.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "plugin_summary",
+            "description": "Registry totals: plugin count, builtin count, total hook calls and hook errors since process start.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "pool_get",
+            "description": "One fair-share quota pool by id: dimensions, allocations, saturation threshold and account count.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "pool_key_usage",
+            "description": "A gateway key's measured usage inside every pool it belongs to: per-dimension used, effective limit, percent used and window reset.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "pool_list",
+            "description": "Every fair-share quota pool in the ledger with its dimensions and member allocations, measured live.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "pool_saturation",
+            "description": "A pool's saturation by window, measured from the ledger's real consumption rows.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "pricing_sync",
+            "description": "The live price-book coverage for every model the router serves: which (provider, model) pairs are priced, with the real per-1M prices from the price book, and which are unpriced.",
+            "scopes": [
+              "mcp:read:cost"
+            ]
+          },
+          {
+            "name": "provider_discovery",
+            "description": "List every configured provider with its models, wire format, enabled state, catalog id and verification status. Read-only: no provider keys or credentials are ever returned.",
+            "scopes": [
+              "mcp:read:providers"
+            ]
+          },
+          {
+            "name": "provider_metrics",
+            "description": "Per-provider request/ok/error totals and measured mean latency, aggregated from the real ledger model stats.",
+            "scopes": [
+              "mcp:read:cost"
+            ]
+          },
+          {
+            "name": "proxy_check",
+            "description": "Really probe the configured proxies (all of them, or via the given target URL) by dialling HTTP through each one, and report measured latency and health per proxy.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "proxy_list",
+            "description": "The configured egress proxy pool with each proxy's last check state. Credentials in proxy URLs are never echoed: URLs are reported scheme+host only.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "proxy_stats",
+            "description": "Pool totals: configured proxies and the health breakdown (healthy / unhealthy / unknown) from the recorded checks.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "quota_intelligence",
+            "description": "Unified quota intelligence across key budgets, internal budgets, quota pools, pool schedules and catalog free-tier providers. Each row carries provenance (source, confidence, observation time) and a state: healthy, approaching_limit, exhausted, unavailable, unknown. Unknown is never confused with exhausted.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "repo_file_read",
+            "description": "Read one file from a remote repository through the code-hosting API: metadata plus decoded content. Works unauthenticated on public repositories (rate-limited); set REPO_TOKEN for private ones.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "repo_issue_list",
+            "description": "List issues of a remote repository through the code-hosting API, filtered by state. No issues reads as an empty list.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "repo_search",
+            "description": "Search repositories on the remote code host through its real search API and return the matching repositories.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "research_query",
+            "description": "Run a real research query through the configured research API and return its answer, results and citations unchanged. Requires RESEARCH_TOKEN.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "resilience_profile",
+            "description": "The router's live resilience facts: provider counts, auto-router state, database health per file and the cache layer presence/counts, all read at call time.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "route_preview",
+            "description": "Dry-run route preview: given a model, returns eligible candidates, estimated cost, strategy, and notes. Makes no provider call and consumes no quota.",
+            "scopes": [
+              "mcp:read:routing_plan"
+            ]
+          },
+          {
+            "name": "route_request",
+            "description": "Resolve one request to its real route: the live routing decision, the simulated fallback attempts at the given prompt size and the first-attempt cost estimate from the price book. Decision and estimate only: nothing is called and no quota is consumed.",
+            "scopes": [
+              "mcp:read:routing"
+            ]
+          },
+          {
+            "name": "rtk_detect",
+            "description": "Classify command/tool output with the real RTK detector: which pack matches (id and score; empty when none does), whether the text reads as tool output at all, and the text's line count. Pure detection — the text is not returned and nothing is filtered or stored.",
+            "scopes": [
+              "mcp:read:compression"
+            ]
+          },
+          {
+            "name": "rtk_filter",
+            "description": "Filter command/tool output with the real RTK implementation and report what it actually changed: lines in/out, dropped and omitted line counts, whether output differs, and the matched pack id. Failure and summary lines are always kept and whole lines are never cut mid-string (properties of the underlying filter). Level \"\" (the default) returns the text unchanged. No provider is called and no quota is spent.",
+            "scopes": [
+              "mcp:read:compression"
+            ]
+          },
+          {
+            "name": "rtk_packs",
+            "description": "The RTK tool-output filter's real implemented pack catalog: pack ids in detection-priority order, their count, and the available intensity levels. The count is the real one reported by internal/compress at call time (18 today) — not the number published upstream, and no savings percentage is claimed anywhere in this reply.",
+            "scopes": [
+              "mcp:read:compression"
+            ]
+          },
+          {
+            "name": "schedule_list",
+            "description": "Quota schedules for one pool (or every pool when no pool id is given), straight from the ledger.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "schedule_verdict",
+            "description": "The live schedule verdict for a pool right now: open, closed or unscheduled, with the matching schedule and retry-after when closed.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
+            "name": "session_snapshot",
+            "description": "A snapshot of this MCP session as it really is: protocol version, server version, caller identity kind and scope count, advertised tool count, active combo and live router status.",
+            "scopes": [
+              "mcp:read:quota"
+            ]
+          },
+          {
             "name": "set_budget_guard",
-            "description": "Set a budget guard for one gateway key in the real ledger: a rolling 5-hour USD cap (limit_usd, required, >= 0), optional calendar daily/weekly/monthly USD caps, and the unpriced-usage policy (fail_closed by default — a capped key refuses unpriced models; count_as_zero lets them through counting $0). The guard applies to spend from the moment it is set; existing usage history is untouched. A gateway-key caller may only guard its own key id (omit it, or pass your own id — another key's id is rejected).",
+            "description": "Set a budget guard for one gateway key in the real ledger: a rolling 5-hour USD cap (limit_usd, required, \u003e= 0), optional calendar daily/weekly/monthly USD caps, and the unpriced-usage policy (fail_closed by default — a capped key refuses unpriced models; count_as_zero lets them through counting $0). The guard applies to spend from the moment it is set; existing usage history is untouched. A gateway-key caller may only guard its own key id (omit it, or pass your own id — another key's id is rejected).",
             "scopes": [
               "mcp:manage:cost"
             ]
@@ -173,6 +595,13 @@
             ]
           },
           {
+            "name": "social_search",
+            "description": "Search recent public posts on the social platform through its real API. Requires SOCIAL_TOKEN; the API reply is passed through.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
             "name": "switch_combos",
             "description": "Set the session-active combo (the default combo the routing tools report). The serving router has no single active combo — every group is always addressable — so this selects the MCP session's default only; it never changes what the serving router routes. Pass active=false to clear the active selection.",
             "scopes": [
@@ -180,10 +609,186 @@
             ]
           },
           {
+            "name": "test_combo",
+            "description": "Validate a proposed combo against the live model registry without creating anything: each member's existence as a known model and the strategy's validity, plus an overall usable verdict.",
+            "scopes": [
+              "mcp:read:routing"
+            ]
+          },
+          {
             "name": "tool_search",
             "description": "Search the registered MCP tool catalog by name or description substring; returns matching tools with their descriptions and required scopes. An empty query returns the full catalog.",
             "scopes": [
               "mcp:read:status"
+            ]
+          },
+          {
+            "name": "vault_backlinks",
+            "description": "Notes whose [[wikilinks]] resolve to the given note.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_daily",
+            "description": "The daily note for a date (a note file named YYYY-MM-DD.md), with its content when it exists and found=false when it does not.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_folder_notes",
+            "description": "The notes inside one vault folder.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_folders",
+            "description": "Folders in the vault with their note counts.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_frontmatter",
+            "description": "Parsed frontmatter key/value pairs of one note. No frontmatter block reads as empty.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_graph",
+            "description": "Link-graph summary of the vault: note and link counts, orphan notes, and the top backlink hubs.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_grep",
+            "description": "Regular-expression search across every note in the vault, reporting file, line number and matching text.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_headings",
+            "description": "Heading outline of one note, in document order.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_links",
+            "description": "Outgoing [[wikilinks]] of one note, resolved to actual note paths where the target exists in the vault.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_note_append",
+            "description": "Append text to the end of a note in the vault, creating the file if it does not exist yet.",
+            "scopes": [
+              "mcp:manage:memory"
+            ]
+          },
+          {
+            "name": "vault_note_create",
+            "description": "Create a note file in the vault with the given content. Refuses when the note already exists; the write is a real file write.",
+            "scopes": [
+              "mcp:manage:memory"
+            ]
+          },
+          {
+            "name": "vault_note_delete",
+            "description": "DESTRUCTIVE: delete a note file from the vault. Requires mcp:manage:memory AND mcp:destructive.",
+            "scopes": [
+              "mcp:manage:memory",
+              "mcp:destructive"
+            ]
+          },
+          {
+            "name": "vault_note_list",
+            "description": "List every note in the vault with path, title, size and modification time, freshly walked from disk.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_note_read",
+            "description": "Read one note from the vault by path: title, frontmatter, tags, links, headings, tasks and body.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_note_update",
+            "description": "Replace the full content of an existing note in the vault. The note must already exist; the write is a real file write.",
+            "scopes": [
+              "mcp:manage:memory"
+            ]
+          },
+          {
+            "name": "vault_recent",
+            "description": "Notes ordered by modification time, newest first, from the real file metadata.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_reindex",
+            "description": "Re-walk the vault root from disk and report the note count. The index is rebuilt on every vault call anyway; this surfaces the walk result explicitly.",
+            "scopes": [
+              "mcp:manage:memory"
+            ]
+          },
+          {
+            "name": "vault_search",
+            "description": "Keyword search over the vault: title, tags and body of every note on disk. Empty vault, empty matches.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_status",
+            "description": "Live vault index status: the configured root, note count, folder count and total bytes, walked from disk at call time.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_tag_notes",
+            "description": "The notes carrying one tag (frontmatter or inline), matched case-insensitively.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_tags",
+            "description": "Every tag in the vault with its note count, parsed from frontmatter and inline tags of the real notes.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "vault_tasks",
+            "description": "Checkbox tasks parsed from every note, filterable to open or done state.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "web_fetch",
+            "description": "Fetch a real URL over HTTP(S): status, content type, byte count and the text content (tags stripped from HTML). The reply reports exactly what the server returned.",
+            "scopes": [
+              "mcp:read:capabilities"
+            ]
+          },
+          {
+            "name": "web_search",
+            "description": "Run a real web search against the configured search endpoint and return title, URL and snippet per hit. An endpoint that returns no hits reads as zero results.",
+            "scopes": [
+              "mcp:read:capabilities"
             ]
           }
         ]
@@ -199,9 +804,11 @@
     ],
     "json_paths": {
       "jsonrpc": "2.0",
-      "result.structuredContent.count": 33,
-      "result.structuredContent.query": ""
+      "result.structuredContent.count": 108,
+      "result.structuredContent.query": "",
+      "result.structuredContent.tools.0.name": "router_status",
+      "result.structuredContent.tools.83.name": "tool_search"
     }
   },
-  "notes": "tool_search under deny-2: returns 30 visible tools (cache_stats and db_stats denied)."
+  "notes": "tool_search with an empty query under the deny-2 filter: count 108 — the search agrees with the filtered tools/list. tool_search itself survives this filter, so the three-way pin runs in this group only."
 }

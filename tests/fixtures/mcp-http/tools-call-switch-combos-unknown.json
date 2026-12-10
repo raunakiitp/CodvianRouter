@@ -19,12 +19,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 35,
     "error": {
       "code": -32602,
       "message": "mcp: invalid input: unknown combo \"nope\""
-    }
+    },
+    "id": 35,
+    "jsonrpc": "2.0"
   },
   "recorded_http_status": 200,
   "assert": {

@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 106,
     "error": {
       "code": -32602,
       "message": "unknown tool: tool_search"
-    }
+    },
+    "id": 106,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 106,

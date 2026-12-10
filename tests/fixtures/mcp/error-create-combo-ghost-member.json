@@ -21,12 +21,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 26,
     "error": {
       "code": -32602,
       "message": "mcp: invalid input: unknown provider \"ghost\""
-    }
+    },
+    "id": 26,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 26,

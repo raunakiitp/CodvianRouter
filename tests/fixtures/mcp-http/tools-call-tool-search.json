@@ -19,17 +19,17 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 28,
+    "jsonrpc": "2.0",
     "result": {
       "content": [
         {
-          "text": "{\"count\":3,\"query\":\"cache\",\"tools\":[{\"name\":\"cache_flush\",\"description\":\"DESTRUCTIVE: evict the caller's own cached entries only. The tenant is the authenticated caller, never an argument — other tenants' entries are untouched. Requires mcp:manage:cache AND mcp:destructive.\",\"scopes\":[\"mcp:manage:cache\",\"mcp:destructive\"]},{\"name\":\"cache_stats\",\"description\":\"Live counts for the router's 3-layer cache (exact / semantic / persistent): entries and bytes per layer. A layer the current process cannot see is reported present=false, never zero-filled.\",\"scopes\":[\"mcp:manage:cache\"]},{\"name\":\"db_health\",\"description\":\"Health of the router's data-dir databases (ledger, feedback, persistent cache): whether each file exists, opens, and its known tables count cleanly.\",\"scopes\":[\"mcp:manage:ops\"]}]}",
+          "text": "{\"count\":5,\"query\":\"cache\",\"tools\":[{\"name\":\"cache_flush\",\"description\":\"DESTRUCTIVE: evict the caller's own cached entries only. The tenant is the authenticated caller, never an argument — other tenants' entries are untouched. Requires mcp:manage:cache AND mcp:destructive.\",\"scopes\":[\"mcp:manage:cache\",\"mcp:destructive\"]},{\"name\":\"cache_stats\",\"description\":\"Live counts for the router's 3-layer cache (exact / semantic / persistent): entries and bytes per layer. A layer the current process cannot see is reported present=false, never zero-filled.\",\"scopes\":[\"mcp:manage:cache\"]},{\"name\":\"ccr_prune\",\"description\":\"DESTRUCTIVE: delete expired markers from the store and report how many were removed. Requires mcp:manage:cache AND mcp:destructive.\",\"scopes\":[\"mcp:manage:cache\",\"mcp:destructive\"]},{\"name\":\"db_health\",\"description\":\"Health of the router's data-dir databases (ledger, feedback, persistent cache): whether each file exists, opens, and its known tables count cleanly.\",\"scopes\":[\"mcp:manage:ops\"]},{\"name\":\"resilience_profile\",\"description\":\"The router's live resilience facts: provider counts, auto-router state, database health per file and the cache layer presence/counts, all read at call time.\",\"scopes\":[\"mcp:read:quota\"]}]}",
           "type": "text"
         }
       ],
       "structuredContent": {
-        "count": 3,
+        "count": 5,
         "query": "cache",
         "tools": [
           {
@@ -48,10 +48,25 @@
             ]
           },
           {
+            "name": "ccr_prune",
+            "description": "DESTRUCTIVE: delete expired markers from the store and report how many were removed. Requires mcp:manage:cache AND mcp:destructive.",
+            "scopes": [
+              "mcp:manage:cache",
+              "mcp:destructive"
+            ]
+          },
+          {
             "name": "db_health",
             "description": "Health of the router's data-dir databases (ledger, feedback, persistent cache): whether each file exists, opens, and its known tables count cleanly.",
             "scopes": [
               "mcp:manage:ops"
+            ]
+          },
+          {
+            "name": "resilience_profile",
+            "description": "The router's live resilience facts: provider counts, auto-router state, database health per file and the cache layer presence/counts, all read at call time.",
+            "scopes": [
+              "mcp:read:quota"
             ]
           }
         ]
@@ -68,13 +83,15 @@
     ],
     "json_paths": {
       "jsonrpc": "2.0",
-      "result.structuredContent.count": 3,
+      "result.structuredContent.count": 5,
       "result.structuredContent.query": "cache",
       "result.structuredContent.tools.0.name": "cache_flush",
       "result.structuredContent.tools.1.name": "cache_stats",
-      "result.structuredContent.tools.2.name": "db_health"
+      "result.structuredContent.tools.2.name": "ccr_prune",
+      "result.structuredContent.tools.3.name": "db_health",
+      "result.structuredContent.tools.4.name": "resilience_profile"
     },
     "http_status": 200
   },
-  "notes": "\"cache\" matches exactly the three tools whose name or description mentions the cache (cache_flush, cache_stats, db_health — in Tools() order)."
+  "notes": "\"cache\" matches exactly the five tools whose name or description mentions the cache (cache_flush, cache_stats, ccr_prune, db_health, resilience_profile — in Tools() order)."
 }

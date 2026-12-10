@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 32,
     "error": {
       "code": -32602,
       "message": "no measured model latency for provider \"ghost\" (need at least 1 successful events with a recorded latency)"
-    }
+    },
+    "id": 32,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 32,

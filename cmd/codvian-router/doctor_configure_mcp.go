@@ -2440,6 +2440,17 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 		// operator switched it on (CLI / env / config, resolved by the
 		// same helper serve mode uses). Off by default.
 		WithCompressedDescriptions(mcpCompressDescriptions(opts, cfg))
+	// G30 engines: wire what this process really has. The vault
+	// root and proxy pool come from the environment (unset = the
+	// family's tools report "not wired", never empty-looking
+	// success); the gamification event store and the corpus index
+	// persist under the data dir when there is one.
+	if cfg.DataDir != "" {
+		srv.WithGameStore(mcp.NewGameStore(filepath.Join(cfg.DataDir, "gamification.json")))
+		srv.WithCorpusIndex(mcp.NewCorpusIndex(filepath.Join(cfg.DataDir, "corpus-index.json")))
+	}
+	srv.WithVaultIndex(mcp.NewVaultIndex(os.Getenv("CODVIAN_VAULT_ROOT")))
+	srv.WithProxyPool(mcp.NewProxyPool(os.Getenv("CODVIAN_PROXY_ENDPOINTS")))
 	// M9.1: audit every stdio tool call to <data-dir>/mcp/audit.jsonl
 	// (inputs SHA-256-hashed, outputs truncated — see internal/mcp).
 	// A log that cannot be opened warns on stderr and the server
@@ -2639,4 +2650,118 @@ func mcpControlPOST(url string, body []byte, key string, requireKey bool) int {
 		return 1
 	}
 	return 0
+}
+
+// ---------------------------------------------------------------------------
+// G30 optional Source capabilities (quota pools + strategy check).
+// The pool tools read the real ledger this Source opens lazily; the
+// plugin and ccr capabilities are intentionally NOT implemented on
+// the stdio Source: it genuinely has neither a plugin registry nor a
+// CCR store, and the tools say so instead of reporting zeros.
+// ---------------------------------------------------------------------------
+
+// MCPQuotaPools returns every fair-share pool from the ledger.
+func (s *registryMCPSource) MCPQuotaPools(ctx context.Context) ([]ledger.QuotaPool, error) {
+	led, err := s.openLedger(false)
+	if err != nil {
+		return nil, err
+	}
+	return led.ListQuotaPools(ctx)
+}
+
+// MCPQuotaPool returns one pool by id from the ledger.
+func (s *registryMCPSource) MCPQuotaPool(ctx context.Context, id string) (*ledger.QuotaPool, error) {
+	led, err := s.openLedger(false)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := led.GetQuotaPool(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &pool, nil
+}
+
+// MCPPoolKeyUsage measures a key's per-dimension usage in every pool
+// it belongs to, from the ledger's real consumption rows.
+func (s *registryMCPSource) MCPPoolKeyUsage(ctx context.Context, keyID string) ([]mcp.PoolUsageRow, error) {
+	led, err := s.openLedger(false)
+	if err != nil {
+		return nil, err
+	}
+	pools, err := led.PoolsForKey(ctx, keyID)
+	if err != nil {
+		return nil, err
+	}
+	rows := []mcp.PoolUsageRow{}
+	now := time.Now()
+	for _, pool := range pools {
+		for _, dim := range pool.Dimensions {
+			used, total, nextReset, uErr := led.PoolKeyDimensionUsage(ctx, pool, dim, keyID, now)
+			if uErr != nil {
+				return nil, uErr
+			}
+			limit := pool.EffectiveLimit(dim)
+			pct := 0.0
+			if limit > 0 {
+				pct = total / limit * 100
+			}
+			rows = append(rows, mcp.PoolUsageRow{
+				PoolID:         pool.ID,
+				PoolName:       pool.Name,
+				Dimension:      dim.Unit + "/" + dim.Window,
+				Unit:           dim.Unit,
+				Window:         dim.Window,
+				Limit:          dim.Limit,
+				EffectiveLimit: limit,
+				Used:           used,
+				UsedPct:        pct,
+				NextReset:      nextReset.UTC().Format(time.RFC3339),
+				KeyID:          keyID,
+			})
+		}
+	}
+	return rows, nil
+}
+
+// MCPPoolSaturation returns the pool's saturation by window.
+func (s *registryMCPSource) MCPPoolSaturation(ctx context.Context, poolID string) (map[string]float64, error) {
+	led, err := s.openLedger(false)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := led.GetQuotaPool(ctx, poolID)
+	if err != nil {
+		return nil, err
+	}
+	return led.PoolSaturationByWindow(ctx, pool, time.Now())
+}
+
+// MCPQuotaSchedules returns the schedules of one pool (or all pools).
+func (s *registryMCPSource) MCPQuotaSchedules(ctx context.Context, poolID string) ([]ledger.QuotaSchedule, error) {
+	led, err := s.openLedger(false)
+	if err != nil {
+		return nil, err
+	}
+	return led.ListQuotaSchedules(ctx, poolID)
+}
+
+// MCPScheduleVerdict returns the live schedule verdict for a pool.
+func (s *registryMCPSource) MCPScheduleVerdict(ctx context.Context, poolID string) (*ledger.ScheduleVerdict, error) {
+	led, err := s.openLedger(false)
+	if err != nil {
+		return nil, err
+	}
+	schedules, err := led.ListQuotaSchedules(ctx, poolID)
+	if err != nil {
+		return nil, err
+	}
+	verdict := ledger.ResolveActiveSchedule(schedules, time.Now())
+	return &verdict, nil
+}
+
+// MCPStrategyKnown reports whether a strategy name is known, through
+// the same validator the routing engine uses.
+func (s *registryMCPSource) MCPStrategyKnown(name string) bool {
+	return strategy.IsValid(name)
 }

@@ -19,12 +19,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 34,
     "error": {
       "code": -32002,
       "message": "scope denied: missing required scope(s): mcp:manage:routing"
-    }
+    },
+    "id": 34,
+    "jsonrpc": "2.0"
   },
   "recorded_http_status": 200,
   "assert": {
@@ -41,5 +41,5 @@
     },
     "http_status": 200
   },
-  "notes": "switch_combos with the mcp:read:* key is denied -32002 (mcp:manage:routing required; read:* covers read:routing only)."
+  "notes": "switch_combos with the mcp:read:* key is denied -32002 (mcp:manage:routing required; read:* covers read:routing only). M910 used the routerRead key; here the wide key stands in for it — the -32002 code and message are identical to M910's."
 }

@@ -19,12 +19,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 40,
     "error": {
       "code": -32602,
       "message": "tool_search: query must be a string"
-    }
+    },
+    "id": 40,
+    "jsonrpc": "2.0"
   },
   "recorded_http_status": 200,
   "assert": {

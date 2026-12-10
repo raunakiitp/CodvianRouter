@@ -19,19 +19,19 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 18,
+    "jsonrpc": "2.0",
     "result": {
       "content": [
         {
-          "text": "{\"guard_set\":true,\"quota\":{\"key_id\":\"gk_0d78a078af0ea87d\",\"has_budget\":true,\"limit_usd\":10,\"spent_usd\":0,\"remaining_usd\":10,\"at_limit\":false,\"unpriced_policy\":\"fail_closed\",\"active_window\":\"5h\",\"warning_reached\":false,\"daily\":{\"spent_usd\":0,\"at_limit\":false},\"weekly\":{\"spent_usd\":0,\"at_limit\":false},\"monthly\":{\"spent_usd\":0,\"at_limit\":false}}}",
+          "text": "{\"guard_set\":true,\"quota\":{\"key_id\":\"gk_d9872c9ce4827fb0\",\"has_budget\":true,\"limit_usd\":10,\"spent_usd\":0,\"remaining_usd\":10,\"at_limit\":false,\"unpriced_policy\":\"fail_closed\",\"active_window\":\"5h\",\"warning_reached\":false,\"daily\":{\"spent_usd\":0,\"at_limit\":false},\"weekly\":{\"spent_usd\":0,\"at_limit\":false},\"monthly\":{\"spent_usd\":0,\"at_limit\":false}}}",
           "type": "text"
         }
       ],
       "structuredContent": {
         "guard_set": true,
         "quota": {
-          "key_id": "gk_0d78a078af0ea87d",
+          "key_id": "gk_d9872c9ce4827fb0",
           "has_budget": true,
           "limit_usd": 10,
           "spent_usd": 0,

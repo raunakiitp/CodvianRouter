@@ -15,12 +15,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 104,
     "error": {
       "code": -32602,
       "message": "unknown tool: cache_stats"
-    }
+    },
+    "id": 104,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 104,

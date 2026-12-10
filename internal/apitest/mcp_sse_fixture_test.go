@@ -393,20 +393,51 @@ type mcpSSERecordSpec struct {
 	notes   string
 }
 
-// mcpSSEToolNames is the full 24-tool surface in Tools() order:
+// mcpSSEToolNames is the full 110-tool surface in Tools() order:
 // the 3 built-ins first, then the registered tools alphabetically.
 // The tools-list fixture pins every name (the Streamable fixture
 // does the same).
+// mcpSSEToolNames is the full 110-tool surface in Tools() order:
+// the 3 built-ins first, then the registered tools alphabetically.
+// The tools-list fixture pins every name (audit F2).
 var mcpSSEToolNames = []string{
 	"router_status", "provider_list", "model_list",
-	"best_combo_for_task", "cache_flush", "cache_stats",
-	"check_quota", "cost_report", "create_combo",
-	"db_health", "db_stats", "explain_route",
-	"get_combo_metrics", "heartbeat", "list_combos",
+	"best_combo_for_task", "budget_forecasting", "cache_flush",
+	"cache_stats", "capability_discovery", "ccr_expand",
+	"ccr_get", "ccr_list", "ccr_prune",
+	"ccr_render", "ccr_status", "check_quota",
+	"compression_analytics", "corpus_ingest", "corpus_search",
+	"corpus_stats", "cost_report", "create_combo",
+	"db_health", "db_stats", "eval_management",
+	"explain_route", "gamification_badges", "gamification_event_record",
+	"gamification_leaderboard", "gamification_points", "gamification_reset",
+	"gamification_rules", "gamification_stats", "gamification_streak",
+	"get_combo_metrics", "heartbeat", "kb_blocks",
+	"kb_comments", "kb_database_query", "kb_page_create",
+	"kb_page_read", "kb_search", "list_combos",
 	"memory_add", "memory_clear", "memory_search",
-	"pick_fastest_model", "set_budget_guard",
-	"set_routing_strategy", "simulate_route",
-	"switch_combos", "tool_search",
+	"org_reporting", "pick_fastest_model", "plugin_adapters",
+	"plugin_errors", "plugin_get", "plugin_health",
+	"plugin_hook_counts", "plugin_list", "plugin_recent",
+	"plugin_summary", "pool_get", "pool_key_usage",
+	"pool_list", "pool_saturation", "pricing_sync",
+	"provider_discovery", "provider_metrics", "proxy_check",
+	"proxy_list", "proxy_stats", "quota_intelligence",
+	"repo_file_read", "repo_issue_list", "repo_search",
+	"research_query", "resilience_profile", "route_preview",
+	"route_request", "rtk_detect", "rtk_filter",
+	"rtk_packs", "schedule_list", "schedule_verdict",
+	"session_snapshot", "set_budget_guard", "set_routing_strategy",
+	"simulate_route", "social_search", "switch_combos",
+	"test_combo", "tool_search", "vault_backlinks",
+	"vault_daily", "vault_folder_notes", "vault_folders",
+	"vault_frontmatter", "vault_graph", "vault_grep",
+	"vault_headings", "vault_links", "vault_note_append",
+	"vault_note_create", "vault_note_delete", "vault_note_list",
+	"vault_note_read", "vault_note_update", "vault_recent",
+	"vault_reindex", "vault_search", "vault_status",
+	"vault_tag_notes", "vault_tags", "vault_tasks",
+	"web_fetch", "web_search",
 }
 
 func mcpSSERecordSpecs() []mcpSSERecordSpec {
@@ -454,7 +485,7 @@ func mcpSSERecordSpecs() []mcpSSERecordSpec {
 				MCPAssert: MCPAssert{ID: float64(2),
 					RequiredFields: []string{"result.tools"},
 					JSONPaths:      toolsListPaths,
-					JSONLengths:    map[string]int{"result.tools": 24}},
+					JSONLengths:    map[string]int{"result.tools": 110}},
 				HTTPStatus: 202,
 			},
 			notes: "tools/list over SSE announces all 24 tools (every name pinned, plus the count — a 25th tool fails even when every pinned name still matches); the list is unfiltered by caller scopes.",
@@ -545,8 +576,8 @@ func mcpSSERecordSpecs() []mcpSSERecordSpec {
 		{
 			name: "tools-call-heartbeat", method: "tools/call", key: "read",
 			request: `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"heartbeat","arguments":{}}}`,
-			assert:  ok(16, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(24), "result.structuredContent.audit_log": "enabled", "result.structuredContent.uptime_seconds": nil}, "result.content", "result.structuredContent"),
-			notes:   "heartbeat: live snapshot — protocol version, all 24 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
+			assert:  ok(16, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(110), "result.structuredContent.audit_log": "enabled", "result.structuredContent.uptime_seconds": nil}, "result.content", "result.structuredContent"),
+			notes:   "heartbeat: live snapshot — protocol version, all 110 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
 		},
 		{
 			name: "tools-call-list-combos", method: "tools/call", key: "router",
@@ -605,8 +636,8 @@ func mcpSSERecordSpecs() []mcpSSERecordSpec {
 		{
 			name: "tools-call-tool-search", method: "tools/call", key: "read",
 			request: `{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"tool_search","arguments":{"query":"cache"}}}`,
-			assert:  ok(26, map[string]any{"jsonrpc": "2.0", "result.structuredContent.count": float64(3), "result.structuredContent.tools.0.name": "cache_flush", "result.structuredContent.tools.1.name": "cache_stats", "result.structuredContent.tools.2.name": "db_health"}, "result.content", "result.structuredContent"),
-			notes:   "tool_search for 'cache' matches exactly the three tools whose name or description mentions the cache (cache_flush, cache_stats, db_health), in Tools() order. Same assertion as TestMCPHTTPSSESuccessPathM910, now as a fixture.",
+			assert:  ok(26, map[string]any{"jsonrpc": "2.0", "result.structuredContent.count": float64(5), "result.structuredContent.tools.0.name": "cache_flush", "result.structuredContent.tools.1.name": "cache_stats", "result.structuredContent.tools.2.name": "ccr_prune", "result.structuredContent.tools.3.name": "db_health", "result.structuredContent.tools.4.name": "resilience_profile"}, "result.content", "result.structuredContent"),
+			notes:   "tool_search for 'cache' matches exactly the five tools whose name or description mentions the cache (cache_flush, cache_stats, ccr_prune, db_health, resilience_profile), in Tools() order. Same assertion as TestMCPHTTPSSESuccessPathM910, now as a fixture.",
 		},
 		{
 			name: "tools-call-provider-list-denied", method: "tools/call", key: "read",
@@ -801,7 +832,7 @@ func TestMCPSSEFixtureRecordedResponsesMatch(t *testing.T) {
 }
 
 // TestMCPSSEFixtureSpecsCoverTwentyFourTools pins the gate's
-// requirement: the recorded fixtures must cover all 24 tools, each
+// requirement: the recorded fixtures must cover the 24 fixture-exercised tools, each
 // at least once as a success call. Denial-only fixtures do not
 // count toward a tool's coverage.
 func TestMCPSSEFixtureSpecsCoverTwentyFourTools(t *testing.T) {

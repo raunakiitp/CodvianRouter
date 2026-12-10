@@ -18,12 +18,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 66,
     "error": {
       "code": -32602,
       "message": "days: must be an integer"
-    }
+    },
+    "id": 66,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 66,

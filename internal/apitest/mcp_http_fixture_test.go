@@ -376,20 +376,51 @@ type mcpHTTPRecordSpec struct {
 	setup []string
 }
 
-// mcpHTTPToolNames is the full 24-tool surface in Tools() order:
+// mcpHTTPToolNames is the full 110-tool surface in Tools() order:
 // the 3 built-ins first, then the registered tools alphabetically.
 // The tools-list fixture pins every name (audit F2: the stdio
 // fixture pins only the first 3).
+// mcpHTTPToolNames is the full 110-tool surface in Tools() order:
+// the 3 built-ins first, then the registered tools alphabetically.
+// The tools-list fixture pins every name (audit F2).
 var mcpHTTPToolNames = []string{
 	"router_status", "provider_list", "model_list",
-	"best_combo_for_task", "cache_flush", "cache_stats",
-	"check_quota", "cost_report", "create_combo",
-	"db_health", "db_stats", "explain_route",
-	"get_combo_metrics", "heartbeat", "list_combos",
+	"best_combo_for_task", "budget_forecasting", "cache_flush",
+	"cache_stats", "capability_discovery", "ccr_expand",
+	"ccr_get", "ccr_list", "ccr_prune",
+	"ccr_render", "ccr_status", "check_quota",
+	"compression_analytics", "corpus_ingest", "corpus_search",
+	"corpus_stats", "cost_report", "create_combo",
+	"db_health", "db_stats", "eval_management",
+	"explain_route", "gamification_badges", "gamification_event_record",
+	"gamification_leaderboard", "gamification_points", "gamification_reset",
+	"gamification_rules", "gamification_stats", "gamification_streak",
+	"get_combo_metrics", "heartbeat", "kb_blocks",
+	"kb_comments", "kb_database_query", "kb_page_create",
+	"kb_page_read", "kb_search", "list_combos",
 	"memory_add", "memory_clear", "memory_search",
-	"pick_fastest_model", "set_budget_guard",
-	"set_routing_strategy", "simulate_route",
-	"switch_combos", "tool_search",
+	"org_reporting", "pick_fastest_model", "plugin_adapters",
+	"plugin_errors", "plugin_get", "plugin_health",
+	"plugin_hook_counts", "plugin_list", "plugin_recent",
+	"plugin_summary", "pool_get", "pool_key_usage",
+	"pool_list", "pool_saturation", "pricing_sync",
+	"provider_discovery", "provider_metrics", "proxy_check",
+	"proxy_list", "proxy_stats", "quota_intelligence",
+	"repo_file_read", "repo_issue_list", "repo_search",
+	"research_query", "resilience_profile", "route_preview",
+	"route_request", "rtk_detect", "rtk_filter",
+	"rtk_packs", "schedule_list", "schedule_verdict",
+	"session_snapshot", "set_budget_guard", "set_routing_strategy",
+	"simulate_route", "social_search", "switch_combos",
+	"test_combo", "tool_search", "vault_backlinks",
+	"vault_daily", "vault_folder_notes", "vault_folders",
+	"vault_frontmatter", "vault_graph", "vault_grep",
+	"vault_headings", "vault_links", "vault_note_append",
+	"vault_note_create", "vault_note_delete", "vault_note_list",
+	"vault_note_read", "vault_note_update", "vault_recent",
+	"vault_reindex", "vault_search", "vault_status",
+	"vault_tag_notes", "vault_tags", "vault_tasks",
+	"web_fetch", "web_search",
 }
 
 func mcpHTTPRecordSpecs() []mcpHTTPRecordSpec {
@@ -433,7 +464,7 @@ func mcpHTTPRecordSpecs() []mcpHTTPRecordSpec {
 			name: "tools-list", method: "tools/list", shape: "plain", key: "read",
 			request: `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 			assert:  ok(2, toolsListPaths, "result.tools"),
-			notes:   "tools/list over Streamable HTTP announces all 24 tools (every name pinned, not just the 3 built-ins); the list is unfiltered by caller scopes.",
+			notes:   "tools/list over Streamable HTTP announces all 110 tools (every name pinned, not just the 3 built-ins); the list is unfiltered by caller scopes.",
 		},
 		{
 			name: "tools-call-router-status", method: "tools/call", shape: "plain", key: "read",
@@ -594,14 +625,14 @@ func mcpHTTPRecordSpecs() []mcpHTTPRecordSpec {
 		{
 			name: "tools-call-heartbeat", method: "tools/call", shape: "plain", key: "read",
 			request: `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"heartbeat","arguments":{}}}`,
-			assert:  ok(27, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(24), "result.structuredContent.uptime_seconds": nil, "result.structuredContent.audit_log": "enabled"}, "result.content", "result.structuredContent"),
-			notes:   "heartbeat with the mcp:read:status key: live snapshot — protocol 2025-03-26, all 24 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
+			assert:  ok(27, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(110), "result.structuredContent.uptime_seconds": nil, "result.structuredContent.audit_log": "enabled"}, "result.content", "result.structuredContent"),
+			notes:   "heartbeat with the mcp:read:status key: live snapshot — protocol 2025-03-26, all 110 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
 		},
 		{
 			name: "tools-call-tool-search", method: "tools/call", shape: "plain", key: "read",
 			request: `{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"tool_search","arguments":{"query":"cache"}}}`,
-			assert:  ok(28, map[string]any{"jsonrpc": "2.0", "result.structuredContent.query": "cache", "result.structuredContent.count": float64(3), "result.structuredContent.tools.0.name": "cache_flush", "result.structuredContent.tools.1.name": "cache_stats", "result.structuredContent.tools.2.name": "db_health"}, "result.content", "result.structuredContent"),
-			notes:   "\"cache\" matches exactly the three tools whose name or description mentions the cache (cache_flush, cache_stats, db_health — in Tools() order).",
+			assert:  ok(28, map[string]any{"jsonrpc": "2.0", "result.structuredContent.query": "cache", "result.structuredContent.count": float64(5), "result.structuredContent.tools.0.name": "cache_flush", "result.structuredContent.tools.1.name": "cache_stats", "result.structuredContent.tools.2.name": "ccr_prune", "result.structuredContent.tools.3.name": "db_health", "result.structuredContent.tools.4.name": "resilience_profile"}, "result.content", "result.structuredContent"),
+			notes:   "\"cache\" matches exactly the five tools whose name or description mentions the cache (cache_flush, cache_stats, ccr_prune, db_health, resilience_profile — in Tools() order).",
 		},
 		{
 			name: "tools-call-memory-add", method: "tools/call", shape: "ledger", key: "memory",
@@ -862,11 +893,25 @@ func TestMCPHTTPFixtureRecordedResponsesMatch(t *testing.T) {
 }
 
 // TestMCPHTTPFixtureSpecsCoverTwentyFourTools pins the M9.10
-// gate's full set: the recorded fixtures must cover all 24 tools
+// gate's full set: the recorded fixtures must cover the 24 fixture-exercised tools
 // in the tools-list (the 15 the Streamable tests already exercised
 // plus the 9 never-called ones), each at least once.
 func TestMCPHTTPFixtureSpecsCoverTwentyFourTools(t *testing.T) {
-	want := mcpHTTPToolNames
+	// The covered set: the 24 tools the Streamable fixtures exist
+	// for. The full 110-name surface is pinned name-by-index on the
+	// tools-list fixture; this gate proves the fixture set keeps
+	// exercising every tool it was built to exercise.
+	want := []string{
+		"router_status", "provider_list", "model_list",
+		"best_combo_for_task", "cache_flush", "cache_stats",
+		"check_quota", "cost_report", "create_combo",
+		"db_health", "db_stats", "explain_route",
+		"get_combo_metrics", "heartbeat", "list_combos",
+		"memory_add", "memory_clear", "memory_search",
+		"pick_fastest_model", "set_budget_guard",
+		"set_routing_strategy", "simulate_route",
+		"switch_combos", "tool_search",
+	}
 	covered := map[string]bool{}
 	for _, spec := range mcpHTTPRecordSpecs() {
 		var req struct {

@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 30,
     "error": {
       "code": -32602,
       "message": "mcp: invalid input: memory text is 10001 characters, over the 10000 limit"
-    }
+    },
+    "id": 30,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 30,

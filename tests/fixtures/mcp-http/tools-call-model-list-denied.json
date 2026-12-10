@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 7,
     "error": {
       "code": -32002,
       "message": "scope denied: missing required scope(s): mcp:read:models"
-    }
+    },
+    "id": 7,
+    "jsonrpc": "2.0"
   },
   "recorded_http_status": 200,
   "assert": {

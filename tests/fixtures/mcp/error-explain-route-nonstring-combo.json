@@ -18,12 +18,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 87,
     "error": {
       "code": -32602,
       "message": "combo: must be a string"
-    }
+    },
+    "id": 87,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 87,

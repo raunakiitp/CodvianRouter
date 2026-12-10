@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 36,
     "error": {
       "code": -32002,
       "message": "scope denied: missing required scope(s): mcp:manage:cache"
-    }
+    },
+    "id": 36,
+    "jsonrpc": "2.0"
   },
   "recorded_http_status": 200,
   "assert": {

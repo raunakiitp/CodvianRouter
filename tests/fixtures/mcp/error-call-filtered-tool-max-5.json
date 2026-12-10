@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 108,
     "error": {
       "code": -32602,
       "message": "unknown tool: check_quota"
-    }
+    },
+    "id": 108,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 108,

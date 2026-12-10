@@ -554,10 +554,12 @@ func TestToolsList(t *testing.T) {
 	out := call(t, newTestServer(), `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	result, _ := out["result"].(map[string]any)
 	tools, _ := result["tools"].([]any)
-	// 35 tools: 24 baseline (3 built-in + 9 routing + 3 cost + 7 ops + 2 search),
-	// 8 P1.2 ecosystem-expansion tools, and 3 A5-C8 RTK family tools.
-	if len(tools) != 35 {
-		t.Fatalf("tools/list returned %d tools, want 35: %v", len(tools), tools)
+	// 110 tools: 24 baseline (3 built-in + 9 routing + 3 cost + 7 ops + 2 search),
+	// 8 P1.2 ecosystem-expansion tools, 3 A5-C8 RTK family tools, and the
+	// 75 G30 family tools (22 vault + 6 kb + 8 gamification + 8 plugins +
+	// 6 pool + 3 corpus + 3 repo + 3 web + 3 proxy + 6 ccr + 7 singles).
+	if len(tools) != 110 {
+		t.Fatalf("tools/list returned %d tools, want 110: %v", len(tools), tools)
 	}
 	want := map[string]bool{"router_status": true, "provider_list": true, "model_list": true,
 		"list_combos": true, "create_combo": true, "switch_combos": true, "get_combo_metrics": true,
@@ -572,7 +574,46 @@ func TestToolsList(t *testing.T) {
 		"budget_forecasting": true, "route_preview": true, "compression_analytics": true,
 		"eval_management": true, "org_reporting": true,
 		// A5-C8 RTK family tools.
-		"rtk_packs": true, "rtk_detect": true, "rtk_filter": true}
+		"rtk_packs": true, "rtk_detect": true, "rtk_filter": true,
+		// G30 vault family (22).
+		"vault_status": true, "vault_search": true, "vault_grep": true,
+		"vault_note_read": true, "vault_note_list": true, "vault_note_create": true,
+		"vault_note_update": true, "vault_note_append": true, "vault_note_delete": true,
+		"vault_tags": true, "vault_tag_notes": true, "vault_links": true,
+		"vault_backlinks": true, "vault_graph": true, "vault_headings": true,
+		"vault_frontmatter": true, "vault_recent": true, "vault_folders": true,
+		"vault_folder_notes": true, "vault_tasks": true, "vault_daily": true,
+		"vault_reindex": true,
+		// G30 kb family (6).
+		"kb_search": true, "kb_page_read": true, "kb_blocks": true,
+		"kb_database_query": true, "kb_page_create": true, "kb_comments": true,
+		// G30 gamification family (8).
+		"gamification_event_record": true, "gamification_points": true,
+		"gamification_leaderboard": true, "gamification_badges": true,
+		"gamification_streak": true, "gamification_stats": true,
+		"gamification_rules": true, "gamification_reset": true,
+		// G30 plugins family (8).
+		"plugin_list": true, "plugin_get": true, "plugin_hook_counts": true,
+		"plugin_recent": true, "plugin_health": true, "plugin_errors": true,
+		"plugin_adapters": true, "plugin_summary": true,
+		// G30 pool family (6).
+		"pool_list": true, "pool_get": true, "pool_key_usage": true,
+		"pool_saturation": true, "schedule_list": true, "schedule_verdict": true,
+		// G30 corpus family (3).
+		"corpus_ingest": true, "corpus_search": true, "corpus_stats": true,
+		// G30 repo family (3).
+		"repo_file_read": true, "repo_issue_list": true, "repo_search": true,
+		// G30 web family (3).
+		"web_fetch": true, "web_search": true, "social_search": true,
+		// G30 proxy family (3).
+		"proxy_list": true, "proxy_check": true, "proxy_stats": true,
+		// G30 ccr family (6).
+		"ccr_status": true, "ccr_get": true, "ccr_expand": true,
+		"ccr_render": true, "ccr_prune": true, "ccr_list": true,
+		// G30 single tools (7).
+		"session_snapshot": true, "resilience_profile": true, "pricing_sync": true,
+		"provider_metrics": true, "route_request": true, "test_combo": true,
+		"research_query": true}
 	for _, tool := range tools {
 		m, _ := tool.(map[string]any)
 		name, _ := m["name"].(string)
@@ -701,8 +742,8 @@ func TestServeStdioRoundTrip(t *testing.T) {
 		t.Fatalf("third response is not JSON: %v", err)
 	}
 	result, _ := third["result"].(map[string]any)
-	if tools, _ := result["tools"].([]any); len(tools) != 35 {
-		t.Errorf("tools/list via Serve returned %d tools, want 35", len(tools))
+	if tools, _ := result["tools"].([]any); len(tools) != 110 {
+		t.Errorf("tools/list via Serve returned %d tools, want 110", len(tools))
 	}
 	if !strings.Contains(lines[1], "Coder") {
 		t.Errorf("provider_list via Serve does not carry live data: %s", lines[1])

@@ -19,12 +19,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 42,
     "error": {
       "code": -32602,
       "message": "memory_add requires a non-empty string argument \"text\""
-    }
+    },
+    "id": 42,
+    "jsonrpc": "2.0"
   },
   "recorded_http_status": 200,
   "assert": {

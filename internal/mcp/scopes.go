@@ -23,7 +23,7 @@
 //     everything, and it is granted only to the local operator
 //     (see identity.go) — never to a remote key by default.
 //
-// Scope set (11 scopes). Read scopes are one per existing tool, so a
+// Scope set (22 scopes). Read scopes are one per existing tool, so a
 // key can be narrowed to exactly one tool. Manage scopes are one per
 // future tool family, so M9.3/M9.4 tools can be granted family by
 // family instead of all-or-nothing. `mcp:destructive` is a SEPARATE

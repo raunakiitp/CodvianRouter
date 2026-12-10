@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 36,
     "error": {
       "code": -32602,
       "message": "mcp: invalid input: unknown combo \"ghost\""
-    }
+    },
+    "id": 36,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 36,

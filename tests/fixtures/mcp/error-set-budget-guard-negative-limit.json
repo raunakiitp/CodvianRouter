@@ -18,12 +18,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 70,
     "error": {
       "code": -32602,
       "message": "limit_usd: must be \u003e= 0"
-    }
+    },
+    "id": 70,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 70,
