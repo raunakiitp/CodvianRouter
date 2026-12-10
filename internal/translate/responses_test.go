@@ -289,3 +289,114 @@ func TestTranslateResponsesStreamFailed(t *testing.T) {
 		t.Fatalf("err = %v, want *ResponsesError quota exceeded", err)
 	}
 }
+
+// TestResponsesStreamingDepth covers the G21 depth additions to the
+// Responses->chat stream: reasoning summary deltas are emitted with
+// the same chunk shape as output_text deltas (never folded into the
+// reassembled text), and a custom tool call's input arrives
+// progressively as function_call_arguments.delta events tagged with
+// the call id, reassembling onto StreamResult.ToolCalls.
+func TestResponsesStreamingDepth(t *testing.T) {
+	stream := "event: response.created\n" +
+		`data: {"type":"response.created","response":{"id":"resp_depth_1","model":"gpt-6.2"}}` + "\n\n" +
+		"event: response.output_text.delta\n" +
+		`data: {"type":"response.output_text.delta","delta":"Hel"}` + "\n\n" +
+		"event: response.output_text.delta\n" +
+		`data: {"type":"response.output_text.delta","delta":"lo"}` + "\n\n" +
+		"event: response.reasoning_summary_text.delta\n" +
+		`data: {"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"checking the weather"}` + "\n\n" +
+		"event: response.reasoning_summary_text.delta\n" +
+		`data: {"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":" in Seattle"}` + "\n\n" +
+		"event: response.reasoning_summary_text.done\n" +
+		`data: {"type":"response.reasoning_summary_text.done","output_index":0,"summary_index":0}` + "\n\n" +
+		"event: response.output_item.added\n" +
+		`data: {"type":"response.output_item.added","output_index":3,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"get_weather"}}` + "\n\n" +
+		"event: response.function_call_arguments.delta\n" +
+		`data: {"type":"response.function_call_arguments.delta","output_index":3,"delta":"{\"city\":\""}` + "\n\n" +
+		"event: response.function_call_arguments.delta\n" +
+		`data: {"type":"response.function_call_arguments.delta","output_index":3,"delta":"Seoul"}` + "\n\n" +
+		"event: response.function_call_arguments.delta\n" +
+		`data: {"type":"response.function_call_arguments.delta","output_index":3,"delta":"\"}"}` + "\n\n" +
+		"event: response.output_text.done\n" +
+		`data: {"type":"response.output_text.done","text":"Hello"}` + "\n\n" +
+		"event: response.completed\n" +
+		`data: {"type":"response.completed","response":{"id":"resp_depth_1","usage":{"input_tokens":8,"output_tokens":6,"total_tokens":14,"input_tokens_details":{"cached_tokens":2},"output_tokens_details":{"reasoning_tokens":1}}}}` + "\n\n"
+
+	var chunks []wire.ChatChunk
+	res, err := TranslateResponsesStream(strings.NewReader(stream), func(c wire.ChatChunk) error {
+		chunks = append(chunks, c)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("TranslateResponsesStream: %v", err)
+	}
+	if res.ID != "resp_depth_1" || res.Model != "gpt-6.2" {
+		t.Errorf("id/model = %q/%q", res.ID, res.Model)
+	}
+	// Reasoning summaries are display text, never chat content.
+	if res.Content != "Hello" {
+		t.Errorf("content = %q, want %q", res.Content, "Hello")
+	}
+	// 2 content deltas + 2 reasoning deltas + tool-call start +
+	// 3 argument deltas + final chunk.
+	if len(chunks) != 9 {
+		t.Fatalf("chunks = %d", len(chunks))
+	}
+	var reasoning, toolDeltas []wire.ChatChunk
+	for _, c := range chunks {
+		if len(c.Choices) == 0 {
+			continue
+		}
+		d := c.Choices[0].Delta
+		if len(d.ToolCalls) == 0 && d.Content != "" {
+			switch d.Content {
+			case "Hel", "lo":
+				// chat content deltas
+			default:
+				reasoning = append(reasoning, c)
+			}
+		}
+		if len(d.ToolCalls) > 0 {
+			toolDeltas = append(toolDeltas, c)
+		}
+	}
+	if len(reasoning) != 2 ||
+		reasoning[0].Choices[0].Delta.Content != "checking the weather" ||
+		reasoning[1].Choices[0].Delta.Content != " in Seattle" {
+		t.Errorf("reasoning summary chunks = %+v", reasoning)
+	}
+	if len(toolDeltas) != 4 {
+		t.Fatalf("tool-call chunks = %d", len(toolDeltas))
+	}
+	start := toolDeltas[0]
+	if len(start.Choices[0].Delta.ToolCalls) != 1 ||
+		start.Choices[0].Delta.ToolCalls[0].Index != 3 ||
+		start.Choices[0].Delta.ToolCalls[0].ID != "call_1" ||
+		start.Choices[0].Delta.ToolCalls[0].Type != "function" ||
+		start.Choices[0].Delta.ToolCalls[0].Function.Name != "get_weather" {
+		t.Errorf("tool-call start = %+v", start.Choices[0].Delta.ToolCalls)
+	}
+	var args strings.Builder
+	for _, c := range toolDeltas[1:] {
+		tc := c.Choices[0].Delta.ToolCalls[0]
+		if tc.Index != 3 || tc.ID != "call_1" || tc.Type != "function" {
+			t.Errorf("arg delta = %+v", tc)
+		}
+		args.WriteString(tc.Function.Arguments)
+	}
+	if args.String() != `{"city":"Seoul"}` {
+		t.Errorf("reassembled arguments = %q", args.String())
+	}
+	if len(res.ToolCalls) != 1 || res.ToolCalls[0].ID != "call_1" ||
+		res.ToolCalls[0].Type != "function" || res.ToolCalls[0].Function.Name != "get_weather" ||
+		res.ToolCalls[0].Function.Arguments != `{"city":"Seoul"}` {
+		t.Errorf("result tool calls = %+v", res.ToolCalls)
+	}
+	final := chunks[len(chunks)-1]
+	if final.Choices[0].FinishReason == nil || *final.Choices[0].FinishReason != "stop" {
+		t.Errorf("final finish_reason = %v", final.Choices[0].FinishReason)
+	}
+	if final.Usage == nil || final.Usage.TotalTokens != 14 {
+		t.Errorf("final usage = %v", final.Usage)
+	}
+}
