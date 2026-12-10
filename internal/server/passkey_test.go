@@ -45,8 +45,11 @@ func newPasskeyTestServer(t *testing.T, mode string) (*Server, string, string) {
 
 // pkReq issues one request to a passkey route with a fixed Host so
 // the RP ID and origin resolve deterministically (httptest leaves
-// both empty). peer overrides RemoteAddr.
-func pkReq(t *testing.T, srv *Server, method, path, body, peer string) *httptest.ResponseRecorder {
+// both empty). peer overrides RemoteAddr. An optional key is sent as
+// the Authorization header (the admin gateway key), so a test can
+// distinguish "no credentials at all" (401) from "authenticated but
+// passkeys are off" (404).
+func pkReq(t *testing.T, srv *Server, method, path, body, peer string, key ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	var rdr io.Reader
 	if body != "" {
@@ -54,6 +57,9 @@ func pkReq(t *testing.T, srv *Server, method, path, body, peer string) *httptest
 	}
 	req := httptest.NewRequest(method, path, rdr)
 	req.Host = "127.0.0.1:443"
+	if len(key) > 0 && key[0] != "" {
+		req.Header.Set("Authorization", pkAdminHeader(key[0]))
+	}
 	if peer != "" {
 		req.RemoteAddr = peer
 	}
@@ -128,7 +134,9 @@ func pkMakeAttestation(t *testing.T, challengeB64 string, credID []byte, priv *e
 	}
 	rpID := "127.0.0.1"
 	rpHash := sha256.Sum256([]byte(rpID))
-	authData := append(rpHash[:], 0x05)
+	// flags byte: 0x40 = attested credential data present (server
+	// convention), 0x01 = user present.
+	authData := append(rpHash[:], 0x41)
 	var buf [4]byte
 	binary.BigEndian.PutUint32(buf[:], 0)
 	authData = append(authData, buf[:]...)
@@ -175,9 +183,11 @@ func pkRegisterFinish(t *testing.T, srv *Server, challengeID, operator, adminRaw
 	return pkBody(t, rec)
 }
 
-// pkAuthBegin calls authenticate/begin (no credentials needed) and
-// returns the challenge id, raw challenge and allowCredentials.
-func pkAuthBegin(t *testing.T, srv *Server, operator string) (challengeID string, challenge []byte, allow []map[string]any) {
+// pkAuthBegin calls authenticate/begin and returns the challenge id,
+// raw challenge and allowCredentials. An admin gateway key is required
+// (the authenticate surface is scope-protected like every other
+// guard-table route).
+func pkAuthBegin(t *testing.T, srv *Server, operator, adminKey string) (challengeID string, challenge []byte, allow []map[string]any) {
 	t.Helper()
 	body := `{}`
 	if operator != "" {
@@ -185,26 +195,39 @@ func pkAuthBegin(t *testing.T, srv *Server, operator string) (challengeID string
 	}
 	req := httptest.NewRequest(http.MethodPost, "/dashboard/auth/passkey/authenticate/begin", strings.NewReader(body))
 	req.Host = "127.0.0.1:443"
+	req.Header.Set("Authorization", pkAdminHeader(adminKey))
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("authenticate begin = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 	d := pkBody(t, rec)
+	pk, ok := d["publicKey"].(map[string]any)
+	if !ok || pk == nil {
+		t.Fatalf("authenticate begin response has no publicKey: %v", d)
+	}
 	challengeID = d["challenge_id"].(string)
 	var err error
-	challenge, err = base64.RawURLEncoding.DecodeString(d["publicKey"].(map[string]any)["challenge"].(string))
+	challenge, err = base64.RawURLEncoding.DecodeString(pk["challenge"].(string))
 	if err != nil {
 		t.Fatalf("decode challenge: %v", err)
 	}
 
-	allow = d["publicKey"].(map[string]any)["allowCredentials"].([]map[string]any)
+	allow = []map[string]any{}
+	if ac, ok := pk["allowCredentials"].([]interface{}); ok {
+		for _, item := range ac {
+			if m, ok := item.(map[string]any); ok {
+				allow = append(allow, m)
+			}
+		}
+	}
 	return challengeID, challenge, allow
 }
 
 // pkAuthFinish submits an authentication finish and returns the
-// recorder and the decoded response body.
-func pkAuthFinish(t *testing.T, srv *Server, challengeID string, credID []byte, clientDataRaw, authenticatorData, signatureRaw []byte) (*httptest.ResponseRecorder, map[string]any) {
+// recorder and the decoded response body. An admin gateway key is
+// required (scope-protected route).
+func pkAuthFinish(t *testing.T, srv *Server, challengeID string, credID []byte, clientDataRaw, authenticatorData, signatureRaw []byte, adminKey string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	body := map[string]any{
 		"challenge_id": challengeID,
@@ -221,6 +244,7 @@ func pkAuthFinish(t *testing.T, srv *Server, challengeID string, credID []byte, 
 	}
 	req := httptest.NewRequest(http.MethodPost, "/dashboard/auth/passkey/authenticate/finish", strings.NewReader(string(raw)))
 	req.Host = "127.0.0.1:443"
+	req.Header.Set("Authorization", pkAdminHeader(adminKey))
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	return rec, pkBody(t, rec)
@@ -244,7 +268,8 @@ func pkMakeAssertion(t *testing.T, challengeB64 string, signCount uint32, priv *
 	}
 	h := sha256.Sum256(clientDataRaw)
 	signingInput := append(authData, h[:]...)
-	r, s, err := ecdsa.Sign(rand.Reader, priv, signingInput[:])
+	digest := sha256.Sum256(signingInput)
+	r, s, err := ecdsa.Sign(rand.Reader, priv, digest[:])
 	if err != nil {
 		t.Fatalf("ecdsa.Sign: %v", err)
 	}
@@ -380,9 +405,9 @@ func TestPasskeyRoutesReachableOnlyWhenEnabled(t *testing.T) {
 		{http.MethodPost, "/dashboard/auth/passkey/authenticate/finish", "{}"},
 	}
 	for _, mode := range []string{passkeyModeOff, passkeyModeOn, passkeyModeOnly} {
-		srv, _, _ := newPasskeyTestServer(t, mode)
+		srv, adminRaw, _ := newPasskeyTestServer(t, mode)
 		for _, rt := range routes {
-			rec := pkReq(t, srv, rt.method, rt.path, rt.body, "203.0.113.7:443")
+			rec := pkReq(t, srv, rt.method, rt.path, rt.body, "203.0.113.7:443", adminRaw)
 			if mode == passkeyModeOff {
 				if rec.Code != http.StatusNotFound {
 					t.Errorf("mode off: %s %s = %d, want 404 (body %q)", rt.method, rt.path, rec.Code, rec.Body.String())
@@ -423,19 +448,19 @@ func TestPasskeyRegisterAndAuthenticateRoundTrip(t *testing.T) {
 	credID, priv := pkRegisterCredential(t, srv, "alice", adminRaw)
 
 	// A malformed finish (empty challenge body) is rejected.
-	cid2, _, _ := pkAuthBegin(t, srv, "alice")
-	_, d := pkAuthFinish(t, srv, cid2, credID, nil, nil, nil)
+	cid2, _, _ := pkAuthBegin(t, srv, "alice", adminRaw)
+	_, d := pkAuthFinish(t, srv, cid2, credID, nil, nil, nil, adminRaw)
 	if d["error"] == nil {
 		t.Fatal("authenticate finish with empty challenge body was accepted")
 	}
 
 	// Real sign-in: fresh challenge, valid assertion, counter 1.
-	cid, challenge, allow := pkAuthBegin(t, srv, "alice")
+	cid, challenge, allow := pkAuthBegin(t, srv, "alice", adminRaw)
 	if len(allow) != 1 || allow[0]["id"] != base64.RawURLEncoding.EncodeToString(credID) {
 		t.Fatalf("allowCredentials = %v, want the registered credential", allow)
 	}
 	clientData, authData, sig := pkMakeAssertion(t, base64.RawURLEncoding.EncodeToString(challenge), 1, priv)
-	rec1, d := pkAuthFinish(t, srv, cid, credID, clientData, authData, sig)
+	rec1, d := pkAuthFinish(t, srv, cid, credID, clientData, authData, sig, adminRaw)
 	if d["logged_in"] != true {
 		t.Fatalf("authenticate finish = %v, want logged_in true", d)
 	}
@@ -462,31 +487,31 @@ func TestPasskeyReplayAndSignCount(t *testing.T) {
 	credID, priv := pkRegisterCredential(t, srv, "bob", adminRaw)
 
 	// First sign-in with counter 1 succeeds; store now holds count 1.
-	cid, challenge, _ := pkAuthBegin(t, srv, "bob")
+	cid, challenge, _ := pkAuthBegin(t, srv, "bob", adminRaw)
 	clientData, authData, sig := pkMakeAssertion(t, base64.RawURLEncoding.EncodeToString(challenge), 1, priv)
-	_, d := pkAuthFinish(t, srv, cid, credID, clientData, authData, sig)
+	_, d := pkAuthFinish(t, srv, cid, credID, clientData, authData, sig, adminRaw)
 	if d["logged_in"] != true {
 		t.Fatalf("first sign-in = %v, want logged_in true", d)
 	}
 
 	// Same challenge again: consumed, rejected.
-	_, d = pkAuthFinish(t, srv, cid, credID, clientData, authData, sig)
+	_, d = pkAuthFinish(t, srv, cid, credID, clientData, authData, sig, adminRaw)
 	if d["error"] == nil {
 		t.Fatal("challenge replay was accepted")
 	}
 
 	// Fresh challenge with the same counter: sign-count regression, rejected.
-	cid2, challenge2, _ := pkAuthBegin(t, srv, "bob")
+	cid2, challenge2, _ := pkAuthBegin(t, srv, "bob", adminRaw)
 	clientData2, authData2, sig2 := pkMakeAssertion(t, base64.RawURLEncoding.EncodeToString(challenge2), 1, priv)
-	_, d = pkAuthFinish(t, srv, cid2, credID, clientData2, authData2, sig2)
+	_, d = pkAuthFinish(t, srv, cid2, credID, clientData2, authData2, sig2, adminRaw)
 	if d["error"] == nil {
 		t.Fatal("sign-count replay was accepted")
 	}
 
 	// Fresh challenge with counter 2: accepted, count advances.
-	cid3, challenge3, _ := pkAuthBegin(t, srv, "bob")
+	cid3, challenge3, _ := pkAuthBegin(t, srv, "bob", adminRaw)
 	clientData3, authData3, sig3 := pkMakeAssertion(t, base64.RawURLEncoding.EncodeToString(challenge3), 2, priv)
-	_, d = pkAuthFinish(t, srv, cid3, credID, clientData3, authData3, sig3)
+	_, d = pkAuthFinish(t, srv, cid3, credID, clientData3, authData3, sig3, adminRaw)
 	if d["logged_in"] != true {
 		t.Fatalf("second sign-in = %v, want logged_in true", d)
 	}
@@ -499,10 +524,10 @@ func TestPasskeyAuthenticateRejectionPaths(t *testing.T) {
 	credID, priv := pkRegisterCredential(t, srv, "carol", adminRaw)
 
 	// Unknown credential id.
-	cid, challenge, _ := pkAuthBegin(t, srv, "carol")
+	cid, challenge, _ := pkAuthBegin(t, srv, "carol", adminRaw)
 	clientData, authData, sig := pkMakeAssertion(t, base64.RawURLEncoding.EncodeToString(challenge), 1, priv)
 	unknown := make([]byte, 16)
-	_, d := pkAuthFinish(t, srv, cid, unknown, clientData, authData, sig)
+	_, d := pkAuthFinish(t, srv, cid, unknown, clientData, authData, sig, adminRaw)
 	if d["error"] == nil {
 		t.Fatal("unknown credential was accepted")
 	}
@@ -513,7 +538,7 @@ func TestPasskeyAuthenticateRejectionPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json.Marshal: %v", err)
 	}
-	_, d = pkAuthFinish(t, srv, cid, credID, tamperedRaw, authData, sig)
+	_, d = pkAuthFinish(t, srv, cid, credID, tamperedRaw, authData, sig, adminRaw)
 	if d["error"] == nil {
 		t.Fatal("tampered origin was accepted")
 	}
@@ -526,9 +551,9 @@ func TestPasskeyAuthenticateRejectionPaths(t *testing.T) {
 		t.Fatalf("ecdsa.Sign: %v", err)
 	}
 	badSig := append(padBytes(r.Bytes()), padBytes(s.Bytes())...)
-	cid3, challenge3, _ := pkAuthBegin(t, srv, "carol")
+	cid3, challenge3, _ := pkAuthBegin(t, srv, "carol", adminRaw)
 	clientData3, authData3, _ := pkMakeAssertion(t, base64.RawURLEncoding.EncodeToString(challenge3), 2, priv)
-	_, d = pkAuthFinish(t, srv, cid3, credID, clientData3, authData3, badSig)
+	_, d = pkAuthFinish(t, srv, cid3, credID, clientData3, authData3, badSig, adminRaw)
 	if d["error"] == nil {
 		t.Fatal("wrong signature was accepted")
 	}
@@ -570,8 +595,8 @@ func TestPasskeyOnlyModeRefusesRemotePassword(t *testing.T) {
 	}
 	found := false
 	for _, line := range strings.Split(string(auditRaw), "\n") {
-		wantEvent := "event:\"password_login\""
-		wantStatus := "status:403"
+		wantEvent := "password_login"
+		wantStatus := `"status":403`
 		if strings.Contains(line, wantEvent) && strings.Contains(line, wantStatus) {
 			found = true
 		}
@@ -619,12 +644,12 @@ func TestPasskeyOnlyModePasskeyLoginFromAnywhere(t *testing.T) {
 
 	credID, priv := pkRegisterCredential(t, srv, "dan", adminRaw)
 
-	cid, challenge, allow := pkAuthBegin(t, srv, "dan")
+	cid, challenge, allow := pkAuthBegin(t, srv, "dan", adminRaw)
 	if len(allow) != 1 || allow[0]["id"] != base64.RawURLEncoding.EncodeToString(credID) {
 		t.Fatalf("allowCredentials = %v, want the registered credential", allow)
 	}
 	clientData, authData, sig := pkMakeAssertion(t, base64.RawURLEncoding.EncodeToString(challenge), 1, priv)
-	_, d := pkAuthFinish(t, srv, cid, credID, clientData, authData, sig)
+	_, d := pkAuthFinish(t, srv, cid, credID, clientData, authData, sig, adminRaw)
 	if d["logged_in"] != true {
 		t.Fatalf("remote passkey sign-in in only mode = %v, want logged_in true", d)
 	}

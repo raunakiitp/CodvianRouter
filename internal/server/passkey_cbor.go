@@ -67,6 +67,15 @@ func cborDecodeOne(data []byte) (any, int, error) {
 		start := next
 		return string(data[start : start+int(arg)]), next + int(arg), nil
 	case 4: // array
+		// Every element costs at least one byte, so a declared length
+		// larger than the remaining input can never be satisfied.
+		// Refuse it BEFORE allocating: without this bound a few
+		// attacker-controlled bytes can ask for an exabyte-sized
+		// allocation (make([]any, 0, arg) with a huge arg), which
+		// OOMs the process instead of returning an error.
+		if arg > uint64(len(data)-next) {
+			return nil, 0, io.ErrUnexpectedEOF
+		}
 		out := make([]any, 0, arg)
 		pos := next
 		for i := uint64(0); i < arg; i++ {
@@ -79,6 +88,11 @@ func cborDecodeOne(data []byte) (any, int, error) {
 		}
 		return out, pos, nil
 	case 5: // map
+		// Every key/value pair costs at least two bytes, so the same
+		// bound applies with a divisor of two.
+		if arg > uint64(len(data)-next)/2 {
+			return nil, 0, io.ErrUnexpectedEOF
+		}
 		keys := make([]any, 0, arg)
 		values := make([]any, 0, arg)
 		pos := next
@@ -219,9 +233,16 @@ func cborEncodeValue(buf *bytes.Buffer, v any) error {
 			buf.WriteByte(0xf4)
 		}
 	case int:
-		return cborEncodeUint(buf, uint64(x))
+		if x >= 0 {
+			return cborEncodeUint(buf, uint64(x))
+		}
+		// CBOR major 1 (negative ints): arg = -1-x, header 0x20.
+		return cborEncodeNegativeInt(buf, uint64(-1-x))
 	case int64:
-		return cborEncodeUint(buf, uint64(x))
+		if x >= 0 {
+			return cborEncodeUint(buf, uint64(x))
+		}
+		return cborEncodeNegativeInt(buf, uint64(-1-x))
 	case uint64:
 		return cborEncodeUint(buf, x)
 	case string:
@@ -281,24 +302,61 @@ func cborEncodeValue(buf *bytes.Buffer, v any) error {
 	return nil
 }
 
-func cborEncodeUint(buf *bytes.Buffer, v uint64) error {
+// cborEncodeHeader writes a CBOR header byte (major type + additional info)
+// for a value whose content follows the header. arg < 24 fits in the header
+// byte itself; larger values use additional-info encoding (0x18/19/1a/1b).
+func cborEncodeHeader(buf *bytes.Buffer, major byte, arg uint64) error {
 	switch {
-	case v < 24:
-		buf.WriteByte(0x00 | uint8(v))
-	case v < 1<<8:
-		buf.WriteByte(0x18)
-		buf.WriteByte(uint8(v))
-	case v < 1<<16:
+	case arg < 24:
+		buf.WriteByte(major | byte(arg))
+	case arg < 256:
+		buf.WriteByte(major | 24)
+		buf.WriteByte(uint8(arg))
+	case arg < 65536:
+		buf.WriteByte(major | 25)
 		var tmp [2]byte
-		binary.BigEndian.PutUint16(tmp[:], uint16(v))
+		binary.BigEndian.PutUint16(tmp[:], uint16(arg))
 		buf.Write(tmp[:])
-	case v < 1<<32:
+	case arg < 1<<32:
+		buf.WriteByte(major | 26)
 		var tmp [4]byte
-		binary.BigEndian.PutUint32(tmp[:], uint32(v))
+		binary.BigEndian.PutUint32(tmp[:], uint32(arg))
 		buf.Write(tmp[:])
 	default:
+		buf.WriteByte(major | 27)
 		var tmp [8]byte
-		binary.BigEndian.PutUint64(tmp[:], v)
+		binary.BigEndian.PutUint64(tmp[:], arg)
+		buf.Write(tmp[:])
+	}
+	return nil
+}
+
+func cborEncodeUint(buf *bytes.Buffer, v uint64) error {
+	return cborEncodeHeader(buf, 0x00, v)
+}
+
+// cborEncodeNegativeInt encodes a CBOR major-1 value: -1-arg, header 0x20.
+func cborEncodeNegativeInt(buf *bytes.Buffer, arg uint64) error {
+	switch {
+	case arg < 24:
+		buf.WriteByte(0x20 | uint8(arg))
+	case arg < 256:
+		buf.WriteByte(0x38)
+		buf.WriteByte(uint8(arg))
+	case arg < 65536:
+		buf.WriteByte(0x39)
+		var tmp [2]byte
+		binary.BigEndian.PutUint16(tmp[:], uint16(arg))
+		buf.Write(tmp[:])
+	case arg < 1<<32:
+		buf.WriteByte(0x3a)
+		var tmp [4]byte
+		binary.BigEndian.PutUint32(tmp[:], uint32(arg))
+		buf.Write(tmp[:])
+	default:
+		buf.WriteByte(0x3b)
+		var tmp [8]byte
+		binary.BigEndian.PutUint64(tmp[:], arg)
 		buf.Write(tmp[:])
 	}
 	return nil
@@ -320,15 +378,14 @@ func cborAdditionalInfo(v uint64) byte {
 }
 
 func cborEncodeBytes(buf *bytes.Buffer, v []byte) error {
-	if err := cborEncodeUint(buf, 0x40|uint64(len(v))); err != nil {
+	if err := cborEncodeHeader(buf, 0x40, uint64(len(v))); err != nil {
 		return err
 	}
 	buf.Write(v)
 	return nil
 }
-
 func cborEncodeText(buf *bytes.Buffer, v []byte) error {
-	if err := cborEncodeUint(buf, 0x60|uint64(len(v))); err != nil {
+	if err := cborEncodeHeader(buf, 0x60, uint64(len(v))); err != nil {
 		return err
 	}
 	buf.Write(v)

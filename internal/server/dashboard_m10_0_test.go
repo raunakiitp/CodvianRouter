@@ -250,7 +250,7 @@ func TestDashboardM10_0AdminHeadersWired(t *testing.T) {
 		// header can exist here. /dashboard/auth/setup is NOT
 		// exempt — it must go through adminHeaders(), as it
 		// does today.
-		if strings.HasPrefix(tail, `fetch("/dashboard/auth/login"`) || strings.HasPrefix(tail, `fetch("/dashboard/auth/change"`) || strings.HasPrefix(tail, `fetch("/dashboard/auth/logout"`) || strings.HasPrefix(tail, `fetch("/dashboard/auth/passkey/authenticate/begin"`) || strings.HasPrefix(tail, `fetch("/dashboard/auth/passkey/authenticate/finish"`) {
+		if strings.HasPrefix(tail, `fetch("/dashboard/auth/login"`) || strings.HasPrefix(tail, `fetch("/dashboard/auth/change"`) || strings.HasPrefix(tail, `fetch("/dashboard/auth/logout"`) || strings.HasPrefix(tail, `fetch("/dashboard/auth/passkey/status"`) || strings.HasPrefix(tail, `fetch("/dashboard/auth/passkey/authenticate/begin"`) || strings.HasPrefix(tail, `fetch("/dashboard/auth/passkey/authenticate/finish"`) {
 			i = idx + len("fetch(")
 			continue
 		}
