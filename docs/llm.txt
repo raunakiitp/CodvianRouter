@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 422
+# Routes: 434
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -55,6 +55,18 @@ POST /dashboard/models/refresh | MANAGEMENT | scopes=admin | auth=key | Re-probe
 GET /dashboard/logs | MANAGEMENT | scopes=- | auth=exempt | Recent request attempts from the ledger (provider, model, tokens, cost, latency, outcome) — no message content.
 GET /dashboard/usage | MANAGEMENT | scopes=- | auth=exempt | Live spend/token roll-up from the ledger — totals only, no keys, no message content.
 GET /dashboard/keys | MANAGEMENT | scopes=- | auth=exempt | Gateway-key facts from the config (name, scopes, budget, created) — masked values only, never a raw key or hash.
+GET /dashboard/gamification | MANAGEMENT | scopes=- | auth=exempt | Leaderboard points and ranks computed from the recorded ledger usage (10 points per error-free attempt + 1 per 1k completion tokens) — derived counts only, no message content.
+GET /dashboard/free-tiers | MANAGEMENT | scopes=- | auth=exempt | Catalog free-tier data: the honest free-tier summary, the evidence-ranked free-tier provider list and the per-category pools — public catalog facts only, no keys, no base URLs.
+GET /dashboard/conductor | MANAGEMENT | scopes=- | auth=exempt | Cloud-agent fleet: catalog profiles joined with the live registry connection state and the recorded dispatch counts from the ledger — statuses and counts only, no keys, no message content.
+GET /dashboard/playground | MANAGEMENT | scopes=- | auth=exempt | Playground state: whether a routing engine is configured and the recorded result of the last real routed test call, or an honest empty state.
+POST /dashboard/playground/call | MANAGEMENT | scopes=admin | auth=key | Makes one real routed test call through this server's own engine (the same Chat entry the /v1 surfaces use) and records the outcome. Spends real tokens on the resolved provider. Admin gateway key required.
+GET /dashboard/relay | MANAGEMENT | scopes=- | auth=exempt | Relay status: per-model verbatim relay targets resolved live from the provider registry plus the recorded /v1/messages rows from the ledger — model and provider names, counts only, no keys, no base URLs.
+GET /dashboard/log-export | MANAGEMENT | scopes=- | auth=exempt | Exports the actual access-log lines this server captured (the same redacted access format /api/logs serves: method, path, model, status, latency, request id) — no message content, no keys.
+GET /dashboard/chaos | MANAGEMENT | scopes=- | auth=exempt | Chaos-mode status: the live controller configuration and the real counters of injected faults on the routed relay paths.
+POST /dashboard/chaos | MANAGEMENT | scopes=admin | auth=key | Sets the chaos-mode configuration (enabled, mode=error|latency, probability, delay). When enabled the controller injects real faults into routed calls on /v1/chat/completions and /v1/messages. Changes routing behavior — admin gateway key required.
+GET /dashboard/onboarding | MANAGEMENT | scopes=- | auth=exempt | First-run checklist computed from the actual setup state: config loaded, gateway keys, operator password, providers connected, first recorded request, spend budget — real states only, never assumed.
+GET /dashboard/tokens | MANAGEMENT | scopes=- | auth=exempt | Gateway keys from the config (id, name, scopes, budget, created, expiry, disabled) — masked values only, never a raw key or hash.
+GET /dashboard/tools | MANAGEMENT | scopes=- | auth=exempt | MCP tool catalog: every tool this server offers with its required scopes — the same list GET /dashboard/mcp serves. Tool names and scopes only, no keys, no message content.
 GET /dashboard/auto-route | MANAGEMENT | scopes=- | auth=exempt | Live auto-router classification for a typed prompt — no provider is called.
 GET /dashboard/auto-route/last | MANAGEMENT | scopes=- | auth=exempt | Last real auto/* routing decision, or an honest empty state.
 GET /dashboard/feedback | MANAGEMENT | scopes=- | auth=exempt | Feedback-learned routing weights: per-tier signal tallies + nudges + recent signals — counts only, no prompts, no answers, no message content.

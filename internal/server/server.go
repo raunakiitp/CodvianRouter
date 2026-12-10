@@ -964,6 +964,12 @@ type Server struct {
 	// readiness gate. Nil = no relay target can be resolved: every
 	// /v1/messages request takes the translate path.
 	relayResolver relayResolver
+	// G35 dashboard views: chaos-mode controller (real fault injection
+	// on the routed relay paths; zero value = disabled) and the
+	// recorded result of the last playground test call.
+	chaos          g35Chaos
+	playgroundMu   sync.Mutex
+	playgroundLast *g35PlaygroundCall
 	// readinessGate holds the gateway-provided local capabilities
 	// (see internal/readiness). Nil = no local capability is
 	// registered, so nothing is readiness-gated.
@@ -1952,6 +1958,19 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "GET", "/dashboard/logs", s.handleLogs)
 	s.register(mux, "GET", "/dashboard/usage", s.handleUsage)
 	s.register(mux, "GET", "/dashboard/keys", s.handleKeys)
+	// Lane G35: ten real dashboard views and their live feeds.
+	s.register(mux, "GET", "/dashboard/gamification", s.handleGamification)
+	s.register(mux, "GET", "/dashboard/free-tiers", s.handleFreeTiers)
+	s.register(mux, "GET", "/dashboard/conductor", s.handleConductor)
+	s.register(mux, "GET", "/dashboard/playground", s.handlePlayground)
+	s.register(mux, "POST", "/dashboard/playground/call", s.handlePlaygroundCall)
+	s.register(mux, "GET", "/dashboard/relay", s.handleRelay)
+	s.register(mux, "GET", "/dashboard/log-export", s.handleLogExport)
+	s.register(mux, "GET", "/dashboard/chaos", s.handleChaos)
+	s.register(mux, "POST", "/dashboard/chaos", s.handleChaosSet)
+	s.register(mux, "GET", "/dashboard/onboarding", s.handleOnboarding)
+	s.register(mux, "GET", "/dashboard/tokens", s.handleTokens)
+	s.register(mux, "GET", "/dashboard/tools", s.handleTools)
 	s.register(mux, "GET", "/dashboard/auto-route", s.handleAutoRoute)
 	s.register(mux, "GET", "/dashboard/auto-route/last", s.handleAutoRouteLast)
 	s.register(mux, "GET", "/dashboard/feedback", s.handleFeedback)
@@ -5755,6 +5774,13 @@ func (s *Server) applyCompressionPrePass(r *http.Request, req *provider.ChatRequ
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	stop := stageBegin("handler_total")
 	defer stop()
+
+	// Chaos mode (G35): when enabled from the dashboard, the controller
+	// injects its configured fault into this real routed call before
+	// the engine runs. Disabled (the default) is a no-op pass-through.
+	if !s.chaos.gate(r.Context(), w) {
+		return
+	}
 
 	// A8.2 per-request PII vault scope: mint redaction tokens into
 	// this request's scope and clear them when the request finishes, so
