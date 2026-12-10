@@ -176,3 +176,247 @@ func asGeminiError(err error, target **wire.GeminiError) bool {
 	}
 	return false
 }
+
+// TestAntigravityClientIntake proves the server-edge intake direction:
+// an Antigravity-format (Cloud Code Assist) client request translates to
+// the canonical OpenAI chat-completions shape — messages, tool calls,
+// tool choice, generation parameters — and its SSE stream translates to
+// canonical OpenAI chat-completion chunks, the same edge-normalization
+// shape as the other openai<->provider pairs.
+func TestAntigravityClientIntake(t *testing.T) {
+	t.Run("translates messages from the Antigravity envelope", func(t *testing.T) {
+		env := &AntigravityEnvelope{
+			Model:   "gemini-3.1-pro-low",
+			Request: &wire.GeminiRequest{},
+		}
+		env.Request.SystemInstruction = &wire.GeminiContent{Parts: []wire.GeminiPart{{Text: "be brief"}}}
+		env.Request.Contents = []wire.GeminiContent{
+			{Role: "user", Parts: []wire.GeminiPart{{Text: "hello"}}},
+			{Role: "model", Parts: []wire.GeminiPart{{Text: "hi there"}}},
+		}
+		req, err := ConvertAntigravityToOpenAIRequest(env)
+		if err != nil {
+			t.Fatalf("ConvertAntigravityToOpenAIRequest: %v", err)
+		}
+		if req.Model != "gemini-3.1-pro-low" {
+			t.Errorf("model = %q, want %q", req.Model, "gemini-3.1-pro-low")
+		}
+		if len(req.Messages) != 3 {
+			t.Fatalf("messages = %d, want 3", len(req.Messages))
+		}
+		if got := string(req.Messages[0].Content); got != `"be brief"` || req.Messages[0].Role != "system" {
+			t.Errorf("message[0] = %+v, want system \"be brief\"", req.Messages[0])
+		}
+		if got := string(req.Messages[1].Content); got != `"hello"` || req.Messages[1].Role != "user" {
+			t.Errorf("message[1] = %+v, want user \"hello\"", req.Messages[1])
+		}
+		if got := string(req.Messages[2].Content); got != `"hi there"` || req.Messages[2].Role != "assistant" {
+			t.Errorf("message[2] = %+v, want assistant \"hi there\"", req.Messages[2])
+		}
+	})
+
+	t.Run("translates tool calls and tool results", func(t *testing.T) {
+		env := &AntigravityEnvelope{
+			Model: "gemini-3.1-pro-low",
+			Request: &wire.GeminiRequest{
+				Contents: []wire.GeminiContent{
+					{Role: "user", Parts: []wire.GeminiPart{{Text: "what is the weather in Paris?"}}},
+					{Role: "model", Parts: []wire.GeminiPart{
+						{Text: "I'll check."},
+						{FunctionCall: &wire.GeminiFunctionCall{Name: "get_weather", Args: json.RawMessage(`{"city":"Paris"}`)}},
+					}},
+					{Role: "function", Parts: []wire.GeminiPart{
+						{FunctionResponse: &wire.GeminiFunctionResponse{Name: "get_weather", Response: json.RawMessage(`{"temp":"19C"}`)}},
+					}},
+				},
+			},
+		}
+		req, err := ConvertAntigravityToOpenAIRequest(env)
+		if err != nil {
+			t.Fatalf("ConvertAntigravityToOpenAIRequest: %v", err)
+		}
+		if len(req.Messages) != 3 {
+			t.Fatalf("messages = %d, want 3", len(req.Messages))
+		}
+		assistant := req.Messages[1]
+		if assistant.Role != "assistant" || string(assistant.Content) != `"I'll check."` {
+			t.Errorf("assistant message = %+v", assistant)
+		}
+		if len(assistant.ToolCalls) != 1 {
+			t.Fatalf("tool_calls = %d, want 1", len(assistant.ToolCalls))
+		}
+		tc := assistant.ToolCalls[0]
+		if tc.ID != "call-antigravity-1" || tc.Type != "function" || tc.Function.Name != "get_weather" || tc.Function.Arguments != `{"city":"Paris"}` {
+			t.Errorf("tool_call = %+v", tc)
+		}
+		tool := req.Messages[2]
+		if tool.Role != "tool" || tool.Name != "get_weather" || tool.ToolCallID != "call-antigravity-1" || string(tool.Content) != `{"temp":"19C"}` {
+			t.Errorf("tool message = %+v", tool)
+		}
+	})
+
+	t.Run("translates tools, tool_choice and generation params", func(t *testing.T) {
+		env := &AntigravityEnvelope{
+			Model: "gemini-3.1-pro-low",
+			Request: &wire.GeminiRequest{
+				Contents: []wire.GeminiContent{{Role: "user", Parts: []wire.GeminiPart{{Text: "hi"}}}},
+				Tools: []wire.GeminiTool{{FunctionDeclarations: []wire.GeminiFunctionDeclaration{{
+					Name:        "get_weather",
+					Description: "weather lookup",
+					Parameters:  json.RawMessage(`{"type":"object","properties":{"city":{"type":"string"}}}`),
+				}}}},
+				ToolConfig: &wire.GeminiToolConfig{FunctionCallingConfig: wire.GeminiFunctionCallingConfig{Mode: "ANY", AllowedFunctionNames: []string{"get_weather"}}},
+				GenerationConfig: &wire.GeminiGenerationConfig{
+					Temperature:     ptr(0.7),
+					TopP:            ptr(0.9),
+					MaxOutputTokens: ptr(100),
+					StopSequences:   []string{"STOP"},
+				},
+			},
+		}
+		req, err := ConvertAntigravityToOpenAIRequest(env)
+		if err != nil {
+			t.Fatalf("ConvertAntigravityToOpenAIRequest: %v", err)
+		}
+		if len(req.Tools) != 1 || req.Tools[0].Type != "function" || req.Tools[0].Function.Name != "get_weather" {
+			t.Errorf("tools = %+v", req.Tools)
+		}
+		tc, ok := req.ToolChoice.(map[string]any)
+		if !ok {
+			t.Fatalf("tool_choice = %T, want named-function map", req.ToolChoice)
+		}
+		fn, _ := tc["function"].(map[string]any)
+		if fn["name"] != "get_weather" {
+			t.Errorf("tool_choice function name = %v, want get_weather", fn["name"])
+		}
+		if req.Temperature == nil || *req.Temperature != 0.7 || req.TopP == nil || *req.TopP != 0.9 {
+			t.Errorf("temperature/top_p = %v/%v", req.Temperature, req.TopP)
+		}
+		if req.MaxTokens != 100 {
+			t.Errorf("max_tokens = %d, want 100", req.MaxTokens)
+		}
+		if len(req.Stop) != 1 || req.Stop[0] != "STOP" {
+			t.Errorf("stop = %v, want [STOP]", req.Stop)
+		}
+	})
+
+	t.Run("translates streaming Antigravity SSE to OpenAI chunks", func(t *testing.T) {
+		mk := func(parts ...any) string {
+			cand := map[string]any{"content": map[string]any{"role": "model", "parts": parts}}
+			env, err := json.Marshal(map[string]any{"response": map[string]any{"candidates": []any{cand}}})
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			return "data: " + string(env) + "\n\n"
+		}
+		final, err := json.Marshal(map[string]any{"response": map[string]any{"candidates": []any{
+			map[string]any{"finishReason": "STOP", "content": map[string]any{"role": "model", "parts": []any{}}},
+		}, "usageMetadata": map[string]any{"promptTokenCount": 4, "candidatesTokenCount": 4, "totalTokenCount": 8}}})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		stream := mk(map[string]any{"text": "Hel"},
+			map[string]any{"functionCall": map[string]any{"name": "get_weather", "args": `{"city":"Paris"}`}}) +
+			mk(map[string]any{"text": "lo!"}) + "data: " + string(final) + "\n\n"
+
+		var chunks []wire.ChatChunk
+		res, err := TranslateAntigravityStream(strings.NewReader(stream), func(c wire.ChatChunk) error {
+			chunks = append(chunks, c)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("TranslateAntigravityStream: %v", err)
+		}
+		if res.Content != "Hello!" || res.FinishReason != "stop" {
+			t.Fatalf("content/finish = %q/%q", res.Content, res.FinishReason)
+		}
+		if res.Usage.PromptTokens != 4 || res.Usage.CompletionTokens != 4 || res.Usage.TotalTokens != 8 {
+			t.Errorf("usage = %+v", res.Usage)
+		}
+		if len(res.ToolCalls) != 1 {
+			t.Fatalf("tool_calls = %d, want 1", len(res.ToolCalls))
+		}
+		tc := res.ToolCalls[0]
+		if tc.ID != "call_0" || tc.Type != "function" || tc.Function.Name != "get_weather" {
+			t.Errorf("streamed tool_call = %+v", tc)
+		}
+		args := argsObject(t, tc.Function.Arguments)
+		if got, _ := args["city"].(string); got != "Paris" {
+			t.Errorf("streamed tool_call args city = %q, want Paris", got)
+		}
+		if len(chunks) != 5 {
+			t.Fatalf("chunks = %d, want 5 (text, tool init, text, args, final)", len(chunks))
+		}
+		if chunks[0].Choices[0].Delta.Content != "Hel" {
+			t.Errorf("chunk0 delta = %q", chunks[0].Choices[0].Delta.Content)
+		}
+		if got := chunks[1].Choices[0].Delta.ToolCalls[0]; got.ID != "call_0" || got.Function.Name != "get_weather" {
+			t.Errorf("chunk1 tool call = %+v", got)
+		}
+		chunkArgs := argsObject(t, chunks[2].Choices[0].Delta.ToolCalls[0].Function.Arguments)
+		if got, _ := chunkArgs["city"].(string); got != "Paris" {
+			t.Errorf("chunk2 args city = %q, want Paris", got)
+		}
+		if chunks[3].Choices[0].Delta.Content != "lo!" {
+			t.Errorf("chunk3 delta = %q", chunks[3].Choices[0].Delta.Content)
+		}
+		if chunks[4].Choices[0].FinishReason == nil || *chunks[4].Choices[0].FinishReason != "stop" {
+			t.Errorf("final chunk finish_reason = %v, want stop", chunks[4].Choices[0].FinishReason)
+		}
+	})
+
+	t.Run("refuses unrepresentable intake requests", func(t *testing.T) {
+		if _, err := ConvertAntigravityToOpenAIRequest(nil); !IsUnrepresentable(err) {
+			t.Errorf("nil envelope: err = %v, want unrepresentable", err)
+		}
+		if _, err := ConvertAntigravityToOpenAIRequest(&AntigravityEnvelope{Request: &wire.GeminiRequest{}}); !IsUnrepresentable(err) {
+			t.Errorf("empty model: err = %v, want unrepresentable", err)
+		}
+		if _, err := ConvertAntigravityToOpenAIRequest(&AntigravityEnvelope{Model: "m"}); !IsUnrepresentable(err) {
+			t.Errorf("nil request: err = %v, want unrepresentable", err)
+		}
+		if _, err := ConvertAntigravityToOpenAIRequest(&AntigravityEnvelope{Model: "m", Request: &wire.GeminiRequest{}}); !IsUnrepresentable(err) {
+			t.Errorf("empty contents: err = %v, want unrepresentable", err)
+		}
+		if _, err := ConvertAntigravityToOpenAIRequest(&AntigravityEnvelope{
+			Model: "m", Request: &wire.GeminiRequest{Contents: []wire.GeminiContent{{Role: "system", Parts: []wire.GeminiPart{{Text: "no"}}}}},
+		}); !IsUnrepresentable(err) {
+			t.Errorf("system role in contents: err = %v, want unrepresentable", err)
+		}
+		if _, err := ConvertAntigravityToOpenAIRequest(&AntigravityEnvelope{
+			Model: "m", Request: &wire.GeminiRequest{
+				Contents:   []wire.GeminiContent{{Role: "user", Parts: []wire.GeminiPart{{Text: "hi"}}}},
+				ToolConfig: &wire.GeminiToolConfig{FunctionCallingConfig: wire.GeminiFunctionCallingConfig{Mode: "FOO"}},
+			},
+		}); !IsUnrepresentable(err) {
+			t.Errorf("unknown tool_config mode: err = %v, want unrepresentable", err)
+		}
+	})
+}
+
+// argsObject decodes a tool-call arguments payload: the wire delivers
+// arguments either as a raw JSON object or (via the SSE path) as a
+// JSON string wrapping one, so accept both and return the object.
+func argsObject(t *testing.T, s string) map[string]any {
+	t.Helper()
+	var raw any
+	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+		t.Fatalf("tool_call args are not JSON: %v", err)
+	}
+	switch m := raw.(type) {
+	case map[string]any:
+		return m
+	case string:
+		var mm map[string]any
+		if err := json.Unmarshal([]byte(m), &mm); err != nil {
+			t.Fatalf("tool_call args string is not a JSON object: %v", err)
+		}
+		return mm
+	default:
+		t.Fatalf("tool_call args are %T, want object", raw)
+		return nil
+	}
+}
+
+// ptr returns a pointer to v, for building test fixtures.
+func ptr[T any](v T) *T { return &v }

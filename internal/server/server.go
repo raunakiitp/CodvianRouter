@@ -2107,6 +2107,10 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "GET", "/v1beta/models", s.handleGeminiModels)
 	s.register(mux, "POST", "/v1beta/models/{rest...}", s.handleGeminiModelAction)
 	s.register(mux, "POST", "/v1/chat/completions", s.handleChatCompletions)
+	// Antigravity client intake: Antigravity-format requests are
+	// translated to canonical OpenAI at the server edge and served
+	// through the same engine as OpenAI clients.
+	s.registerAntigravityIntakeRoutes(mux)
 	// C2: WebSocket streaming endpoint.
 	s.register(mux, "GET", "/v1/ws", s.handleWebSocketChat)
 	// M9.8 A2A JSON-RPC endpoint (guard row POST /a2a).
