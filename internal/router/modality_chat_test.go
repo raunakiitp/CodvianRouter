@@ -13,13 +13,13 @@ import (
 // sttFake is a fake provider.Client that also implements AudioPoster for
 // the transcription engine (POST /v1/audio/transcriptions).
 type sttFake struct {
-	mu        sync.Mutex
+	mu         sync.Mutex
 	chatCalls_ int
 	postCalls_ int
-	content   string
+	content    string
 	transcript string
-	lastReq   provider.AudioRequest
-	chatReqs  []provider.ChatRequest
+	lastReq    provider.AudioRequest
+	chatReqs   []provider.ChatRequest
 }
 
 func (f *sttFake) WireFormat() string { return provider.WireFormatOpenAI }
@@ -287,5 +287,78 @@ func TestChatPathNoAudioUnchanged(t *testing.T) {
 	}
 	if text.chatCalls() != 1 {
 		t.Fatalf("text client calls = %d, want 1", text.chatCalls())
+	}
+}
+
+// TestChatPathTranscribe is the lane-acceptance test: a chat request
+// carrying an input_audio part is transcribed in-pipeline through the
+// same engine as POST /v1/audio/transcriptions, the part is replaced
+// with "[Audio transcript: ...]" before reaching the text target, the
+// transcribe is booked under the same gateway key as the chat request,
+// and the incapable audio head is never dialed for chat.
+func TestChatPathTranscribe(t *testing.T) {
+	hook, pool := testModalityHooks()
+	text := okClient("served")
+	stt := &sttFake{content: "ignored", transcript: "hello world"}
+	cfg := testConfig()
+	cfg.ModalityCapability = hook
+	cfg.ModalityPool = pool
+	cfg.BridgePolicy = &modality.BridgePolicy{Transcribe: true}
+	cfg.ChainFor = func(model string) []Attempt {
+		return []Attempt{{ProviderID: strings.TrimSuffix(model, "-model"), Model: model}}
+	}
+	eng := NewEngine(map[string]provider.Client{"text": text, "audio": stt}, nil, cfg)
+
+	audioPart := provider.ContentPart{Type: "input_audio"}
+	req := mediaReq("text-model", audioPart)
+	req.Messages[0].MediaPayload = []provider.MediaPayloadEntry{
+		{PartIdx: 0, Kind: "input_audio", Data: "UklGRiAAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAA==", Format: "wav"},
+	}
+	req.CallerID = "key-1"
+
+	resp, err := eng.Chat(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if resp.Content != "served" {
+		t.Fatalf("content = %q, want %q", resp.Content, "served")
+	}
+	if stt.postCalls() != 1 {
+		t.Fatalf("stt postCalls = %d, want 1 (audio transcribed in-pipeline)", stt.postCalls())
+	}
+	if stt.chatCalls() != 0 {
+		t.Fatalf("text target chatCalls = %d, want 0 (incapable head never dialed for chat)", stt.chatCalls())
+	}
+	lastPost := stt.lastReq
+	if lastPost.CallerID != "key-1" {
+		t.Fatalf("transcribe CallerID = %q, want key-1 (same gateway key as chat)", lastPost.CallerID)
+	}
+	if lastPost.Model != "audio-model" {
+		t.Fatalf("transcribe Model = %q, want audio-model", lastPost.Model)
+	}
+	if !strings.Contains(string(lastPost.Body), "model") || !strings.Contains(string(lastPost.Body), "file") {
+		t.Fatalf("transcribe body does not look like multipart with model+file: %s", string(lastPost.Body))
+	}
+	got, ok := text.lastChatReq()
+	if !ok {
+		t.Fatalf("text target saw no request")
+	}
+	found := false
+	for _, m := range got.Messages {
+		for _, pp := range m.Parts {
+			if strings.Contains(pp.Text, "[Audio transcript: hello world]") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("text target messages do not contain the transcript; got %+v", got.Messages)
+	}
+	tr := eng.LastTrace()
+	if tr == nil || len(tr.Attempts) != 1 {
+		t.Fatalf("trace attempts = %v, want 1 (the text target)", tr.Attempts)
+	}
+	if tr.Attempts[0].Model != "text-model" {
+		t.Fatalf("trace model = %q, want text-model", tr.Attempts[0].Model)
 	}
 }
