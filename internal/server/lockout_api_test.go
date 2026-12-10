@@ -9,6 +9,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -95,5 +96,57 @@ func TestModelLockoutsAPIEngineWithoutBacking(t *testing.T) {
 		strings.NewReader(`{"provider_id":"p","key_id":"k","model":"m"}`)))
 	if rec.Code != http.StatusNotImplemented {
 		t.Fatalf("engine without re-enable status = %d, want 501", rec.Code)
+	}
+}
+
+// TestLockoutReenableAPI pins the operator re-enable endpoint against a
+// fresh engine: clearing a family-locked model (the pool) and a
+// triple-locked model (one name) both return 200 and unlock the engine,
+// and re-enabling something that is not locked returns 404.
+func TestLockoutReenableAPI(t *testing.T) {
+	eng := &g7LockoutEngine{m: router.NewModelLockout(router.LockoutConfig{Enabled: true})}
+	srv := newTestServer(t, eng)
+
+	// Seed one family lock (429 on m-preview locks the whole family)
+	// and one triple lock (404 on a bare model).
+	eng.m.Record("pf", "kf", "m-preview", 429)
+	eng.m.Record("pt", "kt", "bare-model", 404)
+	if _, locked := eng.m.Locked("pf", "kf", "m-preview"); !locked {
+		t.Fatal("seed: family lock missing")
+	}
+	if _, locked := eng.m.Locked("pt", "kt", "bare-model"); !locked {
+		t.Fatal("seed: triple lock missing")
+	}
+
+	reenable := func(providerID, keyID, model string) int {
+		rec := httptest.NewRecorder()
+		srv.handleModelLockoutReEnable(rec, httptest.NewRequest(http.MethodPost, "/api/model-lockouts/re-enable",
+			strings.NewReader(fmt.Sprintf(`{"provider_id":%q,"key_id":%q,"model":%q}`, providerID, keyID, model))))
+		return rec.Code
+	}
+
+	// Re-enable the family-locked model: 200, and the whole family (the
+	// sibling) is unlocked too, because ReEnable clears the family lock.
+	if code := reenable("pf", "kf", "m-preview"); code != http.StatusOK {
+		t.Fatalf("re-enable family lock status = %d, want 200", code)
+	}
+	if _, locked := eng.m.Locked("pf", "kf", "m-preview"); locked {
+		t.Fatal("family lock survived re-enable")
+	}
+	if _, locked := eng.m.Locked("pf", "kf", "m"); locked {
+		t.Fatal("family sibling m survived re-enable")
+	}
+
+	// Re-enable the triple-locked model: 200, triple cleared.
+	if code := reenable("pt", "kt", "bare-model"); code != http.StatusOK {
+		t.Fatalf("re-enable triple lock status = %d, want 200", code)
+	}
+	if _, locked := eng.m.Locked("pt", "kt", "bare-model"); locked {
+		t.Fatal("triple lock survived re-enable")
+	}
+
+	// Nothing locked at a fresh key: 404.
+	if code := reenable("px", "kx", "m"); code != http.StatusNotFound {
+		t.Fatalf("re-enable nothing-locked status = %d, want 404", code)
 	}
 }
