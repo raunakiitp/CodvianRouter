@@ -129,7 +129,7 @@ const (
 	EngineSummarization  = "summarization"
 	EngineHeuristicPrune = "heuristic-pruning"
 	EngineSLMTier        = "slm-tier"
-	)
+)
 
 // EngineAvailability records which compression engines exist in
 // this build. DefaultAvailability is today's truth; callers (and
@@ -618,12 +618,12 @@ func estimatedFactor(mode Mode) (float64, string) {
 		// pipeline changes.
 		return 0.902, EstimateMeasured
 	case ModeContextImage:
-			// MEASURED on the fixed 13-case real-BPE corpus
-			// (internal/compress/evalharness/corpus.go) by
-			// TestMeasureModeTotalsPinned / TestCompressionBudgetGate,
-			// using the G16 context-image engine. Re-measure and
-			// refresh compression_budget.json if the pipeline changes.
-			return 0.902, EstimateMeasured
+		// MEASURED on the fixed 13-case real-BPE corpus
+		// (internal/compress/evalharness/corpus.go) by
+		// TestMeasureModeTotalsPinned / TestCompressionBudgetGate,
+		// using the G16 context-image engine. Re-measure and
+		// refresh compression_budget.json if the pipeline changes.
+		return 0.902, EstimateMeasured
 	default:
 		return 1.0, EstimateUnknown
 	}

@@ -71,8 +71,8 @@ func TestResolveModeTable(t *testing.T) {
 		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineRTK, EngineCaveman), true, true, nil},
 		{ModeCodexResponses, append(append([]string{}, lossless...), EngineRTK), true, true, nil},
 		{ModeContextImage, append(append([]string{}, lossless...), EngineContextImage), true, false, nil},
-			}
-			for _, c := range cases {
+	}
+	for _, c := range cases {
 		p, err := ResolveMode(c.mode, 0, avail)
 		if err != nil {
 			t.Fatalf("ResolveMode(%q): %v", c.mode, err)

@@ -401,21 +401,25 @@ func TestChatCompletionsCompressionInvalidMode(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("codex-responses: status = %d, want 200", rec.Code)
 	}
-	// context-image is a known mode name but its engine (G16) has not
-	// landed: the server must refuse it with a 400 naming the missing
-	// engine, not a generic unknown-mode error.
+	// context-image is a known available mode (G16 engine landed,
+	// lossless + context-image engine).
 	rec = f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"context-image"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("context-image: status = %d, want 200 (G16 engine landed)", rec.Code)
+	}
+	// A genuinely unknown mode is still refused with a 400 naming the
+	// field, refused before any provider call.
+	rec = f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"bogus-mode"}}`)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("context-image (unavailable engine): status = %d, want 400", rec.Code)
+		t.Fatalf("bogus-mode (unknown): status = %d, want 400", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "unavailable") || !strings.Contains(body, "context-image") {
-		t.Fatalf("context-image 400 body = %s, want it to name the missing engine", body)
+	if !strings.Contains(rec.Body.String(), "mode") {
+		t.Fatalf("bogus-mode 400 body = %s, want it to name the field", rec.Body.String())
 	}
-	// The context-image request must be refused at validation — no
-	// provider call. Verify mock hits didn't increase.
-	if f.mock.hits() != 2 {
-		t.Fatalf("mock hits = %d, want 2 (only standard + codex-responses reached the mock)", f.mock.hits())
+	// No provider call was made for the refused bogus-mode request.
+	// Verify mock hits didn't increase beyond the three valid modes.
+	if f.mock.hits() != 3 {
+		t.Fatalf("mock hits = %d, want 3 (standard + codex-responses + context-image reached the mock; bogus-mode refused)", f.mock.hits())
 	}
 }
 

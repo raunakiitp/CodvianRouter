@@ -59,17 +59,17 @@ func TestNamedCompressionModes(t *testing.T) {
 	}
 
 	// context-image resolves by name and is available: the G16
-		// engine has landed, so the pipeline runs it (not a missing step).
-		ci, err := compress.ResolveMode(compress.ModeContextImage, 0, compress.DefaultAvailability())
-		if err != nil {
-			t.Fatalf("ResolveMode(context-image): %v", err)
-		}
-		if !ci.Available {
-			t.Fatalf("context-image pipeline unavailable (G16 landed): %v", ci.Unavailable)
-		}
-		if !hasStepEngine(ci.Steps, compress.EngineContextImage) {
-			t.Fatalf("context-image pipeline must run the context-image engine, steps=%v", ci.Steps)
-		}
+	// engine has landed, so the pipeline runs it (not a missing step).
+	ci, err := compress.ResolveMode(compress.ModeContextImage, 0, compress.DefaultAvailability())
+	if err != nil {
+		t.Fatalf("ResolveMode(context-image): %v", err)
+	}
+	if !ci.Available {
+		t.Fatalf("context-image pipeline unavailable (G16 landed): %v", ci.Unavailable)
+	}
+	if !hasStepEngine(ci.Steps, compress.EngineContextImage) {
+		t.Fatalf("context-image pipeline must run the context-image engine, steps=%v", ci.Steps)
+	}
 
 	// MeasureMode iterates every measured mode over the corpus and
 	// fails loudly on any error: a nil error here proves all measured
@@ -99,8 +99,8 @@ func TestNamedCompressionModes(t *testing.T) {
 	}
 
 	// Nine named modes are measurable: the seven sector-typical modes,
-		// codex-responses and context-image (G16 engine landed).
-		if len(measuredModes) != 9 {
-			t.Fatalf("measuredModes = %d, want 9", len(measuredModes))
-		}
+	// codex-responses and context-image (G16 engine landed).
+	if len(measuredModes) != 9 {
+		t.Fatalf("measuredModes = %d, want 9", len(measuredModes))
+	}
 }
