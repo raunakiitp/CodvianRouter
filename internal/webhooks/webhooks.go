@@ -84,6 +84,16 @@ const (
 	ProviderResetRedeemedEvent = "provider.reset_redeemed"
 )
 
+// ProxySetAsideEvent fires when a proxy pool is set aside (taken out of
+// rotation for a real reason — health or operator decision) on a real
+// transition, not on a repeat. ProxyPoolExhaustedEvent fires when a pool
+// has no usable endpoint left and is exhausted, also on a real
+// transition. Both carry the pool id and a reason/count; no credential.
+const (
+	ProxySetAsideEvent      = "proxy.set_aside"
+	ProxyPoolExhaustedEvent = "proxy.pool.exhausted"
+)
+
 // BudgetWarningEvent fires when an internal budget crosses its
 // warning threshold (the server's budget machinery edge-triggers it
 // via notifyBudgetWarning).
@@ -117,6 +127,8 @@ func KnownEvents() []string {
 		ProviderDegradedEvent,
 		ProviderRecoveredEvent,
 		ProviderResetRedeemedEvent,
+		ProxySetAsideEvent,
+		ProxyPoolExhaustedEvent,
 		RequestCompletedEvent,
 		RequestFailedEvent,
 		ProviderExhaustedEvent,
