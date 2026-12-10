@@ -749,6 +749,22 @@ change needs a test that fails without it, and the full gate must stay
 green. Check [Known limitations](#known-limitations) before adding a
 feature — if it is listed there, that is the queue.
 
+## Join the community
+
+No community channels are published yet. The links for this section
+(Discord, Telegram, WhatsApp, website, GitHub follows) must come from the
+maintainer — none were supplied for this lane, so this section intentionally
+ships with zero links rather than guessed ones. No URL, handle or badge
+below is invented.
+
+Each channel gets one line here once the maintainer supplies it:
+
+- Discord: _waiting on maintainer-supplied invite link_
+- Telegram: _waiting on maintainer-supplied invite link_
+- WhatsApp: _waiting on maintainer-supplied invite link_
+- Website: _waiting on maintainer-supplied URL_
+- GitHub (follow / star): _waiting on maintainer-supplied repo or profile link_
+
 ## License and links
 
 MIT — © Codvian. See [LICENSE](LICENSE).
