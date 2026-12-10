@@ -4,7 +4,7 @@
 
 **One API key. Every provider. Your machine.**
 
-[![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go)](https://go.dev)
+[![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go)](https://go.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Local-first](https://img.shields.io/badge/local--first-no%20cloud%20needed-brightgreen)](docs/ARCHITECTURE.md)
 
@@ -68,7 +68,7 @@ for the request you made. State lives in a local SQLite ledger.
 
 - Repository: `raunakiitp/CodvianRouter`
 - Baseline `main`: `a45b4ff` (P1 closure); active branch `p2-implementation`
-- Toolchain: Go 1.27.4 (`go` directive `1.26.0`) — builds on Linux, macOS and Windows
+- Toolchain: Go 1.27.5 (`go` directive `1.26.0`) — builds on Linux, macOS and Windows
 
 ## Why people use it
 

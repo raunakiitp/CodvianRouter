@@ -24,7 +24,7 @@
 # out exactly that commit, so a moved tag or a compromised repo
 # cannot silently substitute different code), with the
 # human-readable version in a comment next to it. Go is pinned
-# to the exact patch release.yml pins (1.27.4); the runner is
+# to the exact patch release.yml pins (1.27.5); the runner is
 # pinned to ubuntu-24.04. A pin bump is a deliberate change, not
 # a side effect of a re-run, and must be reviewed like any other
 # pipeline change. To bump a pin: pick the new tag, resolve its
@@ -60,7 +60,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache: true
 
       - name: Run the CI gate
@@ -110,7 +110,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache: true
 
       - name: Build every package on Windows
@@ -142,7 +142,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache: true
 
       - name: Run the live Redis integration test (fail on skip)
@@ -167,7 +167,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache: true
 
       - name: Fuzz the PEM redactor whole-block path
@@ -190,7 +190,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache: true
 
       - name: Run the permanent regression suite (mock engine)
@@ -210,7 +210,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache: true
 
       - name: Run the compression-budget ratchet (2% tolerance)
