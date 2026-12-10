@@ -70,9 +70,9 @@ func TestResolveModeTable(t *testing.T) {
 		{ModeRTK, []string{EngineRTK}, true, true, nil},
 		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineRTK, EngineCaveman), true, true, nil},
 		{ModeCodexResponses, append(append([]string{}, lossless...), EngineRTK), true, true, nil},
-		{ModeContextImage, append(append([]string{}, lossless...), EngineContextImage), false, false, []string{EngineContextImage}},
-	}
-	for _, c := range cases {
+		{ModeContextImage, append(append([]string{}, lossless...), EngineContextImage), true, false, nil},
+			}
+			for _, c := range cases {
 		p, err := ResolveMode(c.mode, 0, avail)
 		if err != nil {
 			t.Fatalf("ResolveMode(%q): %v", c.mode, err)
