@@ -75,6 +75,16 @@ type GeminiPart struct {
 	// to parts; it is carried through on decode and captured into
 	// the reasoning state (never emitted as content).
 	ThoughtSignature string `json:"thoughtSignature,omitempty"`
+	// VideoData is a video part: base64 data plus media type. Gemini
+	// represents video as inlineData-like bytes on the generateContent
+	// wire; this router carries it as videoData.
+	VideoData *GeminiVideoData `json:"videoData,omitempty"`
+}
+
+// GeminiVideoData is the payload of a Gemini video part.
+type GeminiVideoData struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
 }
 
 // GeminiInlineData is a base64-encoded blob part.

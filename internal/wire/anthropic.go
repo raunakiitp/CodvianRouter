@@ -65,6 +65,9 @@ type ContentPart struct {
 	// ImageURL is set for "image_url" parts. Detail (low/high/auto) has
 	// no Anthropic equivalent and is ignored on conversion.
 	ImageURL *ImageURLPart `json:"image_url,omitempty"`
+	// VideoURL is set for "video" parts (client-supplied video, as a
+	// data: URL or a server-hosted url).
+	VideoURL *ImageURLPart `json:"video_url,omitempty"`
 }
 
 // ImageURLPart is the payload of an "image_url" content part.

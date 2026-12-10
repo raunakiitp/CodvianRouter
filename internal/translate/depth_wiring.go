@@ -63,6 +63,13 @@ func applyRequestDepth(to Format, req wire.ChatCompletionRequest) (wire.ChatComp
 		}
 		req.Tools, req.ToolChoice = tools, choice
 	}
+	// Depth helper 2: tool-schema budget — refuse the hop with a typed
+	// error when the total serialized tool-schema size exceeds the
+	// per-request budget, before any schema is coerced or any provider
+	// is dialled.
+	if err := (SchemaBudget{MaxBytes: DefaultSchemaBudgetBytes}).Enforce(req.Tools); err != nil {
+		return req, err
+	}
 	if d, ok := depthDialectFor(to); ok && len(req.Tools) > 0 {
 		for i := range req.Tools {
 			p := req.Tools[i].Function.Parameters
@@ -76,7 +83,11 @@ func applyRequestDepth(to Format, req wire.ChatCompletionRequest) (wire.ChatComp
 			req.Tools[i].Function.Parameters = coerced
 		}
 	}
-	req.Messages = normalizeMessageToolCallIDs(req.Messages)
+	msgs, err := normalizeMessageToolCallIDs(req.Messages)
+	if err != nil {
+		return req, err
+	}
+	req.Messages = msgs
 	if strictSystemFormat(to) {
 		if _, err := StrictSystemHoist(req.Messages); err != nil {
 			return req, err
@@ -114,15 +125,19 @@ func hasToolTurns(msgs []wire.ChatMessage) bool {
 	return false
 }
 
-func normalizeMessageToolCallIDs(msgs []wire.ChatMessage) []wire.ChatMessage {
+func normalizeMessageToolCallIDs(msgs []wire.ChatMessage) ([]wire.ChatMessage, error) {
 	out := make([]wire.ChatMessage, len(msgs))
 	copy(out, msgs)
 	for i := range out {
 		if len(out[i].ToolCalls) > 0 {
-			out[i].ToolCalls = NormalizeToolCalls(out[i].ToolCalls)
+			normalized, err := StrictToolCalls(out[i].ToolCalls)
+			if err != nil {
+				return out, err
+			}
+			out[i].ToolCalls = normalized
 		}
 	}
-	return out
+	return out, nil
 }
 
 func foldToolsIntoPrompt(req wire.ChatCompletionRequest) wire.ChatCompletionRequest {
