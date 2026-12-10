@@ -821,6 +821,26 @@
   },
   {
     "method": "GET",
+    "path": "/dashboard/settings/modality-bridge",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Modality-bridge settings page: Vision/Audio/Video bridge status, per-modality toggles and the live bridge stats \u2014 no keys, no message content.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/feeds/modality-bridge",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Modality-bridge feed: per-modality bridge status and enablement plus the live modality.Stats snapshot \u2014 counts only, no keys, no message content.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
     "path": "/dashboard/groups",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
@@ -3230,23 +3250,11 @@
     "bootstrap": false
   },
   {
-    "method": "GET",
-    "path": "/api/settings/modality",
-    "tier": "MANAGEMENT",
-    "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (modality bridge settings are not implemented).",
-    "auth_exempt": false,
-    "scopes": [
-      "admin"
-    ],
-    "bootstrap": false
-  },
-  {
     "method": "PATCH",
     "path": "/api/settings/modality",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (modality bridge settings are not implemented).",
+    "description": "Modality bridge settings: enable or disable per-modality media-to-text bridging (describe, transcribe, video) and the pinned describe/transcribe models, persisted to the config file. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"

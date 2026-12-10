@@ -189,10 +189,6 @@ are classified honestly (see
 above are pinned by tests (`TestCatalogExecutableMatrixCounts`,
 `TestCategoryOAuthInventoryPinsTheTruth`).
 
-### Key-creation pages (KeyCreationURL)
-
-Each catalog entry that a provider docs link a key-management, signup, or console page records that page as a per-entry KeyCreationURL (https, never the provider homepage). The dashboard surfaces it as a Get API key link. TestKeyCreationURLs pins the count (37) and that no URL equals the website. Providers with no key page - the local, no-auth and web-cookie categories (65 entries) - record none; their IDs and reasons are in the gap(G4) PR.
-
 ### ToS-grey providers and the risk-acknowledgement gate
 
 Some catalog entries are marked ToS-grey: connecting one means handing
@@ -689,7 +685,7 @@ ledger's own usage rows, not estimated twice. Re-run with
 
 ## Testing and CI
 
-- **66 packages with tests** (of **67** packages), **6153 test functions** (6153 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **66 packages with tests** (of **67** packages), **6,157 test functions** (6,157 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

@@ -3227,6 +3227,87 @@ resp = client.chat.completions.create(
                 </div>
               </div>
             </div>
+            <!-- G28 Modality bridge: Vision / Audio / Video tabs, live from
+                 GET /dashboard/feeds/modality-bridge. Toggles persist through
+                 PATCH /api/settings/modality — the gateway key is typed in
+                 the field above, sent once with the request, never stored. -->
+            <div class="card" id="modalityBridgeCard" style="margin-bottom:14px">
+              <div class="card-head"><h3>Modality bridge</h3><div class="right"><span class="sub" id="mbStatusLine">Checking bridge status…</span></div></div>
+              <div class="card-body" style="padding-top:0">
+                <div class="seg" role="tablist" aria-label="Modality bridge tabs" id="mbTabs" style="margin-bottom:12px">
+                  <button role="tab" aria-selected="true" data-mb-tab="vision" class="on">Vision</button>
+                  <button role="tab" data-mb-tab="audio">Audio</button>
+                  <button role="tab" data-mb-tab="video">Video</button>
+                </div>
+                <div class="field" style="margin-bottom:12px; max-width:340px">
+                  <label for="mbKeyInput">Gateway key <span style="color:var(--text-3); font-weight:500">— needed to toggle a bridge; sent once, never stored</span></label>
+                  <input id="mbKeyInput" type="password" autocomplete="off" placeholder="crk_…" style="width:100%; height:40px; border:0; border-radius:13px; padding:0 13px; font-family:'JetBrains Mono',monospace; font-size:12.5px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                  <p id="mbMsg" style="font-size:12.5px; color:var(--text-2); margin-top:6px"></p>
+                </div>
+                <div id="mbPanels">
+                  <div class="mb-panel" id="mbPanel-vision">
+                    <div class="set-row">
+                      <div class="txt"><b>Vision bridge</b><span id="mbStatus-vision">…</span></div>
+                      <span id="mbChip-vision" class="status-chip off">Checking…</span>
+                    </div>
+                    <div class="set-row">
+                      <div class="txt"><b>Bridge toggle</b><span class="mono">Config key: <span class="mono">bridges.describe.enabled</span> (master switch: <span class="mono">bridges.enable</span>)</span></div>
+                      <button class="mb-toggle" id="mbToggle-vision" role="switch" aria-label="Enable vision bridging" aria-checked="false"></button>
+                    </div>
+                    <div class="set-row">
+                      <div class="txt"><b>Models / endpoints it can use</b><span id="mbModel-vision">…</span></div>
+                    </div>
+                    <div id="mbStats-vision" style="margin-top:10px">
+                      <div class="set-row"><div class="txt"><b>Describes attempted</b></div><span class="mono" id="mbStat-vision-describes-attempted">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Describes succeeded</b></div><span class="mono" id="mbStat-vision-describes-succeeded">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Describes failed</b></div><span class="mono" id="mbStat-vision-describes-failed">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Cache hits / misses</b></div><span class="mono" id="mbStat-vision-cache-hits">0</span> / <span class="mono" id="mbStat-vision-cache-misses">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Bridge decisions</b></div><span class="mono" id="mbStat-vision-direct">0</span> direct · <span class="mono" id="mbStat-vision-reroute">0</span> reroute · <span class="mono" id="mbStat-vision-unbridged">0</span> unbridged</div>
+                    </div>
+                  </div>
+                  <div class="mb-panel" id="mbPanel-audio" style="display:none">
+                    <div class="set-row">
+                      <div class="txt"><b>Audio bridge</b><span id="mbStatus-audio">…</span></div>
+                      <span id="mbChip-audio" class="status-chip off">Checking…</span>
+                    </div>
+                    <div class="set-row">
+                      <div class="txt"><b>Bridge toggle</b><span class="mono">Config key: <span class="mono">bridges.transcribe.enabled</span> (master switch: <span class="mono">bridges.enable</span>)</span></div>
+                      <button class="mb-toggle" id="mbToggle-audio" role="switch" aria-label="Enable audio bridging" aria-checked="false"></button>
+                    </div>
+                    <div class="set-row">
+                      <div class="txt"><b>Models / endpoints it can use</b><span id="mbModel-audio">…</span></div>
+                    </div>
+                    <div id="mbStats-audio" style="margin-top:10px">
+                      <div class="set-row"><div class="txt"><b>Transcribes attempted</b></div><span class="mono" id="mbStat-audio-transcribes-attempted">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Transcribes succeeded</b></div><span class="mono" id="mbStat-audio-transcribes-succeeded">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Transcribes failed</b></div><span class="mono" id="mbStat-audio-transcribes-failed">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Cache hits / misses</b></div><span class="mono" id="mbStat-audio-cache-hits">0</span> / <span class="mono" id="mbStat-audio-cache-misses">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Bridge decisions</b></div><span class="mono" id="mbStat-audio-direct">0</span> direct · <span class="mono" id="mbStat-audio-reroute">0</span> reroute · <span class="mono" id="mbStat-audio-unbridged">0</span> unbridged</div>
+                    </div>
+                  </div>
+                  <div class="mb-panel" id="mbPanel-video" style="display:none">
+                    <div class="set-row">
+                      <div class="txt"><b>Video bridge</b><span id="mbStatus-video">…</span></div>
+                      <span id="mbChip-video" class="status-chip off">Checking…</span>
+                    </div>
+                    <div class="set-row">
+                      <div class="txt"><b>Bridge toggle</b><span class="mono">Config key: <span class="mono">bridges.video</span> (master switch: <span class="mono">bridges.enable</span>)</span></div>
+                      <button class="mb-toggle" id="mbToggle-video" role="switch" aria-label="Enable video bridging" aria-checked="false"></button>
+                    </div>
+                    <div class="set-row">
+                      <div class="txt"><b>Endpoint it can use</b><span id="mbModel-video">Video extraction + frame drilldown: POST /v1/modality/video/extract, GET /v1/modality/video/handles/{id}/frames/{n}</span></div>
+                    </div>
+                    <div id="mbStats-video" style="margin-top:10px">
+                      <div class="set-row"><div class="txt"><b>Describes attempted</b></div><span class="mono" id="mbStat-video-describes-attempted">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Cache hits / misses</b></div><span class="mono" id="mbStat-video-cache-hits">0</span> / <span class="mono" id="mbStat-video-cache-misses">0</span></div>
+                      <div class="set-row"><div class="txt"><b>Bridge decisions</b></div><span class="mono" id="mbStat-video-direct">0</span> direct · <span class="mono" id="mbStat-video-reroute">0</span> reroute · <span class="mono" id="mbStat-video-unbridged">0</span> unbridged</div>
+                    </div>
+                  </div>
+                </div>
+                <div id="mbFeedError" style="color:var(--red); font-size:13px; font-weight:600; margin-top:10px; display:none"></div>
+              </div>
+            </div>
+
             <!-- Danger-zone typed-confirmation dialog. Both actions are
                  real: they POST to a Tier 2 endpoint (gateway-key auth
                  always required) with the typed phrase, and the key
@@ -4877,11 +4958,6 @@ resp = client.chat.completions.create(
     <input id="dashLoginOperator" type="text" autocomplete="username" placeholder="your operator name" style="width:100%; margin-bottom:10px" />
     <label for="dashLoginPw" style="display:block; margin-bottom:4px; font-size:13.5px">Operator password</label>
     <input id="dashLoginPw" type="password" autocomplete="current-password" style="width:100%; margin-bottom:8px" />
-    <div id="dashPasskeySection" style="display:none; margin-top:12px; padding-top:12px; border-top:1px solid var(--line)">
-      <div style="font-weight:600; color:var(--text); margin-bottom:6px; font-size:13.5px">Sign in with a registered passkey</div>
-      <button class="btn" id="dashPasskeyBtn" type="button">Use passkey sign-in</button>
-      <div id="dashPasskeyMsg" style="font-size:13px; color:var(--text-2); min-height:18px; margin-top:8px"></div>
-    </div>
     <div id="dashLoginMsg" style="font-size:13px; color:var(--text-2); min-height:18px; margin-bottom:8px"></div>
     <button class="btn" id="dashLoginBtn" type="button">Log in</button>
   </div>
@@ -4992,70 +5068,6 @@ resp = client.chat.completions.create(
   }
   function dashAuthLogout(){
     fetch("/dashboard/auth/logout", {method: "POST"}).then(function(){ location.reload(); }).catch(function(){ location.reload(); });
-  }
-
-  /* ---------- Dashboard passkey sign-in (Lane G24) ---------- */
-  function base64UrlEncode(bytes){
-    var u = new Uint8Array(bytes), bin = "";
-    for(var i = 0; i < u.length; i++) bin += String.fromCharCode(u[i]);
-    return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
-  }
-  function base64UrlDecode(str){
-    var s = str.replace(/-/g,"+").replace(/_/g,"/");
-    while(s.length % 4) s += "=";
-    var bin = atob(s), u = new Uint8Array(bin.length);
-    for(var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-    return u;
-  }
-  function dashPasskeyProbe(){
-    // Mode "off" answers 404 — the section stays hidden. Mode
-    // "on"/"only" shows the passkey sign-in next to the password form.
-    fetch("/dashboard/auth/passkey/status", {credentials: "include"}).then(function(r){
-      if(!r.ok) return;
-      return r.json().then(function(d){
-        var el = $("#dashPasskeySection");
-        if(el && (d.mode === "on" || d.mode === "only")) el.style.display = "";
-      });
-    }).catch(function(){});
-  }
-  function dashPasskeySignIn(){
-    var btn = $("#dashPasskeyBtn"); var msg = $("#dashPasskeyMsg");
-    if(btn) btn.disabled = true;
-    var challengeId = "";
-    fetch("/dashboard/auth/passkey/authenticate/begin", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}).then(function(r){
-      if(!r.ok){ return r.json().catch(function(){ return {}; }).then(function(d){ throw new Error(dashAuthErrText(d, r.status, "could not start passkey sign-in")); }); }
-      return r.json();
-    }).then(function(d){
-      challengeId = d && d.challenge_id ? d.challenge_id : "";
-      if(!challengeId) throw new Error("passkey sign-in: the server did not return a challenge");
-      var pk = d && d.publicKey ? d.publicKey : {};
-      if(!pk.challenge) throw new Error("passkey sign-in: no challenge from the server");
-      pk.challenge = base64UrlDecode(pk.challenge);
-      var allow = pk.allowCredentials || [];
-      for(var i = 0; i < allow.length; i++){ if(allow[i].id) allow[i].id = base64UrlDecode(allow[i].id); }
-      if(!navigator || !navigator.credentials || !navigator.credentials.get) throw new Error("this browser does not support passkeys (navigator.credentials.get)");
-      return navigator.credentials.get({publicKey: pk});
-    }).then(function(assertion){
-      if(!assertion) throw new Error("passkey sign-in: no assertion returned");
-      var resp = assertion.response || {};
-      return fetch("/dashboard/auth/passkey/authenticate/finish", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-        challenge_id: challengeId,
-        id: assertion.id,
-        rawId: base64UrlEncode(assertion.rawId || new Uint8Array(0)),
-        response: {
-          clientDataJSON: base64UrlEncode(resp.clientDataJSON || new Uint8Array(0)),
-          authenticatorData: base64UrlEncode(resp.authenticatorData || new Uint8Array(0)),
-          signature: base64UrlEncode(resp.signature || new Uint8Array(0)),
-        },
-      })});
-    }).then(function(r){
-      if(r.ok){ location.reload(); return; }
-      return r.json().catch(function(){ return {}; }).then(function(d){
-        if(msg) msg.textContent = dashAuthErrText(d, r.status, "passkey sign-in failed");
-      });
-    }).catch(function(err){
-      if(msg) msg.textContent = "passkey sign-in: " + (err && err.message ? err.message : "failed");
-    }).finally(function(){ if(btn) btn.disabled = false; });
   }
 
   /* ---------- Toast ---------- */
@@ -5682,7 +5694,7 @@ function go(view){
        strategies feed so its options exist when the section opens.
        Security lives here too now (M10-14): the guard + guardrails
        feeds and the read-only status lines refresh on open. */
-    if(view === "settings"){ loadStrategies(); loadHeadless(); loadGuard(); loadGuardrails(); loadSettingsStatus(); }
+    if(view === "settings"){ loadStrategies(); loadHeadless(); loadGuard(); loadGuardrails(); loadSettingsStatus(); loadModalityBridge(); }
     /* Same for MCP & CLI: live tool list + counts. */
     if(view === "mcp"){ loadMCP(); }
     /* Same for A2A: live status, task counts, skills. */
@@ -6242,6 +6254,117 @@ function go(view){
     var g = e.target.closest("[data-goto]");
     if(g){ go(g.getAttribute("data-goto")); }
   });
+
+/* ---------- Modality bridge settings (G28) ----------
+   Vision / Audio / Video tabs over the live GET /dashboard/feeds/modality-bridge
+   feed. Toggles PATCH /api/settings/modality with the gateway key typed in the
+   card's own field — sent once with the request, never stored. */
+function mbOpenTab(mod){
+  $$('#mbTabs [role="tab"]').forEach(function(t){
+    var on = t.getAttribute("data-mb-tab") === mod;
+    t.classList.toggle("on", on);
+    t.setAttribute("aria-selected", on);
+  });
+  ["vision","audio","video"].forEach(function(m){
+    var p = $("#mbPanel-"+m);
+    if(p) p.style.display = (m === mod) ? "" : "none";
+  });
+}
+function mbStat(mod, name, n){
+  var el = $("#mbStat-"+mod+"-"+name);
+  if(el) el.textContent = n == null ? "—" : String(n);
+}
+function loadModalityBridge(){
+  var keyEl = $("#mbKeyInput");
+  var key = keyEl ? keyEl.value.trim() : "";
+  fetch("/dashboard/feeds/modality-bridge", {
+    headers: {"Authorization": "Bearer " + key}
+  }).then(function(r){
+    if(!r.ok) throw new Error("HTTP "+r.status);
+    return r.json();
+  }).then(function(d){
+    var err = $("#mbFeedError");
+    if(err) err.style.display = "none";
+    if(!d) return;
+    var mods = Array.isArray(d.modalities) ? d.modalities : [];
+    mods.forEach(function(m){
+      var chip = $("#mbChip-"+m.modality);
+      var st = $("#mbStatus-"+m.modality);
+      var tog = $("#mbToggle-"+m.modality);
+      if(chip){
+        chip.className = "status-chip " + (m.enabled ? "ok" : "off");
+        chip.textContent = (m.enabled ? "Bridge enabled" : "Bridge not enabled") + " · " + escHtml(m.label);
+      }
+      if(st) st.textContent = m.status ? escHtml(m.status) : "";
+      if(tog){
+        tog.setAttribute("aria-checked", m.enabled ? "true" : "false");
+        tog.onclick = function(){ mbToggle(m.modality, !m.enabled); };
+      }
+      var modelEl = $("#mbModel-"+m.modality);
+      if(modelEl){
+        if(m.model){ modelEl.textContent = escHtml(m.model) + (m.provider ? " via " + escHtml(m.provider) : ""); }
+        else { modelEl.textContent = "No pinned model — the bridge picks a capable model from the pool"; }
+      }
+      var s = d.stats || {};
+      mbStat(m.modality, "describes-attempted", s.describes_attempted);
+      mbStat(m.modality, "describes-succeeded", s.describes_succeeded);
+      mbStat(m.modality, "describes-failed", s.describes_failed);
+      mbStat(m.modality, "transcribes-attempted", s.transcribes_attempted);
+      mbStat(m.modality, "transcribes-succeeded", s.transcribes_succeeded);
+      mbStat(m.modality, "transcribes-failed", s.transcribes_failed);
+      mbStat(m.modality, "cache-hits", s.cache_hits);
+      mbStat(m.modality, "cache-misses", s.cache_misses);
+      mbStat(m.modality, "direct", s.direct);
+      mbStat(m.modality, "reroute", s.reroute);
+      mbStat(m.modality, "unbridged", s.unbridged);
+    });
+    var sl = $("#mbStatusLine");
+    if(sl) sl.textContent = "Bridge status live (GET /dashboard/feeds/modality-bridge).";
+  }).catch(function(err){
+    var sl = $("#mbStatusLine");
+    if(sl) sl.textContent = "Bridge status unavailable — the feed could not be reached.";
+    var err = $("#mbFeedError");
+    if(err){ err.textContent = "Could not load bridge status: " + escHtml(err.message); err.style.display = ""; }
+  });
+}
+function mbToggle(mod, enable){
+  var keyEl = $("#mbKeyInput");
+  var key = keyEl ? keyEl.value.trim() : "";
+  if(!key){
+    if(keyEl) keyEl.focus();
+    toast("Type your gateway key first — bridge toggles need it, and it is never stored.");
+    return;
+  }
+  var body;
+  if(mod === "vision") body = {bridges: {describe: {enabled: enable}}};
+  else if(mod === "audio") body = {bridges: {transcribe: {enabled: enable}}};
+  else body = {bridges: {video: enable}};
+  var msg = $("#mbMsg");
+  if(msg) msg.textContent = "Working…";
+  fetch("/api/settings/modality", {
+    method: "PATCH",
+    headers: {"Content-Type": "application/json", "Authorization": "Bearer " + key},
+    body: JSON.stringify(body)
+  }).then(function(r){
+    if(keyEl) keyEl.value = "";
+    return r.json().then(function(j){ return {ok: r.ok, status: r.status, body: j}; }, function(){ return {ok: r.ok, status: r.status, body: null}; });
+  }).then(function(res){
+    if(msg) msg.textContent = "";
+    if(!res.ok){ if(msg) msg.textContent = "Toggle failed (HTTP " + res.status + ")"; return; }
+    toast("Modality bridge updated.");
+    loadModalityBridge();
+  }).catch(function(err){
+    if(keyEl) keyEl.value = "";
+    if(msg) msg.textContent = "Toggle failed: " + (err && err.message ? err.message : "fetch failed");
+  });
+}
+/* Direct URL /dashboard/settings/modality-bridge opens Settings with the
+   bridge tabs active — the route serves the same dashboard SPA. */
+if(location.pathname === "/dashboard/settings/modality-bridge"){
+  go("settings");
+  mbOpenTab("vision");
+}
+
   $("#hamburger").addEventListener("click", function(){ $("#sidebar").classList.add("open"); $("#scrim").classList.add("on"); });
   $("#scrim").addEventListener("click", function(){ $("#sidebar").classList.remove("open"); $("#scrim").classList.remove("on"); });
 
@@ -16023,7 +16146,7 @@ function go(view){
   /* Refresh while Settings is open, like the other sections. */
   setInterval(function(){
     var v = $("#view-settings");
-    if(v && v.classList.contains("on")){ loadHeadless(); loadSettingsStatus(); }
+    if(v && v.classList.contains("on")){ loadHeadless(); loadSettingsStatus(); loadModalityBridge(); }
   }, 5000);
 
   function loadMCP(){
@@ -16479,8 +16602,6 @@ function go(view){
   if(dashLoginBtn){ dashLoginBtn.addEventListener("click", dashAuthLogin); }
   var dashLoginPw = $("#dashLoginPw");
   if(dashLoginPw){ dashLoginPw.addEventListener("keydown", function(e){ if(e.key === "Enter"){ dashAuthLogin(); } }); }
-  var dashPasskeyBtn = $("#dashPasskeyBtn");
-  if(dashPasskeyBtn){ dashPasskeyBtn.addEventListener("click", dashPasskeySignIn); }
   var dashSetupBtn = $("#dashSetupBtn");
   if(dashSetupBtn){ dashSetupBtn.addEventListener("click", dashAuthSetup); }
   var dashChangeBtn = $("#dashChangeBtn");
@@ -16885,7 +17006,6 @@ function go(view){
   var a2aCancelBtnEl = $("#a2aCancelBtn"); if(a2aCancelBtnEl){ a2aCancelBtnEl.addEventListener("click", a2aCancelTask); }
 
   dashAuthProbe();
-  dashPasskeyProbe();
 })();
 </script>
 </body>

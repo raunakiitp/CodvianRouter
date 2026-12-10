@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 418
+# Routes: 419
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -91,6 +91,8 @@ GET /dashboard/strategies | MANAGEMENT | scopes=- | auth=exempt | Live routing s
 POST /dashboard/strategies | MANAGEMENT | scopes=admin | auth=key | Replaces the global routing strategy and/or per-chain strategy overrides (strategy names only). Local-operator dashboard action on the localhost-bound server — carries no secrets.
 GET /dashboard/cooldown | MANAGEMENT | scopes=- | auth=exempt | Live cooldown mode (global + per-chain overrides) + currently cooling/demoted targets with remaining seconds — mode names and counters only, no keys, no base URLs, no message content.
 POST /dashboard/cooldown | MANAGEMENT | scopes=admin | auth=key | Replaces the global cooldown mode and/or per-chain cooldown-mode overrides (mode names only: hard / soft-demote). Local-operator dashboard action on the localhost-bound server — carries no secrets.
+GET /dashboard/settings/modality-bridge | MANAGEMENT | scopes=- | auth=exempt | Modality-bridge settings page: Vision/Audio/Video bridge status, per-modality toggles and the live bridge stats — no keys, no message content.
+GET /dashboard/feeds/modality-bridge | MANAGEMENT | scopes=- | auth=exempt | Modality-bridge feed: per-modality bridge status and enablement plus the live modality.Stats snapshot — counts only, no keys, no message content.
 GET /dashboard/groups | MANAGEMENT | scopes=- | auth=exempt | Operator-defined routing groups (routing.groups) with live member health — group names, member provider IDs, enabled flags, breaker state and real attempt counters only, no keys, no base URLs, no message content.
 GET /dashboard/stream-lifetime | MANAGEMENT | scopes=- | auth=exempt | Stream-lifetime cap the engine enforces (effective cap + how many streams it has terminated since this process started) — a duration and a count only, no keys, no message content.
 GET /dashboard/key-budgets | MANAGEMENT | scopes=- | auth=exempt | Per-key rolling 5-hour USD budgets from the ledger (spent/limit, window, unknown spend) — key ids and names only, never a raw key or hash.
@@ -298,8 +300,7 @@ GET /api/settings/blocked-providers | MANAGEMENT | scopes=admin | auth=key | Una
 PATCH /api/settings/blocked-providers | MANAGEMENT | scopes=admin | auth=key | Unavailable: answers 501 feature_unavailable, does nothing (the stored blocked-provider list was never applied). Use instead: POST /api/providers/{id}/enabled (disable a provider).
 GET /api/settings/ai | MANAGEMENT | scopes=admin | auth=key | Unavailable: answers 501 feature_unavailable, does nothing (these AI defaults were never applied to requests).
 PATCH /api/settings/ai | MANAGEMENT | scopes=admin | auth=key | Unavailable: answers 501 feature_unavailable, does nothing (these AI defaults were never applied to requests).
-GET /api/settings/modality | MANAGEMENT | scopes=admin | auth=key | Unavailable: answers 501 feature_unavailable, does nothing (modality bridge settings are not implemented).
-PATCH /api/settings/modality | MANAGEMENT | scopes=admin | auth=key | Unavailable: answers 501 feature_unavailable, does nothing (modality bridge settings are not implemented).
+PATCH /api/settings/modality | MANAGEMENT | scopes=admin | auth=key | Modality bridge settings: enable or disable per-modality media-to-text bridging (describe, transcribe, video) and the pinned describe/transcribe models, persisted to the config file. Management auth (admin scope) required.
 POST /api/pricing/sync | ALWAYS_PROTECTED | scopes=admin | auth=key | Unavailable: answers 501 feature_unavailable, does nothing (this route reported a sync without fetching any prices). Use instead: PATCH /api/pricing (set rates) or GET /api/pricing (current book).
 GET /api/pricing/sync/status | MANAGEMENT | scopes=admin | auth=key | Unavailable: answers 501 feature_unavailable, does nothing (no pricing sync runs, so there is no status). Use instead: GET /api/pricing.
 GET /api/settings/transform | MANAGEMENT | scopes=admin | auth=key | Unavailable: answers 501 feature_unavailable, does nothing (the transform pipeline is not implemented: stored operations were never applied).

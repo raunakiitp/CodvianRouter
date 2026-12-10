@@ -81,9 +81,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/mcp/tools", "GET /api/mcp/audit/stats", "POST /api/mcp/restart",
 		"GET /dashboard/models", "POST /dashboard/models/refresh", "GET /dashboard/memstats", "GET /dashboard/catalog-audit", "GET /dashboard/logs",
 		"GET /dashboard/usage", "GET /dashboard/keys",
-		"POST /dashboard/auth/setup", "POST /dashboard/auth/login", "POST /dashboard/auth/logout", "POST /dashboard/auth/change",
-		// Lane G24: opt-in passkey dashboard sign-in (off -> 404 for every passkey route).
-		"GET /dashboard/auth/passkey/status", "POST /dashboard/auth/passkey/register/begin", "POST /dashboard/auth/passkey/register/finish", "POST /dashboard/auth/passkey/authenticate/begin", "POST /dashboard/auth/passkey/authenticate/finish",
+		"POST /dashboard/auth/setup", "POST /dashboard/auth/login", "POST /dashboard/auth/logout", "POST /dashboard/auth/change", "GET /dashboard/auth/passkey/status", "POST /dashboard/auth/passkey/authenticate/begin", "POST /dashboard/auth/passkey/authenticate/finish", "POST /dashboard/auth/passkey/register/begin", "POST /dashboard/auth/passkey/register/finish",
 		// PR #51 TOTP endpoints
 		"GET /dashboard/auth/totp/status", "POST /dashboard/auth/totp/enroll", "POST /dashboard/auth/totp/confirm",
 		"POST /dashboard/auth/totp/verify", "POST /dashboard/auth/totp/disable", "POST /dashboard/auth/totp/backup-codes",
@@ -101,6 +99,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /dashboard/benchmark", "GET /dashboard/benchmark/history", "GET /dashboard/release-verify", "GET /dashboard/readiness", "GET /dashboard/streaming", "GET /dashboard/key-budgets", "POST /dashboard/key-budgets", "GET /dashboard/quota-pools", "POST /dashboard/quota-pools", "GET /dashboard/quota/{provider}", "GET /dashboard/quota-schedules", "POST /dashboard/quota-schedules", "GET /dashboard/internal-budgets", "POST /dashboard/internal-budgets", "GET /dashboard/teams", "POST /dashboard/teams", "POST /dashboard/teams/{id}/members", "GET /dashboard/request-budgets", "GET /dashboard/reasoning", "GET /dashboard/responses", "GET /dashboard/responses/tree", "GET /dashboard/groups", "GET /dashboard/stream-lifetime", "GET /dashboard/headless", "GET /dashboard/plugins", "GET /dashboard/verification", "GET /openapi.json",
 		"GET /dashboard/feedback", "POST /dashboard/feedback", "GET /dashboard/learned", "GET /dashboard/code-outcomes",
 		"GET /dashboard/intent-tiers", "POST /dashboard/intent-tiers", "GET /dashboard/suggestions", "POST /dashboard/suggestions",
+		"GET /dashboard/settings/modality-bridge", "GET /dashboard/feeds/modality-bridge",
 		"GET /api/providers", "POST /api/providers", "DELETE /api/providers/{id}", "POST /api/providers/{id}/keys", "DELETE /api/providers/{id}/keys/{keyId}", "POST /api/providers/{id}/keys/{keyId}/role", "POST /api/providers/{id}/keys/{keyId}/rotate", "POST /api/providers/{id}/enabled", "POST /api/providers/{id}/risk-acknowledgement", "GET /api/catalog", "GET /api/usage/budget", "POST /api/usage/budget", "GET /api/usage/budget/forecast", "GET /api/usage/om-usage", "GET /api/cache/stats", "GET /api/telemetry/model-latency-stats", "GET /metrics",
 		"GET /api/analytics/summary", "GET /api/analytics/by-provider", "GET /api/analytics/by-model", "GET /api/analytics/costs", "GET /api/analytics/compression", "GET /api/analytics/diversity", "GET /api/analytics/auto-routing", "GET /api/analytics/combo-health", "GET /api/resilience", "GET /api/resilience/settings", "PATCH /api/resilience/settings", "POST /api/resilience/breakers/reset", "POST /api/resilience/cooldowns", "DELETE /api/resilience/cooldowns/{model...}", "GET /api/logs", "POST /api/guardrails/test", "GET /api/fallback/chains", "POST /api/fallback/chains", "DELETE /api/fallback/chains",
 		"GET /api/teams", "POST /api/teams", "GET /api/teams/{id}", "PATCH /api/teams/{id}", "DELETE /api/teams/{id}", "GET /api/quota-pools", "POST /api/quota-pools", "GET /api/quota-pools/{id}", "PATCH /api/quota-pools/{id}", "DELETE /api/quota-pools/{id}",
@@ -133,7 +132,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/settings/cors", "PATCH /api/settings/cors",
 		"GET /api/settings/blocked-providers", "PATCH /api/settings/blocked-providers",
 		"GET /api/settings/ai", "PATCH /api/settings/ai",
-		"GET /api/settings/modality", "PATCH /api/settings/modality",
+		"PATCH /api/settings/modality",
 		"POST /api/pricing/sync", "GET /api/pricing/sync/status",
 		"GET /api/settings/transform", "PUT /api/settings/transform",
 		"GET /api/settings/sidebar", "PUT /api/settings/sidebar",
@@ -273,8 +272,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 84 || counts[TierManagement] != 322 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/84/322: +5 MANAGEMENT for the Lane G24 passkey dashboard sign-in routes; +1 MANAGEMENT for the antigravity intake route)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 84 || counts[TierManagement] != 323 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/84/323: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
@@ -1113,8 +1112,8 @@ func TestExemptRoutesAreReadOnlyGet(t *testing.T) {
 	// guard.go:223 — plus POST /oauth/token and POST /oauth/revoke
 	// in B3-07: public by design, client auth is the code_verifier
 	// / client secret, not a gateway key).
-	if exempt != 66 {
-		t.Errorf("exempt routes = %d, want 66 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004 + GET /api/mcp/tools and GET /api/mcp/audit/stats in A5-C6 + GET /dashboard/quota/{provider} in G6)", exempt)
+	if exempt != 68 {
+		t.Errorf("exempt routes = %d, want 68 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004 + GET /api/mcp/tools and GET /api/mcp/audit/stats in A5-C6 + GET /dashboard/quota/{provider} in G6 + GET /dashboard/settings/modality-bridge and GET /dashboard/feeds/modality-bridge in G28)", exempt)
 	}
 }
 

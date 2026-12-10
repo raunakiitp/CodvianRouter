@@ -86,8 +86,6 @@ var unavailableRoutes = map[string]unavailableRoute{
 	"PATCH /api/settings/blocked-providers": {Reason: "the stored blocked-provider list was never applied", UseInst: "POST /api/providers/{id}/enabled (disable a provider)"},
 	"GET /api/settings/ai":                  {Reason: "these AI defaults were never applied to requests"},
 	"PATCH /api/settings/ai":                {Reason: "these AI defaults were never applied to requests"},
-	"GET /api/settings/modality":            {Reason: "modality bridge settings are not implemented"},
-	"PATCH /api/settings/modality":          {Reason: "modality bridge settings are not implemented"},
 	"POST /api/pricing/sync":                {Reason: "this route reported a sync without fetching any prices", UseInst: "PATCH /api/pricing (set rates) or GET /api/pricing (current book)"},
 	"GET /api/pricing/sync/status":          {Reason: "no pricing sync runs, so there is no status", UseInst: "GET /api/pricing"},
 	"GET /api/settings/transform":           {Reason: "the transform pipeline is not implemented: stored operations were never applied"},
