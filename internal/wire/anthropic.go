@@ -138,20 +138,27 @@ type ChatCompletionRequest struct {
 	// ToolChoice accepts the OpenAI forms: "none" | "auto" | "required"
 	// or {"type":"function","function":{"name":...}}.
 	ToolChoice any `json:"tool_choice,omitempty"`
+	// ReasoningEffort is the GPT-5-style named reasoning effort
+	// (none/minimal/low/medium/high/xhigh). It rides on the canonical
+	// request so strip rules can preserve or clamp it per model; wires
+	// that do not model reasoning effort (Anthropic, Gemini, ...)
+	// simply do not forward it.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // chatCompletionRequestJSON is the decode shape for ChatCompletionRequest
 // (Stop may be a string or a string array on the wire).
 type chatCompletionRequestJSON struct {
-	Model       string           `json:"model"`
-	Messages    []ChatMessage    `json:"messages"`
-	Stream      bool             `json:"stream,omitempty"`
-	MaxTokens   int              `json:"max_tokens,omitempty"`
-	Temperature *float64         `json:"temperature,omitempty"`
-	TopP        *float64         `json:"top_p,omitempty"`
-	Stop        json.RawMessage  `json:"stop,omitempty"`
-	Tools       []ToolDefinition `json:"tools,omitempty"`
-	ToolChoice  any              `json:"tool_choice,omitempty"`
+	Model           string           `json:"model"`
+	Messages        []ChatMessage    `json:"messages"`
+	Stream          bool             `json:"stream,omitempty"`
+	MaxTokens       int              `json:"max_tokens,omitempty"`
+	Temperature     *float64         `json:"temperature,omitempty"`
+	TopP            *float64         `json:"top_p,omitempty"`
+	Stop            json.RawMessage  `json:"stop,omitempty"`
+	Tools           []ToolDefinition `json:"tools,omitempty"`
+	ToolChoice      any              `json:"tool_choice,omitempty"`
+	ReasoningEffort string           `json:"reasoning_effort,omitempty"`
 }
 
 // UnmarshalJSON decodes a ChatCompletionRequest, accepting Stop as either
@@ -162,14 +169,15 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*r = ChatCompletionRequest{
-		Model:       raw.Model,
-		Messages:    raw.Messages,
-		Stream:      raw.Stream,
-		MaxTokens:   raw.MaxTokens,
-		Temperature: raw.Temperature,
-		TopP:        raw.TopP,
-		Tools:       raw.Tools,
-		ToolChoice:  raw.ToolChoice,
+		Model:           raw.Model,
+		Messages:        raw.Messages,
+		Stream:          raw.Stream,
+		MaxTokens:       raw.MaxTokens,
+		Temperature:     raw.Temperature,
+		TopP:            raw.TopP,
+		Tools:           raw.Tools,
+		ToolChoice:      raw.ToolChoice,
+		ReasoningEffort: raw.ReasoningEffort,
 	}
 	if len(raw.Stop) == 0 {
 		return nil
