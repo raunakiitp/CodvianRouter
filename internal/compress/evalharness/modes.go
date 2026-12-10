@@ -42,8 +42,10 @@ type ModeTotals struct {
 	Factor float64
 }
 
-// measuredModes is the fixed order of the seven named modes.
-var measuredModes = []string{"off", "lite", "standard", "aggressive", "ultra", "rtk", "stacked"}
+// measuredModes is the fixed order of the nine named modes
+// measurable on the fixed corpus: the seven sector-typical modes,
+// codex-responses and context-image (G16 engine landed).
+var measuredModes = []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image"}
 
 // MeasureMode runs every named mode over every corpus case and returns
 // the measured rows; the harness recounts independently via

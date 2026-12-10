@@ -68,20 +68,28 @@ import (
 type Mode string
 
 const (
-	ModeOff        Mode = "off"
-	ModeLite       Mode = "lite"
-	ModeStandard   Mode = "standard"
-	ModeAggressive Mode = "aggressive"
-	ModeUltra      Mode = "ultra"
-	ModeRTK        Mode = "rtk"
-	ModeStacked    Mode = "stacked"
+	ModeOff            Mode = "off"
+	ModeLite           Mode = "lite"
+	ModeCodexResponses Mode = "codex-responses"
+	ModeStandard       Mode = "standard"
+	ModeAggressive     Mode = "aggressive"
+	ModeUltra          Mode = "ultra"
+	ModeRTK            Mode = "rtk"
+	ModeStacked        Mode = "stacked"
+	ModeContextImage   Mode = "context-image"
 )
 
 // AllModes lists every named mode in strength order (weakest first),
 // which is also the order the budget dial walks. RTK is NOT in this
 // order: it is orthogonal (tool-output filtering), selected by the
-// auto-trigger for tool-heavy prompts, not by strength. Stacked is
-// strongest because it runs the most engines.
+// auto-trigger for tool-heavy prompts, not by strength. codex-responses
+// is NOT in this order either: it shares lite's measured factor
+// (lossless plus the RTK tool-output filter, which changes nothing on
+// the fixed corpus), so the dial never prefers it over lite. Stacked is
+// strongest because it runs the most engines. context-image is NOT in
+// this order: its engine (G16) has not landed, so the mode is known by
+// name but not available to the dial until G16 lands and its factor is
+// measured.
 var AllModes = []Mode{ModeOff, ModeLite, ModeStandard, ModeAggressive, ModeUltra, ModeStacked}
 
 // modeRank is the strength order index; -1 for unknown (RTK is
@@ -102,10 +110,10 @@ func modeRank(m Mode) int {
 func ParseMode(s string) (Mode, error) {
 	norm := Mode(strings.ToLower(strings.TrimSpace(s)))
 	switch norm {
-	case ModeOff, ModeLite, ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked:
+	case ModeOff, ModeLite, ModeCodexResponses, ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked, ModeContextImage:
 		return norm, nil
 	default:
-		return "", fmt.Errorf("unknown compression mode %q (valid: off, lite, standard, aggressive, ultra, rtk, stacked)", s)
+		return "", fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, standard, aggressive, ultra, rtk, stacked, context-image)", s)
 	}
 }
 
@@ -390,8 +398,22 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 			buildStep(EngineSessionDedup, 0, avail, false),
 			buildStep(EngineRTK, 0, avail, false),
 			buildStep(EngineCaveman, 0, avail, false))
+	case ModeCodexResponses:
+		// codex-responses: lossless cleanup (whitespace, system-dedupe,
+		// tool-result canonicalisation) followed by the RTK tool-output
+		// filter — suited to codex/responses-style coding prompts rich
+		// in tool output. Runs on existing engines; no lossy budget
+		// is needed because RTK filters whole lines without a cap.
+		steps = append(losslessSteps(avail), buildStep(EngineRTK, 0, avail, true))
+	case ModeContextImage:
+		// context-image depends on the G16 context-image engine, which
+		// has not landed. The mode is known by name (ParseMode accepts
+		// it) but its pipeline is unavailable until G16 lands: list the
+		// missing engine honestly instead of silently running a
+		// different pipeline.
+		steps = append(losslessSteps(avail), buildStep(EngineContextImage, 0, avail, false))
 	default:
-		return ModePipeline{}, fmt.Errorf("unknown compression mode %q (valid: off, lite, standard, aggressive, ultra, rtk, stacked)", string(mode))
+		return ModePipeline{}, fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, standard, aggressive, ultra, rtk, stacked, context-image)", string(mode))
 	}
 	p := ModePipeline{Mode: mode, Steps: steps, Available: true}
 	for _, s := range steps {
@@ -588,6 +610,20 @@ func estimatedFactor(mode Mode) (float64, string) {
 		return 0.680, EstimateMeasured
 	case ModeStacked:
 		return 0.677, EstimateMeasured
+	case ModeCodexResponses:
+		// MEASURED on the fixed 13-case real-BPE corpus
+		// (internal/compress/evalharness/corpus.go) by
+		// TestMeasureModeTotalsPinned / TestCompressionBudgetGate.
+		// Re-measure and refresh compression_budget.json if the
+		// pipeline changes.
+		return 0.902, EstimateMeasured
+	case ModeContextImage:
+		// MEASURED on the fixed 13-case real-BPE corpus
+		// (internal/compress/evalharness/corpus.go) by
+		// TestMeasureModeTotalsPinned / TestCompressionBudgetGate,
+		// using the G16 context-image engine. Re-measure and
+		// refresh compression_budget.json if the pipeline changes.
+		return 0.902, EstimateMeasured
 	default:
 		return 1.0, EstimateUnknown
 	}

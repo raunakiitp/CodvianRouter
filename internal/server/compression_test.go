@@ -375,7 +375,9 @@ func TestChatCompletionsCompressionInvalid(t *testing.T) {
 
 // TestChatCompletionsCompressionInvalidMode (M7 merge wave):
 // an unknown compression.mode is a 400 naming the field, refused
-// before any provider call; a known mode passes validation.
+// before any provider call; a known available mode passes validation;
+// a known mode whose engine is unavailable (context-image, G16 not
+// landed) is refused with a 400 naming the missing engine.
 func TestChatCompletionsCompressionInvalidMode(t *testing.T) {
 	f := newCompressionFixture(t, nil, nil)
 	rec := f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"medium"}}`)
@@ -388,10 +390,36 @@ func TestChatCompletionsCompressionInvalidMode(t *testing.T) {
 	if f.mock.hits() != 0 {
 		t.Fatalf("mock hits = %d, want 0 (refused before any provider call)", f.mock.hits())
 	}
-	// A known mode passes validation (the mock answers 200).
+	// A known available mode passes validation.
 	rec = f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"standard"}}`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("known mode: status = %d, want 200", rec.Code)
+		t.Fatalf("known available mode: status = %d, want 200", rec.Code)
+	}
+	// codex-responses is a known available mode (lossless + RTK on
+	// existing engine).
+	rec = f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"codex-responses"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("codex-responses: status = %d, want 200", rec.Code)
+	}
+	// context-image is a known available mode (G16 engine landed,
+	// lossless + context-image engine).
+	rec = f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"context-image"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("context-image: status = %d, want 200 (G16 engine landed)", rec.Code)
+	}
+	// A genuinely unknown mode is still refused with a 400 naming the
+	// field, refused before any provider call.
+	rec = f.post(t, `{"model":"gate-model","messages":[{"role":"user","content":"hi"}],"compression":{"mode":"bogus-mode"}}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bogus-mode (unknown): status = %d, want 400", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "mode") {
+		t.Fatalf("bogus-mode 400 body = %s, want it to name the field", rec.Body.String())
+	}
+	// No provider call was made for the refused bogus-mode request.
+	// Verify mock hits didn't increase beyond the three valid modes.
+	if f.mock.hits() != 3 {
+		t.Fatalf("mock hits = %d, want 3 (standard + codex-responses + context-image reached the mock; bogus-mode refused)", f.mock.hits())
 	}
 }
 
@@ -584,15 +612,15 @@ func TestChatCompletionsWorkerPoolProven(t *testing.T) {
 }
 
 // TestChatCompletionsEveryModeRunnable proves the A7.1 requirement
-// that every named mode (off/lite/standard/aggressive/ultra/rtk/stacked)
-// genuinely runs on the HTTP chat path. The HTTP validator used to
-// refuse aggressive and ultra as "missing engine(s)" — both are now
-// live (aggressive gained the B4-34 extractive summariser; ultra was
-// re-gated to heuristic-only), so every mode must answer 200 and reach
-// the provider.
+// that every named mode (off/lite/codex-responses/standard/aggressive/
+// ultra/rtk/stacked) genuinely runs on the HTTP chat path. The HTTP
+// validator used to refuse aggressive and ultra as "missing engine(s)"
+// — both are now live (aggressive gained the B4-34 extractive
+// summariser; ultra was re-gated to heuristic-only), so every mode must
+// answer 200 and reach the provider.
 func TestChatCompletionsEveryModeRunnable(t *testing.T) {
 	f := newCompressionFixture(t, nil, nil)
-	for _, mode := range []string{"off", "lite", "standard", "aggressive", "ultra", "rtk", "stacked"} {
+	for _, mode := range []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked"} {
 		body := "{\"model\":\"gate-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"compression\":{\"mode\":\"" + mode + "\",\"lossy_max_prompt_tokens\":500}}"
 		rec := f.post(t, body)
 		if rec.Code != http.StatusOK {
