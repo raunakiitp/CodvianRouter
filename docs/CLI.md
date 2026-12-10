@@ -282,6 +282,152 @@ the planned changes; `--revert` / `--rollback` undoes the last change.
 ./codvian-router setup zed --dry-run
 ```
 
+Dedicated per-client commands also exist: `codvian setup-<client>`
+for 17 supported external clients (`setup-claude`, `setup-continue`,
+`setup-codex`, `setup-opencode`, `setup-cursor`, `setup-cline`,
+`setup-aider`, `setup-gemini`, `setup-qwen`, `setup-goose`,
+`setup-roo`, `setup-kilo`, `setup-zcode`, `setup-forge`,
+`setup-jcode`, `setup-codewhale`, `setup-droid`). Each writes that
+client's real router configuration (base URL and key) through the same
+config manager, accepts `--model`, `--endpoint`, `--api-key`,
+`--api-key-env`, `--client-config PATH` and `--dry-run`, and prints
+the exact verification command. `codvian setup --help` lists them.
+Clients whose manager keeps the key outside its config file say so
+instead of implying the file carries it.
+
+### completion bash
+
+```
+codvian-router [--config PATH] completion bash
+```
+
+Emit a working bash completion script for the real current verb list.
+Source it (`source <(codvian completion bash)`) or install it into your
+bash completion directory. `completion zsh` and `completion fish` emit
+the same surface for those shells; an unknown shell exits 2 naming the
+supported shells.
+
+### completion zsh
+
+```
+codvian-router [--config PATH] completion zsh
+```
+
+Emit a working zsh completion script (`#compdef codvian` plus a
+`compdef` registration so sourcing it works without installing into
+fpath). Completes the real verb list the bash script does.
+
+### completion fish
+
+```
+codvian-router [--config PATH] completion fish
+```
+
+Emit a working fish completion script (`complete -c codvian …`, one
+line per real verb). Install it into
+`~/.config/fish/completions/codvian.fish`.
+
+### repl
+
+```
+codvian-router [--config PATH] repl
+```
+
+Interactive prompt that accepts exactly the same commands as the CLI —
+every line is dispatched through the same entry the command line uses,
+so `provider list` in the repl behaves identically to `provider list`
+in a shell. `help` lists the top-level verbs, `exit`/`quit`/EOF
+leaves the repl, and the repl prints each command's exit code.
+
+### tui
+
+```
+codvian-router [--config PATH] tui
+```
+
+Terminal UI rendering LIVE data from the running gateway: the provider
+feed (GET /api/providers), the liveness probe (GET /healthz), the
+recent redacted server log lines (GET /api/logs — admin scope, supply
+the operator key via CODVIAN_ROUTER_GATEWAY_KEY or
+CODVIAN_ROUTER_API_KEY) and the route trace of the most recent request
+(GET /dashboard/trace). With a terminal it refreshes every 2 seconds
+until Ctrl-C; without one (piped/redirected stdin) it renders a single
+snapshot and exits. `tui --help` works without a terminal.
+
+### api list
+
+```
+codvian-router [--config PATH] api list
+```
+
+List the generated per-endpoint gateway wrappers: one wrapper per live
+route, generated from the single route table in
+`internal/server/guard.go` (regenerate with
+`go run ./internal/cli/gen_api_wrappers`). The gate test
+`TestApiWrappersCoverRoutes` asserts every live route has a wrapper
+and no wrapper exists for a route that does not exist.
+
+### api call
+
+```
+codvian-router [--config PATH] api list|call <WRAPPER> [--arg NAME=VALUE]... [--data JSON]
+```
+
+Call one generated wrapper against the running gateway. Accept the
+wrapper method name (see `api list`) or its `METHOD PATH` route key;
+`--arg NAME=VALUE` fills a path parameter, `--data JSON` sends a JSON
+body. The HTTP status and body print as the gateway answered.
+
+### launch
+
+```
+codvian-router [--config PATH] launch TOOLNAME [--model MODEL] [--ttl DURATION] [-- args...]
+```
+
+Start one of the 19 coding tools wired through the router gateway.
+launch resolves the tool's binary on PATH, mints a SHORT-LIVED
+SESSION TOKEN per launch (a real gateway key with an explicit expiry
+the gateway enforces — default 1h, `--ttl` overrides), starts a
+headless gateway when none is running, and runs the tool with the
+router as its base URL under the OpenAI, Anthropic, Gemini-native and
+CODVIAN variable names. When the tool exits, the session token is
+revoked (and a gateway launch started is stopped). Reusing an already
+running gateway mints the token on the live process via
+POST /admin/keys, which needs an admin key in
+CODVIAN_ROUTER_GATEWAY_KEY. Tool families: `anthropic` (claude),
+`gemini` (gemini), `openai` (the other 17); the launch-smoke tests
+prove one tool per family starts through the gateway and receives a
+routed session.
+
+### gateway status
+
+```
+codvian-router gateway status|keep|stop
+```
+
+Report whether the gateway is running: the supervisor PID file
+(`<config-dir>/router.pid`) plus GET /healthz. Exit 0 when running.
+
+### gateway keep
+
+```
+codvian-router gateway status|keep|stop
+```
+
+Keep the gateway running in the foreground: the same tray supervisor
+`codvian tray` uses (restart on an unexpected child exit), without any
+GUI. Ctrl-C stops the child and exits.
+
+### gateway stop
+
+```
+codvian-router gateway status|keep|stop
+```
+
+Stop the running gateway: signal the supervisor recorded in the PID
+file, or fall back to POST /admin/shutdown with the operator key.
+Without either it refuses honestly.
+
 ### service install
 
 ```

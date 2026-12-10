@@ -192,6 +192,12 @@ type options struct {
 	port       int    `flag:"--port"` // 0 = use the port from the config file
 	listen     string `flag:"--listen"`
 	model      string `flag:"--model"`
+	// Lane G34 CLI-breadth flags: the launch and api verbs consume
+	// them (they are intercepted before parseArgs), and parseArgs
+	// registers them so every documented flag is a real flag.
+	launchTTL string   `flag:"--ttl"`
+	apiArgs   []string `flag:"--arg"`
+	apiData   string   `flag:"--data"`
 	// jsonOut requests machine-readable JSON output for the commands
 	// that support it (currently `clients`). P1.3.
 	jsonOut bool `flag:"--json"`
@@ -384,6 +390,30 @@ func parseArgs(args []string) (options, []string, error) {
 			opts.model = args[i]
 		case strings.HasPrefix(a, "--model="):
 			opts.model = strings.TrimPrefix(a, "--model=")
+		case a == "--ttl":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--ttl requires a value")
+			}
+			i++
+			opts.launchTTL = args[i]
+		case strings.HasPrefix(a, "--ttl="):
+			opts.launchTTL = strings.TrimPrefix(a, "--ttl=")
+		case a == "--arg":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--arg requires a value")
+			}
+			i++
+			opts.apiArgs = append(opts.apiArgs, args[i])
+		case strings.HasPrefix(a, "--arg="):
+			opts.apiArgs = append(opts.apiArgs, strings.TrimPrefix(a, "--arg="))
+		case a == "--data":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--data requires a value")
+			}
+			i++
+			opts.apiData = args[i]
+		case strings.HasPrefix(a, "--data="):
+			opts.apiData = strings.TrimPrefix(a, "--data=")
 		case a == "--endpoint":
 			if i+1 >= len(args) {
 				return opts, nil, fmt.Errorf("--endpoint requires a value")
@@ -1020,6 +1050,11 @@ func resolveConfigPath(flagPath string) (string, error) {
 }
 
 func run(args []string) int {
+	// Lane G34 CLI-breadth verbs parse their own flags; intercept
+	// them before the shared flag parser.
+	if verb, rest, ok := g34Verb(args); ok {
+		return dispatchG34Verb(verb, rest)
+	}
 	opts, positional, err := parseArgs(args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
@@ -1181,6 +1216,18 @@ Usage:
                                                 first-run setup (interactive, or --provider ID --api-key KEY)
   codvian-router [--config PATH] setup [agent] [--model M] [--endpoint E] [--dry-run] [--revert]
                                                 one-command guided setup for AI coding agents (agents listed by setup --list; 43 supported)
+  codvian-router [--config PATH] completion bash|zsh|fish
+                                                emit a working shell completion script for the real verb list
+  codvian-router [--config PATH] repl
+                                                interactive prompt running exactly the same commands as the CLI
+  codvian-router [--config PATH] tui
+                                                terminal UI over the live gateway: providers, health, recent requests
+  codvian-router [--config PATH] api list|call <WRAPPER> [--arg NAME=VALUE]... [--data JSON]
+                                                the generated per-endpoint gateway wrappers (one per live route)
+  codvian-router [--config PATH] launch TOOLNAME [--model MODEL] [--ttl DURATION] [-- args...]
+                                                start one of the wired coding tools through the router gateway with a short-lived session token minted per launch
+  codvian-router gateway status|keep|stop
+                                                gateway lifecycle for launch: status, keep (foreground supervisor), stop
   codvian-router [--config PATH] mcp                MCP server on stdio (tools: router_status, provider_list, model_list)
   codvian-router [--config PATH] [--port PORT] mcp status     show MCP remote-transport toggles + live session counts (GET /api/mcp/status)
   codvian-router [--config PATH] [--port PORT] mcp enable <transport>   enable one MCP remote transport (sse/streamable; --key or CODVIAN_ROUTER_GATEWAY_KEY)
@@ -1269,6 +1316,7 @@ Flags:
                   0.0.0.0). 0.0.0.0 binds all interfaces — trusted networks only.
                   A runtime override; it is never written to the config file.
   --model MODEL   model for eval
+<<<<<<< HEAD
   --suite SUITE   eval replay/compare: the named suite to replay or compare
                   (e.g. general-quality, coding, reasoning-logic, multilingual,
                   safety-guardrails, instruction-following, codex-comparison)
@@ -1277,6 +1325,11 @@ Flags:
   --b CONFIG_B    eval compare: configuration B
   --eval-store PATH  eval replay/compare: eval store to read (default
                   <data-dir>/eval-schedules.json)
+=======
+  --ttl DURATION  launch: session-token lifetime (default 1h)
+  --arg NAME=VALUE  api call: one path parameter, NAME=VALUE (repeatable)
+  --data JSON     api call: the JSON request body
+>>>>>>> 794ed9c (gap(G34): expand CLI with completion repl TUI api wrappers setup)
   --key-file PATH write init's once-only gateway key to PATH (0600, atomic, refuses to overwrite) instead of printing it
   --endpoint E    catalog surface for provider add-catalog (default: the entry's default)
   --variant V     catalog surface variant for provider add-catalog (e.g. alt-header, api-key)

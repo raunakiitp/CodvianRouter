@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raunakiitp/codvian-router/internal/cli"
 	"github.com/raunakiitp/codvian-router/internal/config"
 )
 
@@ -932,6 +933,14 @@ func runSetupIO(opts options, args []string, out, errOut io.Writer) int {
 	agentName := "codvian"
 	if len(args) > 0 {
 		agentName = args[0]
+	}
+
+	// Lane G34: the per-client setup-* surface has a help path that
+	// lists each setup-<client> command (the count is pinned by
+	// TestSetupHelpListsPerClientCommands).
+	if agentName == "--help" || agentName == "-h" || agentName == "help" {
+		optsIO := cli.CLIOptions{Out: out, ErrOut: errOut}
+		return cli.RunSetupHelp(optsIO)
 	}
 
 	if agentName == "--list" || agentName == "list" {
