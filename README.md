@@ -685,7 +685,7 @@ ledger's own usage rows, not estimated twice. Re-run with
 
 ## Testing and CI
 
-- **67 packages with tests** (of **69** packages), **6,167 test functions** (6167 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **67 packages with tests** (of **69** packages), **6,174 test functions** (6174 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

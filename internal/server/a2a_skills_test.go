@@ -54,10 +54,11 @@ func a2aResultSkills(t *testing.T, out map[string]any) []any {
 	return skills
 }
 
-// TestA2ASkillsListReturnsTwelveDescriptors: skills/list returns the
-// 12 skill descriptors from the live registry, in fixed order —
-// the same list the agent card reports, never a hardcoded copy.
-func TestA2ASkillsListReturnsTwelveDescriptors(t *testing.T) {
+// TestA2ASkillsListReturnsStaticSkillDescriptors: skills/list returns
+// the static skill descriptors from the live registry, in fixed
+// order — the same list the agent card reports, never a hardcoded
+// copy. G33 adds the conductor as the thirteenth static skill.
+func TestA2ASkillsListReturnsStaticSkillDescriptors(t *testing.T) {
 	srv := newA2ATestServer(t, &fakeEngine{}, t.TempDir(), true)
 	status, out := a2aPost(t, srv, a2aSendBody("skills/list", `{}`), a2aKeyOne)
 	if status != http.StatusOK {
@@ -67,7 +68,7 @@ func TestA2ASkillsListReturnsTwelveDescriptors(t *testing.T) {
 		t.Fatalf("skills/list: unexpected error %d: %v", code, out)
 	}
 	got := a2aResultSkills(t, out)
-	want := []string{"smart-routing", "quota-management", "provider-discovery", "cost-analysis", "health-report", "list-capabilities", "budget-forecasting", "cost-estimation", "route-preview", "compression-analytics", "eval-management", "org-reporting"}
+	want := []string{"smart-routing", "quota-management", "provider-discovery", "cost-analysis", "health-report", "list-capabilities", "budget-forecasting", "cost-estimation", "route-preview", "compression-analytics", "eval-management", "org-reporting", "conductor"}
 	if len(got) != len(want) {
 		t.Fatalf("skills/list: %d skills, want %d: %v", len(got), len(want), got)
 	}
