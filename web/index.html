@@ -4877,6 +4877,11 @@ resp = client.chat.completions.create(
     <input id="dashLoginOperator" type="text" autocomplete="username" placeholder="your operator name" style="width:100%; margin-bottom:10px" />
     <label for="dashLoginPw" style="display:block; margin-bottom:4px; font-size:13.5px">Operator password</label>
     <input id="dashLoginPw" type="password" autocomplete="current-password" style="width:100%; margin-bottom:8px" />
+    <div id="dashPasskeySection" style="display:none; margin-top:12px; padding-top:12px; border-top:1px solid var(--line)">
+      <div style="font-weight:600; color:var(--text); margin-bottom:6px; font-size:13.5px">Sign in with a registered passkey</div>
+      <button class="btn" id="dashPasskeyBtn" type="button">Use passkey sign-in</button>
+      <div id="dashPasskeyMsg" style="font-size:13px; color:var(--text-2); min-height:18px; margin-top:8px"></div>
+    </div>
     <div id="dashLoginMsg" style="font-size:13px; color:var(--text-2); min-height:18px; margin-bottom:8px"></div>
     <button class="btn" id="dashLoginBtn" type="button">Log in</button>
   </div>
@@ -4987,6 +4992,70 @@ resp = client.chat.completions.create(
   }
   function dashAuthLogout(){
     fetch("/dashboard/auth/logout", {method: "POST"}).then(function(){ location.reload(); }).catch(function(){ location.reload(); });
+  }
+
+  /* ---------- Dashboard passkey sign-in (Lane G24) ---------- */
+  function base64UrlEncode(bytes){
+    var u = new Uint8Array(bytes), bin = "";
+    for(var i = 0; i < u.length; i++) bin += String.fromCharCode(u[i]);
+    return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  }
+  function base64UrlDecode(str){
+    var s = str.replace(/-/g,"+").replace(/_/g,"/");
+    while(s.length % 4) s += "=";
+    var bin = atob(s), u = new Uint8Array(bin.length);
+    for(var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return u;
+  }
+  function dashPasskeyProbe(){
+    // Mode "off" answers 404 — the section stays hidden. Mode
+    // "on"/"only" shows the passkey sign-in next to the password form.
+    fetch("/dashboard/auth/passkey/status", {credentials: "include"}).then(function(r){
+      if(!r.ok) return;
+      return r.json().then(function(d){
+        var el = $("#dashPasskeySection");
+        if(el && (d.mode === "on" || d.mode === "only")) el.style.display = "";
+      });
+    }).catch(function(){});
+  }
+  function dashPasskeySignIn(){
+    var btn = $("#dashPasskeyBtn"); var msg = $("#dashPasskeyMsg");
+    if(btn) btn.disabled = true;
+    var challengeId = "";
+    fetch("/dashboard/auth/passkey/authenticate/begin", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}).then(function(r){
+      if(!r.ok){ return r.json().catch(function(){ return {}; }).then(function(d){ throw new Error(dashAuthErrText(d, r.status, "could not start passkey sign-in")); }); }
+      return r.json();
+    }).then(function(d){
+      challengeId = d && d.challenge_id ? d.challenge_id : "";
+      if(!challengeId) throw new Error("passkey sign-in: the server did not return a challenge");
+      var pk = d && d.publicKey ? d.publicKey : {};
+      if(!pk.challenge) throw new Error("passkey sign-in: no challenge from the server");
+      pk.challenge = base64UrlDecode(pk.challenge);
+      var allow = pk.allowCredentials || [];
+      for(var i = 0; i < allow.length; i++){ if(allow[i].id) allow[i].id = base64UrlDecode(allow[i].id); }
+      if(!navigator || !navigator.credentials || !navigator.credentials.get) throw new Error("this browser does not support passkeys (navigator.credentials.get)");
+      return navigator.credentials.get({publicKey: pk});
+    }).then(function(assertion){
+      if(!assertion) throw new Error("passkey sign-in: no assertion returned");
+      var resp = assertion.response || {};
+      return fetch("/dashboard/auth/passkey/authenticate/finish", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
+        challenge_id: challengeId,
+        id: assertion.id,
+        rawId: base64UrlEncode(assertion.rawId || new Uint8Array(0)),
+        response: {
+          clientDataJSON: base64UrlEncode(resp.clientDataJSON || new Uint8Array(0)),
+          authenticatorData: base64UrlEncode(resp.authenticatorData || new Uint8Array(0)),
+          signature: base64UrlEncode(resp.signature || new Uint8Array(0)),
+        },
+      })});
+    }).then(function(r){
+      if(r.ok){ location.reload(); return; }
+      return r.json().catch(function(){ return {}; }).then(function(d){
+        if(msg) msg.textContent = dashAuthErrText(d, r.status, "passkey sign-in failed");
+      });
+    }).catch(function(err){
+      if(msg) msg.textContent = "passkey sign-in: " + (err && err.message ? err.message : "failed");
+    }).finally(function(){ if(btn) btn.disabled = false; });
   }
 
   /* ---------- Toast ---------- */
@@ -16410,6 +16479,8 @@ function go(view){
   if(dashLoginBtn){ dashLoginBtn.addEventListener("click", dashAuthLogin); }
   var dashLoginPw = $("#dashLoginPw");
   if(dashLoginPw){ dashLoginPw.addEventListener("keydown", function(e){ if(e.key === "Enter"){ dashAuthLogin(); } }); }
+  var dashPasskeyBtn = $("#dashPasskeyBtn");
+  if(dashPasskeyBtn){ dashPasskeyBtn.addEventListener("click", dashPasskeySignIn); }
   var dashSetupBtn = $("#dashSetupBtn");
   if(dashSetupBtn){ dashSetupBtn.addEventListener("click", dashAuthSetup); }
   var dashChangeBtn = $("#dashChangeBtn");
@@ -16814,6 +16885,7 @@ function go(view){
   var a2aCancelBtnEl = $("#a2aCancelBtn"); if(a2aCancelBtnEl){ a2aCancelBtnEl.addEventListener("click", a2aCancelTask); }
 
   dashAuthProbe();
+  dashPasskeyProbe();
 })();
 </script>
 </body>

@@ -82,6 +82,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /dashboard/models", "POST /dashboard/models/refresh", "GET /dashboard/memstats", "GET /dashboard/catalog-audit", "GET /dashboard/logs",
 		"GET /dashboard/usage", "GET /dashboard/keys",
 		"POST /dashboard/auth/setup", "POST /dashboard/auth/login", "POST /dashboard/auth/logout", "POST /dashboard/auth/change",
+		// Lane G24: opt-in passkey dashboard sign-in (off -> 404 for every passkey route).
+		"GET /dashboard/auth/passkey/status", "POST /dashboard/auth/passkey/register/begin", "POST /dashboard/auth/passkey/register/finish", "POST /dashboard/auth/passkey/authenticate/begin", "POST /dashboard/auth/passkey/authenticate/finish",
 		// PR #51 TOTP endpoints
 		"GET /dashboard/auth/totp/status", "POST /dashboard/auth/totp/enroll", "POST /dashboard/auth/totp/confirm",
 		"POST /dashboard/auth/totp/verify", "POST /dashboard/auth/totp/disable", "POST /dashboard/auth/totp/backup-codes",
@@ -104,7 +106,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/teams", "POST /api/teams", "GET /api/teams/{id}", "PATCH /api/teams/{id}", "DELETE /api/teams/{id}", "GET /api/quota-pools", "POST /api/quota-pools", "GET /api/quota-pools/{id}", "PATCH /api/quota-pools/{id}", "DELETE /api/quota-pools/{id}",
 		"POST /api/webhooks", "GET /api/webhooks", "GET /api/webhooks/{id}", "PUT /api/webhooks/{id}", "DELETE /api/webhooks/{id}", "POST /api/webhooks/{id}/test",
 		"GET /api/pricing", "PATCH /api/pricing", "DELETE /api/cache",
-		"GET /v1/models", "POST /v1/chat/completions", "POST /v1/antigravity/chat/completions", "GET /v1/ws", "POST /a2a", "GET /api/a2a/status", "GET /.well-known/agent.json", "POST /v1/embeddings", "POST /v1/multimodal-embeddings", "POST /v1/rerank", "POST /v1/messages", "POST /v1/responses", "GET /v1/responses/{id}", "GET /v1/responses", "DELETE /v1/responses/{id}", "GET /v1/me/status", "GET /v1/me/sessions", "GET /v1/me/usage", "GET /v1/me/quota/{provider}", "PATCH /api/v1/me/quota/{provider}", "GET /v1/auto-combo/{channel}/candidates",
+		"GET /v1/models", "POST /v1/chat/completions", "GET /v1/ws", "POST /a2a", "GET /api/a2a/status", "GET /.well-known/agent.json", "POST /v1/embeddings", "POST /v1/multimodal-embeddings", "POST /v1/rerank", "POST /v1/messages", "POST /v1/antigravity/chat/completions", "POST /v1/responses", "GET /v1/responses/{id}", "GET /v1/responses", "DELETE /v1/responses/{id}", "GET /v1/me/status", "GET /v1/me/sessions", "GET /v1/me/usage", "GET /v1/me/quota/{provider}", "PATCH /api/v1/me/quota/{provider}", "GET /v1/auto-combo/{channel}/candidates",
 		"GET /v1/models/query", "GET /v1/models/health", "GET /v1/models/{model...}", "POST /v1/providers/{provider}/chat/completions", "GET /v1/providers/{provider}/models", "GET /v1/providers/{provider}/status", "GET /v1beta/models", "POST /v1beta/models/{rest...}",
 		"POST /v1/completions", "POST /v1/relay/chat/completions", "GET /v1/classify", "GET /v1/explain/routing", "GET /v1/segment", "POST /v1/images/generations", "POST /v1/images/edits",
 		"POST /v1/audio/speech", "POST /v1/audio/text-to-speech", "POST /v1/audio/text-to-speech/{voiceId}", "POST /v1/audio/transcriptions", "POST /v1/audio/speech-to-text", "POST /v1/audio/translations",
@@ -267,14 +269,12 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	// redirect: loopback-only, authenticated by the one-time PKCE
 	// state instead of a gateway key). POST /admin/provider/login
 	// became a real route in the same slice (tier unchanged).
-	// G19 (2026-12-10): MANAGEMENT 316 -> 317 for POST
-	// /v1/antigravity/chat/completions (Antigravity client intake).
 	counts := map[GuardTier]int{}
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 84 || counts[TierManagement] != 317 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/84/317: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 Antigravity client intake route)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 84 || counts[TierManagement] != 322 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/84/322: +5 MANAGEMENT for the Lane G24 passkey dashboard sign-in routes; +1 MANAGEMENT for the antigravity intake route)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
