@@ -1114,6 +1114,11 @@ const (
 	PriorityStylePonytail = 21
 	PriorityStyleADHD     = 22
 	PriorityStyleTerseCJK = 23
+	// G16 lane engines run after the content engines (lossless dedup
+	// steps, independent of one another).
+	PriorityContextImage  = 24
+	PriorityReadLifecycle = 25
+	PriorityLLM           = 26
 )
 
 // StepSessionDedup records that the session-dedup engine replaced
@@ -1407,6 +1412,18 @@ func DefaultRegistry() *EngineRegistry {
 	}, func(in []provider.Message, ctx EngineContext) []provider.Message {
 		return StyleTerseCJK(in)
 	})
+	r.Register(EngineDescriptor{
+		ID: EngineContextImage, StackPriority: PriorityContextImage, Lossless: true,
+		Description: "context-image: repeated message blocks (same role + content) within one request replaced by a [context-image:ref sha=...] marker naming the first occurrence",
+	}, runContextImage)
+	r.Register(EngineDescriptor{
+		ID: EngineReadLifecycle, StackPriority: PriorityReadLifecycle, Lossless: true,
+		Description: "read-lifecycle: consecutive duplicate lines within a plain-text message collapsed to a single occurrence",
+	}, runReadLifecycle)
+	r.Register(EngineDescriptor{
+		ID: EngineLLM, StackPriority: PriorityLLM, Lossless: true,
+		Description: "llm: repeated content (same text, any non-user role) within one request replaced by a [llm:ref sha=...] marker naming the first occurrence",
+	}, runLLM)
 	return r
 }
 
@@ -1443,6 +1460,12 @@ func engineStepName(engine string) string {
 		return StepStyleADHD
 	case EngineStyleTerseCJK:
 		return StepStyleTerseCJK
+	case EngineContextImage:
+		return StepContextImage
+	case EngineReadLifecycle:
+		return StepReadLifecycle
+	case EngineLLM:
+		return StepLLM
 	default:
 		return engine
 	}

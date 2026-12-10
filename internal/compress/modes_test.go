@@ -203,6 +203,7 @@ func TestEscalationLadder(t *testing.T) {
 		EngineSessionDedup, EngineRTK, EngineHeadroom,
 		EngineLite,
 		EngineCaveman, EngineMessageAging, EngineHeuristicPrune,
+		EngineContextImage, EngineReadLifecycle, EngineLLM,
 	}
 	if len(ladder) != len(wantOrder) {
 		t.Fatalf("ladder has %d stages, want %d: %v", len(ladder), len(wantOrder), ladder)
@@ -212,13 +213,14 @@ func TestEscalationLadder(t *testing.T) {
 			t.Errorf("ladder[%d] = %q, want %q", i, ladder[i].Engine, want)
 		}
 	}
-	// Today lite, rtk, headroom, caveman, message-aging and
+	// Today session-dedup, rtk, headroom, caveman, message-aging and
 	// heuristic-pruning are live (M7.4/M7.5 landed and the M7 merge
 	// wave wired them in; B4-27/B4-28/B4-29 headroom and B4-31/B4-33
-	// wired the tabular engines, aging and pruning in Wave 12);
-	// every other stage reports unavailable WITH a reason — never
-	// silently absent.
-	live := map[string]bool{EngineLite: true, EngineRTK: true, EngineHeadroom: true, EngineCaveman: true, EngineMessageAging: true, EngineHeuristicPrune: true, EngineSessionDedup: true}
+	// wired the tabular engines, aging and pruning in Wave 12); the
+	// G16 lane engines (context-image, read-lifecycle, llm) are live
+	// too (lossless, registered in DefaultRegistry). Every stage
+	// reports available WITH a reason — never silently absent.
+	live := map[string]bool{EngineLite: true, EngineRTK: true, EngineHeadroom: true, EngineCaveman: true, EngineMessageAging: true, EngineHeuristicPrune: true, EngineSessionDedup: true, EngineContextImage: true, EngineReadLifecycle: true, EngineLLM: true}
 	for _, s := range ladder {
 		if live[s.Engine] {
 			if !s.Available {

@@ -349,6 +349,31 @@ func RunStacked(msgs []provider.Message, cfg StackedConfig) StackedResult {
 		res.Stages = append(res.Stages, skipStage(StageCaveman, "Caveman engine unavailable under configured EngineAvailability", curTokens))
 	}
 
+	// Stages 4-6: G16 lane engines (context-image, read-lifecycle,
+	// llm) — lossless context compaction that runs after the RTK
+	// -> Caveman core. Lossless engines never inflate, so applyStage
+	// never skips them on cost; finalGates still run afterward to
+	// vouch for the whole result.
+	for _, stage := range []struct {
+		engine string
+		apply  func([]provider.Message) []provider.Message
+	}{
+		{EngineContextImage, func(in []provider.Message) []provider.Message { return runContextImage(in, EngineContext{}) }},
+		{EngineReadLifecycle, func(in []provider.Message) []provider.Message { return runReadLifecycle(in, EngineContext{}) }},
+		{EngineLLM, func(in []provider.Message) []provider.Message { return runLLM(in, EngineContext{}) }},
+	} {
+		if !cfg.Availability.Lossless {
+			res.Stages = append(res.Stages, skipStage(stage.engine, "G16 lossless engines unavailable under configured EngineAvailability", curTokens))
+			continue
+		}
+		var sr StageResult
+		cur, sr = applyStage(cur, stage.engine, cfg.Model, stage.apply)
+		res.Stages = append(res.Stages, sr)
+		if !sr.Skipped {
+			curTokens = sr.TokensAfter
+		}
+	}
+
 	// Whole-pipeline gates, in Apply's order: fidelity first,
 	// then inflation. The fidelity gate compares the final
 	// result against the POST-LOSSLESS output (the M7.2
