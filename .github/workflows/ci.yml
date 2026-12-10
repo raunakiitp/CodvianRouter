@@ -216,23 +216,45 @@ jobs:
       - name: Run the compression-budget ratchet (2% tolerance)
         run: go test -count=1 -v -run '^TestCompressionBudgetGate$' ./internal/compress/evalharness/
 
-  # ===================================================================
-  # G42 — CI breadth expansion. Everything below is ADDITIVE: the seven
-  # jobs above (ci, secret-scan, windows, redis, fuzz, eval-regression,
-  # compression-budget) keep their behaviour unchanged. SonarQube is the
-  # only job that tolerates a missing secret, and it does so by SKIPPING
-  # cleanly (printing "sonarqube skipped: SONAR_TOKEN absent"), never by
-  # failing. Every other job is a hard gate.
-  # ===================================================================
-
-  # --- 8 sharded unit-test jobs (unit-shard-1..8). The package lists are
-  # disjoint and together cover every `go list ./...` package exactly once;
-  # internal/release/ci_shards_test.go fails if that stops being true.
-  unit-shard-1:
+<<<<<<< HEAD
+  # G44: the bug-fix validation rule (CONTRIBUTING.md). A pull request that
+  # links an issue AND changes non-docs non-test production code must record
+  # its validation in the PR body -- a failing-then-passing test, or a
+  # documented live test with commands and output. Docs-only pull requests
+  # and pull requests with no linked issue are exempt, and the gate prints
+  # the exemption reason instead of failing. scripts/check-pr-evidence.test.sh
+  # pins this decision logic; scripts/ci.sh runs it on every push, so the gate
+  # cannot rot on non-PR events.
+  pr-evidence:
     runs-on: ubuntu-24.04
+    if: github.event_name == 'pull_request'
+=======
+  # ---------------------------------------------------------------------
+  # G43 quality-gate system.
+  #
+  # Ten blocking jobs, one per gate. Each recomputes ONE metric and fails
+  # when the measurement is worse than the FIRST MEASURED value recorded in
+  # config/quality/quality-baseline.json (the comparison logic is unit-tested
+  # in internal/quality). scripts/check-baseline.sh is the umbrella that runs
+  # every tree metric in one job.
+  #
+  # With these additions ci.yml defines 17 jobs (was 7). The G42 lane, which
+  # has NOT landed on main at the time of this change (main 1bf7e93 defines 7
+  # ci.yml jobs), targets 29 total; G43's 10 gate jobs sit inside that headroom
+  # and the final count after both lanes is reconciled in the G43 PR body.
+  #
+  # Tool dependencies (installed pinned, same pins as the G39/supply-chain
+  # lanes): gremlins v0.8.0 (mutation), staticcheck v0.6.1 built by the job's
+  # Go 1.27.4 (dead code), govulncheck v1.10.0 (vuln ratchet).
+  # ---------------------------------------------------------------------
+  coverage-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+>>>>>>> 4f382a1 (gap(G43): add ratchet baselines and quality gates)
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+<<<<<<< HEAD
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -240,446 +262,181 @@ jobs:
           cache: true
       - name: Unit tests — shard 1 of 8
         run: go test -race -count=1 ./cmd/bench-compare ./cmd/codvian-bench ./cmd/codvian-router ./cmd/release-sbom ./internal/a2a ./internal/adaptive ./internal/apitest ./internal/autorouter ./internal/cache ./internal/growth ./internal/providerref ./scripts
+=======
+>>>>>>> 10d3a1b (gap(G43): add ratchet baselines and quality gates)
 
-  unit-shard-2:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Unit tests — shard 2 of 8
-        run: go test -race -count=1 ./internal/capability ./internal/catalog ./internal/cataudit ./internal/chaos ./internal/coalescing ./internal/compress ./internal/compress/evalharness ./internal/config ./internal/costbench
-
-  unit-shard-3:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Unit tests — shard 3 of 8
-        run: go test -race -count=1 ./internal/crypto ./internal/degrade ./internal/egress ./internal/eval ./internal/feedback ./internal/files ./internal/gctune ./internal/guardrails ./internal/guardrails/redteam
-
-  unit-shard-4:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Unit tests — shard 4 of 8
-        run: go test -race -count=1 ./internal/health ./internal/learned ./internal/ledger ./internal/mcp ./internal/mcptools ./internal/metrics ./internal/modality ./internal/modelsync
-
-  unit-shard-5:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Unit tests — shard 5 of 8
-        run: go test -race -count=1 ./internal/noauth ./internal/oauth ./internal/oauth/providers ./internal/observability ./internal/org ./internal/plugins ./internal/prebudget ./internal/provider
-
-  unit-shard-6:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Unit tests — shard 6 of 8
-        run: go test -race -count=1 ./internal/providerlogin ./internal/quota ./internal/readiness ./internal/reasoning ./internal/relay ./internal/release ./internal/responses ./internal/router
-
-  unit-shard-7:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Unit tests — shard 7 of 8
-        run: go test -race -count=1 ./internal/routetrace ./internal/scoring ./internal/server ./internal/sla ./internal/stage ./internal/strategy ./internal/strategytree ./internal/tokencount
-
-  unit-shard-8:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Unit tests — shard 8 of 8
+<<<<<<< HEAD
+      - name: Run the pr-evidence gate
         env:
-          CODVIAN_WEBEXEC_NO_SANDBOX: "1"
-        run: go test -race -count=1 ./cmd/codvian-liveeval ./internal/cli ./internal/cli/gen_api_wrappers ./internal/evalharness ./internal/translate ./internal/translate/webtool ./internal/tray ./internal/webexec ./internal/webhooks ./internal/webhooks/integrations ./internal/wire ./web
-
-  # --- integration: real Redis + mock upstream, end-to-end request path.
-  # Runs the live Redis persistence test (fails on skip) and then drives a
-  # scripted request through the router with its semantic layer pointed at
-  # Redis, asserting Redis actually received persisted entries.
-  integration:
-    runs-on: ubuntu-24.04
-    services:
-      redis:
-        image: redis:7.4.2
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash scripts/check-pr-evidence.sh
+=======
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.5"
+          go-version: "1.27.4"
           cache: true
-      - name: Live Redis persistence test (fail on skip)
+
+      - name: Coverage ratchet (total statement coverage)
+        run: bash scripts/check-coverage.sh
+
+  complexity-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Complexity ratchet (max cyclomatic complexity)
+        run: bash scripts/check-complexity.sh
+
+  duplication-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Duplication ratchet (line-based clone coverage)
+        run: bash scripts/check-duplication.sh
+
+  deadcode-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Install staticcheck (pinned; built by this job's Go toolchain)
+        run: go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
+
+      - name: Dead-code ratchet (staticcheck U1000)
+        run: bash scripts/check-deadcode.sh
+
+  mutation-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Install gremlins (pinned mutation tool, same pin as G39)
+        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
+
+      - name: Mutation ratchet (gremlins killed rate)
+        run: bash scripts/check-mutation.sh
+
+  docs-sync-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Docs-sync gate (regenerate from the guard route table; fail on diff)
+        run: bash scripts/check-docs-sync.sh
+
+  i18n-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: i18n gate (new user-facing dashboard strings must be tracked)
+        run: bash scripts/check-i18n.sh
+
+  vuln-ratchet-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      - name: Install govulncheck (pinned, same pin as supply-chain)
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+
+      - name: Vulnerability ratchet (any increase fails)
+        run: bash scripts/check-vuln-ratchet.sh
+
+  pr-policy-gate:
+    # Only meaningful for a pull request: a push has no PR body.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Write the PR body to a file
         env:
-          CODVIAN_TEST_REDIS_ADDR: 127.0.0.1:6379
-        run: |
-          out="$(go test -count=1 -v -run 'TestB2RedisLive' ./internal/cache/ 2>&1)"
-          echo "$out"
-          if ! echo "$out" | grep -q -- '--- PASS: TestB2RedisLive'; then
-            echo "FAIL: the live Redis test did not PASS. A skip or a missing server proves nothing."
-            exit 1
-          fi
-      - name: Server + Redis + mock upstream end-to-end request path
-        run: python3 scripts/ci-request-path.py --mode integration --redis 127.0.0.1:6379
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
 
-  # --- e2e: scripted >=10 live API calls (login, provider add with a mock
-  # key, chat completions, dashboard/model feeds), every expected call
-  # asserting HTTP 200 on the real request path.
-  e2e:
+      - name: PR-policy gate (required template sections)
+        run: bash scripts/check-pr-policy.sh "$RUNNER_TEMP/pr-body.md"
+
+  baseline-gate:
+    # Umbrella: recomputes every tree metric and fails if any is worse than
+    # the recorded baseline. Runs the same gate scripts above so a local
+    # `bash scripts/check-baseline.sh` and this job agree.
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Scripted end-to-end request path (>=10 API calls, HTTP 200 each)
-        run: python3 scripts/ci-request-path.py --mode e2e
 
-  # --- security: offline secret scan + pinned govulncheck + dependency
-  # audit. Everything here is a hard gate (no swallowed failures).
-  security:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.5"
+          go-version: "1.27.4"
           cache: true
-      - name: Secret scan (offline, fail-closed)
-        run: bash scripts/check-secrets.sh
-      - name: govulncheck dependency scan (pinned v1.10.0)
+
+      - name: Install the pinned quality tools
         run: |
+          go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
+          go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          set +e
-          govulncheck -format text ./... > /tmp/govulncheck.txt 2>&1
-          rc=$?
-          set -e
-          echo "=== govulncheck output (exit $rc) ==="
-          cat /tmp/govulncheck.txt
-          case "$rc" in
-            0) echo "PASS: govulncheck found no known vulnerabilities" ;;
-            3) echo "FAIL: govulncheck reported reachable vulnerabilities"; exit 1 ;;
-            *) echo "FAIL: govulncheck could not complete (exit $rc — tool/network/DB failure); refusing to report this as a clean scan"; exit 1 ;;
-          esac
-      - name: Dependency audit (go mod verify)
-        run: go mod verify
 
-  # --- ecosystem: build the container image, run the binary from it, and
-  # check scripts/install.sh parses and its download template is a release
-  # path. Offline apart from the image pull/build.
-  ecosystem:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build the container image
-        run: docker build -t codvian-router:ecosystem .
-      - name: Run the binary from the image
-        run: docker run --rm --entrypoint /usr/local/bin/codvian-router codvian-router:ecosystem --help >/dev/null
-      - name: install.sh parses cleanly
-        run: sh -n scripts/install.sh
-      - name: install.sh download URL template points at a release path
-        run: |
-          set -euo pipefail
-          tmpl="$(grep -o 'https://github.com/[^"}]*releases/download' scripts/install.sh | head -n1)"
-          echo "download template: $tmpl"
-          case "$tmpl" in
-            https://github.com/*/releases/download) echo "PASS: download template is a release path" ;;
-            *) echo "FAIL: install.sh download template is not a release path: $tmpl"; exit 1 ;;
-          esac
-          grep -qF 'codvian-router_${TAG#v}_${GOOS}_${GOARCH}.tar.gz' scripts/install.sh \
-            || { echo "FAIL: install.sh asset-name template drifted from the release naming"; exit 1; }
-          echo "PASS: asset-name template matches the release naming"
-
-  # --- sonarqube: runs the scan ONLY when SONAR_TOKEN is present; with no
-  # secret it prints "sonarqube skipped: SONAR_TOKEN absent" and succeeds.
-  # It never fails on an absent secret. The scanner action is pinned to a
-  # tagged release commit SHA like every other action here.
-  sonarqube:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Detect SONAR_TOKEN
-        id: sonar_token
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: |
-          if [ -n "${SONAR_TOKEN:-}" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "sonarqube skipped: SONAR_TOKEN absent"
-          fi
-      - name: SonarQube analysis (only when SONAR_TOKEN is present)
-        if: steps.sonar_token.outputs.present == 'true'
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-
-  # --- coverage (blocking): full suite with a coverage profile; FAILS when
-  # total statement coverage drops below the 60% floor recorded here and in
-  # CONTRIBUTING.md; uploads coverage.out as an artifact either way.
-  coverage:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Run the full suite with a coverage profile
-        env:
-          # The chromedp browser-driver tests launch real headless Chrome;
-          # on the GitHub runner the default sandbox cannot start, so the
-          # driver opts into --no-sandbox for CI only (see browser.go) —
-          # the same env the unit shards carry.
-          CODVIAN_WEBEXEC_NO_SANDBOX: "1"
-        run: go test ./... -coverprofile=coverage.out -count=1
-      - name: Fail when total statement coverage < 60%
-        run: |
-          total="$(go tool cover -func=coverage.out | awk '/^total:/ {print $3}' | tr -d '%')"
-          echo "total statement coverage: ${total}%"
-          awk -v t="$total" 'BEGIN { if (t+0 < 60) { printf "FAIL: total coverage %.1f%% is below the 60%% floor\n", t; exit 1 } printf "PASS: total coverage %.1f%% >= 60%% floor\n", t }'
-      - name: Upload coverage profile
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
-        with:
-          name: coverage
-          path: coverage.out
-
-  # --- install-smoke: build a release-shaped tarball, serve it locally, and
-  # install it with the real scripts/install.sh (checksum-verified), then run
-  # the installed binary. Proves the installer works end to end.
-  install-smoke:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Build a release-shaped artifact for the installer
-        run: |
-          set -euo pipefail
-          mkdir -p dist/publish/v0.1.0
-          go build -buildvcs=false -o dist/codvian-router ./cmd/codvian-router
-          tar -C dist -czf dist/publish/v0.1.0/codvian-router_0.1.0_linux_amd64.tar.gz codvian-router
-          ( cd dist/publish/v0.1.0 && sha256sum codvian-router_0.1.0_linux_amd64.tar.gz > checksums.txt )
-      - name: Serve the artifacts over localhost
-        run: |
-          python3 -m http.server 8099 --directory dist/publish >/dev/null 2>&1 &
-          echo $! > /tmp/install-httpd.pid
-          sleep 1
-      - name: Install with scripts/install.sh against the local release
-        run: |
-          set -euo pipefail
-          PREFIX="$PWD/dist/prefix" \
-          CODVIAN_ROUTER_DOWNLOAD_BASE_URL="http://127.0.0.1:8099" \
-          CODVIAN_ROUTER_ALLOW_NON_TTY=1 \
-            sh scripts/install.sh v0.1.0
-          test -x dist/prefix/bin/codvian-router
-          dist/prefix/bin/codvian-router --help >/dev/null
-          echo "PASS: install.sh installed codvian-router and the binary runs"
-      - name: Stop the artifact server
-        if: always()
-        run: kill "$(cat /tmp/install-httpd.pid)" 2>/dev/null || true
-
-  # --- docker-candidate: the release-shaped container. Builds the image,
-  # asserts it runs as non-root, verifies both binaries are present, and
-  # boots the container to a live /healthz 200 on a published port.
-  docker-candidate:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build the candidate image
-        run: docker build -t codvian-router:candidate .
-      - name: The image runs as non-root
-        run: |
-          set -euo pipefail
-          user="$(docker inspect -f '{{.Config.User}}' codvian-router:candidate)"
-          echo "image user: ${user:-<unset>}"
-          case "$user" in
-            *nonroot*|*65532*) echo "PASS: image runs as non-root ($user)" ;;
-            "") echo "FAIL: image sets no non-root USER"; exit 1 ;;
-            *) echo "FAIL: image USER is not non-root: $user"; exit 1 ;;
-          esac
-      - name: The image carries the router and the healthcheck helper
-        run: |
-          set -euo pipefail
-          docker create --name cv-probe codvian-router:candidate >/dev/null
-          docker export cv-probe | tar -t > /tmp/image-files.txt
-          docker rm cv-probe >/dev/null
-          grep -qx 'usr/local/bin/codvian-router' /tmp/image-files.txt || { echo "FAIL: router binary missing from the image"; exit 1; }
-          grep -qx 'usr/local/bin/codvian-router-healthcheck' /tmp/image-files.txt || { echo "FAIL: healthcheck helper missing from the image"; exit 1; }
-          echo "PASS: image carries the router + healthcheck binaries"
-      - name: Boot the candidate container and probe /healthz
-        run: |
-          set -euo pipefail
-          cid="$(docker run -d -p 127.0.0.1:21080:21080 --entrypoint /usr/local/bin/codvian-router codvian-router:candidate serve --listen 0.0.0.0:21080)"
-          echo "container: $cid"
-          ok=0
-          for _ in $(seq 1 30); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:21080/healthz || true)"
-            if [ "$code" = "200" ]; then ok=1; break; fi
-            sleep 1
-          done
-          docker logs "$cid" || true
-          docker rm -f "$cid" >/dev/null
-          [ "$ok" = "1" ] || { echo "FAIL: the candidate container never answered /healthz 200"; exit 1; }
-          echo "PASS: candidate container answered /healthz 200"
-
-  # --- catalog-drift: the deterministic, offline slice of the catalog
-  # audit. Runs the CLI's catalog listing live and the catalog's own
-  # pin/model-coverage/deprecation drift tests, so a catalog edit that
-  # breaks the pinned expectations fails here. (The full models.dev audit
-  # needs the network and is run by hand / in its own slice, not here.)
-  catalog-drift:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: catalog list runs against the compiled-in catalog
-        run: go run ./cmd/codvian-router catalog list > /tmp/catalog-list.txt && wc -l /tmp/catalog-list.txt
-      - name: Catalog drift tests (pins, model coverage, deprecations)
-        run: go test -count=1 -v -run 'Catalog|Pin|Pins|Retired|Static|Drift' ./internal/catalog/ ./internal/cataudit/
-
-  # --- lint: formatting + vet as a fast standalone gate.
-  lint:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: gofmt lists no unformatted files
-        run: |
-          out="$(gofmt -l cmd internal)"
-          if [ -n "$out" ]; then echo "unformatted files:"; echo "$out"; exit 1; fi
-          echo "PASS: gofmt clean"
-      - name: go vet ./...
-        run: go vet ./...
-
-  # --- docs: the CLI-docs consistency tests (README counts, help text).
-  docs:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: CLI docs consistency tests
-        run: go test -count=1 -v -run 'TestCLIDocs' ./cmd/codvian-router/
-
-  # --- sbom: generate and self-check the SBOM, offline.
-  sbom:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Generate + validate the SBOM
-        run: |
-          python3 scripts/sbom.py --out /tmp/sbom.json
-          python3 scripts/sbom.py --self-check
-          echo "SBOM components: $(python3 -c 'import json;print(len(json.load(open("/tmp/sbom.json"))["components"]))')"
-
-  # --- otel: the tagged observability sources only compile with -tags otel;
-  # this gate builds them and runs the tagged test package.
-  otel:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Build with the otel tag
-        run: go build -tags otel ./...
-      - name: Test the observability package with the otel tag
-        run: go test -tags otel -count=1 ./internal/observability/
-
-  # --- policy: the whole-tree naming gate and the spawn-capable
-  # route-classification gate, both as standalone hard gates.
-  policy:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Whole-tree naming gate
-        run: git ls-files -z | tr '\0' '\n' | python3 scripts/check-naming.py
-      - name: Spawn-capable route classification gate
-        run: sh scripts/check-route-guard.sh
+      - name: Run the umbrella baseline check
+        run: bash scripts/check-baseline.sh
+>>>>>>> 4f382a1 (gap(G43): add ratchet baselines and quality gates)
