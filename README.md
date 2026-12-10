@@ -25,6 +25,7 @@ what to do when one goes down.
 **Contents** ·
 [What this is](#what-this-is) ·
 [Why people use it](#why-people-use-it) ·
+[The Promise](#the-promise) ·
 [Features](#feature-overview) ·
 [Architecture](#architecture) ·
 [Routing](#routing-engine) ·
@@ -85,6 +86,40 @@ for the request you made. State lives in a local SQLite ledger.
 - **Honest by construction.** A route that cannot do what its settings
   imply answers `501`, and a static audit (`scripts/audit-fake.sh`) fails
   the build if a known fake comes back.
+
+## The Promise
+
+Concrete commitments, each already true in the code today, each beside
+the file that proves it:
+
+- **Local-first, one binary, no runtime dependency.** Codvian Router is
+  a single Go binary with nothing else to install beside it: the build
+  sets `CGO_ENABLED=0` and the local ledger uses a pure-Go SQLite
+  driver, so there is no separate database, sidecar or service to run.
+  Proof: `Makefile` (the `CGO_ENABLED=0` build target), `Dockerfile`
+  ("Static binary: CGO_ENABLED=0 … a pure-Go SQLite driver").
+- **No provider key is ever bundled.** You pick a provider, add your own
+  key, and the router live-tests that key against the provider before it
+  will route; the catalog stores only documented key *prefixes*, never a
+  key. Proof: `internal/server/providers_add.go` (the add path runs a
+  live key test whose `/v1/models` probe is the source of truth for the
+  model list), `internal/provider/registry.go` ("key test failed for …"),
+  `internal/catalog/catalog.go` (`KeyPrefix` documents the shape only).
+- **Honest empty states, never fake data.** A setting that was never
+  honoured answers `501 feature_unavailable` instead of pretending, the
+  dashboard renders honest empty states rather than invented numbers,
+  and a static audit fails the build if a known fake is reintroduced.
+  Proof: `internal/server/unavailable_routes.go`, `web/index.html`
+  ("Honest empty states — never invented numbers"),
+  `scripts/audit-fake.sh`.
+- **The zero-spend guarantee fails closed.** In `zero-spend` mode a
+  candidate is dialled only when a live quota check verifies it is free
+  right now; anything unverified is excluded, and a request with no
+  verified candidate is refused instead of spending — it never silently
+  falls back to a paid provider. The fail-closed exclusion is built into
+  the mode with no new flag and no config field to weaken it, so the
+  refusal cannot be switched off. Proof: `internal/router/zerospend.go`,
+  `internal/router/a15_phase4_test.go`.
 
 ## Feature overview
 
