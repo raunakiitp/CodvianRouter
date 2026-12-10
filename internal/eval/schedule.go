@@ -213,6 +213,38 @@ type Run struct {
 	// CostKnown mirrors CostUSD != nil (the priced-total indicator the
 	// spend view reads).
 	CostKnown bool `json:"cost_known"`
+	// QualityFloor is the recorded outcome of the team quality-floor
+	// check applied before this run was dispatched. It is set whenever
+	// a floor was actually in force — the schedule is bound to a team
+	// whose MinEvalQuality is > 0 and the schedule names a model — and
+	// nil when no floor applied, so a run the floor refused (status
+	// "blocked") is distinguishable from a run that never started (no
+	// run record at all) and from a run with no floor to enforce.
+	QualityFloor *QualityFloorOutcome `json:"quality_floor,omitempty"`
+}
+
+// QualityFloorOutcome is the enforcement outcome of one team's minimum
+// eval quality (org.Team.MinEvalQuality) against the model a team-bound
+// schedule was about to evaluate. Floor is the team's floor value in
+// force at dispatch time — the SAME value the interactive routing path
+// enforces (evaluateTeamPolicy reads the same org field); Signal/Known
+// carry the model's latest eval signal at dispatch (Known false = the
+// model had no completed attributed run, which is allowed, mirroring the
+// routing path's "absence of evidence is not failure" rule); Passed is
+// the verdict (true = dispatched, false = blocked).
+type QualityFloorOutcome struct {
+	// TeamID is the org team whose floor was applied.
+	TeamID string `json:"team_id"`
+	// Floor is the team's minimum eval quality in force at dispatch.
+	Floor float64 `json:"floor"`
+	// Signal is the model's latest eval quality signal (mean pass rate
+	// over its recent completed attributed scheduled runs) at dispatch.
+	Signal float64 `json:"signal"`
+	// Known is true when the model had a measured eval signal.
+	Known bool `json:"known"`
+	// Passed is the enforcement verdict: true when the run was allowed,
+	// false when it was blocked below the floor.
+	Passed bool `json:"passed"`
 }
 
 // ModelTokens is one model's engine-reported token usage within a run.
@@ -731,6 +763,19 @@ type Scheduler struct {
 	// Prices is the ledger price book eval spend is priced from. It
 	// is read to decide whether a case's model is priced (Run.CostKnown).
 	Prices ledger.Prices
+	// TeamEvalQualityFloor, when set, resolves a team's minimum eval
+	// quality from the org model (org.Team.MinEvalQuality) — the SAME
+	// floor the interactive routing path enforces. ok is false when the
+	// org store is unavailable, the team does not exist, or the team has
+	// no floor (0 = floor off). Before a team-bound run is dispatched,
+	// the scheduler reads the floor and compares the model's latest eval
+	// signal with the SAME comparison the routing path uses: a measured
+	// signal below the floor blocks the run; a model with NO signal is
+	// allowed. A blocked run is recorded in history with status
+	// "blocked" and its QualityFloor outcome, so it is distinguishable
+	// from a run that never started. Nil means no floor enforcement
+	// (schedulers built without the org wiring behave exactly as before).
+	TeamEvalQualityFloor func(teamID string) (floor float64, ok bool)
 	// runCtx is the context the loop was started with; RunNow launches
 	// its goroutine under it so a shutdown cancels an on-demand run too.
 	// nil before Run starts (RunNow falls back to context.Background).
@@ -885,6 +930,39 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		Model:      sch.Model,
 		StartedAt:  time.Now(),
 		Status:     "running",
+	}
+	// Team quality floor on the scheduler path. Before a team-bound run
+	// is dispatched, the team's minimum eval quality is read from the
+	// org model (via TeamEvalQualityFloor, wired to the same
+	// org.Team.MinEvalQuality the interactive routing path enforces in
+	// evaluateTeamPolicy) and compared with the SAME comparison the
+	// routing path uses: a MEASURED signal below the floor blocks the
+	// run; a model with NO eval signal is allowed (absence of evidence
+	// is not failure). A blocked run is still recorded — status
+	// "blocked", QualityFloor carrying the floor value applied, the
+	// signal seen and the verdict, and the team id — so history
+	// distinguishes a run the floor refused from a run that never
+	// started, and no engine is constructed and no case is executed.
+	if sch.TeamID != "" && sch.Model != "" && s.TeamEvalQualityFloor != nil {
+		floor, hasFloor := s.TeamEvalQualityFloor(sch.TeamID)
+		if hasFloor && floor > 0 {
+			sig := s.Store.ModelSignal(sch.Model, 0)
+			passed := !sig.Known || sig.PassRate >= floor
+			run.QualityFloor = &QualityFloorOutcome{
+				TeamID: sch.TeamID,
+				Floor:  floor,
+				Signal: sig.PassRate,
+				Known:  sig.Known,
+				Passed: passed,
+			}
+			if !passed {
+				run.FinishedAt = time.Now()
+				run.Status = "blocked"
+				run.Error = fmt.Sprintf("eval: model %s eval quality %.3f below team %s floor %.3f", sch.Model, sig.PassRate, sch.TeamID, floor)
+				s.recordBlockedRun(run, sch)
+				return
+			}
+		}
 	}
 	// Engine selection is decided SOLELY by the schedule's explicit
 	// UseRealEngine opt-in, never by whether NewEngine happens to be set.
@@ -1067,6 +1145,26 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		default:
 			s.Notify(webhooks.EvalCompletedEvent, sch.ID, run.ID)
 		}
+	}
+}
+
+// recordBlockedRun persists a run the team quality floor refused and
+// notifies the failure channel. The blocked run is a real history row —
+// an operator reading history must see that a scheduled evaluation was
+// due and was refused by the team floor, not silence — but it never ran
+// a case: Total, Passed, tokens and Scored all stay at their zero
+// values, and the outcome lives on Run.QualityFloor. A store write
+// failure is logged, never invented into a run outcome (same discipline
+// as the main path below).
+func (s *Scheduler) recordBlockedRun(run *Run, sch *Schedule) {
+	if _, err := s.Store.AddRun(run); err != nil && s.Logf != nil {
+		s.Logf("eval: could not persist blocked run for schedule %q: %v", sch.ID, err)
+	}
+	if s.Notify != nil {
+		// The run never scored anything because it was refused before
+		// dispatch; the failed event is the honest signal that the
+		// scheduled evaluation did not run.
+		s.Notify(webhooks.EvalRunFailedEvent, sch.ID, run.ID)
 	}
 }
 

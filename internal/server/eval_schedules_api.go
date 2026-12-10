@@ -100,6 +100,24 @@ func (s *Server) EvalModelSignal(model string, limit int) (eval.ModelSignal, boo
 	return sig, sig.Known
 }
 
+// teamEvalQualityFloor resolves a team's minimum eval quality from the
+// org model — the SAME org.Team.MinEvalQuality field evaluateTeamPolicy
+// enforces on the interactive routing path (internal/server/teams.go).
+// ok is false when the org store is unavailable, the team does not
+// exist, or the team has no floor (0 = floor off), so the scheduler
+// applies the floor only when the routing path would have one too.
+func (s *Server) teamEvalQualityFloor(teamID string) (float64, bool) {
+	st, err := s.ensureOrgStore()
+	if err != nil || st == nil {
+		return 0, false
+	}
+	team, ok := st.Team(teamID)
+	if !ok || team == nil || team.MinEvalQuality <= 0 {
+		return 0, false
+	}
+	return team.MinEvalQuality, true
+}
+
 // evalNotify forwards an eval scheduler event (eval.completed /
 // eval.run.failed / eval.regression) to the webhook dispatcher as
 // {schedule_id, run_id}. A nil dispatcher is a no-op. Named (not an
@@ -147,6 +165,11 @@ func (s *Server) startEvalScheduler() {
 		Store:     st.store,
 		NewEngine: func() eval.Engine { return eng },
 		Notify:    s.evalNotify,
+		// G37: the scheduler path now enforces the team quality
+		// floor exactly like the routing path: the SAME floor value
+		// (org.Team.MinEvalQuality) and the SAME comparison, read
+		// per dispatch. See teamEvalQualityFloor below.
+		TeamEvalQualityFloor: s.teamEvalQualityFloor,
 		// Eval spend lands in the ledger, priced from the same price
 		// book every request is priced from. Each case's usage is
 		// recorded as eval spend (Kind = ledger.KindEval) under the
