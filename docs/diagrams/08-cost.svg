@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Cost view — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Cost view</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">per-key cost accounting from the ledger</text>
+<g class="rise">
+  <rect x="40" y="110" width="260" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="40" y="110" width="6" height="90" rx="3" fill="#6ea8fe"/>
+  <text x="60" y="144" fill="#8aa0c8" font-size="13">requests priced</text>
+  <text x="60" y="186" fill="#e8eefc" font-size="30" font-weight="700">7</text>
+</g><g class="rise">
+  <rect x="320" y="110" width="260" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="320" y="110" width="6" height="90" rx="3" fill="#b692f6"/>
+  <text x="340" y="144" fill="#8aa0c8" font-size="13">billing window</text>
+  <text x="340" y="186" fill="#e8eefc" font-size="30" font-weight="700">day</text>
+</g><g class="rise">
+  <rect x="600" y="110" width="320" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="600" y="110" width="6" height="90" rx="3" fill="#5bd6a0"/>
+  <text x="620" y="144" fill="#8aa0c8" font-size="13">total priced cost / tokens</text>
+  <text x="620" y="186" fill="#e8eefc" font-size="30" font-weight="700">$0.0000 · 75</text>
+</g><text x="40" y="250" fill="#e8eefc" font-size="14" font-weight="600">Cost by gateway key (GET /api/analytics/costs)</text><g>
+  <text x="40" y="275" fill="#9fb3d8" font-size="13">gk_a86f54181696f8cd</text>
+  <text x="760" y="275" fill="#e8eefc" font-size="13" text-anchor="end">3 req · 15 tok · $0.0000</text>
+  <rect x="40" y="282" width="720" height="20" rx="4" fill="#f2b04a" opacity="0.16"/>
+  <rect x="40" y="282" height="20" rx="4" fill="#f2b04a">
+    <animate attributeName="width" from="0" to="240" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="319" fill="#9fb3d8" font-size="13">gk_a86f54181696f8cd</text>
+  <text x="760" y="319" fill="#e8eefc" font-size="13" text-anchor="end">3 req · 45 tok · $0.0000</text>
+  <rect x="40" y="326" width="720" height="20" rx="4" fill="#f2b04a" opacity="0.16"/>
+  <rect x="40" y="326" height="20" rx="4" fill="#f2b04a">
+    <animate attributeName="width" from="0" to="720" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="363" fill="#9fb3d8" font-size="13">gk_a86f54181696f8cd</text>
+  <text x="760" y="363" fill="#e8eefc" font-size="13" text-anchor="end">1 req · 15 tok · $0.0000</text>
+  <rect x="40" y="370" width="720" height="20" rx="4" fill="#f2b04a" opacity="0.16"/>
+  <rect x="40" y="370" height="20" rx="4" fill="#f2b04a">
+    <animate attributeName="width" from="0" to="240" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><circle r="6" fill="#f2b04a"><animateMotion dur="3.2s" repeatCount="indefinite" path="M860,150 C840,300 860,410 840,478"/></circle>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /api/analytics/costs — per-key request/token/cost rows read live.</text>
+</svg>

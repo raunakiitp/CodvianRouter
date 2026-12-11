@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Add-key flow — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Add-key flow</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">a provider key added live, tested before it is stored</text>
+<g class="rise">
+  <rect x="40" y="130" width="190" height="96" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="40" y="130" width="190" height="6" rx="3" fill="#6ea8fe"/>
+  <text x="56" y="164" fill="#e8eefc" font-size="15" font-weight="600">1. Add provider</text>
+  <text x="56" y="186" fill="#8aa0c8" font-size="12">POST /api/providers</text>
+</g><g class="rise">
+  <rect x="275" y="130" width="190" height="96" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="275" y="130" width="190" height="6" rx="3" fill="#f2b04a"/>
+  <text x="291" y="164" fill="#e8eefc" font-size="15" font-weight="600">2. Live key test</text>
+  <text x="291" y="186" fill="#8aa0c8" font-size="12">GET /v1/models upstream</text>
+</g><g class="rise">
+  <rect x="510" y="130" width="190" height="96" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="510" y="130" width="190" height="6" rx="3" fill="#b692f6"/>
+  <text x="526" y="164" fill="#e8eefc" font-size="15" font-weight="600">3. Store the key</text>
+  <text x="526" y="186" fill="#8aa0c8" font-size="12">Vault-sealed, never returned</text>
+</g><g class="rise">
+  <rect x="745" y="130" width="175" height="96" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="745" y="130" width="175" height="6" rx="3" fill="#5bd6a0"/>
+  <text x="761" y="164" fill="#e8eefc" font-size="15" font-weight="600">4. Route</text>
+  <text x="761" y="186" fill="#8aa0c8" font-size="12">registry + engine wiring</text>
+</g><line class="flow" x1="232" y1="178" x2="273" y2="178" stroke="#6ea8fe" stroke-width="2"/>
+  <polygon points="273,172 285,178 273,184" fill="#6ea8fe"/><line class="flow" x1="467" y1="178" x2="508" y2="178" stroke="#f2b04a" stroke-width="2"/>
+  <polygon points="508,172 520,178 508,184" fill="#f2b04a"/><line class="flow" x1="702" y1="178" x2="743" y2="178" stroke="#b692f6" stroke-width="2"/>
+  <polygon points="743,172 755,178 743,184" fill="#b692f6"/><circle r="6" fill="#6ea8fe"><animateMotion dur="3.0s" repeatCount="indefinite" path="M232,178 L745,178"/></circle><g class="rise">
+  <rect x="40" y="270" width="880" height="200" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <text x="64" y="304" fill="#e8eefc" font-size="15" font-weight="600">Real 201 response from POST /api/providers</text>
+  <text x="64" y="336" fill="#8aa0c8" font-size="13">name       mock-a</text>
+  <text x="64" y="360" fill="#8aa0c8" font-size="13">id         prov_0c64c4bce2df8f73</text>
+  <text x="64" y="384" fill="#8aa0c8" font-size="13">wire_format openai · verification unverified · enabled true</text>
+  <text x="64" y="408" fill="#8aa0c8" font-size="13">models discovered from the live probe: bench-model</text>
+  <text x="64" y="432" fill="#5bd6a0" font-size="13" font-weight="600">routing_live: true — routes immediately</text>
+  <circle cx="884" cy="304" r="7" fill="#5bd6a0" class="pulse"/>
+</g>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: the 201 body the gateway returned to POST /api/providers (key tested against the upstream mock).</text>
+</svg>

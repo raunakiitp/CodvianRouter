@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Dashboard home — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Dashboard home</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">8 requests in the last 24h  ·  GET /dashboard/overview</text>
+<g class="rise">
+  <rect x="40" y="110" width="200" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="40" y="110" width="6" height="90" rx="3" fill="#6ea8fe"/>
+  <text x="60" y="144" fill="#8aa0c8" font-size="13">requests</text>
+  <text x="60" y="186" fill="#e8eefc" font-size="30" font-weight="700">8</text>
+</g><g class="rise">
+  <rect x="260" y="110" width="200" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="260" y="110" width="6" height="90" rx="3" fill="#5bd6a0"/>
+  <text x="280" y="144" fill="#8aa0c8" font-size="13">ok</text>
+  <text x="280" y="186" fill="#e8eefc" font-size="30" font-weight="700">6</text>
+</g><g class="rise">
+  <rect x="480" y="110" width="200" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="480" y="110" width="6" height="90" rx="3" fill="#ff6b6b"/>
+  <text x="500" y="144" fill="#8aa0c8" font-size="13">errors</text>
+  <text x="500" y="186" fill="#e8eefc" font-size="30" font-weight="700">2</text>
+</g><g class="rise">
+  <rect x="700" y="110" width="220" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="700" y="110" width="6" height="90" rx="3" fill="#b692f6"/>
+  <text x="720" y="144" fill="#8aa0c8" font-size="13">total tokens</text>
+  <text x="720" y="186" fill="#e8eefc" font-size="30" font-weight="700">90</text>
+</g><g class="rise">
+  <rect x="40" y="220" width="200" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="40" y="220" width="6" height="90" rx="3" fill="#6ea8fe"/>
+  <text x="60" y="254" fill="#8aa0c8" font-size="13">prompt tokens</text>
+  <text x="60" y="296" fill="#e8eefc" font-size="30" font-weight="700">60</text>
+</g><g class="rise">
+  <rect x="260" y="220" width="200" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="260" y="220" width="6" height="90" rx="3" fill="#5bd6a0"/>
+  <text x="280" y="254" fill="#8aa0c8" font-size="13">completion tokens</text>
+  <text x="280" y="296" fill="#e8eefc" font-size="30" font-weight="700">30</text>
+</g><g class="rise">
+  <rect x="480" y="220" width="200" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="480" y="220" width="6" height="90" rx="3" fill="#f2b04a"/>
+  <text x="500" y="254" fill="#8aa0c8" font-size="13">cache hits</text>
+  <text x="500" y="296" fill="#e8eefc" font-size="30" font-weight="700">1</text>
+</g><g class="rise">
+  <rect x="700" y="220" width="220" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="700" y="220" width="6" height="90" rx="3" fill="#b692f6"/>
+  <text x="720" y="254" fill="#8aa0c8" font-size="13">mean latency ms</text>
+  <text x="720" y="296" fill="#e8eefc" font-size="30" font-weight="700">35.2</text>
+</g><text x="40" y="352" fill="#e8eefc" font-size="14" font-weight="600">Token split (live)</text><g>
+  <text x="40" y="377" fill="#9fb3d8" font-size="13">prompt</text>
+  <text x="600" y="377" fill="#e8eefc" font-size="13" text-anchor="end">60</text>
+  <rect x="40" y="384" width="560" height="20" rx="4" fill="#6ea8fe" opacity="0.16"/>
+  <rect x="40" y="384" height="20" rx="4" fill="#6ea8fe">
+    <animate attributeName="width" from="0" to="560" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="417" fill="#9fb3d8" font-size="13">completion</text>
+  <text x="600" y="417" fill="#e8eefc" font-size="13" text-anchor="end">30</text>
+  <rect x="40" y="424" width="560" height="20" rx="4" fill="#5bd6a0" opacity="0.16"/>
+  <rect x="40" y="424" height="20" rx="4" fill="#5bd6a0">
+    <animate attributeName="width" from="0" to="280" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><circle r="6" fill="#f2b04a"><animateMotion dur="3.4s" repeatCount="indefinite" path="M632,140 C700,180 700,300 640,420"/></circle><text x="636" y="452" fill="#8aa0c8" font-size="12">live KPI feed</text>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /dashboard/overview on the running gateway — request/token/cache counters read live, nothing staged.</text>
+</svg>

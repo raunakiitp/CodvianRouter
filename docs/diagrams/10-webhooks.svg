@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Webhooks view — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Webhooks view</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">registered webhook endpoints</text>
+<g class="rise">
+  <rect x="40" y="120" width="300" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="40" y="120" width="6" height="90" rx="3" fill="#6ea8fe"/>
+  <text x="60" y="154" fill="#8aa0c8" font-size="13">webhooks registered</text>
+  <text x="60" y="196" fill="#e8eefc" font-size="30" font-weight="700">0</text>
+</g><g class="rise">
+  <rect x="40" y="240" width="880" height="200" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <text x="64" y="286" fill="#8aa0c8" font-size="16">No webhooks registered yet — honest empty state.</text>
+  <text x="64" y="318" fill="#8aa0c8" font-size="13">Register one with POST /api/webhooks; deliveries are signed and retried.</text>
+  <circle cx="884" cy="286" r="7" fill="#f2b04a"><animate attributeName="r" values="7;11;7" dur="2.2s" repeatCount="indefinite"/></circle>
+</g><circle r="6" fill="#6ea8fe"><animateMotion dur="3.0s" repeatCount="indefinite" path="M380,160 C520,200 620,260 760,320"/></circle>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /api/webhooks — the live registration count; an empty store is shown as empty.</text>
+</svg>

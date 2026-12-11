@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Usage view — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Usage view</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">traffic totals · cache hits 1 · mean latency 32.9 ms</text>
+<g class="rise">
+  <rect x="40" y="110" width="200" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="40" y="110" width="6" height="90" rx="3" fill="#6ea8fe"/>
+  <text x="60" y="144" fill="#8aa0c8" font-size="13">requests</text>
+  <text x="60" y="186" fill="#e8eefc" font-size="30" font-weight="700">7</text>
+</g><g class="rise">
+  <rect x="260" y="110" width="200" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="260" y="110" width="6" height="90" rx="3" fill="#5bd6a0"/>
+  <text x="280" y="144" fill="#8aa0c8" font-size="13">ok</text>
+  <text x="280" y="186" fill="#e8eefc" font-size="30" font-weight="700">5</text>
+</g><g class="rise">
+  <rect x="480" y="110" width="200" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="480" y="110" width="6" height="90" rx="3" fill="#ff6b6b"/>
+  <text x="500" y="144" fill="#8aa0c8" font-size="13">errors</text>
+  <text x="500" y="186" fill="#e8eefc" font-size="30" font-weight="700">2</text>
+</g><g class="rise">
+  <rect x="700" y="110" width="220" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="700" y="110" width="6" height="90" rx="3" fill="#b692f6"/>
+  <text x="720" y="144" fill="#8aa0c8" font-size="13">total tokens</text>
+  <text x="720" y="186" fill="#e8eefc" font-size="30" font-weight="700">75</text>
+</g><text x="40" y="250" fill="#e8eefc" font-size="14" font-weight="600">Requests by provider (last 30d)</text><text x="40" y="300" fill="#8aa0c8" font-size="14">No provider traffic recorded yet — empty state.</text><circle r="6" fill="#5bd6a0"><animateMotion dur="3.4s" repeatCount="indefinite" path="M860,140 C840,280 860,400 840,480"/></circle>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /dashboard/usage — totals and per-provider buckets read live.</text>
+</svg>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Guardrails view — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Guardrails view</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">prompt guardrails — redaction always on, blocking opt-in</text>
+<g class="rise">
+  <rect x="40" y="110" width="220" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="40" y="110" width="6" height="90" rx="3" fill="#6ea8fe"/>
+  <text x="60" y="144" fill="#8aa0c8" font-size="13">checked</text>
+  <text x="60" y="186" fill="#e8eefc" font-size="30" font-weight="700">10</text>
+</g><g class="rise">
+  <rect x="280" y="110" width="220" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="280" y="110" width="6" height="90" rx="3" fill="#f2b04a"/>
+  <text x="300" y="144" fill="#8aa0c8" font-size="13">redacted</text>
+  <text x="300" y="186" fill="#e8eefc" font-size="30" font-weight="700">0</text>
+</g><g class="rise">
+  <rect x="520" y="110" width="220" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="520" y="110" width="6" height="90" rx="3" fill="#ff6b6b"/>
+  <text x="540" y="144" fill="#8aa0c8" font-size="13">blocked</text>
+  <text x="540" y="186" fill="#e8eefc" font-size="30" font-weight="700">0</text>
+</g><g class="rise">
+  <rect x="760" y="110" width="160" height="90" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="760" y="110" width="6" height="90" rx="3" fill="#b692f6"/>
+  <text x="780" y="144" fill="#8aa0c8" font-size="13">patterns</text>
+  <text x="780" y="186" fill="#e8eefc" font-size="30" font-weight="700">65</text>
+</g><text x="40" y="252" fill="#e8eefc" font-size="14" font-weight="600">Blocking toggles (operator config)</text><circle cx="52" cy="278" r="6" fill="#8aa0c8" class="pulse"/><text x="72" y="282" fill="#e8eefc" font-size="14">block_pii: off</text><circle cx="52" cy="308" r="6" fill="#8aa0c8" class="pulse"/><text x="72" y="312" fill="#e8eefc" font-size="14">block_secrets: off</text><circle cx="52" cy="338" r="6" fill="#8aa0c8" class="pulse"/><text x="72" y="342" fill="#e8eefc" font-size="14">block_injection: off</text><text x="480" y="282" fill="#e8eefc" font-size="14" font-weight="600">Detection patterns (live)</text><text x="480" y="312" fill="#8aa0c8" font-size="12">bypass-safety · injection · on</text><text x="480" y="334" fill="#8aa0c8" font-size="12">dan-mode · injection · on</text><text x="480" y="356" fill="#8aa0c8" font-size="12">disregard-instructions · injection · on</text><text x="480" y="378" fill="#8aa0c8" font-size="12">forget-instructions · injection · on</text><text x="480" y="400" fill="#8aa0c8" font-size="12">ignore-instructions · injection · on</text><text x="480" y="422" fill="#8aa0c8" font-size="12">jailbreak · injection · on</text><circle r="6" fill="#f2b04a"><animateMotion dur="3.0s" repeatCount="indefinite" path="M420,140 C460,260 480,380 500,470"/></circle>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /dashboard/guardrails — counters, toggles and pattern list read live.</text>
+</svg>
