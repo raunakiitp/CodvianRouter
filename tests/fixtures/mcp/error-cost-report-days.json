@@ -18,12 +18,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 25,
     "error": {
       "code": -32602,
       "message": "days: must be between 0 (all time) and 365"
-    }
+    },
+    "id": 25,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 25,

@@ -15,12 +15,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 54,
     "error": {
       "code": -32602,
       "message": "name: required"
-    }
+    },
+    "id": 54,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 54,

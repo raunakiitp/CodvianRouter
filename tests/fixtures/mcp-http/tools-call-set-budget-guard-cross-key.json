@@ -20,12 +20,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 19,
     "error": {
       "code": -32602,
-      "message": "mcp: invalid input: key_id \"other-key\" is not the authenticated caller \"gk_b0f2d4df0641a818\" — a gateway key may only read or set its own quota/budget"
-    }
+      "message": "mcp: invalid input: key_id \"other-key\" is not the authenticated caller \"gk_2fb799011b6d331c\" — a gateway key may only read or set its own quota/budget"
+    },
+    "id": 19,
+    "jsonrpc": "2.0"
   },
   "recorded_http_status": 200,
   "assert": {

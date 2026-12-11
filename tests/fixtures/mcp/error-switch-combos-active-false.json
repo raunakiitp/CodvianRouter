@@ -18,12 +18,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 52,
     "error": {
       "code": -32602,
       "message": "mcp: invalid input: combo \"fast\" is not the active combo"
-    }
+    },
+    "id": 52,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 52,

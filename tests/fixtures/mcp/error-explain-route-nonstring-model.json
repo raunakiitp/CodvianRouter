@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 85,
     "error": {
       "code": -32602,
       "message": "model: must be a string"
-    }
+    },
+    "id": 85,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 85,

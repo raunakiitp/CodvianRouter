@@ -19,18 +19,18 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 29,
+    "jsonrpc": "2.0",
     "result": {
       "content": [
         {
-          "text": "{\"created_at\":\"2026-11-19T12:20:44Z\",\"id\":\"b62b4d7f5b72cece\",\"text\":\"prefers dark mode\"}",
+          "text": "{\"created_at\":\"2026-12-10T20:56:43Z\",\"id\":\"33d1e452943a0b19\",\"text\":\"prefers dark mode\"}",
           "type": "text"
         }
       ],
       "structuredContent": {
-        "created_at": "2026-11-19T12:20:44Z",
-        "id": "b62b4d7f5b72cece",
+        "created_at": "2026-12-10T20:56:43Z",
+        "id": "33d1e452943a0b19",
         "text": "prefers dark mode"
       }
     }

@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 10,
     "error": {
       "code": -32602,
       "message": "unavailable: model latency backend is not available over this transport (ledger unavailable) — pick_fastest_model ranks only on measured ledger latency"
-    }
+    },
+    "id": 10,
+    "jsonrpc": "2.0"
   },
   "recorded_http_status": 200,
   "assert": {

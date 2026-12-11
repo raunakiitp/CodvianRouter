@@ -486,6 +486,14 @@ type Server struct {
 	// stdio loop and stops it when the loop returns (see
 	// WithHeartbeatPath).
 	heartbeatPath string
+	// G30 engines, wired by the transport that owns them (see
+	// g30_register.go). A nil engine means this process genuinely
+	// has none: the family's tools answer with an honest "not
+	// wired in this process" error, never an empty-looking success.
+	vault     *VaultIndex
+	game      *GameStore
+	corpus    *CorpusIndex
+	proxypool *ProxyPool
 }
 
 // New builds a Server backed by src. version is reported in

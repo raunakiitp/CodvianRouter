@@ -1845,6 +1845,57 @@ func (s *CCRStore) Get(sha string) (string, bool) {
 	return content, true
 }
 
+// Count returns the number of live (non-expired) markers. Used by
+// the MCP ccr_status tool; an unavailable store is an error, never 0.
+func (s *CCRStore) Count() (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, fmt.Errorf("compress: CCR store unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n int64
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM ccr_markers WHERE created_unix > ?`,
+		time.Now().Add(-CCRTTL).Unix()).Scan(&n)
+	return n, err
+}
+
+// CCRMarkerInfo is one live marker row as ccr_list reports it.
+type CCRMarkerInfo struct {
+	SHA         string `json:"sha"`
+	Bytes       int    `json:"bytes"`
+	CreatedUnix int64  `json:"created_unix"`
+}
+
+// Recent returns up to limit live (non-expired) markers, newest
+// first, with their real sizes and creation times.
+func (s *CCRStore) Recent(limit int) ([]CCRMarkerInfo, error) {
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("compress: CCR store unavailable")
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(
+		`SELECT sha, LENGTH(content), created_unix FROM ccr_markers
+		 WHERE created_unix > ? ORDER BY created_unix DESC LIMIT ?`,
+		time.Now().Add(-CCRTTL).Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CCRMarkerInfo{}
+	for rows.Next() {
+		var m CCRMarkerInfo
+		if err := rows.Scan(&m.SHA, &m.Bytes, &m.CreatedUnix); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // Prune deletes all expired rows. It returns the deleted count.
 func (s *CCRStore) Prune() (int64, error) {
 	if s == nil || s.db == nil {

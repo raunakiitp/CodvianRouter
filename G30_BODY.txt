@@ -1,0 +1,53 @@
+# gap(G30): expand MCP tools to 110
+
+## Steps
+
+1. **Vault family (22 tools)** — new real on-disk engine `VaultIndex` (`internal/mcp/g30_vault.go`): walks a configured vault root (env `CODVIAN_VAULT_ROOT`, wired via `WithVaultIndex`), parses every `.md` file (frontmatter, headings, tags, `[[wikilinks]]`, tasks) and rebuilds the index at call time. Tools: status, search, grep, note read/list/create/update/append/delete, tags, tag notes, links, backlinks, graph, headings, frontmatter, recent, folders, folder notes, tasks, daily, reindex. Writes are real file writes; the index is re-walked on every call so empty vaults read as empty.
+2. **Knowledge-base family (6 tools)** — real REST client (`g30_network.go`) with token/endpoint from env (`KB_TOKEN`, `KB_API_BASE`): search, page read, child blocks, database query, page create, comments. Without a token the tools refuse honestly; the API reply is passed through unchanged.
+3. **Gamification family (8 tools)** — new real persisted event store `GameStore` (`g30_gamification.go`): JSON-file event log under the data dir; points/badges/streaks/leaderboard/stats computed from the recorded events with the rule table surfaced by `gamification_rules`. Record/reset really persist.
+4. **Plugins family (8 tools)** — over the REAL in-process registry (`internal/plugins.Registry.Snapshot()`), exposed through a new optional `Source` capability (`MCPPluginStats`, implemented by the serve-mode Source). list/get/hook counts/recent/health/errors/adapters/summary are live counters; a process with no registry (stdio) reports that honestly.
+5. **Pool family (6 tools)** — over the REAL ledger (`ListQuotaPools`, `GetQuotaPool`, `PoolsForKey`, `PoolKeyDimensionUsage`, `PoolSaturationByWindow`, `ListQuotaSchedules`, `ResolveActiveSchedule`) through the new optional `QuotaPoolSource` capability, implemented by BOTH the serve-mode Source (live ledger) and the stdio Source (its own lazily-opened ledger). This closes the exact gap named in docs/decisions/a5-r7-families.md (pools/schedules now carry dimensions, allocations and a live schedule verdict — no hardcoded "unknown").
+6. **Local corpus family (3 tools)** — new real engine `CorpusIndex` (`g30_corpus.go`): ingests real files/directories of text into a persisted JSON index under the data dir; search scores by term frequency with real snippets; stats read the index.
+7. **Repo family (3 tools)** — real code-hosting REST client (`REPO_API_BASE`, optional `REPO_TOKEN`): file read (base64-decoded), issue list, repository search.
+8. **Web family (3 tools)** — `web_fetch` is a real bounded HTTP GET with HTML text extraction; `web_search` hits the real configured search endpoint (`WEB_SEARCH_API_BASE`, default the DuckDuckGo HTML endpoint) and parses real results; `social_search` is a real client for the social platform's recent-search API (`SOCIAL_TOKEN`, `SOCIAL_API_BASE`).
+9. **Proxy family (3 tools)** — new real engine `ProxyPool` (`g30_infra.go`): endpoints from `CODVIAN_PROXY_ENDPOINTS`; `proxy_check` really dials HTTP through each proxy and records measured latency/health; proxy URLs are reported scheme+host only (credentials never echoed).
+10. **CCR family (6 tools)** — over the REAL SQLite marker store (`internal/compress.CCRStore`, new `Count()`/`Recent()` methods — additive only) via a new optional `CCRStoreSource` capability implemented by the serve-mode Source. status/get/expand/render/prune/list round-trip real markers.
+11. **Singles (7 tools)** — `session_snapshot` (live server/identity/status), `resilience_profile` (live provider counts, DB health, cache layers), `pricing_sync` (real price-book coverage per model), `provider_metrics` (real ledger model stats aggregated per provider), `route_request` (real routing decision + first-attempt cost estimate from the price book — decision and estimate ONLY: no provider call, no quota consumed), `test_combo` (validates members/strategy against the live registry through a new optional `StrategyValidator` capability — creates nothing), `research_query` (real citations-bearing research API client, `RESEARCH_TOKEN`).
+12. **Scope enforcement unchanged** — every new tool declares its existing `mcp:` scope(s) via `RegisterToolScopes` before `RegisterTool`; AND semantics and denial `-32002` are untouched; `TestG30ScopeDenialOnEveryNewTool` proves all 75 new tools deny without their scope. Fixed the stale comment at `internal/mcp/scopes.go` (11 scopes → 22; scope set unchanged, pinned by `TestAllScopesKnown`).
+13. **Pins updated, never weakened** — `TestToolsList` and the Serve pin now assert **110** tools with the full name set; the internal/server count pins (dashboard/stdio/SSE/A2A-gate) 35→110; the stdio/apitest fixture specs were updated and ALL fixture files re-recorded from the real server (`CODVIAN_RECORD_MCP_FIXTURES=1`, `..._MCP_HTTP_FIXTURES=1`, `..._MCP_SSE_FIXTURES=1`) — including the HTTP/SSE manifest name lists (24→110) and the deny-2 filter pins (22→108 of 110). Two recorder-only specs carried pre-existing staleness (an id mismatch and a stale max-5 name) that only surface during re-record; both now match the recorded reality.
+14. **Production wiring** — the stdio transport (`runMCPTo`) wires the vault (env), gamification + corpus stores (data dir) and proxy pool (env); serve mode implements the pool/plugin/CCR Source capabilities against its live ledger/registry/marker store. Engines a process does not have are simply not wired, and their tools answer "not wired in this process" — never zero-filled.
+15. **README re-pinned** — MCP tool counts (35→110, 32→107 registered) and the test-function count (6,162→6,173) to match the tree.
+
+## Acceptance output
+
+```
+$ go test -buildvcs=false ./internal/mcp/... -count=1
+ok  	github.com/raunakiitp/codvian-router/internal/mcp	41.441s
+
+$ grep -rn 'RegisterTool' internal/mcp/ | wc -l
+107
+
+$ go test -buildvcs=false ./internal/mcp/ -run 'TestToolsList' -count=1
+ok  	github.com/raunakiitp/codvian-router/internal/mcp	0.642s   (pinned: len(tools) == 110, full 75-name G30 set asserted)
+
+$ go build -buildvcs=false ./...   → rc 0
+$ go vet ./...                     → rc 0
+
+$ go test -buildvcs=false ./... -count=1   (full suite, single run)
+  internal/apitest  ok   17.926s
+  internal/compress ok
+  internal/mcp      ok   39.739s
+  internal/server   ok   311.785s
+  cmd/codvian-router ok
+  (all packages ok; the captured tail shows every package ok, 0 FAIL lines)
+```
+
+New tests (11 funcs in `internal/mcp/g30_test.go`): one per family (vault, kb, gamification, plugins, pool, corpus, repo+web, proxy, ccr, singles) asserting registration, callability and REAL backing (real files, real SQLite store, real ledger, real plugin registry, real HTTP round trips), plus the scope-denial sweep over all 75 tools.
+
+## Not tested / honest limits
+
+- **Remote-API tools are tested against local httptest servers**, not the live remote services: kb, repo, social, research and web_search clients run real HTTP round trips against a local server, because CI must not depend on external services or tokens. The client code paths (auth header, JSON decode, non-2xx error) are the production paths.
+- **`web_search`'s default endpoint and `social_search`/`research_query` need credentials** (`SOCIAL_TOKEN`, `RESEARCH_TOKEN`, `KB_TOKEN`) — without them the tools refuse honestly; no live external call is exercised in tests.
+- **`proxy_check` was tested against a deliberately unreachable local endpoint** (asserts the real unhealthy verdict); no live external proxy was dialed in tests.
+- The plugin tools were tested against a real registry with a real builtin plugin whose hooks have zero real calls; counters were not driven to non-zero in the MCP test (the plugins package's own tests cover the counters).
+- `route_request` consumes nothing by design (decision + estimate only); the long-standing "a tool call can never spend quota" rule is preserved.

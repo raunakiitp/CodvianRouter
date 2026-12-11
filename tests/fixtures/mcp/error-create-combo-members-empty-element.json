@@ -21,12 +21,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 76,
     "error": {
       "code": -32602,
       "message": "members[1]: must not be empty"
-    }
+    },
+    "id": 76,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 76,

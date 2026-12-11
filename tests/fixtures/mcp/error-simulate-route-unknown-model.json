@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 35,
     "error": {
       "code": -32602,
       "message": "mcp: invalid input: unknown model \"ghost-model\""
-    }
+    },
+    "id": 35,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 35,

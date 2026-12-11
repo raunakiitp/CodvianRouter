@@ -106,9 +106,11 @@ import (
 
 	"github.com/raunakiitp/codvian-router/internal/autorouter"
 	"github.com/raunakiitp/codvian-router/internal/catalog"
+	"github.com/raunakiitp/codvian-router/internal/compress"
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
 	"github.com/raunakiitp/codvian-router/internal/mcp"
+	"github.com/raunakiitp/codvian-router/internal/plugins"
 	"github.com/raunakiitp/codvian-router/internal/strategy"
 )
 
@@ -2726,4 +2728,135 @@ func (x *serverMCPSource) OrgReport() mcp.OrgReportEntry {
 		TotalBudgetUSD: totalBudget,
 		UpdatedAt:      time.Now().Format(time.RFC3339),
 	}
+}
+
+// ---------------------------------------------------------------------------
+// G30 optional Source capabilities: pool family, plugins family, ccr
+// family. internal/mcp type-asserts these interfaces on the Source;
+// a Source without them answers its family's tools with an honest
+// "not available" error, so only what this process really has is
+// ever exposed.
+// ---------------------------------------------------------------------------
+
+// MCPQuotaPools returns every fair-share pool from the live ledger.
+func (x *serverMCPSource) MCPQuotaPools(ctx context.Context) ([]ledger.QuotaPool, error) {
+	led, err := x.ledgerOrUnavailable("pool_list")
+	if err != nil {
+		return nil, err
+	}
+	return led.ListQuotaPools(ctx)
+}
+
+// MCPQuotaPool returns one pool by id from the live ledger.
+func (x *serverMCPSource) MCPQuotaPool(ctx context.Context, id string) (*ledger.QuotaPool, error) {
+	led, err := x.ledgerOrUnavailable("pool_get")
+	if err != nil {
+		return nil, err
+	}
+	pool, err := led.GetQuotaPool(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &pool, nil
+}
+
+// MCPPoolKeyUsage measures a key's per-dimension usage in every pool
+// it belongs to, straight from the ledger's real consumption rows.
+func (x *serverMCPSource) MCPPoolKeyUsage(ctx context.Context, keyID string) ([]mcp.PoolUsageRow, error) {
+	led, err := x.ledgerOrUnavailable("pool_key_usage")
+	if err != nil {
+		return nil, err
+	}
+	pools, err := led.PoolsForKey(ctx, keyID)
+	if err != nil {
+		return nil, err
+	}
+	rows := []mcp.PoolUsageRow{}
+	now := time.Now()
+	for _, pool := range pools {
+		for _, dim := range pool.Dimensions {
+			used, total, nextReset, uErr := led.PoolKeyDimensionUsage(ctx, pool, dim, keyID, now)
+			if uErr != nil {
+				return nil, uErr
+			}
+			limit := pool.EffectiveLimit(dim)
+			pct := 0.0
+			if limit > 0 {
+				pct = total / limit * 100
+			}
+			rows = append(rows, mcp.PoolUsageRow{
+				PoolID:         pool.ID,
+				PoolName:       pool.Name,
+				Dimension:      dim.Unit + "/" + dim.Window,
+				Unit:           dim.Unit,
+				Window:         dim.Window,
+				Limit:          dim.Limit,
+				EffectiveLimit: limit,
+				Used:           used,
+				UsedPct:        pct,
+				NextReset:      nextReset.UTC().Format(time.RFC3339),
+				KeyID:          keyID,
+			})
+		}
+	}
+	return rows, nil
+}
+
+// MCPPoolSaturation returns the pool's saturation by window.
+func (x *serverMCPSource) MCPPoolSaturation(ctx context.Context, poolID string) (map[string]float64, error) {
+	led, err := x.ledgerOrUnavailable("pool_saturation")
+	if err != nil {
+		return nil, err
+	}
+	pool, err := led.GetQuotaPool(ctx, poolID)
+	if err != nil {
+		return nil, err
+	}
+	return led.PoolSaturationByWindow(ctx, pool, time.Now())
+}
+
+// MCPQuotaSchedules returns the schedules of one pool (or all pools).
+func (x *serverMCPSource) MCPQuotaSchedules(ctx context.Context, poolID string) ([]ledger.QuotaSchedule, error) {
+	led, err := x.ledgerOrUnavailable("schedule_list")
+	if err != nil {
+		return nil, err
+	}
+	return led.ListQuotaSchedules(ctx, poolID)
+}
+
+// MCPScheduleVerdict returns the live schedule verdict for a pool.
+func (x *serverMCPSource) MCPScheduleVerdict(ctx context.Context, poolID string) (*ledger.ScheduleVerdict, error) {
+	led, err := x.ledgerOrUnavailable("schedule_verdict")
+	if err != nil {
+		return nil, err
+	}
+	schedules, err := led.ListQuotaSchedules(ctx, poolID)
+	if err != nil {
+		return nil, err
+	}
+	verdict := ledger.ResolveActiveSchedule(schedules, time.Now())
+	return &verdict, nil
+}
+
+// MCPPluginStats returns the live plugin registry snapshot; a server
+// with no registry (plugins not wired) returns nil and the tools
+// report that honestly.
+func (x *serverMCPSource) MCPPluginStats() []plugins.PluginStats {
+	if x.srv.plugins == nil {
+		return nil
+	}
+	return x.srv.plugins.Snapshot()
+}
+
+// MCPCCRStore returns this process's lazy CCR marker store (nil when
+// there is no data dir or the open failed — the stdio transport has
+// none at all).
+func (x *serverMCPSource) MCPCCRStore() *compress.CCRStore {
+	return x.srv.getCCRStore()
+}
+
+// MCPStrategyKnown reports whether a strategy name is known, through
+// the same validator the routing engine uses.
+func (x *serverMCPSource) MCPStrategyKnown(name string) bool {
+	return strategy.IsValid(name)
 }

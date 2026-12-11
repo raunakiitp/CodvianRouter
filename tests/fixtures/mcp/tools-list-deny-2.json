@@ -11,8 +11,8 @@
     "method": "tools/list"
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 109,
+    "jsonrpc": "2.0",
     "result": {
       "tools": [
         {
@@ -105,6 +105,83 @@
           }
         },
         {
+          "name": "ccr_expand",
+          "description": "Expand the [ccr:ref sha=...] markers in the given text back to their stored content, from the live marker store.",
+          "inputSchema": {
+            "properties": {
+              "text": {
+                "description": "Text containing retrieval markers (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "ccr_get",
+          "description": "Retrieve stored content by retrieval sha (full or prefix) from the marker store. A miss reads as found=false, never as fabricated content.",
+          "inputSchema": {
+            "properties": {
+              "sha": {
+                "description": "Retrieval sha, full or prefix (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "sha"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "ccr_list",
+          "description": "The most recent markers in the store with sizes and creation times, read live from the database.",
+          "inputSchema": {
+            "properties": {
+              "limit": {
+                "description": "Maximum markers (default 50)",
+                "type": "number"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "name": "ccr_prune",
+          "description": "DESTRUCTIVE: delete expired markers from the store and report how many were removed. Requires mcp:manage:cache AND mcp:destructive.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "ccr_render",
+          "description": "Store text in the marker store under its real content hash and return the retrieval marker for it — the same mechanism the compression engine uses on the serve path.",
+          "inputSchema": {
+            "properties": {
+              "text": {
+                "description": "Content to store (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "ccr_status",
+          "description": "The compression marker store of this process: live marker count and the retrieval TTL, counted from the real store database.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
           "name": "check_quota",
           "description": "Quota position for one gateway key from the real ledger: the rolling 5-hour budget (limit, priced spend, remaining, at-limit) plus the daily/weekly/monthly calendar windows and the unpriced-usage policy. A key with no budget is unlimited (has_budget=false, no invented cap). A gateway-key caller may only check its own key id (omit it, or pass your own id — another key's id is rejected).",
           "inputSchema": {
@@ -120,6 +197,46 @@
         {
           "name": "compression_analytics",
           "description": "Live compression analytics: layers, original/compressed token counts, savings percentage, inflation rate, and bypass count. No provider call is made.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "corpus_ingest",
+          "description": "Ingest a real file or directory tree of text files into the local corpus index, replacing earlier documents at the same path. Binary files and unreadable entries are skipped and reported.",
+          "inputSchema": {
+            "properties": {
+              "path": {
+                "description": "File or directory to ingest (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "corpus_search",
+          "description": "Search the ingested corpus by term frequency, with a real snippet from each matching document. Nothing ingested reads as zero results.",
+          "inputSchema": {
+            "properties": {
+              "query": {
+                "description": "Search terms (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "corpus_stats",
+          "description": "The corpus index totals: document count, bytes, term count and last ingest time, from the persisted index.",
           "inputSchema": {
             "properties": {},
             "type": "object"
@@ -207,6 +324,107 @@
           }
         },
         {
+          "name": "gamification_badges",
+          "description": "The ladder badges an actor has reached at their current points total.",
+          "inputSchema": {
+            "properties": {
+              "actor": {
+                "description": "Actor id the events are recorded under (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "actor"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "gamification_event_record",
+          "description": "Record one scoring event for an actor and persist it to the event store. Unknown event kinds are refused; see gamification_rules.",
+          "inputSchema": {
+            "properties": {
+              "actor": {
+                "description": "Actor id (required)",
+                "type": "string"
+              },
+              "kind": {
+                "description": "Event kind from gamification_rules (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "actor",
+              "kind"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "gamification_leaderboard",
+          "description": "All actors ranked by points, aggregated from the real recorded events.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "gamification_points",
+          "description": "An actor's total points and event count, computed from the persisted event log.",
+          "inputSchema": {
+            "properties": {
+              "actor": {
+                "description": "Actor id the events are recorded under (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "actor"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "gamification_reset",
+          "description": "DESTRUCTIVE: clear every recorded event and persist the empty log. Requires mcp:manage:org AND mcp:destructive.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "gamification_rules",
+          "description": "The scoring rule table the engine actually uses: event kinds with their point values, and the badge ladder.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "gamification_stats",
+          "description": "Store-wide totals: events, actors, points and per-kind counts, computed from the persisted log.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "gamification_streak",
+          "description": "An actor's consecutive-day event streak computed from the timestamps of their recorded events.",
+          "inputSchema": {
+            "properties": {
+              "actor": {
+                "description": "Actor id the events are recorded under (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "actor"
+            ],
+            "type": "object"
+          }
+        },
+        {
           "name": "get_combo_metrics",
           "description": "Measured ledger history for one combo's member providers (all time): requests, successes, errors, success rate, tokens, cost, and mean latency over recent successful events (at most the 500 most recent events — older events do not affect the mean). Cost is a lower bound when any of the combo's tokens are unpriced (cost_known=false) — unpriced usage is never reported as $0.",
           "inputSchema": {
@@ -227,6 +445,123 @@
           "description": "Live liveness snapshot: server uptime, announced tool count, protocol version, and audit-log state (enabled/disabled). Read-only; calls no provider.",
           "inputSchema": {
             "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "kb_blocks",
+          "description": "List the child blocks of a knowledge-base block or page through the real API.",
+          "inputSchema": {
+            "properties": {
+              "block_id": {
+                "description": "Block or page id (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "block_id"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "kb_comments",
+          "description": "List the comments on a knowledge-base page through the real API. No comments reads as an empty list.",
+          "inputSchema": {
+            "properties": {
+              "page_id": {
+                "description": "Page id (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "page_id"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "kb_database_query",
+          "description": "Query a knowledge-base database through the real API, with an optional structured filter passed through verbatim.",
+          "inputSchema": {
+            "properties": {
+              "database_id": {
+                "description": "Database id (required)",
+                "type": "string"
+              },
+              "filter": {
+                "description": "API filter object, passed through verbatim",
+                "type": "object"
+              },
+              "page_size": {
+                "description": "Maximum results",
+                "type": "number"
+              }
+            },
+            "required": [
+              "database_id"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "kb_page_create",
+          "description": "Create a real page in the knowledge base under a parent page, with a title and optional paragraph text, through the real API.",
+          "inputSchema": {
+            "properties": {
+              "parent_page_id": {
+                "description": "Parent page id (required)",
+                "type": "string"
+              },
+              "text": {
+                "description": "First paragraph text",
+                "type": "string"
+              },
+              "title": {
+                "description": "Page title (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "parent_page_id",
+              "title"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "kb_page_read",
+          "description": "Read one knowledge-base page (properties and metadata) through the real API by page id.",
+          "inputSchema": {
+            "properties": {
+              "page_id": {
+                "description": "Page id (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "page_id"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "kb_search",
+          "description": "Search the remote knowledge-base workspace by title or content through its real API. Requires KB_TOKEN; an empty result set reads as zero results.",
+          "inputSchema": {
+            "properties": {
+              "page_size": {
+                "description": "Maximum results (default 20)",
+                "type": "number"
+              },
+              "query": {
+                "description": "Search text (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
             "type": "object"
           }
         },
@@ -292,7 +627,7 @@
           "inputSchema": {
             "properties": {
               "min_requests": {
-                "description": "Optional minimum measured requests a model needs to be eligible (integer >= 1, default 1).",
+                "description": "Optional minimum measured requests a model needs to be eligible (integer \u003e= 1, default 1).",
                 "type": "number"
               },
               "provider": {
@@ -304,8 +639,181 @@
           }
         },
         {
+          "name": "plugin_adapters",
+          "description": "The provider-adapter plugins and the provider id each adapts.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_errors",
+          "description": "Plugins with real errors or panics on their hooks; plugins with none are absent.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_get",
+          "description": "One plugin's full live registry entry: identity, hooks, per-hook counters and recent response events.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Plugin name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_health",
+          "description": "Per-plugin health derived from real counters: healthy (no errors observed), degraded (errors or panics) or unknown (no hook calls yet).",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_hook_counts",
+          "description": "Per-plugin hook counters (calls, errors, denials, panics) aggregated across hooks, counted since process start.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_list",
+          "description": "The in-process plugin registry: name, description, builtin flag and hooks of every registered plugin, live from the serving process.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_recent",
+          "description": "Recent response events reported by plugins implementing the recent-responder capability.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_summary",
+          "description": "Registry totals: plugin count, builtin count, total hook calls and hook errors since process start.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "pool_get",
+          "description": "One fair-share quota pool by id: dimensions, allocations, saturation threshold and account count.",
+          "inputSchema": {
+            "properties": {
+              "id": {
+                "description": "Pool id (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "pool_key_usage",
+          "description": "A gateway key's measured usage inside every pool it belongs to: per-dimension used, effective limit, percent used and window reset.",
+          "inputSchema": {
+            "properties": {
+              "key_id": {
+                "description": "Gateway key id (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key_id"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "pool_list",
+          "description": "Every fair-share quota pool in the ledger with its dimensions and member allocations, measured live.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "pool_saturation",
+          "description": "A pool's saturation by window, measured from the ledger's real consumption rows.",
+          "inputSchema": {
+            "properties": {
+              "pool_id": {
+                "description": "Pool id (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pool_id"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "pricing_sync",
+          "description": "The live price-book coverage for every model the router serves: which (provider, model) pairs are priced, with the real per-1M prices from the price book, and which are unpriced.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
           "name": "provider_discovery",
           "description": "List every configured provider with its models, wire format, enabled state, catalog id and verification status. Read-only: no provider keys or credentials are ever returned.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "provider_metrics",
+          "description": "Per-provider request/ok/error totals and measured mean latency, aggregated from the real ledger model stats.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "proxy_check",
+          "description": "Really probe the configured proxies (all of them, or via the given target URL) by dialling HTTP through each one, and report measured latency and health per proxy.",
+          "inputSchema": {
+            "properties": {
+              "target": {
+                "description": "URL to fetch through the proxy (default a stable well-known endpoint)",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "name": "proxy_list",
+          "description": "The configured egress proxy pool with each proxy's last check state. Credentials in proxy URLs are never echoed: URLs are reported scheme+host only.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "proxy_stats",
+          "description": "Pool totals: configured proxies and the health breakdown (healthy / unhealthy / unknown) from the recorded checks.",
           "inputSchema": {
             "properties": {},
             "type": "object"
@@ -333,6 +841,109 @@
           }
         },
         {
+          "name": "repo_file_read",
+          "description": "Read one file from a remote repository through the code-hosting API: metadata plus decoded content. Works unauthenticated on public repositories (rate-limited); set REPO_TOKEN for private ones.",
+          "inputSchema": {
+            "properties": {
+              "owner": {
+                "description": "Repository owner (required)",
+                "type": "string"
+              },
+              "path": {
+                "description": "File path inside the repository (required)",
+                "type": "string"
+              },
+              "ref": {
+                "description": "Branch, tag or commit; absent = default branch",
+                "type": "string"
+              },
+              "repo": {
+                "description": "Repository name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "owner",
+              "repo",
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "repo_issue_list",
+          "description": "List issues of a remote repository through the code-hosting API, filtered by state. No issues reads as an empty list.",
+          "inputSchema": {
+            "properties": {
+              "owner": {
+                "description": "Repository owner (required)",
+                "type": "string"
+              },
+              "per_page": {
+                "description": "Maximum issues (default 20)",
+                "type": "number"
+              },
+              "repo": {
+                "description": "Repository name (required)",
+                "type": "string"
+              },
+              "state": {
+                "description": "open, closed or all (default open)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "owner",
+              "repo"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "repo_search",
+          "description": "Search repositories on the remote code host through its real search API and return the matching repositories.",
+          "inputSchema": {
+            "properties": {
+              "per_page": {
+                "description": "Maximum results (default 10)",
+                "type": "number"
+              },
+              "query": {
+                "description": "Search query (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "research_query",
+          "description": "Run a real research query through the configured research API and return its answer, results and citations unchanged. Requires RESEARCH_TOKEN.",
+          "inputSchema": {
+            "properties": {
+              "query": {
+                "description": "Research query (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "resilience_profile",
+          "description": "The router's live resilience facts: provider counts, auto-router state, database health per file and the cache layer presence/counts, all read at call time.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
           "name": "route_preview",
           "description": "Dry-run route preview: given a model, returns eligible candidates, estimated cost, strategy, and notes. Makes no provider call and consumes no quota.",
           "inputSchema": {
@@ -343,6 +954,30 @@
               },
               "prompt_tokens": {
                 "description": "Optional prompt token count for context-fit check.",
+                "type": "number"
+              }
+            },
+            "required": [
+              "model"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "route_request",
+          "description": "Resolve one request to its real route: the live routing decision, the simulated fallback attempts at the given prompt size and the first-attempt cost estimate from the price book. Decision and estimate only: nothing is called and no quota is consumed.",
+          "inputSchema": {
+            "properties": {
+              "max_output_tokens": {
+                "description": "Expected output size for the completion estimate",
+                "type": "number"
+              },
+              "model": {
+                "description": "Model to route (required)",
+                "type": "string"
+              },
+              "prompt_tokens": {
+                "description": "Prompt size for the estimate (default 1000)",
                 "type": "number"
               }
             },
@@ -405,12 +1040,49 @@
           }
         },
         {
+          "name": "schedule_list",
+          "description": "Quota schedules for one pool (or every pool when no pool id is given), straight from the ledger.",
+          "inputSchema": {
+            "properties": {
+              "pool_id": {
+                "description": "Pool id; absent = every pool",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "name": "schedule_verdict",
+          "description": "The live schedule verdict for a pool right now: open, closed or unscheduled, with the matching schedule and retry-after when closed.",
+          "inputSchema": {
+            "properties": {
+              "pool_id": {
+                "description": "Pool id (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pool_id"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "session_snapshot",
+          "description": "A snapshot of this MCP session as it really is: protocol version, server version, caller identity kind and scope count, advertised tool count, active combo and live router status.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
           "name": "set_budget_guard",
-          "description": "Set a budget guard for one gateway key in the real ledger: a rolling 5-hour USD cap (limit_usd, required, >= 0), optional calendar daily/weekly/monthly USD caps, and the unpriced-usage policy (fail_closed by default — a capped key refuses unpriced models; count_as_zero lets them through counting $0). The guard applies to spend from the moment it is set; existing usage history is untouched. A gateway-key caller may only guard its own key id (omit it, or pass your own id — another key's id is rejected).",
+          "description": "Set a budget guard for one gateway key in the real ledger: a rolling 5-hour USD cap (limit_usd, required, \u003e= 0), optional calendar daily/weekly/monthly USD caps, and the unpriced-usage policy (fail_closed by default — a capped key refuses unpriced models; count_as_zero lets them through counting $0). The guard applies to spend from the moment it is set; existing usage history is untouched. A gateway-key caller may only guard its own key id (omit it, or pass your own id — another key's id is rejected).",
           "inputSchema": {
             "properties": {
               "daily_limit_usd": {
-                "description": "Optional calendar daily USD cap (>= 0).",
+                "description": "Optional calendar daily USD cap (\u003e= 0).",
                 "type": "number"
               },
               "key_id": {
@@ -418,11 +1090,11 @@
                 "type": "string"
               },
               "limit_usd": {
-                "description": "Rolling 5-hour USD cap (>= 0; 0 = no spend allowed).",
+                "description": "Rolling 5-hour USD cap (\u003e= 0; 0 = no spend allowed).",
                 "type": "number"
               },
               "monthly_limit_usd": {
-                "description": "Optional calendar monthly USD cap (>= 0).",
+                "description": "Optional calendar monthly USD cap (\u003e= 0).",
                 "type": "number"
               },
               "unpriced_policy": {
@@ -430,7 +1102,7 @@
                 "type": "string"
               },
               "weekly_limit_usd": {
-                "description": "Optional calendar weekly USD cap (>= 0).",
+                "description": "Optional calendar weekly USD cap (\u003e= 0).",
                 "type": "number"
               }
             },
@@ -474,12 +1146,32 @@
                 "type": "string"
               },
               "prompt_tokens": {
-                "description": "Optional prompt-token count to price the first attempt at (integer >= 0). Without it no cost is estimated.",
+                "description": "Optional prompt-token count to price the first attempt at (integer \u003e= 0). Without it no cost is estimated.",
                 "type": "number"
               }
             },
             "required": [
               "model"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "social_search",
+          "description": "Search recent public posts on the social platform through its real API. Requires SOCIAL_TOKEN; the API reply is passed through.",
+          "inputSchema": {
+            "properties": {
+              "max_results": {
+                "description": "Maximum posts (default 10)",
+                "type": "number"
+              },
+              "query": {
+                "description": "Search query (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
             ],
             "type": "object"
           }
@@ -505,6 +1197,29 @@
           }
         },
         {
+          "name": "test_combo",
+          "description": "Validate a proposed combo against the live model registry without creating anything: each member's existence as a known model and the strategy's validity, plus an overall usable verdict.",
+          "inputSchema": {
+            "properties": {
+              "members": {
+                "description": "Combo member model ids (required)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "strategy": {
+                "description": "Strategy name to validate",
+                "type": "string"
+              }
+            },
+            "required": [
+              "members"
+            ],
+            "type": "object"
+          }
+        },
+        {
           "name": "tool_search",
           "description": "Search the registered MCP tool catalog by name or description substring; returns matching tools with their descriptions and required scopes. An empty query returns the full catalog.",
           "inputSchema": {
@@ -514,6 +1229,350 @@
                 "type": "string"
               }
             },
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_backlinks",
+          "description": "Notes whose [[wikilinks]] resolve to the given note.",
+          "inputSchema": {
+            "properties": {
+              "path": {
+                "description": "Vault-relative note path (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_daily",
+          "description": "The daily note for a date (a note file named YYYY-MM-DD.md), with its content when it exists and found=false when it does not.",
+          "inputSchema": {
+            "properties": {
+              "date": {
+                "description": "Date as YYYY-MM-DD (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "date"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_folder_notes",
+          "description": "The notes inside one vault folder.",
+          "inputSchema": {
+            "properties": {
+              "folder": {
+                "description": "Vault-relative folder path, \"\" for the root (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "folder"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_folders",
+          "description": "Folders in the vault with their note counts.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_frontmatter",
+          "description": "Parsed frontmatter key/value pairs of one note. No frontmatter block reads as empty.",
+          "inputSchema": {
+            "properties": {
+              "path": {
+                "description": "Vault-relative note path (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_graph",
+          "description": "Link-graph summary of the vault: note and link counts, orphan notes, and the top backlink hubs.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_grep",
+          "description": "Regular-expression search across every note in the vault, reporting file, line number and matching text.",
+          "inputSchema": {
+            "properties": {
+              "pattern": {
+                "description": "Regular expression (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_headings",
+          "description": "Heading outline of one note, in document order.",
+          "inputSchema": {
+            "properties": {
+              "path": {
+                "description": "Vault-relative note path (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_links",
+          "description": "Outgoing [[wikilinks]] of one note, resolved to actual note paths where the target exists in the vault.",
+          "inputSchema": {
+            "properties": {
+              "path": {
+                "description": "Vault-relative note path (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_note_append",
+          "description": "Append text to the end of a note in the vault, creating the file if it does not exist yet.",
+          "inputSchema": {
+            "properties": {
+              "path": {
+                "description": "Vault-relative note path ending in .md (required)",
+                "type": "string"
+              },
+              "text": {
+                "description": "Text to append (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_note_create",
+          "description": "Create a note file in the vault with the given content. Refuses when the note already exists; the write is a real file write.",
+          "inputSchema": {
+            "properties": {
+              "content": {
+                "description": "Note content (markdown)",
+                "type": "string"
+              },
+              "path": {
+                "description": "Vault-relative note path ending in .md (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_note_delete",
+          "description": "DESTRUCTIVE: delete a note file from the vault. Requires mcp:manage:memory AND mcp:destructive.",
+          "inputSchema": {
+            "properties": {
+              "path": {
+                "description": "Vault-relative note path ending in .md (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_note_list",
+          "description": "List every note in the vault with path, title, size and modification time, freshly walked from disk.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_note_read",
+          "description": "Read one note from the vault by path: title, frontmatter, tags, links, headings, tasks and body.",
+          "inputSchema": {
+            "properties": {
+              "path": {
+                "description": "Vault-relative note path ending in .md (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_note_update",
+          "description": "Replace the full content of an existing note in the vault. The note must already exist; the write is a real file write.",
+          "inputSchema": {
+            "properties": {
+              "content": {
+                "description": "Replacement content (required)",
+                "type": "string"
+              },
+              "path": {
+                "description": "Vault-relative note path ending in .md (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_recent",
+          "description": "Notes ordered by modification time, newest first, from the real file metadata.",
+          "inputSchema": {
+            "properties": {
+              "limit": {
+                "description": "How many notes to return (default 10)",
+                "type": "number"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_reindex",
+          "description": "Re-walk the vault root from disk and report the note count. The index is rebuilt on every vault call anyway; this surfaces the walk result explicitly.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_search",
+          "description": "Keyword search over the vault: title, tags and body of every note on disk. Empty vault, empty matches.",
+          "inputSchema": {
+            "properties": {
+              "query": {
+                "description": "Case-insensitive text to find (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_status",
+          "description": "Live vault index status: the configured root, note count, folder count and total bytes, walked from disk at call time.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_tag_notes",
+          "description": "The notes carrying one tag (frontmatter or inline), matched case-insensitively.",
+          "inputSchema": {
+            "properties": {
+              "tag": {
+                "description": "Tag name without the # prefix (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tag"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_tags",
+          "description": "Every tag in the vault with its note count, parsed from frontmatter and inline tags of the real notes.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "vault_tasks",
+          "description": "Checkbox tasks parsed from every note, filterable to open or done state.",
+          "inputSchema": {
+            "properties": {
+              "state": {
+                "description": "Filter: \"open\" or \"done\"; absent = all",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "name": "web_fetch",
+          "description": "Fetch a real URL over HTTP(S): status, content type, byte count and the text content (tags stripped from HTML). The reply reports exactly what the server returned.",
+          "inputSchema": {
+            "properties": {
+              "url": {
+                "description": "Absolute http(s) URL to fetch (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "web_search",
+          "description": "Run a real web search against the configured search endpoint and return title, URL and snippet per hit. An endpoint that returns no hits reads as zero results.",
+          "inputSchema": {
+            "properties": {
+              "query": {
+                "description": "Search query (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
             "type": "object"
           }
         }
@@ -528,70 +1587,32 @@
     ],
     "json_paths": {
       "jsonrpc": "2.0",
-      "result.tools.0.name": "router_status",
       "result.tools.0.inputSchema": null,
-      "result.tools.1.name": "provider_list",
+      "result.tools.0.name": "router_status",
       "result.tools.1.inputSchema": null,
-      "result.tools.2.name": "model_list",
-      "result.tools.2.inputSchema": null,
-      "result.tools.3.name": "best_combo_for_task",
-      "result.tools.3.inputSchema": null,
-      "result.tools.4.name": "budget_forecasting",
-      "result.tools.4.inputSchema": null,
-      "result.tools.5.name": "cache_flush",
-      "result.tools.5.inputSchema": null,
-      "result.tools.6.name": "capability_discovery",
-      "result.tools.6.inputSchema": null,
-      "result.tools.7.name": "check_quota",
-      "result.tools.7.inputSchema": null,
-      "result.tools.8.name": "compression_analytics",
-      "result.tools.8.inputSchema": null,
-      "result.tools.9.name": "cost_report",
-      "result.tools.9.inputSchema": null,
-      "result.tools.10.name": "create_combo",
-      "result.tools.10.inputSchema": null,
-      "result.tools.11.name": "db_health",
-      "result.tools.11.inputSchema": null,
-      "result.tools.12.name": "eval_management",
+      "result.tools.1.name": "provider_list",
       "result.tools.12.inputSchema": null,
-      "result.tools.13.name": "explain_route",
+      "result.tools.12.name": "ccr_status",
       "result.tools.13.inputSchema": null,
-      "result.tools.14.name": "get_combo_metrics",
-      "result.tools.14.inputSchema": null,
-      "result.tools.15.name": "heartbeat",
-      "result.tools.15.inputSchema": null,
-      "result.tools.16.name": "list_combos",
-      "result.tools.16.inputSchema": null,
-      "result.tools.17.name": "memory_add",
-      "result.tools.17.inputSchema": null,
-      "result.tools.18.name": "memory_clear",
-      "result.tools.18.inputSchema": null,
-      "result.tools.19.name": "memory_search",
-      "result.tools.19.inputSchema": null,
-      "result.tools.20.name": "org_reporting",
-      "result.tools.20.inputSchema": null,
-      "result.tools.21.name": "pick_fastest_model",
-      "result.tools.21.inputSchema": null,
-      "result.tools.22.name": "provider_discovery",
-      "result.tools.22.inputSchema": null,
-      "result.tools.23.name": "quota_intelligence",
-      "result.tools.23.inputSchema": null,
-      "result.tools.24.name": "route_preview",
-      "result.tools.24.inputSchema": null,
-      "result.tools.25.name": "rtk_detect",
-      "result.tools.25.inputSchema": null,
-      "result.tools.26.name": "rtk_filter",
-      "result.tools.26.inputSchema": null,
-      "result.tools.27.name": "rtk_packs",
-      "result.tools.27.inputSchema": null,
-      "result.tools.28.name": "set_budget_guard",
-      "result.tools.28.inputSchema": null,
-      "result.tools.29.name": "set_routing_strategy",
-      "result.tools.29.inputSchema": null
+      "result.tools.13.name": "check_quota",
+      "result.tools.2.inputSchema": null,
+      "result.tools.2.name": "model_list",
+      "result.tools.3.inputSchema": null,
+      "result.tools.3.name": "best_combo_for_task",
+      "result.tools.4.inputSchema": null,
+      "result.tools.4.name": "budget_forecasting",
+      "result.tools.5.inputSchema": null,
+      "result.tools.5.name": "cache_flush",
+      "result.tools.6.inputSchema": null,
+      "result.tools.6.name": "capability_discovery",
+      "result.tools.7.inputSchema": null,
+      "result.tools.7.name": "ccr_expand",
+      "result.tools.83.inputSchema": null,
+      "result.tools.83.name": "tool_search"
     },
     "json_lengths": {
-      "result.tools": 33
+      "result.tools": 108
     }
   },
-  "notes": "tools/list with cache_stats and db_stats denied: 30 tools remain, survivors shift up to fill gaps."
+  "notes": "tools/list with cache_stats and db_stats denied: 108 of the 110 tools remain and the survivors shift up in Tools() order — capability_discovery moves to index 6 (was 8), ccr_expand opens the ccr block at 7, ccr_status lands at 12, check_quota at 13, tool_search is at 83 (was 32), web_search last at 107. The denied tools leave no gap. The json_lengths pin (result.tools = 108) fails if a denied tool leaks back in or a survivor goes missing."
 }

@@ -1696,8 +1696,8 @@ func TestMCPHTTPSSESuccessPathM910(t *testing.T) {
 		t.Fatalf("tool_search over SSE: error code %v: %v", code, env)
 	}
 	sc = mcpToolResult(t, env)
-	if sc["count"] != float64(3) {
-		t.Errorf("SSE tool_search cache count = %v, want 3 (cache_stats, cache_flush, db_health)", sc["count"])
+	if sc["count"] != float64(5) {
+		t.Errorf("SSE tool_search cache count = %v, want 5 (cache_stats, cache_flush, ccr_prune, db_health, resilience_profile)", sc["count"])
 	}
 	hits, _ := sc["tools"].([]any)
 	names := map[string]bool{}
@@ -1960,10 +1960,11 @@ func TestMCPHTTPM910NeverCalledTools(t *testing.T) {
 	// catalog, non-string query is invalid params, and a key
 	// with no scopes is denied (mcp:read:status required).
 	sc = mcpToolResult(t, mcpToolCall(t, srv, keys.read, readSess, 15, "tool_search", `{"query":"cache"}`))
-	// "cache" matches cache_stats, cache_flush, and db_health
-	// (whose description mentions the persistent cache).
-	if sc["count"] != float64(3) {
-		t.Errorf("tool_search cache count = %v, want 3 (cache_stats, cache_flush, db_health)", sc["count"])
+	// "cache" matches cache_stats, cache_flush, ccr_prune, db_health
+	// (whose description mentions the persistent cache) and
+	// resilience_profile (cache layer presence).
+	if sc["count"] != float64(5) {
+		t.Errorf("tool_search cache count = %v, want 5 (cache_stats, cache_flush, ccr_prune, db_health, resilience_profile)", sc["count"])
 	}
 	hits, _ := sc["tools"].([]any)
 	names := map[string]bool{}

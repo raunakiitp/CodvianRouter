@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 9,
+    "jsonrpc": "2.0",
     "result": {
       "content": [
         {
-          "text": "{\"flushed\":0,\"note\":\"Only entries stored under the caller's own tenant were evicted; other tenants' entries are untouched.\",\"scope\":\"caller-only\",\"tenant\":\"gk_48b5bfd4c2642b14\"}",
+          "text": "{\"flushed\":0,\"note\":\"Only entries stored under the caller's own tenant were evicted; other tenants' entries are untouched.\",\"scope\":\"caller-only\",\"tenant\":\"gk_02eb3f4fb7e20aef\"}",
           "type": "text"
         }
       ],
@@ -30,7 +30,7 @@
         "flushed": 0,
         "note": "Only entries stored under the caller's own tenant were evicted; other tenants' entries are untouched.",
         "scope": "caller-only",
-        "tenant": "gk_48b5bfd4c2642b14"
+        "tenant": "gk_02eb3f4fb7e20aef"
       }
     }
   },

@@ -15,12 +15,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 103,
     "error": {
       "code": -32602,
       "message": "unknown tool: heartbeat"
-    }
+    },
+    "id": 103,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 103,

@@ -19,8 +19,8 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 24,
+    "jsonrpc": "2.0",
     "result": {
       "content": [
         {

@@ -17,17 +17,17 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 31,
+    "jsonrpc": "2.0",
     "result": {
       "content": [
         {
-          "text": "{\"caller\":\"gk_e11ac192c1439dd6\",\"cleared\":1,\"note\":\"Only the caller's own memories were deleted; other callers' memories are untouched.\",\"scope\":\"caller-only\"}",
+          "text": "{\"caller\":\"gk_76dd91a13ed36da5\",\"cleared\":1,\"note\":\"Only the caller's own memories were deleted; other callers' memories are untouched.\",\"scope\":\"caller-only\"}",
           "type": "text"
         }
       ],
       "structuredContent": {
-        "caller": "gk_e11ac192c1439dd6",
+        "caller": "gk_76dd91a13ed36da5",
         "cleared": 1,
         "note": "Only the caller's own memories were deleted; other callers' memories are untouched.",
         "scope": "caller-only"

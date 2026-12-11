@@ -18,12 +18,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 65,
     "error": {
       "code": -32602,
       "message": "mcp: invalid input: combo \"fast\" offers no provider for model \"chat-model\""
-    }
+    },
+    "id": 65,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 65,

@@ -18,12 +18,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 84,
     "error": {
       "code": -32602,
       "message": "chain: must be a string"
-    }
+    },
+    "id": 84,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 84,

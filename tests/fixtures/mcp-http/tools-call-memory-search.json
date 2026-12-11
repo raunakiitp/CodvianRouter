@@ -19,12 +19,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 30,
+    "jsonrpc": "2.0",
     "result": {
       "content": [
         {
-          "text": "{\"count\":1,\"entries\":[{\"id\":\"93ec6ec7a64e1b03\",\"text\":\"prefers dark mode\",\"created_at\":\"2026-11-19T12:20:47.091221404Z\",\"matches\":1}]}",
+          "text": "{\"count\":1,\"entries\":[{\"id\":\"bb13db6f0f6a31ae\",\"text\":\"prefers dark mode\",\"created_at\":\"2026-12-10T20:56:43.2979708Z\",\"matches\":1}]}",
           "type": "text"
         }
       ],
@@ -32,9 +32,9 @@
         "count": 1,
         "entries": [
           {
-            "id": "93ec6ec7a64e1b03",
+            "id": "bb13db6f0f6a31ae",
             "text": "prefers dark mode",
-            "created_at": "2026-11-19T12:20:47.091221404Z",
+            "created_at": "2026-12-10T20:56:43.2979708Z",
             "matches": 1
           }
         ]

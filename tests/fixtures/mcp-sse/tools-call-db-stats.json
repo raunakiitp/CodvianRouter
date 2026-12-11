@@ -17,12 +17,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
     "id": 13,
+    "jsonrpc": "2.0",
     "result": {
       "content": [
         {
-          "text": "{\"files\":[{\"name\":\"ledger.db\",\"exists\":true,\"size_bytes\":4096,\"modified_at\":\"2026-11-19T13:30:44.699189169Z\",\"rows\":{\"usage_events\":4}},{\"name\":\"feedback.db\",\"exists\":false,\"modified_at\":\"0001-01-01T00:00:00Z\"}],\"note\":\"row counts are live counts from the SQLite files at call time; last write is the file modification time; sizes are the main database file only, excluding -wal/-shm sidecars\"}",
+          "text": "{\"files\":[{\"name\":\"ledger.db\",\"exists\":true,\"size_bytes\":4096,\"modified_at\":\"2026-12-10T20:57:35.4393706Z\",\"rows\":{\"usage_events\":4}},{\"name\":\"feedback.db\",\"exists\":false,\"modified_at\":\"0001-01-01T00:00:00Z\"}],\"note\":\"row counts are live counts from the SQLite files at call time; last write is the file modification time; sizes are the main database file only, excluding -wal/-shm sidecars\"}",
           "type": "text"
         }
       ],
@@ -32,7 +32,7 @@
             "name": "ledger.db",
             "exists": true,
             "size_bytes": 4096,
-            "modified_at": "2026-11-19T13:30:44.699189169Z",
+            "modified_at": "2026-12-10T20:57:35.4393706Z",
             "rows": {
               "usage_events": 4
             }

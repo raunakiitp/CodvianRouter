@@ -11,12 +11,12 @@
     "method": "resources/list"
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 8,
     "error": {
       "code": -32601,
       "message": "method not found: resources/list"
-    }
+    },
+    "id": 8,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 8,

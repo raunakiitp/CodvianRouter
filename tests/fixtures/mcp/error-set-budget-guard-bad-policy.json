@@ -19,12 +19,12 @@
     }
   },
   "recorded_response": {
-    "jsonrpc": "2.0",
-    "id": 33,
     "error": {
       "code": -32602,
       "message": "mcp: invalid input: unknown unpriced_policy \"ignore_it\" (want fail_closed or count_as_zero)"
-    }
+    },
+    "id": 33,
+    "jsonrpc": "2.0"
   },
   "assert": {
     "id": 33,
