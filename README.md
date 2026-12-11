@@ -1,10 +1,14 @@
+<p align="center">
+  <img src="docs/hero.png" alt="Codvian Router — local-first LLM router dashboard, live Overview" width="100%">
+</p>
+
 <div align="center">
 
 # Codvian Router
 
 **One API key. Every provider. Your machine.**
 
-[![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go)](https://go.dev)
+[![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go)](https://go.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Local-first](https://img.shields.io/badge/local--first-no%20cloud%20needed-brightgreen)](docs/ARCHITECTURE.md)
 
@@ -39,6 +43,7 @@ what to do when one goes down.
 [Cache](#cache-and-performance) ·
 [Observability](#observability) ·
 [Dashboard](#dashboard) ·
+[Screenshots](#screenshots) ·
 [Install](#installation) ·
 [Quick start](#quick-start) ·
 [Configuration](#configuration) ·
@@ -68,7 +73,7 @@ for the request you made. State lives in a local SQLite ledger.
 
 - Repository: `raunakiitp/CodvianRouter`
 - Baseline `main`: `a45b4ff` (P1 closure); active branch `p2-implementation`
-- Toolchain: Go 1.27.4 (`go` directive `1.26.0`) — builds on Linux, macOS and Windows
+- Toolchain: Go 1.27.5 (`go` directive `1.26.0`) — builds on Linux, macOS and Windows
 
 ## Why people use it
 
@@ -532,6 +537,132 @@ Escape-to-close.
 > dashboard as functionally wired and test-covered, not visually
 > acceptance-tested.
 
+## Demo
+
+An animated visual walkthrough of the dashboard is generated end to end
+from a **live** gateway — nothing is staged. `scripts/gen-diagrams.go`
+reads the real dashboard endpoints and the live route table and renders
+twelve animated SVGs into [docs/diagrams/](docs/diagrams); each diagram
+carries real `<animate>`/CSS-keyframe motion, and empty stores render
+honest empty states rather than invented rows. `scripts/check-diagrams.sh`
+fails if any diagram is missing, not well-formed XML, or not animated.
+
+![Dashboard home — live KPI feed](docs/diagrams/01-dashboard-home.svg)
+
+| Diagram | Live source |
+|---|---|
+| [Dashboard home](docs/diagrams/01-dashboard-home.svg) | `GET /dashboard/overview` |
+| [Providers](docs/diagrams/02-providers.svg) | `GET /dashboard/providers` |
+| [Add-key flow](docs/diagrams/03-add-key-flow.svg) | `POST /api/providers` (201 body) |
+| [Routing flow](docs/diagrams/04-routing-flow.svg) | `GET /dashboard/trace` + live models |
+| [Failover flow](docs/diagrams/05-failover-flow.svg) | `GET /dashboard/trace` + `/dashboard/cooldown` |
+| [Strategies](docs/diagrams/06-strategies.svg) | `GET /dashboard/strategies` |
+| [Usage](docs/diagrams/07-usage.svg) | `GET /dashboard/usage` |
+| [Cost](docs/diagrams/08-cost.svg) | `GET /api/analytics/costs` |
+| [Evals](docs/diagrams/09-evals.svg) | `GET /api/eval/suites` |
+| [Webhooks](docs/diagrams/10-webhooks.svg) | `GET /api/webhooks` |
+| [Guardrails](docs/diagrams/11-guardrails.svg) | `GET /dashboard/guardrails` |
+| [Org](docs/diagrams/12-org.svg) | `GET /api/org/selected` |
+
+GitHub renders the SVGs as static images; open any file directly, or the
+[demo doc](docs/DEMO.md), to see the animation. The full end-to-end
+walkthrough — adding a provider key live, sending a test request, and
+forcing a failover — is in [docs/DEMO.md](docs/DEMO.md).
+
+## Screenshots
+
+Every image below is a live capture of the local dashboard on a fresh
+instance — real feeds only, no mock data and no seeded rows; a section
+without data shows its honest empty state.
+
+**Home / Overview** — live Overview: providers connected, models live, requests today and the current routing status.
+
+<img src="docs/screenshots/home.png" alt="Codvian Router dashboard — Home / Overview" width="100%">
+
+**Providers catalog** — the compiled-in provider catalog, searchable and addable, with the connected, custom and unsupported groups.
+
+<img src="docs/screenshots/providers-catalog.png" alt="Codvian Router dashboard — Providers catalog" width="100%">
+
+**Provider detail** — pick a catalog provider and configure its endpoint, variant and key; the key is tested live before it is stored.
+
+<img src="docs/screenshots/provider-detail.png" alt="Codvian Router dashboard — Provider detail" width="100%">
+
+**Models** — local capability state, routing groups, the catalog audit and per-model routing.
+
+<img src="docs/screenshots/models.png" alt="Codvian Router dashboard — Models" width="100%">
+
+**Usage** — where tokens and money go, per provider and per model.
+
+<img src="docs/screenshots/usage.png" alt="Codvian Router dashboard — Usage" width="100%">
+
+**Health** — process uptime, heap and the last measured readiness values.
+
+<img src="docs/screenshots/health.png" alt="Codvian Router dashboard — Health" width="100%">
+
+**Strategies** — the global routing strategy, per-chain overrides and strategy trees.
+
+<img src="docs/screenshots/strategies.png" alt="Codvian Router dashboard — Strategies" width="100%">
+
+**Routing trace** — run a routing decision for a virtual model and read why it resolved the way it did.
+
+<img src="docs/screenshots/routing-trace.png" alt="Codvian Router dashboard — Routing trace" width="100%">
+
+**Evals** — recurring evaluation schedules with live run history, trends and regression detection.
+
+<img src="docs/screenshots/evals.png" alt="Codvian Router dashboard — Evals" width="100%">
+
+**Eval scorecard** — latest pass rate, trend versus baseline and regression flags for the selected schedule.
+
+<img src="docs/screenshots/eval-scorecard.png" alt="Codvian Router dashboard — Eval scorecard" width="100%">
+
+**Webhooks** — outbound quota-exceeded and budget-warning alerts delivered to your URL.
+
+<img src="docs/screenshots/webhooks.png" alt="Codvian Router dashboard — Webhooks" width="100%">
+
+**MCP** — live MCP server state, remote transports, tool scopes and the audit log.
+
+<img src="docs/screenshots/mcp.png" alt="Codvian Router dashboard — MCP &amp; CLI" width="100%">
+
+**A2A** — Agent-to-Agent task counts by state, exposed skills and the agent card.
+
+<img src="docs/screenshots/a2a.png" alt="Codvian Router dashboard — A2A" width="100%">
+
+**Organizations & Teams** — orgs, teams, RBAC roles and team-key isolation.
+
+<img src="docs/screenshots/org-teams.png" alt="Codvian Router dashboard — Organizations &amp; Teams" width="100%">
+
+**Operators** — named dashboard identities, each with its own password and role.
+
+<img src="docs/screenshots/operators.png" alt="Codvian Router dashboard — Operators" width="100%">
+
+**Key budgets** — router keys with their scopes, per-key budgets and traffic limits.
+
+<img src="docs/screenshots/key-budgets.png" alt="Codvian Router dashboard — Key budgets" width="100%">
+
+**Cost estimation** — projected spend derived from live prices and recorded traffic.
+
+<img src="docs/screenshots/cost-estimation.png" alt="Codvian Router dashboard — Cost estimation" width="100%">
+
+**Translators** — dialect translation across the OpenAI, Anthropic and Responses surfaces.
+
+<img src="docs/screenshots/translators.png" alt="Codvian Router dashboard — Translators" width="100%">
+
+**Compression** — prompt and context compression analytics.
+
+<img src="docs/screenshots/compression.png" alt="Codvian Router dashboard — Compression" width="100%">
+
+**Guardrails** — the built-in PII, secret and injection guardrails and their live state.
+
+<img src="docs/screenshots/guardrails.png" alt="Codvian Router dashboard — Guardrails" width="100%">
+
+**Vault** — the sealed, local credential store for OAuth provider connections; tokens never leave the machine.
+
+<img src="docs/screenshots/vault.png" alt="Codvian Router dashboard — Vault (sealed OAuth connection store)" width="100%">
+
+**Settings** — runtime configuration as read from the config file.
+
+<img src="docs/screenshots/settings.png" alt="Codvian Router dashboard — Settings" width="100%">
+
 ## Installation
 
 ```bash
@@ -724,9 +855,7 @@ an earlier row, and never back-filled with a guess.
 - GitHub Actions runs on every push: `ci` (build, vet, test, gofmt, route
   guards, secrets), `compression-budget` (compression-factor ratchet,
   2% tolerance), `windows`, `secret-scan` (gitleaks), `fuzz` (30 s per
-  target), `redis` (live-Redis cache test), `pr-evidence` (bug-fix validation rule:
-  a linked-issue PR that changes production code must record a
-  failing-then-passing test or a documented live test), `playwright` and
+  target), `redis` (live-Redis cache test), `playwright` and
   `client-smoke` (browser/CLI smoke), `bench-smoke`, `sbom-and-vuln`,
   `supply-chain`.
 - Local gates: `scripts/ci.sh` runs the same battery on your machine.
@@ -780,22 +909,6 @@ Issues and pull requests are welcome. The bar is high on purpose: every
 change needs a test that fails without it, and the full gate must stay
 green. Check [Known limitations](#known-limitations) before adding a
 feature — if it is listed there, that is the queue.
-
-## Join the community
-
-No community channels are published yet. The links for this section
-(Discord, Telegram, WhatsApp, website, GitHub follows) must come from the
-maintainer — none were supplied for this lane, so this section intentionally
-ships with zero links rather than guessed ones. No URL, handle or badge
-below is invented.
-
-Each channel gets one line here once the maintainer supplies it:
-
-- Discord: _waiting on maintainer-supplied invite link_
-- Telegram: _waiting on maintainer-supplied invite link_
-- WhatsApp: _waiting on maintainer-supplied invite link_
-- Website: _waiting on maintainer-supplied URL_
-- GitHub (follow / star): _waiting on maintainer-supplied repo or profile link_
 
 ## License and links
 
