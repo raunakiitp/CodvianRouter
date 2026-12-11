@@ -7,6 +7,15 @@ import (
 	"fmt"
 )
 
+// Run is the build-tag-neutral blocking entry the CLI uses: on headless
+// builds (no tray tag) it is RunHeadless; on tray builds
+// (tray_gui.go) it draws the tray icon when the platform backend can
+// and falls back to this loop otherwise. The signature is identical in
+// both builds, so callers never need build-tag-aware code.
+func Run(ctx context.Context, sup *Supervisor) error {
+	return RunHeadless(ctx, sup)
+}
+
 // RunHeadless starts the supervisor if it is not already running and then
 // blocks until ctx ends or the child dies unexpectedly.
 //

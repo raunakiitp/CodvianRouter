@@ -234,6 +234,25 @@ honestly and exits non-zero; it runs in the foreground until `Ctrl-C`
 ./codvian-router tray
 ```
 
+### desktop
+
+```
+codvian-router [--config PATH] [--port PORT] desktop
+```
+
+The desktop app: a thin wrapper around this single binary. It starts the
+gateway as a supervised child (the same supervisor `tray` uses — restart-once
+on an unexpected exit, PID file, `stop`-command compatible), waits for
+`GET /healthz` to answer 200, then opens `http://127.0.0.1:PORT/dashboard`
+in the default browser and stays in the foreground until `Ctrl-C`. It never
+handles a secret. Builds with `-tags tray` additionally draw a system-tray
+menu (Status / Auto-restart / Health, then Start / Stop / Open Dashboard /
+Quit) on Windows; see [docs/DESKTOP.md](DESKTOP.md).
+
+```bash
+./codvian-router desktop
+```
+
 ### doctor
 
 ```

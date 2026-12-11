@@ -740,6 +740,11 @@ Docker images build from the repository's Dockerfiles, with every base
 image pinned by registry digest. Published binaries and an npm package do
 not exist yet. Full guide: [docs/INSTALL.md](docs/INSTALL.md).
 
+Desktop app: the same single binary as a supervised gateway that opens
+`http://127.0.0.1:20128/dashboard` in your default browser (`desktop`
+command; `-tags tray` builds add a Windows system-tray menu). Install
+and troubleshooting guide: [docs/DESKTOP.md](docs/DESKTOP.md).
+
 ## Quick start
 
 ```bash
@@ -810,7 +815,7 @@ auth-exempt `/healthz` unauthenticated.
 
 ## CLI commands
 
-**80 leaf commands** — every fully-qualified command the binary answers, counted
+**81 leaf commands** — every fully-qualified command the binary answers, counted
 by a test straight from `usage()`/`--help` and kept in lockstep with the
 generated [docs/CLI.md](docs/CLI.md). They sit under 36 top-level first words:
 `serve`, `init`, `run`, `wizard`, `keygen`, `eval`, `eval-feedback`,
@@ -910,7 +915,11 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **71 packages with tests** (of **73** packages), **6,242 test functions** (6242 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+<<<<<<< HEAD
+- **71 packages with tests** (of **73** packages), **6,255 test functions** (6255 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+=======
+- **71 packages with tests** (of **73** packages), **6,255 test functions** (6255 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+>>>>>>> cd544ba (gap(G59): add desktop app and menu-bar tray app)
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

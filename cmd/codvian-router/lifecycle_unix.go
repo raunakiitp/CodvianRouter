@@ -45,7 +45,9 @@ func verifyRouterProcess(pid int) bool {
 	}
 	if exe, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe")); err == nil {
 		base := filepath.Base(exe)
-		return base == "codvian-router" || base == "codvian-router.exe"
+		// codvian-router-desktop is the desktop build's artifact name
+		// (.goreleaser.yml); it hosts the same supervised gateway.
+		return base == "codvian-router" || base == "codvian-router.exe" || base == "codvian-router-desktop" || base == "codvian-router-desktop.exe"
 	}
 	if cmdline, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline")); err == nil {
 		return strings.Contains(string(cmdline), "codvian-router")
