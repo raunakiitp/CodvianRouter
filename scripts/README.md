@@ -10,6 +10,11 @@ given per script. Run anything from the repo root.
   `.github/workflows/ci.yml`. Optional bench smoke: `CI_BENCH_SMOKE=1`.
 - `scripts/check-route-guard.sh` - CI bonus: spawn-capable routes must be
   LOCAL_ONLY (mirrors `TestRouteTableSpawnCapableAreLocalOnly`).
+- `scripts/check-pr-evidence.sh` - G44 bug-fix validation gate: a PR
+  that links an issue and changes non-docs non-test production code must
+  record a failing-then-passing test or a documented live test in its
+  body. Fixtures: `--fixture pass|fail-no-test`; unit-tested by
+  `scripts/check-pr-evidence.test.sh` in the CI gate.
 - `scripts/audit-fake.sh` - static "UI without backend" audit of the
   dashboard (slow; run on demand, not in the default CI gate).
 

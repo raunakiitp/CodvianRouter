@@ -694,7 +694,9 @@ ledger's own usage rows, not estimated twice. Re-run with
 - GitHub Actions runs on every push: `ci` (build, vet, test, gofmt, route
   guards, secrets), `compression-budget` (compression-factor ratchet,
   2% tolerance), `windows`, `secret-scan` (gitleaks), `fuzz` (30 s per
-  target), `redis` (live-Redis cache test), `playwright` and
+  target), `redis` (live-Redis cache test), `pr-evidence` (bug-fix validation rule:
+  a linked-issue PR that changes production code must record a
+  failing-then-passing test or a documented live test), `playwright` and
   `client-smoke` (browser/CLI smoke), `bench-smoke`, `sbom-and-vuln`,
   `supply-chain`.
 - Local gates: `scripts/ci.sh` runs the same battery on your machine.
