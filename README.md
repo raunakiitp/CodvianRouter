@@ -910,6 +910,29 @@ change needs a test that fails without it, and the full gate must stay
 green. Check [Known limitations](#known-limitations) before adding a
 feature — if it is listed there, that is the queue.
 
+## Sponsors & support
+
+**No sponsors yet.** Codvian Router has no sponsors, backers, or funding
+arrangements as of this writing, so this section lists no sponsor names,
+logos, or links — there are none to list, and none will be invented as
+placeholders.
+
+### How to become a sponsor
+
+No donation platform or payment channel has been set up yet, so there is
+no payment link here on purpose. If you are interested in sponsoring,
+open a GitHub issue on
+[github.com/raunakiitp/CodvianRouter](https://github.com/raunakiitp/CodvianRouter)
+describing what you would like to support; the maintainer will stand up
+an official channel and list it here — and only here — once one exists.
+
+Non-financial support is welcome today and needs no money: try the router
+on your own stack, report bugs with a reproduction, review open pull
+requests, or improve the docs (see [Contributing](#contributing)).
+
+When real sponsors exist, each will be listed in this section with its
+actual name and a real link, added by the maintainer.
+
 ## License and links
 
 MIT — © Codvian. See [LICENSE](LICENSE).
