@@ -1,10 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	yaml "go.yaml.in/yaml/v3"
 )
 
 // TestOpenAPIConsistency is the OpenAPI consistency check
@@ -107,4 +112,76 @@ func TestOpenAPIIsAuthExempt(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "test-key") {
 		t.Errorf("spec leaks test material: %s", rec.Body.String())
 	}
+}
+
+// TestOpenAPIYAMLInSync pins the committed docs/openapi.yaml to the
+// live guard route table, the same single source of truth the route
+// guard enforces:
+//
+//  1. the document must be byte-identical to a fresh regeneration
+//     (WriteOpenAPIYAML — the same call the documented
+//     `go run scripts/gen-openapi-yaml.go` command makes);
+//  2. it must parse as YAML;
+//  3. its path count must equal the live distinct-path count, and
+//     every live path must be present.
+//
+// Line endings are normalised before the byte comparison: git
+// checkouts can carry CRLF without any content drift.
+func TestOpenAPIYAMLInSync(t *testing.T) {
+	// 1) Regenerate from the live table into a temp file.
+	regenPath := filepath.Join(t.TempDir(), "openapi.yaml")
+	if err := WriteOpenAPIYAML(regenPath); err != nil {
+		t.Fatalf("regenerate openapi.yaml: %v", err)
+	}
+	regen, err := os.ReadFile(regenPath)
+	if err != nil {
+		t.Fatalf("read regenerated file: %v", err)
+	}
+
+	// 2) The committed document must exist and match the regeneration.
+	committedPath := filepath.Join("..", "..", "docs", "openapi.yaml")
+	committed, err := os.ReadFile(committedPath)
+	if err != nil {
+		t.Fatalf("read %s: %v — regenerate it with: go run scripts/gen-openapi-yaml.go", committedPath, err)
+	}
+	if normLF(regen) == nil {
+		t.Fatal("regenerated document is empty")
+	}
+	if !bytes.Equal(normLF(regen), normLF(committed)) {
+		t.Fatalf("docs/openapi.yaml is out of sync with the live guard route table — regenerate with: go run scripts/gen-openapi-yaml.go, then commit the file")
+	}
+
+	// 3) The committed document must parse as YAML.
+	var doc map[string]any
+	if err := yaml.Unmarshal(committed, &doc); err != nil {
+		t.Fatalf("docs/openapi.yaml does not parse as YAML: %v", err)
+	}
+	if doc["openapi"] != "3.0.3" {
+		t.Errorf("docs/openapi.yaml openapi = %v, want 3.0.3", doc["openapi"])
+	}
+
+	// 4) Its path count must equal the live distinct-path count, and
+	// every live path must be present.
+	paths, ok := doc["paths"].(map[string]any)
+	if !ok {
+		t.Fatal("docs/openapi.yaml has no paths mapping")
+	}
+	live := map[string]bool{}
+	for _, route := range RouteTable() {
+		live[route.Path] = true
+	}
+	if len(paths) != len(live) {
+		t.Fatalf("docs/openapi.yaml has %d paths, the live guard route table has %d distinct paths", len(paths), len(live))
+	}
+	for path := range live {
+		if _, ok := paths[path]; !ok {
+			t.Errorf("docs/openapi.yaml is missing live path %s", path)
+		}
+	}
+}
+
+// normLF normalises CRLF line endings to LF so the committed file and
+// a fresh regeneration compare equal regardless of checkout settings.
+func normLF(b []byte) []byte {
+	return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 }
