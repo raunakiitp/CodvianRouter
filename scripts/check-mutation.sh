@@ -51,6 +51,19 @@ if [ ! -s "$REPORT" ]; then
   exit 1
 fi
 
+# First-run recording (the G39 pattern): when the baseline still marks this
+# metric unmeasured there is nothing to compare against, so the FIRST
+# MEASURED killed rate is recorded into the baseline and the run passes.
+# That write is a deliberate, reviewable baseline update — never generated
+# on a later run, when the metric is already measured.
+BASELINE_STATE="$(python3 - "$BASELINE" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+m = doc["metrics"]["mutation_killed_rate_percent"]
+print("measured" if m.get("measured") and m.get("value") is not None else "unmeasured")
+PY
+)"
+
 # Extract killed/survived by status wherever the field appears, so a minor
 # gremlins format change cannot silently read as zeros.
 COUNTS="$(python3 - "$REPORT" <<'PY'
@@ -85,6 +98,25 @@ print(f'{100.0 * killed / total:.2f}')
 KILLED="$(python3 -c "import json,sys;print(json.loads(sys.argv[1])['killed'])" "$COUNTS")"
 SURVIVED="$(python3 -c "import json,sys;print(json.loads(sys.argv[1])['survived'])" "$COUNTS")"
 echo "mutation: killed=$KILLED survived=$SURVIVED killed_rate=${RATE}%"
+
+if [ "$BASELINE_STATE" = "unmeasured" ]; then
+  python3 - "$BASELINE" "$RATE" "$KILLED" "$SURVIVED" <<'PY'
+import json, sys
+path, rate, killed, survived = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+doc = json.load(open(path, encoding="utf-8"))
+m = doc["metrics"]["mutation_killed_rate_percent"]
+m["value"] = round(rate, 2)
+m["measured"] = True
+m.pop("reason", None)
+doc["unmeasured"] = [k for k in doc.get("unmeasured", []) if k != "mutation_killed_rate_percent"]
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+print(f"mutation: recorded the FIRST MEASURED killed rate {rate:.2f}% (killed={killed} survived={survived}) into {path}")
+print("mutation: PASS — commit this deliberate baseline update so later runs ratchet against it")
+PY
+  exit 0
+fi
 
 printf '{"metrics":{"mutation_killed_rate_percent":%s}}\n' "$RATE" > "$MEASURED"
 GOFLAGS=-buildvcs=false go run ./scripts/qualitymetrics compare "$BASELINE" "$MEASURED" mutation_killed_rate_percent
