@@ -100,6 +100,14 @@ EOF
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" \
       -o /out/codvian-router-healthcheck /tmp/healthcheck/main.go
 
+# Pre-create the two persisted directories with the nonroot owner, so
+# the VOLUMEs below initialise writable: docker creates an anonymous
+# volume from the image's directory content and ownership, and a
+# root-owned empty dir would leave the nonroot process unable to write
+# its config or data (caught by the docker-candidate CI job).
+RUN mkdir -p /image-home/.config/codvian-router /image-home/.local/share/codvian-router \
+    && chown -R 65532:65532 /image-home
+
 # ---------------------------------------------------------------------------
 # Runtime
 # ---------------------------------------------------------------------------
@@ -111,6 +119,7 @@ COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifi
 
 COPY --from=builder /out/codvian-router /usr/local/bin/codvian-router
 COPY --from=builder /out/codvian-router-healthcheck /usr/local/bin/codvian-router-healthcheck
+COPY --from=builder --chown=65532:65532 /image-home /home/nonroot/
 
 # The nonroot user (uid 65532) in distroless has HOME /home/nonroot.
 # The router's default data dir is $HOME/.local/share/codvian-router

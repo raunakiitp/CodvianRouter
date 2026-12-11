@@ -33,6 +33,25 @@ bug reports, and ideas.
   clever code — this project is built to be readable.
 - Do not add dependencies without a reason stated in the PR.
 
+## Coverage floor
+
+The `coverage` CI job runs `go test ./... -coverprofile=coverage.out
+-count=1` and **fails the build when total statement coverage falls below
+60%**. The measured total is printed in the job log and `coverage.out` is
+uploaded as an artifact on every run.
+
+Run it locally the same way:
+
+```sh
+go test ./... -coverprofile=coverage.out -count=1
+go tool cover -func=coverage.out | tail -n 1   # total: ...%
+```
+
+Raise coverage with real tests — never raise the reported number by
+excluding packages, adding `//go:build ignore` files, or faking cases. If
+a change genuinely lowers total coverage, add tests that cover the new
+code; the 60% floor is the minimum, not the target.
+
 ## Sign-off
 
 By contributing, you agree your contribution is licensed under the MIT
