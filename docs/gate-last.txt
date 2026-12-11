@@ -1,1 +1,1 @@
-GATE $(__import__('datetime').datetime.now(__import__('datetime').timezone.utc).strftime('%Y-%m-%dT%H:%MZ')) tests PASS=3249 FAIL=0 SKIP=0 packages PASS=5 FAIL=0
+GATE 2026-12-11T16:47Z mode=full tests PASS=9072 FAIL=0 SKIP=14 packages PASS=75 FAIL=0

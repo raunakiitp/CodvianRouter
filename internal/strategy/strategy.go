@@ -27,8 +27,9 @@
 //   - weighted: the per-target weight draw (the sector baseline
 //     selectWeightedTarget): one target is drawn with
 //     probability proportional to its weight. Per-target weights
-//     do not exist in chain config yet, so every target draws
-//     with weight 1 (uniform) until Phase C adds them. The old
+//     come from the process-wide chain-weights table
+//     (SetChainWeights / routing.chain_weights); a target with no
+//     entry draws with weight 1 (uniform). The old
 //     operator weight-set behaviour is "custom-weights".
 //   - code: cost per solved task (items 247–248, OpenRouter Auto
 //     Code): the auto-router's "auto/code" mode. It is NOT a
@@ -153,8 +154,9 @@ const (
 	// draw (see StrategyWeighted). Pre-1.0 rename, see LOG.md.
 	StrategyCustomWeights Strategy = "custom-weights"
 	// M3 ordering strategies (see wiring.go for the data each
-	// one can actually see at hook time — several are PARTIAL
-	// until quota/attempt/context data is plumbed in Phase C).
+	// one can actually see at hook time — quota, attempt and load
+	// signals are live; a few orderings stay PARTIAL where the
+	// engine exposes no signal yet).
 	StrategyRoundRobin       Strategy = "round-robin"
 	StrategyRandom           Strategy = "random"
 	StrategyStrictRandom     Strategy = "strict-random"
@@ -483,7 +485,7 @@ func Describe(s Strategy) (name, rule string) {
 	case StrategyReliabilityFirst:
 		return "Reliability-first (mode pack)", "16-factor weights tuned for health and stability: the steadiest target wins."
 	case StrategyChaosMode:
-		return "Chaos-mode (mode pack)", "16-factor weights tuned for health under faults; parallel fan-out is Phase C."
+		return "Chaos-mode (mode pack)", "16-factor weights tuned for health under faults; parallel fan-out runs as fusion over the panel chain (see internal/router/combo.go)."
 	case StrategySLAAware:
 		return "SLA-aware", "Most SLA-compliant first — latency (true p95 from engine histogram, B9), error rate and cost scored against the operator's objectives (default 2000 ms / 5% / no cost cap). The latency signal is now the measured p95 from the engine's latency histogram; when insufficient samples exist (<20), it falls back to p50 EWMA. Stability scores neutral 0.5 (no latency-stddev signal exists yet); unknown signals score neutral, never perfect."
 	case StrategyNadir:

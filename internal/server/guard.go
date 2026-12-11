@@ -111,7 +111,7 @@ var guardRouteTable = []GuardRoute{
 	// these does (setup/change: no key or session; login: no or
 	// wrong password; logout: no session and no key).
 	{Method: "POST", Path: "/dashboard/auth/setup", Tier: TierManagement, Description: "Sets the dashboard operator password for the first time (only while none is set); admin gateway key required. The password is stored only as an Argon2id hash in the data dir; no default password exists.", Scopes: []string{"admin"}},
-	{Method: "POST", Path: "/dashboard/auth/login", Tier: TierManagement, Description: "Operator login with the dashboard password; on success sets an HttpOnly session cookie (12h). Failed attempts are throttled per peer (5 failures inside a sliding 15-minute window → 15-minute lockout; at most 5 concurrent in-flight attempts per peer).", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/dashboard/auth/login", Tier: TierManagement, Description: "Operator login with the dashboard password; on success sets an HttpOnly session cookie. Sessions last 30 days. Failed attempts are throttled per peer (5 failures inside a sliding 15-minute window → 15-minute lockout; at most 5 concurrent in-flight attempts per peer).", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/dashboard/auth/logout", Tier: TierManagement, Description: "Invalidates the dashboard session cookie; 401 when the caller has neither a session nor a gateway key.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/dashboard/auth/change", Tier: TierManagement, Description: "Changes the dashboard operator password; requires a valid session plus the current password, or an admin gateway key. All sessions are invalidated.", Scopes: []string{"admin"}},
 	// Lane G24: opt-in passkey dashboard sign-in. Registration needs

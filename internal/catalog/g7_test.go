@@ -91,7 +91,7 @@ func TestBaseURLCoverage(t *testing.T) {
 	// 471 / routable 458 / template-only 13 (the 609 total was unchanged because
 	// each fill overlays an existing reference ID) — Item 6 then retired
 	// anyscale and kluster, both of which had bases, so coverage is
-	// 469 / routable 456 / template-only 13 against a 607 catalog.
+	// 531 / routable 517 / template-only 14 against a 607 catalog.
 	if cov.WithBaseURL+cov.WithoutByCategory[CategoryAPIKey]+cov.WithoutByCategory[CategoryAudio]+
 		cov.WithoutByCategory[CategoryCloudAgent]+cov.WithoutByCategory[CategoryLocal]+
 		cov.WithoutByCategory[CategoryNoAuth]+cov.WithoutByCategory[CategoryOAuth]+
