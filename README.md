@@ -27,6 +27,7 @@ what to do when one goes down.
 > [Feature status](#feature-status)).
 
 **Contents** ·
+[What's new](#whats-new) ·
 [What this is](#what-this-is) ·
 [Why people use it](#why-people-use-it) ·
 [Features](#feature-overview) ·
@@ -56,6 +57,50 @@ what to do when one goes down.
 [Next steps](#next-steps) ·
 [Contributing](#contributing) ·
 [License](#license-and-links)
+
+## What's new
+
+No releases yet — each entry is dated by when its work merged and cites
+the PR or state file that records it. Newest first.
+
+- **2026-12-11 — MCP tool surface grows to 110.** The MCP server now
+  advertises 110 tools (3 built-in + 107 registered), every new family
+  backed by a real engine, over stdio, SSE and Streamable HTTP.
+  ([#365](https://github.com/raunakiitp/CodvianRouter/pull/365))
+- **2026-12-11 — Ten new dashboard views.** Real dashboard sections
+  wired to live feeds, all registered in the guarded route table.
+  ([#363](https://github.com/raunakiitp/CodvianRouter/pull/363))
+- **2026-12-11 — Inbound Telegram chat bot.** `POST /api/telegram/update`
+  accepts webhook updates and routes them through the normal chat path.
+  ([#362](https://github.com/raunakiitp/CodvianRouter/pull/362))
+- **2026-12-11 — CLI breadth.** Shell completion for bash/zsh/fish, a
+  REPL, a TUI, API wrappers and expanded `setup` coverage.
+  ([#364](https://github.com/raunakiitp/CodvianRouter/pull/364))
+- **2026-12-11 — Five more eval suites, replay and A/B compare.**
+  Reasoning/logic, multilingual, safety-guardrails and
+  instruction-following suites join the built-ins.
+  ([#359](https://github.com/raunakiitp/CodvianRouter/pull/359))
+- **2026-12-11 — A2A Conductor fleet delegation.** A `conductor` skill
+  accepts a coding task and delegates it to a fleet member over A2A.
+  ([#360](https://github.com/raunakiitp/CodvianRouter/pull/360))
+- **2026-12-11 — Gated, cost-capped live-provider eval.** Scheduled
+  live-provider evaluation with a hard spend cap (default $5) and a
+  20-case maximum; every real run is recorded in
+  [docs/live-eval-runs.md](docs/live-eval-runs.md), empty by design until
+  the operator opens the gate.
+  ([#358](https://github.com/raunakiitp/CodvianRouter/pull/358))
+- **2026-12-10 — Toolchain security bump.** Go 1.27.5 and
+  golang.org/x/net 0.64.0 clear GO-2026-7052.
+  ([#371](https://github.com/raunakiitp/CodvianRouter/pull/371))
+- **2026-12-10 — Opt-in passkey dashboard sign-in.**
+  ([#354](https://github.com/raunakiitp/CodvianRouter/pull/354))
+- **2026-12-10 — Full video bridge.** Frame extraction, contact sheet,
+  frame drilldown, audio-track transcription and a promotion allowlist.
+  ([#348](https://github.com/raunakiitp/CodvianRouter/pull/348))
+- **2026-12-04 — Org & RBAC area completed.** Operator accounts,
+  orgs/teams and role bindings enforced on every mutation; full record in
+  [A11-STATE.md](A11-STATE.md).
+  ([#250](https://github.com/raunakiitp/CodvianRouter/pull/250))
 
 ## What this is
 
@@ -103,7 +148,7 @@ for the request you made. State lives in a local SQLite ledger.
 | Cache | Exact-match and semantic caching with tenant-scoped keys |
 | Context | Prompt compression (lite → ultra) and tool-output compression with fidelity checks |
 | Guardrails | PII detection/redaction, prompt-injection checks, secret redaction, SSRF-safe fetch |
-| Agents | MCP server (35 tools; stdio + SSE + Streamable HTTP), A2A tasks with streaming and owner scoping |
+| Agents | MCP server (110 tools; stdio + SSE + Streamable HTTP), A2A tasks with streaming and owner scoping |
 | Ops | Local dashboard, `/healthz` + `/readyz`, digest-pinned Docker images, SBOM and vulnerability scanning in CI |
 
 ## Architecture
@@ -350,7 +395,7 @@ instead of degrading to chat.
 
 ## MCP and A2A
 
-**MCP: 35 tools** (3 built-in + 32 registered) over three transports:
+**MCP: 110 tools** (3 built-in + 107 registered) over three transports:
 
 | Transport | Endpoint | Notes |
 |---|---|---|
