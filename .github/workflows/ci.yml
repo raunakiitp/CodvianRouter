@@ -744,7 +744,7 @@ jobs:
           cache: true
 
       - name: Install staticcheck (pinned; built by this job's Go toolchain)
-        run: go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
+        run: go install honnef.co/go/tools/cmd/staticcheck@v0.8.2 # 2026.2.2: earlier releases cannot read Go 1.27 export data
 
       - name: Dead-code ratchet (staticcheck U1000)
         run: bash scripts/check-deadcode.sh
@@ -837,14 +837,14 @@ jobs:
     # Umbrella: recomputes every tree metric and fails if any is worse than
     # the recorded baseline. Runs the same gate scripts above so a local
     # `bash scripts/check-baseline.sh` and this job agree.
+    env:
+      # The umbrella coverage run executes the chromedp browser-driver tests;
+      # they need the CI sandbox opt-in (same as the coverage job).
+      CODVIAN_WEBEXEC_NO_SANDBOX: "1"
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - name: Check out
-        env:
-          # The umbrella coverage run executes the chromedp browser-driver tests;
-          # they need the CI sandbox opt-in (same as the coverage job).
-          CODVIAN_WEBEXEC_NO_SANDBOX: "1"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
@@ -856,7 +856,7 @@ jobs:
       - name: Install the pinned quality tools
         run: |
           go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
-          go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2 # 2026.2.2: v0.6.1 cannot read Go 1.27 export data
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
       - name: Run the umbrella baseline check

@@ -4,8 +4,6 @@ package cli
 
 import (
 	"os"
-	"path/filepath"
-	"strings"
 
 	"golang.org/x/sys/windows"
 )
@@ -40,23 +38,4 @@ func processAliveByPID(pid int) bool {
 // lifecycle code makes.
 func terminateProcess(p *os.Process) error {
 	return p.Kill()
-}
-
-// routerProcessImage reports the executable image name of pid, so a
-// stale PID file naming a reused pid is caught before signalling.
-func routerProcessImage(pid int) string {
-	if pid <= 0 {
-		return ""
-	}
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if err != nil {
-		return ""
-	}
-	defer windows.CloseHandle(h)
-	var buf [windows.MAX_PATH]uint16
-	size := uint32(len(buf))
-	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &size); err != nil {
-		return ""
-	}
-	return strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:size])))
 }

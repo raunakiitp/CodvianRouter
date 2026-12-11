@@ -98,7 +98,10 @@ def main(argv: list) -> int:
         parent = os.path.dirname(manifest)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        with open(manifest, "w", encoding="utf-8") as f:
+        # newline="\n" keeps the manifest byte-identical on Linux and
+        # Windows (the index stores it LF); the default would emit CRLF on
+        # Windows and make the gate see phantom drift on the other OS.
+        with open(manifest, "w", encoding="utf-8", newline="\n") as f:
             json.dump(doc, f, indent=2, ensure_ascii=False)
             f.write("\n")
         print(f"i18n: manifest written: {manifest} ({len(strings)} strings)")

@@ -70,11 +70,10 @@ func NewVaultIndex(root string) *VaultIndex {
 func (v *VaultIndex) Root() string { return v.root }
 
 var (
-	vaultTagRe   = regexp.MustCompile(`(?:^|\s)#([A-Za-z0-9_/\-]+)`)
-	vaultLinkRe  = regexp.MustCompile(`\[\[([^\]\|#]+)(#[^\]\|]*)?(\|[^\]]*)?\]\]`)
-	vaultTaskRe  = regexp.MustCompile(`^(\s*)- \[( |x|X)\] (.*)$`)
-	vaultHeadRe  = regexp.MustCompile(`^#{1,6} +(.*)$`)
-	vaultDailyRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\.md$`)
+	vaultTagRe  = regexp.MustCompile(`(?:^|\s)#([A-Za-z0-9_/\-]+)`)
+	vaultLinkRe = regexp.MustCompile(`\[\[([^\]\|#]+)(#[^\]\|]*)?(\|[^\]]*)?\]\]`)
+	vaultTaskRe = regexp.MustCompile(`^(\s*)- \[( |x|X)\] (.*)$`)
+	vaultHeadRe = regexp.MustCompile(`^#{1,6} +(.*)$`)
 )
 
 // parseVaultNote parses one note's bytes into a VaultNote. The parse

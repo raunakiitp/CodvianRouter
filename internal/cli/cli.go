@@ -52,14 +52,6 @@ func (o CLIOptions) errw() io.Writer {
 	return os.Stderr
 }
 
-// inw returns the stdin reader (os.Stdin when unset).
-func (o CLIOptions) inw() io.Reader {
-	if o.In != nil {
-		return o.In
-	}
-	return os.Stdin
-}
-
 // APIResponse is one completed gateway call: the HTTP status and the
 // raw body. Wrappers never invent a body — an error transport failure
 // is an error, and a non-2xx status is reported as-is for the caller

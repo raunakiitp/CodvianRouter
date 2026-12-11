@@ -8,7 +8,7 @@
 #   staticcheck -checks=U1000 ./...
 #
 # Dependency: staticcheck is NOT vendored. Install with
-#   go install honnef.co/go/tools/cmd/staticcheck@v0.6.1
+#   go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
 # IMPORTANT: build staticcheck with a toolchain at least as new as the
 # module's (go1.27.4). A prebuilt binary built with an older toolchain
 # cannot read go1.27 export data and fails with a spurious
@@ -28,7 +28,7 @@ REPORT="${STATICCHECK_REPORT:-}"
 if [ -z "$REPORT" ]; then
   if ! command -v staticcheck >/dev/null 2>&1; then
     echo "deadcode: staticcheck not found — install with:" >&2
-    echo "  go install honnef.co/go/tools/cmd/staticcheck@v0.6.1" >&2
+    echo "  go install honnef.co/go/tools/cmd/staticcheck@v0.8.2" >&2
     echo "deadcode: build it with a toolchain >= the module's (go1.27.4), or it cannot read the export data." >&2
     exit 1
   fi

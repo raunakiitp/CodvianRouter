@@ -178,14 +178,3 @@ func invokeWrapper(gc *GatewayClient, name string, params map[string]string, dat
 	}
 	return resp, nil
 }
-
-// lenBodyParam reports whether t's signature carries a []byte body
-// parameter.
-func lenBodyParam(t reflect.Type) int {
-	for i := 1; i < t.NumIn(); i++ {
-		if t.In(i).Kind() == reflect.Slice {
-			return 1
-		}
-	}
-	return 0
-}
