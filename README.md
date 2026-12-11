@@ -599,7 +599,8 @@ Escape-to-close.
 
 > The latest UI has **not** been manually reviewed by the owner; treat the
 > dashboard as functionally wired and test-covered, not visually
-> acceptance-tested.
+> acceptance-tested. Every view is documented in
+> [docs/DASHBOARD.md](docs/DASHBOARD.md).
 
 ## Demo
 
@@ -761,7 +762,9 @@ curl http://127.0.0.1:20128/v1/models \
 
 Prefer a guided first run? `./codvian-router init --wizard` walks through
 provider → key → model → a real test call, every step skippable. Verify a
-running gateway with `./codvian-router doctor`.
+running gateway with `./codvian-router doctor`. The full walkthrough —
+install, first run, adding a provider key (live-tested), the first routed
+request, the dashboard — is [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
 
 ## Configuration
 
@@ -856,6 +859,8 @@ command and lists the offline ones.
   removes the unit and refuses when it is not installed; Windows is not
   implemented and fails with an explicit error. The gateway's in-process
   `POST /admin/service/install` endpoint remains unbuilt and answers `501`.
+  Service, Docker, reverse-proxy and environment-variable detail:
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Evaluations (A12)
 
@@ -1034,6 +1039,9 @@ MIT — © Codvian. See [LICENSE](LICENSE).
 | Doc | What it is |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Install, verify, troubleshoot |
+| [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) | First run walkthrough: init, provider key, first request, dashboard |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Services, Docker, reverse proxy, environment variables, backups, upgrades |
+| [docs/DASHBOARD.md](docs/DASHBOARD.md) | Every dashboard view, login and sessions, operators and roles |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the router is put together |
 | [docs/CLI.md](docs/CLI.md) | Every CLI command, flag and example (drift-tested against `--help`) |
 | [docs/API_REFERENCE.md](docs/API_REFERENCE.md) | Every route, generated from the guard table |
