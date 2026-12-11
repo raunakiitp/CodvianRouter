@@ -75,7 +75,11 @@ func verifyRouterProcess(pid int) bool {
 		return false
 	}
 	name := windows.UTF16ToString(buf[:size])
-	return strings.EqualFold(filepath.Base(name), "codvian-router.exe")
+	base := strings.ToLower(filepath.Base(name))
+	// The desktop build ships as codvian-router-desktop.exe (see
+	// .goreleaser.yml); it hosts the same supervised gateway, so the
+	// lifecycle commands must accept it too.
+	return base == "codvian-router.exe" || base == "codvian-router-desktop.exe"
 }
 
 // detachProcess is a no-op on Windows: a child started with

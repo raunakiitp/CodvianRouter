@@ -60,8 +60,37 @@ builds:
     ldflags:
       - -s -w
 
+  # Desktop/tray build (G59): the SAME single Go binary compiled with
+  # the `tray` build tag, so the `tray` command draws the system-tray
+  # menu (Windows; other platforms keep headless supervision — see
+  # docs/DESKTOP.md) and `desktop` ships identically everywhere. No new
+  # module dependency: the tray backend is standard library plus
+  # golang.org/x/sys, which is already a direct dependency. Build
+  # config only — this lane publishes nothing new.
+  - id: codvian-router-desktop
+    main: ./cmd/codvian-router
+    binary: codvian-router-desktop
+    env:
+      - CGO_ENABLED=0
+    tags:
+      - tray
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
 archives:
   - id: default
+    # Pinned to the main build so the desktop binary only ships in the
+    # desktop archive below (an unpinned archives entry would bundle
+    # every build).
+    builds:
+      - codvian-router
     formats: tar.gz
     format_overrides:
       - goos: windows
@@ -69,6 +98,19 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - README.md
+
+  # Desktop archive: the tray-tagged binary plus the desktop guide.
+  - id: desktop
+    builds:
+      - codvian-router-desktop
+    formats: tar.gz
+    format_overrides:
+      - goos: windows
+        formats: zip
+    name_template: "{{ .ProjectName }}-desktop_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - docs/DESKTOP.md
 
 checksum:
   name_template: checksums.txt

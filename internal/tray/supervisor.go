@@ -145,6 +145,17 @@ func (s *Supervisor) Status() string {
 	return s.state
 }
 
+// Port returns the port the child is started with (0 = the port comes
+// from the config file). The tray GUI and the desktop runner use it to
+// build the dashboard URL and the health probe URL; production callers
+// resolve the port before constructing the supervisor, so what they
+// passed is what the child serves.
+func (s *Supervisor) Port() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.port
+}
+
 // PIDFilePath returns the path of the PID file for a gateway supervised
 // with this config file: <config-dir>/router.pid. The file is written
 // by the supervisor on Start (and refreshed when an automatic restart
