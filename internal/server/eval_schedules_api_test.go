@@ -87,7 +87,9 @@ func TestP3BScheduledEvalAPICRUD(t *testing.T) {
 	var list []evalScheduleView
 	decodeEval(t, rec, &list)
 	// A fresh store is seeded with the default (disabled, mock-backed)
-	// schedule, so the list is the seed plus whatever the operator added.
+	// regression schedule and, since G45, the disabled nightly
+	// provider-comparison schedule, so the list is the seeds plus
+	// whatever the operator added.
 	seen := map[string]evalScheduleView{}
 	for _, sc := range list {
 		seen[sc.ID] = sc
@@ -99,8 +101,11 @@ func TestP3BScheduledEvalAPICRUD(t *testing.T) {
 	if seed.Enabled || seed.UseRealEngine {
 		t.Fatalf("seed schedule must be disabled and mock-backed, got %+v", seed)
 	}
-	if _, ok := seen["nightly"]; !ok || len(list) != 2 {
-		t.Fatalf("list = %+v, want the seed plus nightly", list)
+	if pc, ok := seen["provider-comparison"]; !ok || pc.Enabled || !pc.MultiEngine {
+		t.Fatalf("list = %+v, want the G45 provider-comparison seed (disabled, multi-engine)", list)
+	}
+	if _, ok := seen["nightly"]; !ok || len(list) != 3 {
+		t.Fatalf("list = %+v, want the two seeds plus nightly", list)
 	}
 
 	// Pause (PATCH enabled:false).

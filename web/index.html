@@ -740,6 +740,11 @@
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
               Eval Schedules
             </button>
+            <!-- G45 Per-provider comparison -->
+            <button class="nav-item" data-view="eval-compare">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M8 17V9"/><path d="M13 17V5"/><path d="M18 17v-6"/></svg>
+              Per-provider comparison
+            </button>
             <!-- P3-D Guardrails (dedicated view) -->
             <button class="nav-item" data-view="guardrails">
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -4478,6 +4483,65 @@ resp = client.chat.completions.create(
             </section>
 
             <!-- P3-D Guardrails (dedicated view) -->
+            <!-- G45 Per-provider comparison -->
+            <section class="view" id="view-eval-compare">
+              <div class="page-head">
+                <div>
+                  <h1>Per-provider comparison</h1>
+                  <p>One suite run once per connected provider in a single run, live from GET /api/eval/compare/providers. Every row is built from the real recorded runs of that multi-engine run — a suite with no run shows an honest empty state, never zeros.</p>
+                </div>
+                <div class="head-actions">
+                  <button class="btn" id="evalCompareRefreshBtn" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+                    Refresh
+                  </button>
+                </div>
+              </div>
+              <div class="card" id="evalCompareKeyCard" style="display:none; margin-bottom:14px">
+                <div class="card-body" style="color:var(--text-2)">Per-provider comparison needs an admin-scoped gateway key. Type your key in the sidebar Operator key field, then press <button class="btn small" id="evalCompareLoadBtn" type="button">Load comparison</button></div>
+              </div>
+              <div class="card" id="evalCompareErrorCard" style="display:none; margin-bottom:14px">
+                <div class="card-body" style="color:var(--red); font-weight:600" id="evalCompareError"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h3>Compare</h3><div class="right"><span class="sub" id="evalCompareProvMeta">Loading live data…</span></div></div>
+                <div class="card-body">
+                  <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin-bottom:12px">
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Suite
+                      <input id="evalCompareSuite" class="mono" type="text" autocomplete="off" placeholder="general-quality" value="general-quality" style="height:38px; border:0; border-radius:12px; padding:0 12px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)" />
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--text-2)">Multi-engine run
+                      <select id="evalCompareRun" style="height:38px; border:0; border-radius:12px; padding:0 10px; font-size:13px; background:var(--surface); color:var(--text); outline:none; box-shadow:inset 0 0 0 1px var(--ring)">
+                        <option value="">Newest run</option>
+                      </select>
+                    </label>
+                    <button class="btn primary" id="evalCompareApplyBtn" type="button">Load</button>
+                  </div>
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><th>Provider</th><th>Model</th><th class="num">Runs</th><th class="num">Pass rate</th><th class="num">Cases</th><th class="num">Passed</th><th>Run</th></tr></thead>
+                      <tbody id="evalCompareBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="evalCompareProvEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">no multi-engine run recorded yet</div>
+                </div>
+              </div>
+
+              <div class="card" style="margin-top:14px">
+                <div class="card-head"><h3>Per-model pass rate</h3><div class="right"><span class="sub" id="evalCompareModelMeta">The same legs, per model.</span></div></div>
+                <div class="card-body">
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><th>Model</th><th class="num">Runs</th><th class="num">Scored</th><th class="num">Pass rate</th></tr></thead>
+                      <tbody id="evalCompareModelBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="evalCompareModelEmpty" style="display:none; color:var(--text-2); font-size:13.5px; padding:12px 0 0">No per-model rows yet.</div>
+                </div>
+              </div>
+            </section>
+
             <section class="view" id="view-guardrails">
               <div class="page-head">
                 <div>
@@ -5510,7 +5574,7 @@ resp = client.chat.completions.create(
   }
 
   /* ---------- Navigation ---------- */
-  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation", "org-actions":"Organization / Team actions", "operators":"Operator accounts", "translators":"Translators", "prices":"Price book", "compression":"Compression", gamification:"Leaderboard", "free-tiers":"Free tiers", conductor:"Conductor", playground:"Test calls", relay:"Relay", "log-export":"Log export", chaos:"Chaos", onboarding:"Onboarding", tokens:"Tokens", tools:"Tools" };
+  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation", "org-actions":"Organization / Team actions", "operators":"Operator accounts", "translators":"Translators", "prices":"Price book", "compression":"Compression", gamification:"Leaderboard", "free-tiers":"Free tiers", conductor:"Conductor", playground:"Test calls", relay:"Relay", "log-export":"Log export", chaos:"Chaos", onboarding:"Onboarding", tokens:"Tokens", tools:"Tools", "eval-compare":"Per-provider comparison" };
   var viewTimer = null;
   function loadQuotaIntelligence(useKey){
   /* GET /api/quota/intelligence is admin-scoped (guard.go), so the
@@ -6186,6 +6250,8 @@ function go(view){
     /* Same for Evaluation Schedules: live schedules + global run feed,
        refreshed on open (P3-B dashboard wiring). */
     if(view === "eval-schedules"){ evalSchedLoadAll(evalSchedKeyed); }
+    /* G45: the per-provider comparison view refreshes its table on open. */
+    if(view === "eval-compare"){ evalCompareLoad(false); }
     /* Nav, breadcrumb and mobile sidebar respond instantly so the click
        feels acknowledged; only the content cross-fades. Any section
        added later just needs a .view, a data-view item and a title. */
@@ -15717,6 +15783,97 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
     }
     return a12EvalLoadWith(headers ? {headers: headers} : undefined);
   }
+  /* G45 per-provider comparison: one suite run once per connected
+     provider, read live from GET /api/eval/compare/providers. The
+     tables are the endpoint’s own rows; a suite with no multi-engine
+     run shows the honest "no multi-engine run recorded yet" state,
+     never zeros. */
+  var evalCompareKeyed = false;
+  function evalCompareFetchJSON(path, opts){
+    return fetch(path, opts).then(function(r){
+      return r.json().catch(function(){ return null; }).then(function(b){ return {ok:r.ok, status:r.status, body:b}; });
+    });
+  }
+  function evalCompareLoad(useKey){
+    var keyCard = $("#evalCompareKeyCard"), errCard = $("#evalCompareErrorCard"), errText = $("#evalCompareError");
+    var headers = null;
+    if(useKey){ headers = adminHeaders(); if(!headers) return; }
+    else { headers = adminGetHeaders(); }
+    var opts = headers ? {headers: headers} : undefined;
+    if(headers) evalCompareKeyed = true;
+    var suite = ($("#evalCompareSuite")||{value:""}).value.trim();
+    var runSel = $("#evalCompareRun");
+    var run = runSel ? runSel.value : "";
+    var params = [];
+    if(suite) params.push("suite=" + encodeURIComponent(suite));
+    if(run) params.push("run=" + encodeURIComponent(run));
+    var path = "/api/eval/compare/providers" + (params.length ? "?" + params.join("&") : "");
+    evalCompareFetchJSON(path, opts).then(function(res){
+      if(res.status === 401 || res.status === 403){ if(keyCard) keyCard.style.display = "block"; if(errCard) errCard.style.display = "none"; return; }
+      if(keyCard) keyCard.style.display = "none";
+      if(!res.ok){
+        if(errCard){ errCard.style.display = "block"; if(errText) errText.textContent = (res.body && res.body.error && res.body.error.message) ? res.body.error.message : ("Request failed (HTTP " + res.status + ")"); }
+        return;
+      }
+      if(errCard) errCard.style.display = "none";
+      evalCompareRender(res.body || {});
+    }).catch(function(){ if(errCard){ errCard.style.display = "block"; if(errText) errText.textContent = "Could not load the comparison: the server did not answer."; } });
+  }
+  function evalCompareFmtPct(v){
+    if(v === null || v === undefined || isNaN(Number(v))) return "—";
+    return (Number(v) * 100).toFixed(1) + "%";
+  }
+  function evalCompareRender(pc){
+    var providers = (pc && pc.providers) || [];
+    var models = (pc && pc.models) || [];
+    var body = $("#evalCompareBody"), empty = $("#evalCompareProvEmpty"), meta = $("#evalCompareProvMeta");
+    var runSel = $("#evalCompareRun");
+    if(runSel && pc.multi_engine_run_id){
+      var have = false;
+      for(var i=0;i<runSel.options.length;i++){ if(runSel.options[i].value === pc.multi_engine_run_id) have = true; }
+      if(!have){ var opt = document.createElement("option"); opt.value = pc.multi_engine_run_id; opt.textContent = pc.multi_engine_run_id; runSel.appendChild(opt); }
+      runSel.value = pc.multi_engine_run_id;
+    }
+    if(body){
+      body.innerHTML = "";
+      providers.forEach(function(ps){
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td class="mono" style="font-size:12.5px">' + escHtml(ps.provider || "") + '</td>' +
+          '<td class="mono" style="font-size:12.5px">' + (((ps.models || []).map(escHtml).join(", ")) || "—") + '</td>' +
+          '<td class="num mono">' + fmtNum(ps.runs || 0) + '</td>' +
+          '<td class="num mono">' + evalCompareFmtPct(ps.pass_rate) + '</td>' +
+          '<td class="num mono">' + fmtNum(ps.total_cases || 0) + '</td>' +
+          '<td class="num mono">' + fmtNum(ps.passed_cases || 0) + '</td>' +
+          '<td class="mono" style="font-size:12px">' + (((ps.run_ids || []).map(escHtml).join(", ")) || "—") + '</td>';
+        body.appendChild(tr);
+      });
+    }
+    if(empty) empty.style.display = providers.length === 0 ? "block" : "none";
+    if(meta) meta.textContent = providers.length === 0 ? "No multi-engine run for this suite" : (fmtNum(providers.length) + (providers.length === 1 ? " provider" : " providers") + (pc.multi_engine_run_id ? " · " + pc.multi_engine_run_id : ""));
+    var mbody = $("#evalCompareModelBody"), mempty = $("#evalCompareModelEmpty");
+    if(mbody){
+      mbody.innerHTML = "";
+      models.forEach(function(ms){
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td class="mono" style="font-size:12.5px">' + escHtml(ms.model || "") + '</td>' +
+          '<td class="num mono">' + fmtNum(ms.runs || 0) + '</td>' +
+          '<td class="num mono">' + fmtNum(ms.completed_runs || 0) + '</td>' +
+          '<td class="num mono">' + evalCompareFmtPct(ms.pass_rate) + '</td>';
+        mbody.appendChild(tr);
+      });
+    }
+    if(mempty) mempty.style.display = models.length === 0 ? "block" : "none";
+    var mmeta = $("#evalCompareModelMeta"); if(mmeta) mmeta.textContent = models.length === 0 ? "No per-model rows" : (fmtNum(models.length) + " model(s) · the same legs");
+  }
+  var evalCompareRefreshBtn = $("#evalCompareRefreshBtn");
+  if(evalCompareRefreshBtn){ evalCompareRefreshBtn.addEventListener("click", function(){ evalCompareLoad(evalCompareKeyed); }); }
+  var evalCompareLoadBtn = $("#evalCompareLoadBtn");
+  if(evalCompareLoadBtn){ evalCompareLoadBtn.addEventListener("click", function(){ evalCompareLoad(true); }); }
+  var evalCompareApplyBtn = $("#evalCompareApplyBtn");
+  if(evalCompareApplyBtn){ evalCompareApplyBtn.addEventListener("click", function(){ evalCompareLoad(evalCompareKeyed); }); }
+
   /* ---------- Guardrails ---------- */
   /* Last per-type toggle state from the feed (B3-17): the
      click handler computes the POSTed disabled_types list

@@ -103,6 +103,13 @@ type Schedule struct {
 	// true runs the real routing engine and DOES spend real credits, so
 	// opting in is a deliberate, per-schedule decision.
 	UseRealEngine bool `json:"use_real_engine,omitempty"`
+	// MultiEngine, when true, runs the suite ONCE PER connected provider
+	// (a MultiEngineRun built from Scheduler.MultiEngineLegs) instead of
+	// once against a single engine. Engine selection is unchanged: the
+	// UseRealEngine opt-in still governs (false runs the local mock), so
+	// a default per-provider pass — the nightly one — never spends
+	// provider credits.
+	MultiEngine bool `json:"multi_engine,omitempty"`
 	// LastRun is when the schedule last started an evaluation.
 	LastRun time.Time `json:"last_run,omitempty"`
 }
@@ -183,13 +190,20 @@ type Run struct {
 	// folded into one side.
 	Config string `json:"config,omitempty"`
 	Suite  string `json:"suite"`
+	// MultiEngineRunID is set when this run is one leg of a per-provider
+	// multi-engine run (see MultiEngineRun); "" for ordinary runs.
+	MultiEngineRunID string `json:"multi_engine_run_id,omitempty"`
 	// Model is the model the schedule attributed this run to at
 	// execute time (Schedule.Model). It is stamped onto the run so the
 	// attribution survives a later schedule deletion: the per-model
 	// signal (ModelSignal) reads run.Model directly and never depends on
 	// the schedule still existing. Empty means the run produced no
 	// per-model signal.
-	Model        string        `json:"model,omitempty"`
+	Model string `json:"model,omitempty"`
+	// Provider is the provider that served this run's engine, stamped by
+	// a multi-engine leg (MultiEngineRun). Empty for ordinary runs,
+	// which are identified by their model, not their provider.
+	Provider     string        `json:"provider,omitempty"`
 	StartedAt    time.Time     `json:"started_at"`
 	FinishedAt   time.Time     `json:"finished_at"`
 	Status       string        `json:"status"` // running|completed|failed
@@ -312,14 +326,16 @@ type PriceFn func(model string, promptTokens, completionTokens int) (float64, bo
 // Store persists schedules, suites, comparisons and run history. The
 // zero value is usable in-memory only; Open adds JSON-file persistence.
 type Store struct {
-	mu          sync.Mutex
-	schedules   map[string]*Schedule
-	suites      map[string]*Suite
-	comparisons map[string]*Comparison
-	runs        []Run
-	nextRun     uint64
-	nextCompare uint64
-	path        string
+	mu              sync.Mutex
+	schedules       map[string]*Schedule
+	suites          map[string]*Suite
+	comparisons     map[string]*Comparison
+	multiEngines    map[string]*MultiEngineRun
+	runs            []Run
+	nextRun         uint64
+	nextCompare     uint64
+	nextMultiEngine uint64
+	path            string
 	// price, when set, prices a run's usage so history carries cost.
 	// Nil means every run's cost is unknown (CostUSD nil), never 0.
 	price PriceFn
@@ -358,10 +374,11 @@ func (s *Store) priceRun(model string, promptTokens, completionTokens int) *floa
 // any existing schedules/runs so a restart resumes where it left off.
 func Open(path string) (*Store, error) {
 	s := &Store{
-		schedules:   map[string]*Schedule{},
-		suites:      map[string]*Suite{},
-		comparisons: map[string]*Comparison{},
-		path:        path,
+		schedules:    map[string]*Schedule{},
+		suites:       map[string]*Suite{},
+		comparisons:  map[string]*Comparison{},
+		multiEngines: map[string]*MultiEngineRun{},
+		path:         path,
 	}
 	if path == "" {
 		return s, nil
@@ -374,10 +391,11 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	var snap struct {
-		Schedules   map[string]*Schedule   `json:"schedules"`
-		Suites      map[string]*Suite      `json:"suites"`
-		Comparisons map[string]*Comparison `json:"comparisons"`
-		Runs        []Run                  `json:"runs"`
+		Schedules   map[string]*Schedule       `json:"schedules"`
+		Suites      map[string]*Suite          `json:"suites"`
+		Comparisons map[string]*Comparison     `json:"comparisons"`
+		MultiEngine map[string]*MultiEngineRun `json:"multi_engine_runs"`
+		Runs        []Run                      `json:"runs"`
 	}
 	if err := json.Unmarshal(b, &snap); err != nil {
 		return nil, fmt.Errorf("eval: decode schedule store: %w", err)
@@ -390,6 +408,9 @@ func Open(path string) (*Store, error) {
 	}
 	if snap.Comparisons != nil {
 		s.comparisons = snap.Comparisons
+	}
+	if snap.MultiEngine != nil {
+		s.multiEngines = snap.MultiEngine
 	}
 	if snap.Runs != nil {
 		s.runs = snap.Runs
@@ -407,6 +428,14 @@ func Open(path string) (*Store, error) {
 		}
 		if n, ok := parseSeqID(c.ID, "cmp-"); ok && n > s.nextCompare {
 			s.nextCompare = n
+		}
+	}
+	for _, mer := range s.multiEngines {
+		if mer == nil {
+			continue
+		}
+		if n, ok := parseSeqID(mer.ID, "mer-"); ok && n > s.nextMultiEngine {
+			s.nextMultiEngine = n
 		}
 	}
 	return s, nil
@@ -432,10 +461,11 @@ func (s *Store) persist() error {
 	}
 	s.mu.Lock()
 	snap := map[string]any{
-		"schedules":   s.schedules,
-		"suites":      s.suites,
-		"comparisons": s.comparisons,
-		"runs":        s.runs,
+		"schedules":         s.schedules,
+		"suites":            s.suites,
+		"comparisons":       s.comparisons,
+		"multi_engine_runs": s.multiEngines,
+		"runs":              s.runs,
 	}
 	s.mu.Unlock()
 	b, err := json.MarshalIndent(snap, "", "  ")
@@ -791,6 +821,12 @@ type Scheduler struct {
 	// from a run that never started. Nil means no floor enforcement
 	// (schedulers built without the org wiring behave exactly as before).
 	TeamEvalQualityFloor func(teamID string) (floor float64, ok bool)
+	// MultiEngineLegs returns the (provider, model) legs a multi-engine
+	// schedule evaluates — every connected provider. It is wired by the
+	// server to its live provider registry. nil or an empty result means
+	// no provider is connected: the run is then recorded as FAILED with
+	// a named error, never as an empty pass.
+	MultiEngineLegs func() []MultiEngineLeg
 	// runCtx is the context the loop was started with; RunNow launches
 	// its goroutine under it so a shutdown cancels an on-demand run too.
 	// nil before Run starts (RunNow falls back to context.Background).
@@ -938,6 +974,13 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		}
 		s.mu.Unlock()
 	}()
+	// A multi-engine schedule runs its suite once per connected provider
+	// (a MultiEngineRun) instead of once against a single engine. The
+	// in-flight slot is released by the defer above when this returns.
+	if sch.MultiEngine {
+		s.executeMultiEngine(ctx, sch)
+		return
+	}
 	run := &Run{
 		ID:         preallocID,
 		ScheduleID: sch.ID,
@@ -1184,6 +1227,64 @@ func (s *Scheduler) recordBlockedRun(run *Run, sch *Schedule) {
 	}
 }
 
+// executeMultiEngine runs one schedule as a per-provider multi-engine
+// run: the suite once per leg returned by MultiEngineLegs (every
+// connected provider). Engine selection mirrors execute(): only an
+// explicit UseRealEngine opt-in uses the real routing engine; the default
+// runs the local mock, so the nightly per-provider pass never spends
+// provider credits. An unknown suite or an environment with no connected
+// provider is recorded as a FAILED multi-engine run with a named error —
+// never as an empty pass.
+func (s *Scheduler) executeMultiEngine(ctx context.Context, sch *Schedule) {
+	if _, known := s.Store.SuiteCases(sch.Suite); !known {
+		s.recordFailedMultiEngine(sch.ID, sch.Suite, "eval: unknown suite: "+sch.Suite)
+		return
+	}
+	var legs []MultiEngineLeg
+	if s.MultiEngineLegs != nil {
+		legs = s.MultiEngineLegs()
+	}
+	if len(legs) == 0 {
+		s.recordFailedMultiEngine(sch.ID, sch.Suite, "eval: no connected provider to compare")
+		return
+	}
+	mer, err := s.Store.createMultiEngineRun(sch.ID, sch.Suite, legs, true)
+	if err != nil {
+		if s.Logf != nil {
+			s.Logf("eval: could not start multi-engine run for schedule %q: %v", sch.ID, err)
+		}
+		s.recordFailedMultiEngine(sch.ID, sch.Suite, "eval: "+err.Error())
+		return
+	}
+	// Same opt-in rule as execute: the mock unless the operator opted in.
+	engFor := func(MultiEngineLeg) Engine { return localMockEngine{} }
+	if sch.UseRealEngine && s.NewEngine != nil {
+		engFor = func(MultiEngineLeg) Engine { return s.NewEngine() }
+	}
+	done := s.RunMultiEngine(ctx, mer, engFor)
+	if s.Notify != nil {
+		switch {
+		case done.Status == MultiEngineFailed:
+			s.Notify(webhooks.EvalRunFailedEvent, sch.ID, done.ID)
+		default:
+			s.Notify(webhooks.EvalCompletedEvent, sch.ID, done.ID)
+		}
+	}
+}
+
+// recordFailedMultiEngine stores a failed multi-engine run for a schedule
+// that could not run one (unknown suite, no connected provider, or a
+// start error) and emits the same failure event a normal run would.
+func (s *Scheduler) recordFailedMultiEngine(scheduleID, suite, msg string) {
+	mer := s.Store.recordFailedMultiEngineRun(scheduleID, suite, msg)
+	if s.Logf != nil {
+		s.Logf("eval: multi-engine run for schedule %q did not run: %s", scheduleID, msg)
+	}
+	if s.Notify != nil {
+		s.Notify(webhooks.EvalRunFailedEvent, scheduleID, mer.ID)
+	}
+}
+
 // runSpec is what buildRun needs from the caller to stamp a run record.
 type runSpec struct {
 	ScheduleID   string
@@ -1193,6 +1294,12 @@ type runSpec struct {
 	Config string
 	Suite  string
 	Model  string
+	// Provider is the multi-engine leg's provider (G45). Empty for
+	// ordinary runs and model-comparison legs.
+	Provider string
+	// MultiEngineRunID is set when this run is one leg of a per-provider
+	// multi-engine run (see MultiEngineRun); "" for ordinary runs.
+	MultiEngineRunID string
 }
 
 // buildRun runs one suite against one engine and returns the run record.
@@ -1207,13 +1314,15 @@ type runSpec struct {
 // Total > 0), but the run status says the suite did not pass.
 func buildRun(ctx context.Context, eng Engine, cases []Case, suiteKnown bool, spec runSpec) *Run {
 	run := &Run{
-		ScheduleID:   spec.ScheduleID,
-		ComparisonID: spec.ComparisonID,
-		Config:       spec.Config,
-		Suite:        spec.Suite,
-		Model:        spec.Model,
-		StartedAt:    time.Now(),
-		Status:       "running",
+		ScheduleID:       spec.ScheduleID,
+		ComparisonID:     spec.ComparisonID,
+		Config:           spec.Config,
+		MultiEngineRunID: spec.MultiEngineRunID,
+		Suite:            spec.Suite,
+		Model:            spec.Model,
+		Provider:         spec.Provider,
+		StartedAt:        time.Now(),
+		Status:           "running",
 	}
 	if !suiteKnown {
 		run.FinishedAt = time.Now()
@@ -1360,6 +1469,26 @@ func DefaultSchedule() *Schedule {
 		UseRealEngine:             false,
 		MinRunsForBaseline:        5,
 		RegressionMaxPassRateDrop: 0.2,
+	}
+}
+
+// DefaultProviderComparisonSchedule is the per-provider comparison
+// schedule seeded on a fresh install: it runs the general-quality suite
+// across EVERY connected provider (a MultiEngineRun) once a day — the
+// nightly per-provider pass. Like DefaultSchedule it is DISABLED by
+// default so nothing runs unasked, and UseRealEngine is false so it runs
+// the local mock and never spends provider credits; an operator enables
+// it (and optionally opts into the real engine) once their providers are
+// configured. Its legs come from Scheduler.MultiEngineLegs, so it follows
+// the live provider set rather than a baked-in list.
+func DefaultProviderComparisonSchedule() *Schedule {
+	return &Schedule{
+		ID:            "provider-comparison",
+		Suite:         "general-quality",
+		MultiEngine:   true,
+		Every:         24 * time.Hour,
+		Enabled:       false,
+		UseRealEngine: false,
 	}
 }
 

@@ -50,6 +50,38 @@ never read as a 0% quality score.
 | --- | --- | --- |
 | `GET /api/eval/schedules/{id}/trends` | MANAGEMENT (admin) | Pass-rate series + baseline delta/direction; `?limit=` default 20; unknown schedule → 404 |
 | `GET /api/eval/schedules/{id}/history` | MANAGEMENT (admin) | now also returns `failures[]` per run |
+| `GET /api/eval/compare/providers` | MANAGEMENT (admin) | Per-provider comparison for one multi-engine run (`?suite=`, `?run=`); per-provider + per-model pass rates and case counts; unknown suite/run → 404; empty (`runs: 0`) when no run — never zero-filled |
+
+## Per-provider comparison (G45)
+
+A single schedule run evaluates one engine, and a model comparison keys on
+the model — neither answered "how did each connected **provider** do on the
+same suite". G45 closes that gap with a **multi-engine run**.
+
+- **Run shape.** `eval.MultiEngineRun` runs ONE named suite once per listed
+  `(provider, model)` leg in a single run. Each leg is a real `Run` built
+  through the same `buildRun` the scheduler uses, stamped with
+  `run.Provider` and `run.MultiEngineRunID`, so one score per
+  `(provider, model, suite)` triple lands in the same store the per-model
+  `Scorecard` reads. `Store.ProviderComparison` derives the view from those
+  runs — per-provider pass rates + case counts and the per-model rows
+  (reused from the scorecard) — never from a stored summary.
+- **Scheduled wiring.** `Schedule.MultiEngine` makes a schedule run the
+  suite once per leg returned by `Scheduler.MultiEngineLegs` (the server
+  wires it to the live provider registry: one leg per **enabled** provider
+  with a model). A nightly seed (`provider-comparison`, disabled and
+  mock-backed like the default) runs the general-quality suite across every
+  connected provider once enabled. No connected provider, or an unknown
+  suite, is recorded as a **failed** multi-engine run with a named error —
+  never an empty pass.
+- **Endpoint.** `GET /api/eval/compare/providers?suite=&run=` returns the
+  derived view (`suite`, `multi_engine_run_id`, `status`, `runs`,
+  `providers[]`, `models[]`, `cases[]`). An unknown suite or run id is a
+  404; a suite with no multi-engine run answers `runs: 0` with empty
+  slices — the honest "no multi-engine run recorded yet", never zeros.
+- **View.** the dashboard's **Per-provider comparison** view renders the
+  endpoint's table with a suite selector and a multi-engine run selector,
+  and shows the honest empty state when no run exists.
 
 ## Honesty guarantees
 
@@ -60,6 +92,9 @@ never read as a 0% quality score.
   exist; a failed run is excluded from the baseline and the latest figure.
 - **No silent zero:** a failed run reports its `status` (`failed`) and
   `error`, not a `pass_rate` that reads as 0% quality.
+- **No fabricated comparison:** a provider's pass rate is the mean over its
+  real leg runs; a suite with no multi-engine run shows no rows, and a run
+  with no connected provider is a failed run, not a zero-filled table.
 - **Zero paid API usage in these tests:** every test drives a fake or mock
   engine.
 
@@ -75,7 +110,12 @@ never read as a 0% quality score.
 | `TestP19TrendsEndpointReportsSeriesAndDirection` | 200, direction, chronological points over HTTP |
 | `TestP19TrendsEndpointUnknownScheduleIs404` | unknown schedule → 404 |
 | `TestP19HistoryCarriesFailureDetails` | history view exposes `failures[]` |
-| `TestRouteTableSpawnCapableAreLocalOnly` (updated) | trends route is classified; 347 routes, MANAGEMENT 280 |
+| `TestPerProviderComparison` | a two-provider, one-suite multi-engine run stores two distinct per-provider scores (distinct provider scores, per-model rows from the scorecard, empty view for a suite with no run) |
+| `TestScheduledMultiEngineRunRunsEveryConnectedProvider` | a `MultiEngine` schedule runs the suite once per connected-provider leg; no connected provider → a failed run with a named error |
+| `TestG45ProviderCompareEndpoint` | `/api/eval/compare/providers` → 200 with two provider rows for a two-provider run; unknown suite/run → 404; no-run suite → `runs: 0`; MANAGEMENT auth |
+| `TestG45ScheduledProviderCompareAcrossConnectedProviders` | one leg per enabled provider from the live registry; the nightly schedule's run fills the endpoint |
+| `TestG45DashboardServesProviderComparisonView` | the served **Per-provider comparison** view: nav, section, suite+run selectors, endpoint, loader, "no multi-engine run recorded yet" |
+| `TestRouteTableSpawnCapableAreLocalOnly` (updated) | the compare route is classified; 420 routes, MANAGEMENT 324 |
 
 ## Built-in suites (G41)
 
@@ -113,13 +153,10 @@ scorecard reads (`cmd/codvian-router/cli_eval_replay.go`):
 
 ## Deliberate limits
 
-- **Provider/model comparisons** are not added: the permanent case set is
-  model-tagged, but a single schedule run evaluates one engine, so a
-  per-provider comparison would need a new multi-engine run shape. That is
-  a separate feature, not a dashboard fix; inventing one here would
-  duplicate or fabricate comparison data.
 - Trends are computed on read from persisted runs (bounded by `?limit=`);
   no precomputed rollup table is stored. Run history is the source of truth.
+- A multi-engine run's per-provider view is derived on read from the leg
+  runs; no per-provider summary is stored beyond the leg runs themselves.
 - The scheduler remains a single in-process loop by design (no external
   scheduler), which is what makes duplicate-run prevention and restart
   recovery simple and verifiable.

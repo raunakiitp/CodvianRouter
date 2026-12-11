@@ -467,6 +467,11 @@ func (c *GatewayClient) ApiApiCombosByIdStudioCascadeGet(id string) (*APIRespons
 	return c.Do("GET", fillPath("/api/combos/{id}/studio-cascade", p), nil)
 }
 
+// ApiApiEvalCompareProvidersGet calls GET /api/eval/compare/providers on the gateway.
+func (c *GatewayClient) ApiApiEvalCompareProvidersGet() (*APIResponse, error) {
+	return c.Do("GET", "/api/eval/compare/providers", nil)
+}
+
 // ApiApiEvalComparisonsGet calls GET /api/eval/comparisons on the gateway.
 func (c *GatewayClient) ApiApiEvalComparisonsGet() (*APIResponse, error) {
 	return c.Do("GET", "/api/eval/comparisons", nil)
@@ -2762,6 +2767,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /api/catalog":                                           "ApiApiCatalogGet",
 	"GET /api/combos/{id}/capabilities":                          "ApiApiCombosByIdCapabilitiesGet",
 	"GET /api/combos/{id}/studio-cascade":                        "ApiApiCombosByIdStudioCascadeGet",
+	"GET /api/eval/compare/providers":                            "ApiApiEvalCompareProvidersGet",
 	"GET /api/eval/comparisons":                                  "ApiApiEvalComparisonsGet",
 	"GET /api/eval/comparisons/{id}":                             "ApiApiEvalComparisonsByIdGet",
 	"GET /api/eval/runs":                                         "ApiApiEvalRunsGet",

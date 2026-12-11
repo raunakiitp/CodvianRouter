@@ -77,6 +77,13 @@ func (s *Server) ensureEvalStore() (*eval.Store, error) {
 		if err := store.Upsert(eval.DefaultSchedule()); err != nil {
 			s.logger.Printf("eval scheduler: could not seed the default schedule: %v", err)
 		}
+		// G45: the nightly per-provider comparison. Disabled and
+		// mock-backed like the default, so seeding it never spends
+		// credits; it runs the general-quality suite across every
+		// connected provider once the operator enables it.
+		if err := store.Upsert(eval.DefaultProviderComparisonSchedule()); err != nil {
+			s.logger.Printf("eval scheduler: could not seed the provider-comparison schedule: %v", err)
+		}
 	}
 	st.store = store
 	// Cost on a run record is priced from this server's price book and
@@ -133,6 +140,45 @@ func (s *Server) evalNotify(event, scheduleID, runID string) {
 	})
 }
 
+// evalMultiEngineLegs returns one (provider, model) leg per connected
+// provider: every ENABLED provider with at least one enabled model,
+// paired with that provider's first model in registry order. It is the
+// server's wiring of Scheduler.MultiEngineLegs, so a multi-engine
+// schedule (the nightly per-provider comparison) evaluates the suite
+// across every connected provider — and reports a failed run with a named
+// error when none is connected, never an invented table. A server with no
+// provider registry reports no legs.
+func (s *Server) evalMultiEngineLegs() []eval.MultiEngineLeg {
+	lister, ok := s.registry.(dashboardModelLister)
+	if !ok {
+		return nil
+	}
+	enabled := map[string]bool{}
+	if s.dashboardProviders != nil {
+		for _, p := range s.dashboardProviders.DashboardProviders() {
+			if p.Enabled && p.ID != "" {
+				enabled[p.ID] = true
+			}
+		}
+	}
+	legs := []eval.MultiEngineLeg{}
+	seen := map[string]bool{}
+	for _, m := range lister.DashboardModels() {
+		if m.ProviderID == "" || m.ID == "" || !m.Enabled || m.Deprecated || seen[m.ProviderID] {
+			continue
+		}
+		// A provider the dashboard lister says is disabled is skipped;
+		// with no lister wired, every registry provider with a model is
+		// treated as connected.
+		if len(enabled) > 0 && !enabled[m.ProviderID] {
+			continue
+		}
+		seen[m.ProviderID] = true
+		legs = append(legs, eval.MultiEngineLeg{Provider: m.ProviderID, Model: m.ID})
+	}
+	return legs
+}
+
 // startEvalScheduler starts the scheduler loop owned by the Server. It
 // is called from New once. The scheduler uses the Server's routing
 // engine by default (real provider-backed evaluations). Use
@@ -170,6 +216,9 @@ func (s *Server) startEvalScheduler() {
 		// (org.Team.MinEvalQuality) and the SAME comparison, read
 		// per dispatch. See teamEvalQualityFloor below.
 		TeamEvalQualityFloor: s.teamEvalQualityFloor,
+		// G45: the legs a multi-engine schedule (the nightly
+		// provider comparison) evaluates — every connected provider.
+		MultiEngineLegs: s.evalMultiEngineLegs,
 		// Eval spend lands in the ledger, priced from the same price
 		// book every request is priced from. Each case's usage is
 		// recorded as eval spend (Kind = ledger.KindEval) under the
@@ -249,6 +298,7 @@ type evalScheduleView struct {
 	MinRunsForBaseline    int       `json:"min_runs_for_baseline,omitempty"`
 	RegressionMaxPassDrop float64   `json:"regression_max_pass_rate_drop,omitempty"`
 	UseRealEngine         bool      `json:"use_real_engine,omitempty"`
+	MultiEngine           bool      `json:"multi_engine,omitempty"`
 	TeamID                string    `json:"team_id,omitempty"`
 	LastRun               time.Time `json:"last_run,omitempty"`
 }
@@ -264,6 +314,7 @@ func (s *Server) evalScheduleViewOf(sch *eval.Schedule) evalScheduleView {
 		MinRunsForBaseline:    sch.MinRunsForBaseline,
 		RegressionMaxPassDrop: sch.RegressionMaxPassRateDrop,
 		UseRealEngine:         sch.UseRealEngine,
+		MultiEngine:           sch.MultiEngine,
 		TeamID:                sch.TeamID,
 		LastRun:               sch.LastRun,
 	}
@@ -296,6 +347,7 @@ type evalScheduleInput struct {
 	RegressionMaxPassDrop *float64 `json:"regression_max_pass_rate_drop,omitempty"`
 	MaxConcurrent         *int     `json:"max_concurrent,omitempty"`
 	UseRealEngine         *bool    `json:"use_real_engine,omitempty"`
+	MultiEngine           *bool    `json:"multi_engine,omitempty"`
 	TeamID                *string  `json:"team_id,omitempty"`
 }
 
@@ -343,6 +395,9 @@ func (s *Server) handleEvalScheduleCreate(w http.ResponseWriter, r *http.Request
 	}
 	if in.UseRealEngine != nil {
 		sch.UseRealEngine = *in.UseRealEngine
+	}
+	if in.MultiEngine != nil {
+		sch.MultiEngine = *in.MultiEngine
 	}
 	if err := st.Upsert(sch); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid schedule: "+err.Error())
@@ -418,6 +473,9 @@ func (s *Server) handleEvalScheduleByID(w http.ResponseWriter, r *http.Request) 
 		}
 		if in.UseRealEngine != nil {
 			sch.UseRealEngine = *in.UseRealEngine
+		}
+		if in.MultiEngine != nil {
+			sch.MultiEngine = *in.MultiEngine
 		}
 		bindChanged := in.TeamID != nil && *in.TeamID != sch.TeamID
 		if in.TeamID != nil {
@@ -706,6 +764,7 @@ func (s *Server) registerEvalRoutes(mux *http.ServeMux) {
 	s.register(mux, "POST", "/api/eval/comparisons", s.handleEvalComparisonCreate)
 	s.register(mux, "GET", "/api/eval/comparisons/{id}", s.handleEvalComparisonByID)
 	s.register(mux, "GET", "/api/eval/scorecard", s.handleEvalScorecard)
+	s.register(mux, "GET", "/api/eval/compare/providers", s.handleEvalProviderCompare)
 	s.register(mux, "GET", "/api/eval/trends/models", s.handleEvalModelTrends)
 	s.register(mux, "GET", "/api/eval/trends/cost", s.handleEvalCostTrend)
 	s.register(mux, "POST", "/api/eval/schedules/{id}/run", s.handleEvalScheduleRun)
