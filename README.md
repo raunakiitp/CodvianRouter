@@ -174,6 +174,25 @@ to the ledger, which is what the dashboard and the cost APIs read.
 
 More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Tech stack
+
+Every row below is derived from this repository and cites the file that
+proves it, so the table can be re-checked against the source at any time.
+
+| Layer | Technology | Notes |
+|---|---|---|
+| Language & runtime | Go — `go 1.26.0`, `toolchain go1.27.5`, module `github.com/raunakiitp/codvian-router` | `go.mod` |
+| Dashboard | Single-file HTML with inline vanilla JavaScript (no JS framework), served by the Go binary | `web/index.html` (one inline `<script>`, zero framework imports); embedded via `//go:embed` in `web/web.go`, served at `GET /dashboard` |
+| Realtime streaming | `net/http` + `github.com/gorilla/websocket` | WebSocket chat streaming at `GET /v1/ws` — `internal/server/server.go` |
+| Token counting | `github.com/pkoukk/tiktoken-go` | `internal/tokencount/tokencount.go` |
+| Storage | SQLite via `modernc.org/sqlite` (pure-Go, CGO-free) | `go.mod`; ledger, cache and A2A stores — `internal/ledger/ledger.go`, `internal/cache/persist.go`, `internal/a2a/store.go` |
+| State files | JSON state files with atomic tmp+rename writes | e.g. breaker state — `internal/router/breaker_store.go`, health journal — `internal/health/history.go` |
+| Cache persistence (optional) | Redis via `github.com/redis/go-redis/v9` | Redis arm of semantic-cache persistence — `internal/cache/semantic_redis.go` |
+| Browser automation | `github.com/chromedp/chromedp` | Headless driver for web-cookie sessions — `internal/webexec/browser.go` |
+| CI | GitHub Actions running `scripts/ci.sh`: gofmt, `go build ./...`, `go vet ./...`, `go test ./... -race -count=1`; plus windows, redis and fuzz jobs | `.github/workflows/ci.yml` |
+| Container packaging | Multi-stage Docker build — `CGO_ENABLED=0` static binary on `gcr.io/distroless/static-debian12:nonroot` | `Dockerfile` |
+| Release packaging | GoReleaser — linux/darwin/windows × amd64/arm64 builds (`CGO_ENABLED=0`) with checksum and SBOM artifacts; release images via `dockers_v2` | `.goreleaser.yml`; `Dockerfile.release` |
+
 ## Routing engine
 
 **41 routing strategies**, all registered in `internal/strategy` and all
