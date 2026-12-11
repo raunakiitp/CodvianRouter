@@ -903,6 +903,20 @@ Proposed, pending owner approval — not commitments:
    re-queue.
 3. Owner review of the dashboard UI.
 
+## Video Guides
+
+None published yet. No video walkthroughs exist for the router, and none
+were supplied with this release, so this section lists no entries. It is
+structured to receive them: when a video is produced, it gets one line
+here — title, duration, and where to watch — added in that order, top to
+bottom. Until then, the written end-to-end walkthrough is `docs/DEMO.md`
+(no hosted demo exists; it runs the real binary against local mock
+upstreams and demonstrates failover, hedging and the usage ledger).
+
+<!-- One video per line, added when supplied:
+- Title — duration — link
+-->
+
 ## Contributing
 
 Issues and pull requests are welcome. The bar is high on purpose: every
