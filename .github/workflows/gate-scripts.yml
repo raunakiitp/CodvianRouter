@@ -1,0 +1,42 @@
+name: gate-scripts
+
+# Lane G46 — wire the two unwired gate scripts into CI as one blocking job.
+#
+#   scripts/verify-action-pins.sh
+#     Every `uses:` pin in .github/workflows/*.yml must be a full 40-char
+#     lowercase hex SHA, and (with a token available so gh is authenticated)
+#     each pin is resolved against the GitHub API. Non-zero on any bad pin.
+#
+#   scripts/audit-fake.sh
+#     Static "UI without backend" + Phase 0 backend-fake audit over
+#     web/index.html and internal/server/*.go: it lists every UI control with
+#     no live backend route, every orphan .view section and unreferenced
+#     element id, and every 501 backend stub that did not come from the
+#     documented unavailable handler. Non-zero on any confirmed finding.
+#
+# The job fails when either script exits non-zero. The scripts carry no
+# exclusions or skip lists: they run verbatim against the tree.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gate-scripts:
+    name: gate-scripts (verify-action-pins + audit-fake)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: verify-action-pins.sh
+        env:
+          # gh reads GH_TOKEN; supplying the run token makes
+          # verify-action-pins.sh resolve every pin against the GitHub API
+          # (its documented full check) instead of skipping.
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-action-pins.sh
+      - name: audit-fake.sh
+        run: bash scripts/audit-fake.sh
