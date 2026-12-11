@@ -1,0 +1,96 @@
+# GATED live-provider evaluation — COST WARNING.
+#
+# THIS WORKFLOW SPENDS REAL PROVIDER CREDITS BY DESIGN when the
+# operator gate is open: it drives real provider API calls through
+# cmd/codvian-liveeval, and those calls are billed like any other
+# traffic. The spend is CAPPED IN CODE (internal/evalharness): the run
+# aborts before any further provider call once the ledger's recorded
+# KindEval spend for the run reaches the cap (LIVE_EVAL_MAX_SPEND_USD,
+# default 5 US dollars), and a run never exceeds 20 cases.
+#
+# The operator enables it ONLY by setting BOTH:
+#   - the repository variable LIVE_EVAL_ENABLED to exactly "true"
+#   - the repository secret LIVE_EVAL_API_KEY to a working provider key
+# In EVERY other case this workflow exits successfully with the
+# message "live eval disabled: operator gate closed" and runs no
+# provider call. There is deliberately no push or pull_request
+# trigger: a scheduled or operator-dispatched run only, so borrowed
+# CI time can never silently spend credits.
+#
+# PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
+# full 40-char commit SHA of a tagged release, with the version in a
+# comment. Go is pinned to the exact patch release.yml pins (1.27.4);
+# the runner is pinned to ubuntu-24.04.
+name: live-eval
+
+on:
+  schedule:
+    - cron: "0 4 * * 0" # 04:00 UTC Sundays, weekly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-eval:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Operator gate (LIVE_EVAL_ENABLED exactly "true" AND LIVE_EVAL_API_KEY present)
+        id: gate
+        env:
+          LIVE_EVAL_ENABLED: ${{ vars.LIVE_EVAL_ENABLED }}
+          LIVE_EVAL_API_KEY: ${{ secrets.LIVE_EVAL_API_KEY }}
+        run: |
+          if [ "$LIVE_EVAL_ENABLED" = "true" ] && [ -n "$LIVE_EVAL_API_KEY" ]; then
+            echo "open=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "open=false" >> "$GITHUB_OUTPUT"
+            echo "live eval disabled: operator gate closed"
+          fi
+
+      - name: Check out
+        if: steps.gate.outputs.open == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        if: steps.gate.outputs.open == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: true
+
+      # Runs the capped harness (internal/evalharness) against the real
+      # provider. The operator supplies the run's wiring as repository
+      # variables: base URL, model, wire format, spend cap, and the
+      # paths (in this checkout) of the cases and price files. A missing
+      # variable fails the step loudly — a live run is never run
+      # half-wired.
+      - name: Run the capped live-provider eval and write the scorecard
+        if: steps.gate.outputs.open == 'true'
+        env:
+          LIVE_EVAL_ENABLED: ${{ vars.LIVE_EVAL_ENABLED }}
+          LIVE_EVAL_API_KEY: ${{ secrets.LIVE_EVAL_API_KEY }}
+          LIVE_EVAL_BASE_URL: ${{ vars.LIVE_EVAL_BASE_URL }}
+          LIVE_EVAL_MODEL: ${{ vars.LIVE_EVAL_MODEL }}
+          LIVE_EVAL_PROVIDER: ${{ vars.LIVE_EVAL_PROVIDER }}
+          LIVE_EVAL_MAX_SPEND_USD: ${{ vars.LIVE_EVAL_MAX_SPEND_USD }}
+          LIVE_EVAL_LEDGER_DB: live-eval-ledger.db
+          LIVE_EVAL_PRICES_FILE: ${{ vars.LIVE_EVAL_PRICES_FILE }}
+          LIVE_EVAL_CASES_FILE: ${{ vars.LIVE_EVAL_CASES_FILE }}
+          LIVE_EVAL_SCORECARD: live-eval-scorecard.json
+          LIVE_EVAL_RUNS_MD: docs/live-eval-runs.md
+        run: go run ./cmd/codvian-liveeval
+
+      # The scorecard plus the runs-ledger line this run appended. When
+      # the gate was closed no scorecard exists, but this step is also
+      # gated, so the closed-gate run ends successfully with no
+      # artifact — by design.
+      - name: Upload the live-eval scorecard artifact
+        if: steps.gate.outputs.open == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: live-eval-scorecard
+          path: |
+            live-eval-scorecard.json
+            docs/live-eval-runs.md
+          if-no-files-found: error
