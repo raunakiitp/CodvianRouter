@@ -4,7 +4,7 @@
 
 **One API key. Every provider. Your machine.**
 
-[![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go)](https://go.dev)
+[![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go)](https://go.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Local-first](https://img.shields.io/badge/local--first-no%20cloud%20needed-brightgreen)](docs/ARCHITECTURE.md)
 
@@ -68,7 +68,7 @@ for the request you made. State lives in a local SQLite ledger.
 
 - Repository: `raunakiitp/CodvianRouter`
 - Baseline `main`: `a45b4ff` (P1 closure); active branch `p2-implementation`
-- Toolchain: Go 1.27.5 (`go` directive `1.26.0`) — builds on Linux, macOS and Windows
+- Toolchain: Go 1.27.4 (`go` directive `1.26.0`) — builds on Linux, macOS and Windows
 
 ## Why people use it
 
@@ -532,6 +532,38 @@ Escape-to-close.
 > dashboard as functionally wired and test-covered, not visually
 > acceptance-tested.
 
+## Demo
+
+An animated visual walkthrough of the dashboard is generated end to end
+from a **live** gateway — nothing is staged. `scripts/gen-diagrams.go`
+reads the real dashboard endpoints and the live route table and renders
+twelve animated SVGs into [docs/diagrams/](docs/diagrams); each diagram
+carries real `<animate>`/CSS-keyframe motion, and empty stores render
+honest empty states rather than invented rows. `scripts/check-diagrams.sh`
+fails if any diagram is missing, not well-formed XML, or not animated.
+
+![Dashboard home — live KPI feed](docs/diagrams/01-dashboard-home.svg)
+
+| Diagram | Live source |
+|---|---|
+| [Dashboard home](docs/diagrams/01-dashboard-home.svg) | `GET /dashboard/overview` |
+| [Providers](docs/diagrams/02-providers.svg) | `GET /dashboard/providers` |
+| [Add-key flow](docs/diagrams/03-add-key-flow.svg) | `POST /api/providers` (201 body) |
+| [Routing flow](docs/diagrams/04-routing-flow.svg) | `GET /dashboard/trace` + live models |
+| [Failover flow](docs/diagrams/05-failover-flow.svg) | `GET /dashboard/trace` + `/dashboard/cooldown` |
+| [Strategies](docs/diagrams/06-strategies.svg) | `GET /dashboard/strategies` |
+| [Usage](docs/diagrams/07-usage.svg) | `GET /dashboard/usage` |
+| [Cost](docs/diagrams/08-cost.svg) | `GET /api/analytics/costs` |
+| [Evals](docs/diagrams/09-evals.svg) | `GET /api/eval/suites` |
+| [Webhooks](docs/diagrams/10-webhooks.svg) | `GET /api/webhooks` |
+| [Guardrails](docs/diagrams/11-guardrails.svg) | `GET /dashboard/guardrails` |
+| [Org](docs/diagrams/12-org.svg) | `GET /api/org/selected` |
+
+GitHub renders the SVGs as static images; open any file directly, or the
+[demo doc](docs/DEMO.md), to see the animation. The full end-to-end
+walkthrough — adding a provider key live, sending a test request, and
+forcing a failover — is in [docs/DEMO.md](docs/DEMO.md).
+
 ## Installation
 
 ```bash
@@ -685,7 +717,7 @@ ledger's own usage rows, not estimated twice. Re-run with
 
 ## Testing and CI
 
-- **69 packages with tests** (of **71** packages), **6,232 test functions** (6232 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **70 packages with tests** (of **72** packages), **6,234 test functions** (6234 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

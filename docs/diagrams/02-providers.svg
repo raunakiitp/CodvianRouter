@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Providers view — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Providers view</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">live provider facts — no keys, no base URLs</text>
+<text x="40" y="118" fill="#8aa0c8" font-size="14">2 configured · 2 enabled · 2 unverified</text><g class="rise">
+  <rect x="40" y="140" width="420" height="118" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <circle cx="62" cy="170" r="6" fill="#5bd6a0" class="pulse"/>
+  <text x="80" y="174" fill="#e8eefc" font-size="17" font-weight="600">mock-a</text>
+  <text x="56" y="202" fill="#8aa0c8" font-size="13">Connected · not probed · wire openai · auth bearer</text>
+  <text x="56" y="226" fill="#8aa0c8" font-size="13">id prov_0c64c4bce2df8f73 · 1 model(s) · 1 key(s)</text>
+</g><g class="rise">
+  <rect x="40" y="272" width="420" height="118" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <circle cx="62" cy="302" r="6" fill="#5bd6a0" class="pulse"/>
+  <text x="80" y="306" fill="#e8eefc" font-size="17" font-weight="600">mock-b</text>
+  <text x="56" y="334" fill="#8aa0c8" font-size="13">Connected · not probed · wire openai · auth bearer</text>
+  <text x="56" y="358" fill="#8aa0c8" font-size="13">id prov_618240d19cbe84ac · 1 model(s) · 1 key(s)</text>
+</g>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /dashboard/providers — ids, key fingerprints, model counts and connection state read live.</text>
+</svg>

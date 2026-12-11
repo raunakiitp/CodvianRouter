@@ -1,5 +1,46 @@
 # Demo — failover and hedging against local mock upstreams
 
+## Animated visual walkthrough
+
+Twelve animated SVG diagrams of the dashboard live in
+[docs/diagrams/](diagrams). They are not mock-ups: `scripts/gen-diagrams.go`
+renders them from a running gateway (real `/dashboard/*` endpoints, the
+live `/api/*` feeds, and the route trace the gateway itself recorded), and
+empty stores are drawn as honest empty states. Every diagram carries real
+`<animate>`/CSS-keyframe motion.
+
+![Dashboard home — live KPI feed](diagrams/01-dashboard-home.svg)
+
+| Diagram | What it shows | Live source |
+|---|---|---|
+| [Dashboard home](diagrams/01-dashboard-home.svg) | request/ok/error counts, token split, cache hits | `GET /dashboard/overview` |
+| [Providers](diagrams/02-providers.svg) | provider cards, key fingerprints, connection state | `GET /dashboard/providers` |
+| [Add-key flow](diagrams/03-add-key-flow.svg) | a provider key added live and tested before storage | `POST /api/providers` (201 body) |
+| [Routing flow](diagrams/04-routing-flow.svg) | one request routed to a provider, from the trace | `GET /dashboard/trace` |
+| [Failover flow](diagrams/05-failover-flow.svg) | provider A degrades (429) and the request re-routes to B | `GET /dashboard/trace` + `/dashboard/cooldown` |
+| [Strategies](diagrams/06-strategies.svg) | routing strategies and their weights | `GET /dashboard/strategies` |
+| [Usage](diagrams/07-usage.svg) | traffic totals and per-provider buckets | `GET /dashboard/usage` |
+| [Cost](diagrams/08-cost.svg) | per-key cost accounting from the ledger | `GET /api/analytics/costs` |
+| [Evals](diagrams/09-evals.svg) | eval suites and their case counts | `GET /api/eval/suites` |
+| [Webhooks](diagrams/10-webhooks.svg) | registered webhook endpoints | `GET /api/webhooks` |
+| [Guardrails](diagrams/11-guardrails.svg) | guardrail counters, toggles and patterns | `GET /dashboard/guardrails` |
+| [Org](diagrams/12-org.svg) | the selected organization | `GET /api/org/selected` |
+
+Regenerate them against your own gateway:
+
+```bash
+./codvian-router serve &               # dashboard on
+go run scripts/gen-diagrams.go --base http://127.0.0.1:20128 --key <gateway-key>
+bash scripts/check-diagrams.sh         # verifies 12/12 exist, are well-formed and animated
+```
+
+GitHub shows the SVGs as static images; open a file directly to see the
+animation.
+
+---
+
+## Text walkthrough — failover and hedging against local mock upstreams
+
 > **No hosted demo exists.** This demo runs entirely on your machine: two
 > local Python mock servers stand in for providers, and the real
 > `codvian-router` binary routes between them. Everything below was run

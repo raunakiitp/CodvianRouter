@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Routing flow — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Routing flow</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">a request routed to a provider — from the gateway&#39;s own trace</text>
+<g class="rise">
+  <rect x="40" y="150" width="180" height="96" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="40" y="150" width="180" height="6" rx="3" fill="#6ea8fe"/>
+  <text x="56" y="184" fill="#e8eefc" font-size="15" font-weight="600">Client</text>
+  <text x="56" y="206" fill="#8aa0c8" font-size="12">POST /v1/chat/completions</text>
+</g><g class="rise">
+  <rect x="300" y="150" width="200" height="96" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="300" y="150" width="200" height="6" rx="3" fill="#b692f6"/>
+  <text x="316" y="184" fill="#e8eefc" font-size="15" font-weight="600">Router</text>
+  <text x="316" y="206" fill="#8aa0c8" font-size="12">strategy picks target</text>
+</g><g class="rise">
+  <rect x="600" y="150" width="200" height="96" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="600" y="150" width="200" height="6" rx="3" fill="#5bd6a0"/>
+  <text x="616" y="184" fill="#e8eefc" font-size="15" font-weight="600">Provider</text>
+  <text x="616" y="206" fill="#8aa0c8" font-size="12">prov_0c64c4bce…</text>
+</g><text x="300" y="300" fill="#8aa0c8" font-size="12">route: bench-model → mock-a</text><text x="300" y="318" fill="#8aa0c8" font-size="12">route: bench-model → mock-b</text><line class="flow" x1="222" y1="198" x2="298" y2="198" stroke="#6ea8fe" stroke-width="2"/>
+  <polygon points="298,192 310,198 298,204" fill="#6ea8fe"/><line class="flow" x1="502" y1="198" x2="598" y2="198" stroke="#5bd6a0" stroke-width="2"/>
+  <polygon points="598,192 610,198 598,204" fill="#5bd6a0"/><circle r="6" fill="#6ea8fe"><animateMotion dur="2.6s" repeatCount="indefinite" path="M222,198 L800,198"/></circle><g class="rise">
+  <rect x="40" y="300" width="880" height="176" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <text x="64" y="334" fill="#e8eefc" font-size="15" font-weight="600">Route trace of the last request (GET /dashboard/trace)</text>
+  <text x="64" y="366" fill="#8aa0c8" font-size="13">model bench-model · key key_a8586c4a44396a4a</text>
+  <text x="64" y="392" fill="#8aa0c8" font-size="13">attempt 1 → provider prov_0c64c4bce2df8f73 · outcome success · latency 52 ms</text>
+  <text x="64" y="420" fill="#8aa0c8" font-size="13">hedge armed (delay 150 ms) · every attempt is redacted — no keys, no message content</text>
+</g>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /dashboard/trace (last finished request) + GET /dashboard/models (live route table).</text>
+</svg>

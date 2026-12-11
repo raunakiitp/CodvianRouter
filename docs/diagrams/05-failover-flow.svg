@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Failover flow — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Failover flow</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">provider A degrades, the request re-routes to provider B</text>
+<g class="rise">
+  <rect x="40" y="140" width="200" height="100" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="40" y="140" width="200" height="6" rx="3" fill="#6ea8fe"/>
+  <text x="56" y="174" fill="#e8eefc" font-size="15" font-weight="600">Request</text>
+  <text x="56" y="196" fill="#8aa0c8" font-size="12">strategy order: primary first</text>
+</g><g class="rise">
+  <rect x="310" y="140" width="220" height="100" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="310" y="140" width="220" height="6" rx="3" fill="#ff6b6b"/>
+  <text x="326" y="174" fill="#e8eefc" font-size="15" font-weight="600">Provider A</text>
+  <text x="326" y="196" fill="#8aa0c8" font-size="12">prov_0c64c4bce…</text>
+</g><g class="rise">
+  <rect x="620" y="140" width="240" height="100" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <rect x="620" y="140" width="240" height="6" rx="3" fill="#5bd6a0"/>
+  <text x="636" y="174" fill="#e8eefc" font-size="15" font-weight="600">Provider B</text>
+  <text x="636" y="196" fill="#8aa0c8" font-size="12">prov_618240d19…</text>
+</g><line class="flow" x1="242" y1="190" x2="308" y2="190" stroke="#6ea8fe" stroke-width="2"/>
+  <polygon points="308,184 320,190 308,196" fill="#6ea8fe"/><line class="flow" x1="532" y1="190" x2="618" y2="190" stroke="#5bd6a0" stroke-width="2"/>
+  <polygon points="618,184 630,190 618,196" fill="#5bd6a0"/><circle r="6" fill="#6ea8fe"><animateMotion dur="2.8s" repeatCount="indefinite" path="M242,190 L820,190"/></circle><text x="310" y="268" fill="#ff6b6b" font-size="13">rate_limited · 3 ms</text><text x="620" y="268" fill="#5bd6a0" font-size="13">success · 53 ms</text><circle r="6" fill="#ff6b6b"><animateMotion dur="1.6s" repeatCount="indefinite" path="M242,190 Q387,120 430,190"/></circle><g class="rise">
+  <rect x="40" y="292" width="880" height="184" rx="12" fill="#111a30" stroke="#1e2a44"/>
+  <text x="64" y="326" fill="#e8eefc" font-size="15" font-weight="600">Failover trace (GET /dashboard/trace) + cooldown (GET /dashboard/cooldown)</text>
+  <text x="64" y="358" fill="#8aa0c8" font-size="13">attempt 1 → prov_0c64c4bce2df8f73 · rate_limited · upstream rate limited, retry after 1s</text>
+  <text x="64" y="384" fill="#8aa0c8" font-size="13">attempt 2 → prov_618240d19cbe84ac · success</text>
+  <text x="64" y="412" fill="#8aa0c8" font-size="13">cooldown mode hard · mock-a cooling 10s (hard)</text>
+  <text x="64" y="440" fill="#5bd6a0" font-size="13">the request still returned 200 — one provider degraded, the request re-routed.</text>
+</g>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /dashboard/trace + GET /dashboard/cooldown captured while provider A returned 429.</text>
+</svg>
