@@ -29,7 +29,7 @@ jobs:
   schemathesis:
     runs-on: ubuntu-24.04
     env:
-      G39_DIR: ${{ runner.temp }}/g39
+      G39_DIR: ${{ github.workspace }}/g39
       G39_PORT: 8791
     steps:
       - name: Check out
