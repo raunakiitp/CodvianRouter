@@ -2924,6 +2924,46 @@ func applyNadirConfig(nadir *config.NadirConfig, engCfg *router.Config) {
 	engCfg.NadirAPIKey = os.Getenv("CODVIAN_ROUTER_NADIR_API_KEY")
 }
 
+// applyDeciderConfig wires the operator's routing.decider block into
+// the engine: it builds the configured per-request model decider
+// (in-process by default) so auto/decide resolves. With no block the
+// decider stays nil — the entry point is OFF and auto/decide answers
+// the same honest unknown-variant error as any unknown id, never a
+// silent downgrade. The CODVIAN_ROUTER_DECIDER env var overrides the
+// config file: "" leaves the config in place; "off" / "0" / "false"
+// forces the entry point OFF; any other value is the backend name, and
+// CODVIAN_ROUTER_DECIDER_URL supplies its URL. An unknown backend or a
+// missing URL (the env override is not covered by the load-time
+// config validation) is reported to stderr and the entry point stays
+// OFF — never a silent mis-set.
+func applyDeciderConfig(decider *config.DeciderConfig, engCfg *router.Config) {
+	backend, url := "", ""
+	configured := false
+	if decider != nil {
+		backend, url = decider.Backend, decider.URL
+		configured = true
+	}
+	if env := strings.ToLower(strings.TrimSpace(os.Getenv("CODVIAN_ROUTER_DECIDER"))); env != "" {
+		if env == "off" || env == "0" || env == "false" {
+			return
+		}
+		backend = env
+		configured = true
+		if u := strings.TrimSpace(os.Getenv("CODVIAN_ROUTER_DECIDER_URL")); u != "" {
+			url = u
+		}
+	}
+	if !configured {
+		return
+	}
+	d, err := autorouter.NewDecider(autorouter.DeciderConfig{Backend: backend, URL: url})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: auto/decide disabled: %v\n", err)
+		return
+	}
+	engCfg.Decider = d
+}
+
 func openStack(opts options) (*stack, error) {
 	path, err := resolveConfigPath(opts.configPath)
 	if err != nil {
@@ -4761,6 +4801,7 @@ func openStack(opts options) (*stack, error) {
 		// Nadir decision endpoint (M3 Area 1, PARITY row
 		// 396): see applyNadirConfig.
 		applyNadirConfig(routing.Nadir, &engCfg)
+		applyDeciderConfig(routing.Decider, &engCfg)
 		if ml := routing.ModelLockout; ml != nil {
 			engCfg.ModelLockout = router.LockoutConfig{
 				Enabled:      ml.Enabled,
@@ -6458,7 +6499,8 @@ func runServe(opts options) int {
 		fmt.Printf("routing strategies: ON (global %s, per-chain overrides + auto:<axis> aliases, deadline budget %s)\n", global, deadline)
 	}
 	if st.autoRouter != nil {
-		fmt.Println("auto-router: ON (local hashed bag-of-words matching, threshold 0.5, no LLM call, no network — virtual models auto, auto/fast, auto/cheap, auto/coding, auto/code, auto/reasoning, auto/rules, auto/score)")
+		fmt.Println("auto-router: ON (local hashed bag-of-words matching, threshold 0.5, no LLM call, no network — virtual models auto, auto/fast, auto/cheap, auto/coding, auto/code, auto/reasoning, auto/rules, auto/score, auto/decide)")
+		fmt.Println("auto/decide: picks the model per request through the configured decider (routing.decider / CODVIAN_ROUTER_DECIDER; OFF by default)")
 	} else {
 		fmt.Println("auto-router: OFF (no model configured to resolve auto/* to)")
 	}

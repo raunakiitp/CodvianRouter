@@ -317,6 +317,15 @@ var flatVariant = map[string]VariantResolution{
 	// explicitly and annotated with the winning model's score and its
 	// top contributing factor (see resolveFlat and ScoreReporter).
 	"score": {Strategy: "balanced"}, // rules|score: explicit 16-factor scored ranking
+	// auto/decide (G63): the per-request model decider. It is a flat
+	// variant, but — like auto/nadir — model selection needs a live
+	// decider, so the pure resolver refuses it and the engine dispatch
+	// path (router.dispatchAutoVariant) runs the configured decider,
+	// fail-closed when the feature is off. The id is added to this flat
+	// table so IsKnownAutoID recognises it and dispatch handles it —
+	// never a silent downgrade to plain auto. The backend that answers
+	// and the model it picked are stated in the decision note.
+	"decide": {Strategy: "decide"}, // auto/decide: per-request model decider
 }
 
 // tierStrategy maps a suffix tier to its scoring strategy
@@ -551,7 +560,15 @@ func ResolveAutoVariantWithPolicyRankerAndScorer(autoID string, catalog []Catalo
 		}
 		return resolveComposed(res, category, tier, catalog, policy, ranker)
 	}
-	return VariantResolution{}, fmt.Errorf("unknown auto variant %q: no flat variant, category or tier matches", autoID)
+	return VariantResolution{}, unknownAutoVariantErr(autoID)
+}
+
+// unknownAutoVariantErr is the honest error for an auto/* id that is
+// neither a flat variant, nor a category x tier composition. It is
+// shared so the auto/decide entry point can answer the SAME
+// unknown-id error as any unknown variant when its feature is off.
+func unknownAutoVariantErr(autoID string) error {
+	return fmt.Errorf("unknown auto variant %q: no flat variant, category or tier matches", autoID)
 }
 
 // resolveFlat resolves a flat-variant base against the catalog.
@@ -571,6 +588,14 @@ func resolveFlat(res VariantResolution, catalog []CatalogModel, lastGood string,
 	// auto/nadir before calling this resolver.
 	if res.Strategy == "nadir" {
 		return VariantResolution{}, fmt.Errorf("auto/nadir: model selection needs a configured decision endpoint — resolve through the engine dispatch path, not the pure resolver")
+	}
+	// auto/decide needs the configured per-request decider (see
+	// decider.go): the pure resolver has no decider, so it answers the
+	// same honest unknown-id error as any unknown variant when the
+	// entry point is off. The engine dispatch path
+	// (router.dispatchAutoVariant) runs the decider when it is enabled.
+	if res.AutoID == "auto/decide" {
+		return VariantResolution{}, unknownAutoVariantErr(res.AutoID)
 	}
 	switch res.AutoID {
 	case "auto/lkgp":
