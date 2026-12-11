@@ -1899,6 +1899,10 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/dashboard/auth/login", s.handleDashAuthLogin)
 	s.register(mux, "POST", "/dashboard/auth/logout", s.handleDashAuthLogout)
 	s.register(mux, "POST", "/dashboard/auth/change", s.handleDashAuthChange)
+	// Lane G36: operator session list (session-gated feed) and
+	// per-session revoke (owner/admin, gateway-key protected).
+	s.register(mux, "GET", "/dashboard/operator-sessions", s.handleOperatorSessionsList)
+	s.register(mux, "POST", "/dashboard/operator-sessions/{jti}/revoke", s.handleOperatorSessionRevoke)
 	// Lane G24: opt-in passkey dashboard sign-in. Registration binds
 	// a WebAuthn credential to an operator (session or admin key);
 	// authenticate is the login itself and needs no credential. All

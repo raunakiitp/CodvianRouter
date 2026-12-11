@@ -182,6 +182,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		// A11.2 dashboard operator accounts
 		"POST /api/operators", "GET /api/operators",
 		"POST /api/operators/{name}/disable", "POST /api/operators/{name}/enable", "POST /api/operators/{name}/password",
+		// Lane G36 operator session list + per-session revoke
+		"GET /dashboard/operator-sessions", "POST /dashboard/operator-sessions/{jti}/revoke",
 		// P3-C Cost Estimation & Reconciliation.
 		"POST /api/cost/estimate", "POST /api/cost/reconcile",
 		// P1.1 Free-tier Budget Intelligence & Quota Dashboard.
@@ -272,8 +274,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 84 || counts[TierManagement] != 323 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/84/323: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 324 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/324: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
@@ -1112,8 +1114,8 @@ func TestExemptRoutesAreReadOnlyGet(t *testing.T) {
 	// guard.go:223 — plus POST /oauth/token and POST /oauth/revoke
 	// in B3-07: public by design, client auth is the code_verifier
 	// / client secret, not a gateway key).
-	if exempt != 68 {
-		t.Errorf("exempt routes = %d, want 68 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004 + GET /api/mcp/tools and GET /api/mcp/audit/stats in A5-C6 + GET /dashboard/quota/{provider} in G6 + GET /dashboard/settings/modality-bridge and GET /dashboard/feeds/modality-bridge in G28)", exempt)
+	if exempt != 69 {
+		t.Errorf("exempt routes = %d, want 69 (58 before P1.5 + GET /api/capabilities and GET /api/providers/{id}/capabilities in P1.5 + GET /readyz in AUD-CFG-004 + GET /api/mcp/tools and GET /api/mcp/audit/stats in A5-C6 + GET /dashboard/quota/{provider} in G6 + GET /dashboard/settings/modality-bridge and GET /dashboard/feeds/modality-bridge in G28 + GET /dashboard/operator-sessions in G36)", exempt)
 	}
 }
 

@@ -169,7 +169,14 @@ type dashAuthStore struct {
 	epoch     int64  // current token epoch; password change bumps it
 	// tokens binds each issued dashboard JWT (keyed by jti) to the
 	// operator account it was minted for ("" = shared password).
-	tokens        map[string]string
+	tokens map[string]string
+	// sessions tracks one record per live dashboard session (Lane
+	// G36): operator, issued time, last-seen time and peer for the
+	// /dashboard/operator-sessions feed. In-memory only, like the
+	// token binding above; a record exists for every token this
+	// process minted and is dropped on logout, operator disable,
+	// password change, per-session revoke and expiry pruning.
+	sessions      map[string]*dashSessionRecord
 	orgSelections map[string]string      // jti -> operator's selected org (in-memory sidecar)
 	revoked       map[string]time.Time   // jti -> revoked at (single-token revocation)
 	failures      map[string][]time.Time // sliding window of failure timestamps per peer
@@ -184,6 +191,7 @@ type dashAuthStore struct {
 func newDashAuthStore(dataDir string) (*dashAuthStore, error) {
 	st := &dashAuthStore{
 		tokens:        map[string]string{},
+		sessions:      map[string]*dashSessionRecord{},
 		orgSelections: map[string]string{},
 		revoked:       map[string]time.Time{},
 		failures:      map[string][]time.Time{},
@@ -459,6 +467,18 @@ func (st *dashAuthStore) MintDashboardJWT(operator string, now time.Time) (strin
 	}
 	st.mu.Lock()
 	st.tokens[tok] = operator
+	// Lane G36: open the session record at mint, so a token that has
+	// not yet been presented still appears on the session list with
+	// its issued time. LastSeen starts at issuance; the first
+	// authenticated request through TouchSession updates it and
+	// records the peer.
+	st.sessions[claims.ID] = &dashSessionRecord{
+		JTI:      claims.ID,
+		FullTok:  tok,
+		Operator: operator,
+		IssuedAt: time.Unix(claims.IssuedAt, 0),
+		LastSeen: time.Unix(claims.IssuedAt, 0),
+	}
 	st.mu.Unlock()
 	return tok, time.Unix(claims.Expires, 0), nil
 }
@@ -490,6 +510,8 @@ func (st *dashAuthStore) RevokeToken(jti, fullTok string) {
 	defer st.mu.Unlock()
 	delete(st.tokens, fullTok)
 	delete(st.orgSelections, fullTok)
+	// Lane G36: the logged-out session leaves the session list too.
+	delete(st.sessions, jti)
 	st.revoked[jti] = time.Now()
 	_ = st.saveJWTStateLocked()
 }
@@ -521,6 +543,13 @@ func (st *dashAuthStore) RevokeOperatorTokens(operator string) {
 	if revoked {
 		_ = st.saveJWTStateLocked()
 	}
+	// Lane G36: the disabled/reset operator's sessions leave the
+	// session list as well; their jtis were recorded as revoked above.
+	for jti, rec := range st.sessions {
+		if rec.Operator == operator {
+			delete(st.sessions, jti)
+		}
+	}
 }
 
 // InvalidateAllSessions ends every dashboard token (password change).
@@ -530,6 +559,7 @@ func (st *dashAuthStore) InvalidateAllSessions() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.tokens = map[string]string{}
+	st.sessions = map[string]*dashSessionRecord{}
 	st.orgSelections = map[string]string{}
 	st.revoked = map[string]time.Time{}
 }
@@ -715,6 +745,10 @@ func (s *Server) dashSessionOperator(r *http.Request) (string, bool) {
 		st.RevokeToken(claims.ID, c.Value)
 		return "", false
 	}
+	// Lane G36: every authenticated dashboard request is the session's
+	// last-seen evidence — record it (operator, peer, now) on the
+	// session list.
+	st.TouchSession(claims, operator, dashLoginPeer(r), time.Now())
 	return operator, true
 }
 
