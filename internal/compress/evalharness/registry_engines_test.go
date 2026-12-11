@@ -7,21 +7,23 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/tokencount"
 )
 
-// TestCompressionRegistryEngines is the G16 acceptance check:
+// TestCompressionRegistryEngines is the G16/G64 acceptance check:
 //
-//   - DefaultRegistry holds 17 engines (14 on main + the 3 G16 engines)
-//   - the engines context-image, read-lifecycle and llm are registered
+//   - DefaultRegistry holds 18 engines (14 on main + the 3 G16 engines
+//   - the G64 lean-context engine)
+//   - the engines context-image, read-lifecycle, llm and lean-context
+//     are registered
 //   - each engine reduces tokens over the fixed 13-case real-BPE corpus
 //
 // Run with: go test ./internal/compress/evalharness/ -run TestCompressionRegistryEngines -count=1 -v
 func TestCompressionRegistryEngines(t *testing.T) {
 	reg := compress.DefaultRegistry()
 	ordered := reg.Ordered()
-	if len(ordered) != 17 {
-		t.Fatalf("registry has %d engines, want 17: %v", len(ordered), ordered)
+	if len(ordered) != 18 {
+		t.Fatalf("registry has %d engines, want 18: %v", len(ordered), ordered)
 	}
 
-	ids := []string{compress.EngineContextImage, compress.EngineReadLifecycle, compress.EngineLLM}
+	ids := []string{compress.EngineContextImage, compress.EngineReadLifecycle, compress.EngineLLM, compress.EngineLeanContext}
 	for _, id := range ids {
 		if _, ok := reg.Get(id); !ok {
 			t.Fatalf("engine %q is not registered in DefaultRegistry", id)

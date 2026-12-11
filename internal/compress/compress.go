@@ -546,6 +546,20 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 						lossyChanged = true
 					}
 					out = sm
+				case EngineLeanContext:
+					// G64 lean-context: tool-output-heavy
+					// compaction — tool outputs compacted
+					// hard, prose skeletonised, tool-call
+					// structure and argument fidelity
+					// preserved. Lossy, so it runs only under
+					// the lossy opt-in like the other content
+					// engines here.
+					lc := LeanContextMessages(out)
+					if !reflect.DeepEqual(out, lc) {
+						res.Steps = append(res.Steps, StepLeanContext)
+						lossyChanged = true
+					}
+					out = lc
 				}
 			}
 		}
@@ -1208,6 +1222,11 @@ type EngineContext struct {
 	// (B4-29): sentences matching it are always kept. Nil means
 	// no preserve filter.
 	PreserveRegex *regexp.Regexp
+	// LeanSidecar is the optional offload endpoint for the G64
+	// lean-context engine. Nil means no sidecar: the engine runs
+	// the identical compaction in-process, and a missing sidecar
+	// never fails the request.
+	LeanSidecar *LeanSidecar
 }
 
 // EngineDescriptor describes one registered engine: its id, its
@@ -1424,6 +1443,10 @@ func DefaultRegistry() *EngineRegistry {
 		ID: EngineLLM, StackPriority: PriorityLLM, Lossless: true,
 		Description: "llm: repeated content (same text, any non-user role) within one request replaced by a [llm:ref sha=...] marker naming the first occurrence",
 	}, runLLM)
+	r.Register(EngineDescriptor{
+		ID: EngineLeanContext, StackPriority: PriorityLeanContext, Lossless: false,
+		Description: "lean-context (G64): tool-output-heavy compaction — tool outputs compacted hard, prose skeletonised, tool-call structure and argument fidelity preserved; optional sidecar offload falls back in-process",
+	}, runLeanContext)
 	return r
 }
 
@@ -1466,6 +1489,8 @@ func engineStepName(engine string) string {
 		return StepReadLifecycle
 	case EngineLLM:
 		return StepLLM
+	case EngineLeanContext:
+		return StepLeanContext
 	default:
 		return engine
 	}
