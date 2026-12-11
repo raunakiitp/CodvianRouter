@@ -1,0 +1,21 @@
+# GENERATED FILE — do not edit. Source of truth: deploy/digitalocean/marketplace.conf
+# Regenerate with: bash deploy/digitalocean/render.sh
+#
+# Caddy reverse proxy for the Codvian Router 1-click deploy. Caddy
+# terminates TLS and obtains + renews the certificate for the domain below
+# automatically (ACME). The router stays on loopback and speaks plain HTTP;
+# it is run by codvian-router.service with the binary
+#   /usr/local/bin/codvian-router
+# over the data directory
+#   /var/lib/codvian-router
+# and serves on 127.0.0.1:20128. This file, the systemd unit and
+# docker-compose.yml all describe that one service.
+router.example.com {
+	encode gzip
+
+	# Forward to the same listen address the unit and the container use.
+	reverse_proxy 127.0.0.1:20128
+
+	# Caddy sets X-Forwarded-Proto: https, so the dashboard session cookie
+	# is issued with the Secure flag once TLS is terminated here.
+}

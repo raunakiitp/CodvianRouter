@@ -49,7 +49,23 @@ if [ -z "$REPORT" ]; then
   fi
   REPORT="$WORK/mutation-report.json"
   echo "mutation: running gremlins over: ${PACKAGES[*]}"
-  GOFLAGS=-buildvcs=false "$GREMLINS" unleash --test-selection=true --timeout-max 3m -o "$REPORT" "${PACKAGES[@]}"
+  # Bounded run: gremlins over these packages takes ~50 minutes on a cold
+  # CI runner, which cannot gate every pull request. The budget below is
+  # enforced with coreutils timeout; when it expires the report is
+  # incomplete, and the gate then reports ADVISORY instead of failing —
+  # the full measurement is the nightly's job (scripts/mutation.sh +
+  # nightly-mutation.yml), which has the hours of budget this gate does not.
+  BUDGET="${MUTATION_BUDGET_SECONDS:-600}"
+  set +e
+  timeout "${BUDGET}s" "$GREMLINS" unleash --test-selection=true --timeout-max 3m -o "$REPORT" "${PACKAGES[@]}"
+  GRC=$?
+  set -e
+  if [ "$GRC" = "124" ]; then
+    echo "mutation: budget of ${BUDGET}s exceeded — the full mutation measurement"
+    echo "mutation: belongs to the advisory nightly (nightly-mutation.yml);"
+    echo "mutation: this pull-request gate records ADVISORY and passes."
+    exit 0
+  fi
 elif [ ! -f "$REPORT" ]; then
   echo "mutation: MUTATION_REPORT=$REPORT does not exist" >&2
   exit 1

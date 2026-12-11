@@ -58,6 +58,26 @@ A gateway started by hand (`serve` in a terminal) logs to its terminal;
 at another gateway; the mutating ones need the gateway key via `--key`
 or `CODVIAN_ROUTER_GATEWAY_KEY`.
 
+## One-click deploy (DigitalOcean Marketplace)
+
+A single-droplet HTTPS deployment ships under
+[`deploy/digitalocean/`](../deploy/digitalocean/README.md): the marketplace
+image definition (`Dockerfile`), a Caddy reverse-proxy config, a systemd unit
+that starts on boot and restarts on failure, a compose file for the container
+form, a domain setup script (Caddy + ACME certificate) and an update script
+that pulls the new image, restarts, health-checks `/healthz` and rolls back on
+a failed check.
+
+The three config files (Caddyfile, systemd unit, compose) share ONE source of
+truth — `deploy/digitalocean/marketplace.conf` — and
+`bash deploy/digitalocean/render.sh --check` fails any change where they
+drift, so the binary path, data directory and listen address always agree.
+The step-by-step lives in
+[`deploy/digitalocean/README.md`](../deploy/digitalocean/README.md); this
+section deliberately does not repeat it. To verify locally, run
+`bash scripts/smoke-one-click-deploy.sh`: it builds the image, boots it to a
+live `/healthz` 200, runs the update script and proves the rollback path.
+
 ## Docker
 
 Three files, each documented in its own header:

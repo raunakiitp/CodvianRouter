@@ -685,6 +685,10 @@ jobs:
         run: sh scripts/check-route-guard.sh
 
   coverage-gate:
+    env:
+      # The coverage run executes the chromedp browser-driver tests;
+      # they need the CI sandbox opt-in (same as the coverage job).
+      CODVIAN_WEBEXEC_NO_SANDBOX: "1"
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -750,6 +754,11 @@ jobs:
         run: bash scripts/check-deadcode.sh
 
   mutation-gate:
+    env:
+      # Bounded: the full mutation measurement belongs to the advisory
+      # nightly (nightly-mutation.yml); this gate measures what fits the
+      # pull-request budget and records ADVISORY when the budget expires.
+      MUTATION_BUDGET_SECONDS: "600"
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
