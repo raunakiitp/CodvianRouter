@@ -10,6 +10,7 @@
 //	codvian-router [--config PATH] eval compare --a CONFIG_A --b CONFIG_B --suite SUITE  # A/B delta over the same recorded set
 //	codvian-router [--config PATH] validate             # validate the config file
 //	codvian-router [--config PATH] [--port PORT] tray   # supervisor only (no tray icon): keep the gateway running as a child
+//	codvian-router [--config PATH] [--port PORT] desktop # desktop app: supervised gateway + dashboard in the default browser
 //	codvian-router [--config PATH] doctor              # check config, keys, providers, ports, dashboard
 //	codvian-router [--config PATH] [--port PORT] configure # first-run setup (interactive or --provider/--api-key)
 //	codvian-router [--config PATH] mcp                 # MCP server on stdio (router_status, provider_list, model_list)
@@ -1097,6 +1098,8 @@ func run(args []string) int {
 		return runValidate(opts)
 	case "tray":
 		return runTray(opts)
+	case "desktop":
+		return runDesktop(opts)
 	case "doctor":
 		return runDoctor(opts)
 	case "configure":
@@ -1191,6 +1194,13 @@ Usage:
                                                 exit), staying in the foreground until Ctrl-C. It
                                                 never draws a GUI/menu and never prints a secret; the
                                                 name is historical (see docs/CLI.md).
+  codvian-router [--config PATH] [--port PORT] desktop
+                                                desktop app: start the gateway as a supervised child
+                                                (the tray supervisor), wait for GET /healthz to answer
+                                                200, then open http://127.0.0.1:PORT/dashboard in the
+                                                default browser; stays in the foreground until Ctrl-C.
+                                                Builds with -tags tray additionally draw a system-tray
+                                                menu (Start / Stop / Open Dashboard / Quit) on Windows.
   codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] status
                                                 show the gateway: locally, the supervised pid from <config-dir>/router.pid + GET /healthz (exit 0 when running); with --remote, GET /healthz on that gateway (unauthenticated probe)
   codvian-router [--config PATH] [--port PORT] [--remote HOST[:PORT]] stop
@@ -6790,11 +6800,40 @@ func runTray(opts options) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	fmt.Printf("codvian-router tray supervisor: config %s, port %d\n", path, port)
-	if err := tray.RunHeadless(ctx, sup); err != nil {
+	if err := tray.Run(ctx, sup); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return 0
 		}
 		fmt.Fprintf(os.Stderr, "codvian-router: tray: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// runDesktop is the `desktop` command: the desktop app. It is a thin
+// wrapper around this single binary — no separate app, no webview, no
+// extra runtime dependency. It starts the gateway through the same
+// supervisor `tray` uses (restart-once on an unexpected exit, PID
+// file, `stop`-command compatible), waits for GET /healthz to return
+// 200, opens http://127.0.0.1:PORT/dashboard in the default browser
+// and stays in the foreground until Ctrl-C or the child dies after its
+// restart budget. It never shows, logs, or transmits a secret.
+func runDesktop(opts options) int {
+	path, err := resolveConfigPath(opts.configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
+		return 1
+	}
+	port := resolveLifecyclePort(opts, path)
+	sup := tray.NewWithConfig(path, port)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Printf("codvian-router desktop: config %s, port %d — dashboard %s\n", path, port, tray.DashboardURL(port))
+	if err := tray.RunDesktop(ctx, sup, port); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return 0
+		}
+		fmt.Fprintf(os.Stderr, "codvian-router: desktop: %v\n", err)
 		return 1
 	}
 	return 0
