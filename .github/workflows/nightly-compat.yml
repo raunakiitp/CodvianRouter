@@ -1,6 +1,6 @@
 # Nightly compatibility matrix (G39).
 #
-# Matrix: current Go release and previous minor (1.27.4 / 1.26), Linux
+# Matrix: current Go release and previous minor (1.27.5 / 1.26), Linux
 # and Windows runners, and Redis enabled vs disabled. go test ./... in
 # every cell; every cell must pass (fail-fast: false so a failing cell
 # is reported, and no cell is allowed to fail). Redis-enabled cells run
@@ -13,7 +13,7 @@
 #
 # PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
 # full 40-char commit SHA of a tagged release, with the version in a
-# comment. Go versions: 1.27.4 is the exact patch release.yml pins.
+# comment. Go versions: 1.27.5 is the exact patch release.yml pins.
 name: nightly-compat
 
 on:
@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go-version: ["1.27.4", "1.26"]
+        go-version: ["1.27.5", "1.26"]
         redis: [enabled, disabled]
     services:
       redis:
@@ -73,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go-version: ["1.27.4", "1.26"]
+        go-version: ["1.27.5", "1.26"]
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
