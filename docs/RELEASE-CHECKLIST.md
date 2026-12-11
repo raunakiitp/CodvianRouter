@@ -161,6 +161,15 @@ failed release, not a warning to work around.
   fix.)
 - [ ] `go build ./...`, `go vet`, `gofmt -l` clean; the full test
   suite green; `go test -race` clean on the touched packages.
+- [ ] Regenerate the generated docs with one command:
+  `bash scripts/refresh-readme.sh`. It rewrites the provider
+  reference (`docs/PROVIDERS.md`, generated from the live catalog
+  registry — the generator refuses a row count that disagrees with
+  the catalog), the README visuals index (from the G47/G48 assets,
+  when present) and the growth table (the G50 asset, when present),
+  and reports exactly which files changed. Commit every file it
+  reports changed — a release must never ship a generated docs file
+  older than the code it describes.
 - [ ] README.md + README.v2.md updated in the same push as the
   code (features, numbers, status match what actually shipped).
 
@@ -362,5 +371,6 @@ would be). `--key` keypair mode is for local test fixtures only.
 | `cmd/codvian-router/release_verify.go` | `codvian-router verify-release [DIR]` — offline checksum check only (the pre-existing command; unchanged by this slice) |
 | `scripts/verify-release.sh` | The user-facing shell verify path (blobs) |
 | `scripts/verify-image.sh` | The user-facing shell verify path (image) |
+| `scripts/refresh-readme.sh` | The release-time regeneration command: provider reference + README visuals index + growth table, with a changed-files report (see Pre-push) |
 | `.goreleaser.yml` | SBOM + cosign keyless signing config + signed multi-arch Docker image |
 | `.github/workflows/release.yml` | Tag-triggered release + provenance + self-verify (release + image) |
