@@ -431,7 +431,9 @@ func operatorCtx() context.Context {
 func TestSkillDescriptorsFixedOrder(t *testing.T) {
 	want := []string{"smart-routing", "quota-management", "provider-discovery", "cost-analysis", "health-report", "list-capabilities",
 		// P1.2 ecosystem expansion skills.
-		"budget-forecasting", "cost-estimation", "route-preview", "compression-analytics", "eval-management", "org-reporting"}
+		"budget-forecasting", "cost-estimation", "route-preview", "compression-analytics", "eval-management", "org-reporting",
+		// G33 conductor fleet delegation.
+		"conductor"}
 	got := SkillDescriptors()
 	if len(got) != len(want) {
 		t.Fatalf("SkillDescriptors() = %d skills, want %d: %v", len(got), len(want), got)
@@ -1008,8 +1010,8 @@ func TestListCapabilitiesLiveRegistries(t *testing.T) {
 		t.Errorf("global_strategy = %v, want priority (from the fake's RoutingStrategy)", global)
 	}
 	skills, ok := out["skills"].([]any)
-	if !ok || len(skills) != 12 {
-		t.Fatalf("skills = %v, want 12 descriptors (6 baseline + 6 P1.2)", out["skills"])
+	if !ok || len(skills) != 13 {
+		t.Fatalf("skills = %v, want 13 descriptors (6 baseline + 6 P1.2 + G33 conductor)", out["skills"])
 	}
 	first, _ := skills[0].(map[string]any)
 	if first["id"] != "smart-routing" {
@@ -1194,8 +1196,8 @@ func TestListCapabilitiesGatewayKeyNoRouterFacts(t *testing.T) {
 	// the strategies, and the MCP tool names (public code
 	// registries, no other key's data).
 	skills, ok := out["skills"].([]any)
-	if !ok || len(skills) != 12 {
-		t.Fatalf("skills = %v, want 12 descriptors (6 baseline + 6 P1.2)", out["skills"])
+	if !ok || len(skills) != 13 {
+		t.Fatalf("skills = %v, want 13 descriptors (6 baseline + 6 P1.2 + G33 conductor)", out["skills"])
 	}
 	strategies, ok := out["strategies"].([]any)
 	if !ok || len(strategies) != len(strategy.All) {

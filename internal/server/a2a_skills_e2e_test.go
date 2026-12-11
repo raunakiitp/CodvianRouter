@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -640,6 +641,63 @@ func TestA2ASkillsE2EInvokeOrgReporting(t *testing.T) {
 	}
 }
 
+// TestA2ASkillsE2EInvokeConductor: the G33 conductor is dispatchable
+// over the real HTTP surface and fails HONESTLY when its source
+// exposes no fleet profiles — a JSON-RPC error naming the gap, never
+// a fabricated fleet result and never "unknown skill". (The server's
+// live source does not implement ConductorSource yet, so the
+// production rig has no profiles to dispatch to; the fleet dispatch
+// itself is pinned against real HTTP in internal/a2a.) The skills/list
+// response must also carry the conductor alongside the twelve.
+func TestA2ASkillsE2EInvokeConductor(t *testing.T) {
+	e := newA2ASkillsE2E(t)
+
+	// skills/list advertises the conductor.
+	status, out := a2aPost(t, e.srv, a2aSendBody("skills/list", `{}`), e.key)
+	if status != http.StatusOK {
+		t.Fatalf("skills/list: HTTP status %d, want 200: %v", status, out)
+	}
+	res, ok := out["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("skills/list has no result object: %v", out)
+	}
+	skills, ok := res["skills"].([]any)
+	if !ok {
+		t.Fatalf("skills/list has no skills list: %v", res)
+	}
+	found := false
+	for _, s := range skills {
+		if d, _ := s.(map[string]any); d["id"] == "conductor" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("skills/list does not advertise the conductor skill: %v", res["skills"])
+	}
+
+	// Invoking it without any configured fleet profile is an honest
+	// failure naming the gap — dispatched, not unknown, not faked.
+	// The production rig's source does not implement ConductorSource
+	// (yet), so the refusal names the missing capability; a source
+	// that implements it with zero profiles refuses with "no fleet
+	// profiles configured" instead (pinned in internal/a2a).
+	status, out = a2aPost(t, e.srv, a2aSkillsBody("conductor", `{"task":"refactor the retry loop"}`), e.key)
+	if status != http.StatusOK {
+		t.Fatalf("conductor invoke: HTTP status %d, want 200: %v", status, out)
+	}
+	msg := a2aErrMessage(t, out)
+	if containsUnknownSkill(msg) {
+		t.Fatalf("conductor invoke rejected as unknown skill: %s", msg)
+	}
+	if code := a2aErrCode(t, out); code == -1 {
+		t.Fatalf("conductor invoke succeeded without fleet profiles — a fabricated result: %v", out)
+	} else if code != -32603 {
+		t.Errorf("conductor invoke error code = %d, want -32603 (an external/backing failure, not bad input)", code)
+	} else if !strings.Contains(msg, "ConductorSource") && !strings.Contains(msg, "no fleet profiles configured") {
+		t.Errorf("conductor invoke error = %q, want an honest refusal naming the missing fleet capability", msg)
+	}
+}
+
 // a2aSkillsE2ECovered is the set of skills this file exercises over
 // real HTTP. TestA2ASkillsE2ECardMatchesInvokeSurface checks it
 // against the live registry, so a newly registered skill cannot slip
@@ -657,6 +715,10 @@ var a2aSkillsE2ECovered = map[string]bool{
 	"compression-analytics": true,
 	"eval-management":       true,
 	"org-reporting":         true,
+	// G33 conductor fleet delegation (exercised honestly-without-
+	// profiles over HTTP above; the fleet dispatch itself is pinned
+	// in internal/a2a/conductor_test.go).
+	"conductor": true,
 }
 
 // TestA2ASkillsE2ECardMatchesInvokeSurface is the drift guard: the

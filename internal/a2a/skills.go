@@ -66,6 +66,13 @@
 // transports, it may additionally implement TransportSource;
 // nothing else is required, and until one does the field is
 // omitted with a note saying why.
+//
+// G33 adds a thirteenth static handler, conductor (conductor.go):
+// fleet delegation, dispatched through a real authenticated fleet
+// client with one bound conductor-cli-<profile> skill per
+// configured fleet profile (SkillDescriptorsFor). It is the only
+// skill that calls out of the process — everything else still
+// reads live state without any HTTP call.
 package a2a
 
 import (
@@ -165,13 +172,29 @@ var skillDescriptors = []SkillDescriptor{
 		Description: "Organization/team reporting summary: org count, team count, key count, bound key count, total budget, consumed budget. Read-only.",
 		Tags:        []string{"org", "reporting"},
 	},
+	// G33 conductor fleet delegation: the conductor dispatches a
+	// coding task to the external fleet through a configured fleet
+	// profile. One bound conductor-cli-<profile> skill per
+	// configured profile is added dynamically (SkillDescriptorsFor);
+	// the static card lists the conductor itself, which fails with
+	// an honest "no fleet profiles configured" when its source
+	// exposes none.
+	{
+		ID:          "conductor",
+		Name:        "Conductor",
+		Description: "Dispatch a coding task to the external fleet: selects a fleet profile (named, or the first configured one), sends the task through a real authenticated fleet client with a timeout, and returns the fleet's own status, files changed and cost. A fleet failure is reported as a typed error, never a fabricated success.",
+		Tags:        []string{"conductor", "fleet"},
+	},
 }
 
-// SkillDescriptors returns the 12 skills, in fixed order:
+// SkillDescriptors returns the static skills, in fixed order:
 // smart-routing, quota-management, provider-discovery,
 // cost-analysis, health-report, list-capabilities,
 // budget-forecasting, cost-estimation, route-preview,
-// compression-analytics, eval-management, org-reporting.
+// compression-analytics, eval-management, org-reporting, and —
+// since G33 — conductor. The bound conductor-cli-<profile> skills
+// (one per configured fleet profile) are NOT here: they are
+// dynamic, source-derived, and served by SkillDescriptorsFor.
 // slice is a copy; callers cannot mutate the registry.
 func SkillDescriptors() []SkillDescriptor {
 	out := make([]SkillDescriptor, len(skillDescriptors))
@@ -429,6 +452,12 @@ var skillHandlers = map[string]skillHandler{
 	"compression-analytics": skillCompressionAnalytics,
 	"eval-management":       skillEvalManagement,
 	"org-reporting":         skillOrgReporting,
+	// G33 conductor fleet delegation (see conductor.go). The bound
+	// conductor-cli-<profile> skills are dynamic — one per
+	// configured fleet profile — and are dispatched through the
+	// prefix branch in InvokeSkill, never registered here (this map
+	// has no source to read profiles from).
+	"conductor": skillConductor,
 }
 
 // SkillNames returns the names skills/invoke accepts — the keys
@@ -458,6 +487,14 @@ func InvokeSkill(ctx context.Context, src SkillSource, name string, args json.Ra
 	}
 	h, ok := skillHandlers[name]
 	if !ok {
+		// G33: the bound conductor-cli-<profile> skills exist one
+		// per CONFIGURED fleet profile, which only the source
+		// knows — so they dispatch dynamically, and a suffix
+		// naming no configured profile is an unknown-skill error
+		// just like a static miss.
+		if strings.HasPrefix(name, conductorSkillPrefix) {
+			return skillConductorProfileBound(ctx, src, name, args)
+		}
 		return nil, fmt.Errorf("a2a: unknown skill %q", name)
 	}
 	return h(ctx, src, args)
