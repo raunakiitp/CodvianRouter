@@ -73,6 +73,12 @@ type Schedule struct {
 	// that gates which models this schedule may evaluate. Unbound
 	// schedules behave exactly as today: their spend counts nowhere.
 	TeamID string `json:"team_id,omitempty"`
+	// Config optionally tags every run of this schedule with a named
+	// configuration label (e.g. "config-a"), so the same suite can be
+	// recorded under two configurations and compared with
+	// `eval compare --a config-a --b config-b --suite SUITE` over the
+	// same recorded set. Empty (the default) leaves runs untagged.
+	Config string `json:"config,omitempty"`
 	// Every is the run interval.
 	Every time.Duration `json:"every_ns"`
 	// Enabled toggles the schedule (paused = not enabled).
@@ -167,7 +173,16 @@ type Run struct {
 	// ComparisonID is set when this run is one leg of a model
 	// comparison; "" for ordinary scheduled runs.
 	ComparisonID string `json:"comparison_id,omitempty"`
-	Suite        string `json:"suite"`
+	// Config is the named configuration label (an A/B compare tag, e.g.
+	// "config-a") the run was recorded under, so the same suite can be
+	// replayed and compared across two configurations over the same
+	// recorded set. Empty means the run is untagged: an ordinary
+	// scheduled run, a comparison leg, or history recorded before the
+	// tag existed. A compare across two named configurations reads ONLY
+	// runs tagged with those names — untagged runs are never silently
+	// folded into one side.
+	Config string `json:"config,omitempty"`
+	Suite  string `json:"suite"`
 	// Model is the model the schedule attributed this run to at
 	// execute time (Schedule.Model). It is stamped onto the run so the
 	// attribution survives a later schedule deletion: the per-model
@@ -927,6 +942,7 @@ func (s *Scheduler) execute(ctx context.Context, sch *Schedule, preallocID strin
 		ID:         preallocID,
 		ScheduleID: sch.ID,
 		Suite:      sch.Suite,
+		Config:     sch.Config,
 		Model:      sch.Model,
 		StartedAt:  time.Now(),
 		Status:     "running",
@@ -1172,8 +1188,11 @@ func (s *Scheduler) recordBlockedRun(run *Run, sch *Schedule) {
 type runSpec struct {
 	ScheduleID   string
 	ComparisonID string
-	Suite        string
-	Model        string
+	// Config tags the run with a named configuration (the A/B compare
+	// label). Empty = untagged.
+	Config string
+	Suite  string
+	Model  string
 }
 
 // buildRun runs one suite against one engine and returns the run record.
@@ -1190,6 +1209,7 @@ func buildRun(ctx context.Context, eng Engine, cases []Case, suiteKnown bool, sp
 	run := &Run{
 		ScheduleID:   spec.ScheduleID,
 		ComparisonID: spec.ComparisonID,
+		Config:       spec.Config,
 		Suite:        spec.Suite,
 		Model:        spec.Model,
 		StartedAt:    time.Now(),

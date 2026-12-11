@@ -256,7 +256,15 @@ type Scorecard struct {
 // optionally scoped to one comparison. A run with no cases (a failed,
 // unknown-suite run) is counted in Runs but never in a pass rate.
 func (s *Store) Scorecard(suite, comparisonID string) Scorecard {
-	runs := s.allRuns()
+	return scorecardFromRuns(suite, comparisonID, s.allRuns())
+}
+
+// scorecardFromRuns is the single scorecard derivation, over an explicit
+// run slice. Store.Scorecard is the per-model entry point (it passes the
+// store's full history); the A/B compare reuses the SAME derivation for
+// each configuration's slice, so a delta table is computed by exactly the
+// scoring rule every other scorecard uses — never a second, looser one.
+func scorecardFromRuns(suite, comparisonID string, runs []Run) Scorecard {
 	card := Scorecard{
 		Suite:        suite,
 		ComparisonID: comparisonID,

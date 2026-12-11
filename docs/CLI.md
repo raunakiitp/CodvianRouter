@@ -155,6 +155,41 @@ Smoke-eval the live engine against a model.
 ./codvian-router --model gpt-4o-mini eval
 ```
 
+### eval replay
+
+```
+codvian-router [--config PATH] [--eval-store PATH] eval replay --suite SUITE [--out PATH]
+```
+
+Replay a named eval suite over the **recorded run history** — the same store
+the per-model scorecard reads — without dialling any provider. Prints one row
+per recorded run (model, status, pass rate) and checks the replay contract:
+every replayed row must reproduce its run's recorded score exactly; a
+mismatch names the run and exits 1. `--out PATH` writes the scorecard
+artifact in the same JSON shape as the nightly eval scorecard (plus per-run
+provenance).
+
+```bash
+./codvian-router eval replay --suite coding --out scorecard-coding.json
+```
+
+### eval compare
+
+```
+codvian-router [--config PATH] [--eval-store PATH] eval compare --a CONFIG_A --b CONFIG_B --suite SUITE
+```
+
+A/B compare, reusing the scorecard: for one suite over the **same recorded
+set**, print the per-suite, per-model and per-case pass rates for
+configuration A and configuration B (the labels recorded runs are tagged
+with — a schedule tags its runs via its `config` field) plus the A-minus-B
+delta. A side with no recorded runs is printed as `no data` (and its delta
+as `unknown`), never as 0%.
+
+```bash
+./codvian-router eval compare --a config-a --b config-b --suite reasoning-logic
+```
+
 ### eval-feedback
 
 ```

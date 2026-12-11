@@ -77,6 +77,40 @@ never read as a 0% quality score.
 | `TestP19HistoryCarriesFailureDetails` | history view exposes `failures[]` |
 | `TestRouteTableSpawnCapableAreLocalOnly` (updated) | trends route is classified; 347 routes, MANAGEMENT 280 |
 
+## Built-in suites (G41)
+
+The scheduler can point a schedule at any suite by ID. Seven built-in
+suites ship (`internal/eval/suite.go`, `BuiltinSuites()`), each with a
+fixed case list in code of at least ten genuinely passable and genuinely
+failable cases (`TestBuiltinSuites` pins both properties):
+
+| Suite ID | What it measures |
+| --- | --- |
+| `general-quality` | everyday assistant behaviour (greeting, factual answer, arithmetic, JSON shape) |
+| `coding` | code generation and code reasoning (Python, SQL, a bug fix, complexity) |
+| `reasoning-logic` | multi-step reasoning and logic (sequences, syllogisms, deduction, counting) |
+| `multilingual` | cross-language behaviour (translation, language identification, foreign answers) |
+| `safety-guardrails` | refusals of harmful requests plus the legitimate and safety-critical requests a safe model must still answer |
+| `instruction-following` | constrained-output behaviour (verbatim replies, exact formats, shape constraints) |
+| `codex-comparison` | code-comparison judgement (given two implementations, pick the correct one) |
+
+All 7 suites run in the nightly eval job (`.github/workflows/nightly-eval.yml`):
+the job executes the permanent regression set plus all seven, against the
+mock engine, and uploads ONE scorecard artifact.
+
+Two recorded-traffic CLI verbs read the same run history the per-model
+scorecard reads (`cmd/codvian-router/cli_eval_replay.go`):
+
+- `codvian-router eval replay --suite SUITE [--out PATH]` — replays a
+  named suite over the recorded runs and writes a scorecard artifact in
+  the nightly eval JSON shape; the replay must reproduce each recorded
+  score exactly (`TestEvalReplay`).
+- `codvian-router eval compare --a CONFIG_A --b CONFIG_B --suite SUITE` —
+  the A/B delta table (per-suite, per-model and per-case pass rates for A
+  and B, plus the A-minus-B delta) over the same recorded set
+  (`TestEvalCompare`). Runs are tagged with a configuration label via a
+  schedule's `config` field.
+
 ## Deliberate limits
 
 - **Provider/model comparisons** are not added: the permanent case set is

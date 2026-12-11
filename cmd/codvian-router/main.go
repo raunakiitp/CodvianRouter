@@ -6,6 +6,8 @@
 //	codvian-router [--config PATH] init [--key-file PATH]  # create config + gateway key (--key-file: key to a 0600 file, not stdout)
 //	codvian-router keygen                               # print a fresh gateway key
 //	codvian-router [--config PATH] [--model MODEL] eval  # smoke-eval the live engine
+//	codvian-router [--config PATH] eval replay --suite SUITE [--out PATH]  # replay a named suite over recorded eval history
+//	codvian-router [--config PATH] eval compare --a CONFIG_A --b CONFIG_B --suite SUITE  # A/B delta over the same recorded set
 //	codvian-router [--config PATH] validate             # validate the config file
 //	codvian-router [--config PATH] [--port PORT] tray   # supervisor only (no tray icon): keep the gateway running as a child
 //	codvian-router [--config PATH] doctor              # check config, keys, providers, ports, dashboard
@@ -249,6 +251,13 @@ type options struct {
 	// eval-feedback flags (CHECKLIST 271-272): same precedent.
 	evalFeedbackDB string    `flag:"--feedback-db"`
 	evalCutoff     time.Time `flag:"--cutoff"` // zero = default 70/30 split
+	// eval replay/compare flags (G41): same precedent — the global
+	// parser consumes every --flag, so these must be registered here or
+	// the subcommand never sees them.
+	evalSuite     string `flag:"--suite"`
+	evalConfigA   string `flag:"--a"`
+	evalConfigB   string `flag:"--b"`
+	evalStorePath string `flag:"--eval-store"`
 	// lifecycle flags (status/stop/restart/logs/health/update):
 	// same precedent — the global parser consumes every --flag
 	// before the subcommand sees the args.
@@ -662,6 +671,38 @@ func parseArgs(args []string) (options, []string, error) {
 				return opts, nil, fmt.Errorf("--cutoff must be RFC3339: %w", err)
 			}
 			opts.evalCutoff = t
+		case a == "--suite":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--suite requires a value")
+			}
+			i++
+			opts.evalSuite = args[i]
+		case strings.HasPrefix(a, "--suite="):
+			opts.evalSuite = strings.TrimPrefix(a, "--suite=")
+		case a == "--a":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--a requires a value")
+			}
+			i++
+			opts.evalConfigA = args[i]
+		case strings.HasPrefix(a, "--a="):
+			opts.evalConfigA = strings.TrimPrefix(a, "--a=")
+		case a == "--b":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--b requires a value")
+			}
+			i++
+			opts.evalConfigB = args[i]
+		case strings.HasPrefix(a, "--b="):
+			opts.evalConfigB = strings.TrimPrefix(a, "--b=")
+		case a == "--eval-store":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--eval-store requires a value")
+			}
+			i++
+			opts.evalStorePath = args[i]
+		case strings.HasPrefix(a, "--eval-store="):
+			opts.evalStorePath = strings.TrimPrefix(a, "--eval-store=")
 		case a == "--lines":
 			if i+1 >= len(args) {
 				return opts, nil, fmt.Errorf("--lines requires a value")
@@ -1004,6 +1045,16 @@ func run(args []string) int {
 	case "keygen":
 		return runKeygen(opts)
 	case "eval":
+		// G41: `eval replay` and `eval compare` are sub-verbs of the
+		// eval command; bare `eval` stays the live smoke-eval.
+		if len(positional) > 1 {
+			switch positional[1] {
+			case "replay":
+				return runEvalReplay(opts, positional[2:])
+			case "compare":
+				return runEvalCompare(opts, positional[2:])
+			}
+		}
 		return runEval(opts)
 	case "eval-feedback":
 		return runEvalFeedback(opts, positional[1:])
@@ -1095,6 +1146,10 @@ Usage:
   codvian-router [--config PATH] wizard          same as init --wizard
   codvian-router keygen                               print a fresh gateway key (not stored)
   codvian-router [--config PATH] [--model MODEL] eval  smoke-eval the live engine
+  codvian-router [--config PATH] [--eval-store PATH] eval replay --suite SUITE [--out PATH]
+                                                replay a named eval suite over the recorded run history (the same store the per-model scorecard reads) and, with --out, write a scorecard artifact in the nightly eval JSON shape; a replay that does not reproduce a run's recorded score exactly names the run and exits 1
+  codvian-router [--config PATH] [--eval-store PATH] eval compare --a CONFIG_A --b CONFIG_B --suite SUITE
+                                                A/B compare over the same recorded set: per-suite, per-model and per-case pass rates for config A and config B (the labels recorded runs are tagged with) plus the A-minus-B delta; not measured is printed as "no data", never 0%%
   codvian-router [--config PATH] validate             validate the config file
   codvian-router [--config PATH] [--port PORT] tray   SUPERVISOR ONLY, no tray icon: run the gateway
                                                 as a supervised child (restart-once on an unexpected
@@ -1214,6 +1269,14 @@ Flags:
                   0.0.0.0). 0.0.0.0 binds all interfaces — trusted networks only.
                   A runtime override; it is never written to the config file.
   --model MODEL   model for eval
+  --suite SUITE   eval replay/compare: the named suite to replay or compare
+                  (e.g. general-quality, coding, reasoning-logic, multilingual,
+                  safety-guardrails, instruction-following, codex-comparison)
+  --a CONFIG_A    eval compare: configuration A (the label recorded runs are
+                  tagged with via a schedule's config field)
+  --b CONFIG_B    eval compare: configuration B
+  --eval-store PATH  eval replay/compare: eval store to read (default
+                  <data-dir>/eval-schedules.json)
   --key-file PATH write init's once-only gateway key to PATH (0600, atomic, refuses to overwrite) instead of printing it
   --endpoint E    catalog surface for provider add-catalog (default: the entry's default)
   --variant V     catalog surface variant for provider add-catalog (e.g. alt-header, api-key)
