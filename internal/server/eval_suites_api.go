@@ -430,6 +430,8 @@ func (s *Server) evalSchedulerForStore(st *eval.Store) *eval.Scheduler {
 		// G37: same floor wiring as the loop scheduler — a run now is
 		// dispatched under the same team quality floor as a timer run.
 		TeamEvalQualityFloor: s.teamEvalQualityFloor,
+		// G45: same connected-provider leg source as the loop scheduler.
+		MultiEngineLegs: s.evalMultiEngineLegs,
 		// Same spend wiring as the loop scheduler (a12 §4): a run-now
 		// spends exactly like a scheduled run and its dollars land in
 		// the ledger the same way.

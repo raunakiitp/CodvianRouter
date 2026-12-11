@@ -134,8 +134,10 @@ func TestA12EvalViewLoadsRealData(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&list); err != nil {
 		t.Fatal(err)
 	}
-	// The list is real data: the fresh-store seed (a12 §3) plus the
-	// schedule this test created through the API.
+	// The list is real data: the fresh-store seeds (the default
+	// regression schedule and, since G45, the disabled nightly
+	// provider-comparison schedule) plus the schedule this test created
+	// through the API.
 	byID := map[string]evalScheduleView{}
 	for _, sc := range list {
 		byID[sc.ID] = sc
@@ -143,9 +145,14 @@ func TestA12EvalViewLoadsRealData(t *testing.T) {
 	if _, ok := byID["default-regression"]; !ok {
 		t.Fatalf("list = %+v, want the fresh-store seed present", list)
 	}
+	if seed, ok := byID["provider-comparison"]; !ok {
+		t.Fatalf("list = %+v, want the G45 provider-comparison seed present", list)
+	} else if seed.Enabled || !seed.MultiEngine {
+		t.Fatalf("provider-comparison seed = %+v, want disabled + multi-engine", seed)
+	}
 	nightly, ok := byID["nightly"]
-	if !ok || len(list) != 2 {
-		t.Fatalf("list = %+v, want the seed plus the created schedule", list)
+	if !ok || len(list) != 3 {
+		t.Fatalf("list = %+v, want the two seeds plus the created schedule", list)
 	}
 	if nightly.Suite != "permanent" || !nightly.Enabled {
 		t.Fatalf("nightly = %+v, want the created schedule as sent", nightly)

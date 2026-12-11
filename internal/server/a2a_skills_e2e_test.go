@@ -573,14 +573,15 @@ func TestA2ASkillsE2EInvokeEvalManagement(t *testing.T) {
 	}
 
 	res := e.invoke(t, "eval-management", `{}`)
-	// A fresh store is seeded with default-regression, so the persisted
-	// set is the seed plus "nightly" — find the row the test created.
-	if got := num(t, res, "count"); got != 2 {
-		t.Fatalf("count = %v, want 2 schedules (seed + nightly)", got)
+	// A fresh store is seeded with default-regression and (since G45)
+	// the disabled provider-comparison schedule, so the persisted set is
+	// the two seeds plus "nightly" — find the row the test created.
+	if got := num(t, res, "count"); got != 3 {
+		t.Fatalf("count = %v, want 3 schedules (two seeds + nightly)", got)
 	}
 	rows, ok := res["schedules"].([]any)
-	if !ok || len(rows) != 2 {
-		t.Fatalf("schedules = %#v, want two rows (seed + nightly)", res["schedules"])
+	if !ok || len(rows) != 3 {
+		t.Fatalf("schedules = %#v, want three rows (two seeds + nightly)", res["schedules"])
 	}
 	var row map[string]any
 	for _, r := range rows {
