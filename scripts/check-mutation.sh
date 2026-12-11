@@ -34,7 +34,13 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # measures and ratchets the two packages that complete inside CI. The
 # baseline metric is therefore a two-package killed rate — the same
 # command, a smaller scope, recorded honestly.
-PACKAGES=(./internal/strategy ./internal/compress/evalharness)
+# Scope: ONE small routing-critical package. Two packages took ~50 minutes
+# on a cold runner and the compiler work STARVED the runner (the hosted
+# runner lost communication with the server mid-run), so a wider scope is
+# not a gate - it is a runner killer. The full multi-package measurement
+# stays the nightly's job (scripts/mutation.sh + nightly-mutation.yml),
+# which runs it as an advisory measurement.
+PACKAGES=(./internal/compress/evalharness)
 GREMLINS="${GREMLINS_BIN:-gremlins}"
 WORK="$(quality_tmpdir)"
 trap 'rm -rf "$WORK"' EXIT
@@ -57,7 +63,7 @@ if [ -z "$REPORT" ]; then
   # nightly-mutation.yml), which has the hours of budget this gate does not.
   BUDGET="${MUTATION_BUDGET_SECONDS:-600}"
   set +e
-  timeout "${BUDGET}s" "$GREMLINS" unleash --test-selection=true --timeout-max 3m -o "$REPORT" "${PACKAGES[@]}"
+  timeout "${BUDGET}s" "$GREMLINS" unleash --test-selection=true --timeout-max 3m --workers 2 -o "$REPORT" "${PACKAGES[@]}"
   GRC=$?
   set -e
   if [ "$GRC" = "124" ]; then

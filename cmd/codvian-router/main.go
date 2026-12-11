@@ -2661,33 +2661,51 @@ func buildGuardrailStore(cfg *config.Config) (*guardrails.Store, error) {
 	return store, nil
 }
 
-// guardrailResponseMode returns the response-sanitization
-// mode in force (B3-21/B3-22): the config file's
-// guardrails.response_guard_mode, or "redact" when unset.
-// An invalid mode was already rejected at config load.
-// agentGuard builds the A8.4 agent-identity guard from the config file.
-// A nil Guardrails block, mode "off", or an empty pattern list yields a
-// nil guard (the middleware is then a no-op). Mode "monitor" records
-// matches and allows; "block" refuses with 403. Patterns are the
-// operator-supplied case-insensitive substring list; no defaults ship.
+// agentGuard builds the agent guard (the client guardrail family) from
+// the config file. A nil Guardrails block yields a nil guard (a no-op).
+// The mode is read from the LIVE config on every request via a
+// ModeSource, so a config change applies with no restart; the modes are
+// off (the default), monitor, block and strict. The official and
+// third-party client lists default to the checked-in lists and are
+// overridden when the config supplies them. NO default patterns ship for
+// the pattern detector.
 func agentGuard(cfg *config.Config) *guardrails.AgentGuard {
 	if cfg == nil || cfg.Guardrails == nil {
 		return nil
 	}
 	ag := cfg.Guardrails.AgentGuard
-	mode := guardrails.AgentGuardOff
-	switch ag.Mode {
-	case "monitor":
-		mode = guardrails.AgentGuardMonitor
-	case "block":
-		mode = guardrails.AgentGuardBlock
+	g := guardrails.NewAgentGuard(agentGuardMode(cfg), append([]string(nil), ag.Patterns...))
+	if len(ag.OfficialClients) > 0 {
+		g.OfficialClients = append([]string(nil), ag.OfficialClients...)
 	}
-	if mode == guardrails.AgentGuardOff || len(ag.Patterns) == 0 {
-		return nil
+	if len(ag.ThirdPartyClients) > 0 {
+		g.ThirdPartyClients = append([]string(nil), ag.ThirdPartyClients...)
 	}
-	return guardrails.NewAgentGuard(mode, append([]string(nil), ag.Patterns...))
+	// Read the mode from the live config on every request (no restart).
+	g.ModeSource = func() guardrails.AgentGuardMode { return agentGuardMode(cfg) }
+	return g
 }
 
+// agentGuardMode maps the config's agent_guard.mode string to a
+// guardrails.AgentGuardMode. Unknown or empty values map to off.
+func agentGuardMode(cfg *config.Config) guardrails.AgentGuardMode {
+	if cfg == nil || cfg.Guardrails == nil {
+		return guardrails.AgentGuardOff
+	}
+	switch cfg.Guardrails.AgentGuard.Mode {
+	case "monitor":
+		return guardrails.AgentGuardMonitor
+	case "block":
+		return guardrails.AgentGuardBlock
+	case "strict":
+		return guardrails.AgentGuardStrict
+	}
+	return guardrails.AgentGuardOff
+}
+
+// guardrailResponseMode returns the response-sanitization mode in force
+// (B3-21/B3-22): the config file's guardrails.response_guard_mode, or
+// "redact" when unset. An invalid mode was already rejected at config load.
 func guardrailResponseMode(cfg *config.Config) string {
 	if cfg != nil && cfg.Guardrails != nil && cfg.Guardrails.ResponseGuardMode != "" {
 		return cfg.Guardrails.ResponseGuardMode

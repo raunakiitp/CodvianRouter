@@ -798,6 +798,11 @@ type Server struct {
 	// are ever shipped, so no competing product name or trademark is
 	// baked in.
 	agentGuard *guardrails.AgentGuard
+	// agentGuardModeOverride, when set, supplies a per-request guard
+	// MODE from a trusted server-side source — never the client's own
+	// headers, which are forgeable. It pins the mode for one request
+	// without changing the wired guard or the config. Nil = no override.
+	agentGuardModeOverride func(*http.Request) (guardrails.AgentGuardMode, bool)
 	// plugins is the in-process plugin registry (CHECKLIST 201):
 	// pre-request hooks run after the built-in guardrails,
 	// post-response hooks run on delivered responses. Nil = no
@@ -1465,31 +1470,109 @@ func WithAgentGuard(g *guardrails.AgentGuard) Option {
 	return func(s *Server) { s.agentGuard = g }
 }
 
+// WithAgentGuardModeSource attaches a live mode source to the wired
+// guard: the effective mode is read from src on EVERY request (no
+// restart needed). A nil src, or a nil guard, is ignored.
+func WithAgentGuardModeSource(src func() guardrails.AgentGuardMode) Option {
+	return func(s *Server) {
+		if s.agentGuard != nil && src != nil {
+			s.agentGuard.ModeSource = src
+		}
+	}
+}
+
+// WithAgentGuardModeOverride wires a per-request mode override. fn must
+// derive the mode from a TRUSTED server-side source — never the client's
+// own headers, which are forgeable — or return ok=false to keep the
+// configured mode. Nil (the default) means no override.
+func WithAgentGuardModeOverride(fn func(*http.Request) (guardrails.AgentGuardMode, bool)) Option {
+	return func(s *Server) { s.agentGuardModeOverride = fn }
+}
+
 // WithPreBudgetConfig sets the A15 Phase 2 pre-routing token-budget policy config.
 // Passing nil disables the policy (backwards compatible).
 func WithPreBudgetConfig(cfg *prebudget.PreBudgetConfig) Option {
 	return func(s *Server) { s.preBudgetConfig = cfg }
 }
 
-// requireAgentGuard is the A8.4 agent-identity middleware: when an agent
-// guard is wired, it inspects the User-Agent and app header against the
-// operator's pattern list. Monitor mode records and allows; block mode
-// refuses with HTTP 403 and the stable policy-refusal code. An off or nil
-// guard is a no-op, so no header is read and no request is affected.
+// requireAgentGuard is the agent-guard middleware — the client guardrail
+// family. It runs as a gate BEFORE routing on every route it wraps,
+// including the chat path (register wraps the chat handlers with it).
+//
+// The effective mode is resolved from the wired guard on EVERY request:
+// a guard whose ModeSource is set reads the live config, so a config
+// change applies with no restart, and a trusted server-side override
+// (WithAgentGuardModeOverride) may pin the mode for one request. An off
+// mode — or a nil guard — classifies nothing and reads no header.
+//
+// Every header this gate reads (User-Agent and the SDK headers) is
+// forgeable: it is observation and deterrence, not access control.
 func (s *Server) requireAgentGuard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stop := stageBegin("agent_guard")
 		defer stop()
-		if s.agentGuard == nil {
+
+		g := s.agentGuard
+		if g == nil {
 			next(w, r)
 			return
 		}
-		blocked, _ := s.agentGuard.Check(r.Header.Get("User-Agent"), r.Header.Get("X-Codvian-App"))
-		if blocked {
-			writePolicyRefusal(w, "agent-guard", "request")
+		mode := g.ResolveMode()
+		if s.agentGuardModeOverride != nil {
+			if m, ok := s.agentGuardModeOverride(r); ok && m != "" {
+				mode = m
+			}
+		}
+		if mode == guardrails.AgentGuardOff {
+			next(w, r)
+			return
+		}
+		d := g.EvaluateMode(mode, r.Header.Get("User-Agent"), clientHeaderValues(r))
+		if d.Blocked {
+			s.recordAgentGuardRefusal(r, d)
+			writeAgentGuardRefusal(w, d)
 			return
 		}
 		next(w, r)
+	}
+}
+
+// clientHeaderValues collects the SDK/app identity headers the classifier
+// consults (besides the User-Agent) into a lowercased-key map.
+func clientHeaderValues(r *http.Request) map[string]string {
+	names := guardrails.SDKHeaderNames()
+	out := make(map[string]string, len(names))
+	for _, n := range names {
+		if v := r.Header.Get(n); v != "" {
+			out[strings.ToLower(n)] = v
+		}
+	}
+	return out
+}
+
+// writeAgentGuardRefusal writes an agent-guard refusal: HTTP 403 with the
+// stable policy-refusal code (-32001) and a typed reason naming the
+// classification and the typed refusal code. No header value is echoed.
+func writeAgentGuardRefusal(w http.ResponseWriter, d guardrails.AgentDecision) {
+	writeJSON(w, http.StatusForbidden, errorBody{Error: errorDetail{
+		Message: "agent guard refused " + string(d.Class) + " client (mode=" + string(d.Mode) + ")",
+		Type:    "policy_refusal",
+		Code:    guardrails.PolicyRefusalCode,
+		Reason:  d.Code,
+	}})
+}
+
+// recordAgentGuardRefusal records one agent-guard refusal in the audit
+// log with its classification and mode: a value-free guardrail event
+// (surfaced by GET /dashboard/audit as a SecurityRefusals label) plus a
+// redacted logger line. The raw header value is never recorded.
+func (s *Server) recordAgentGuardRefusal(r *http.Request, d guardrails.AgentDecision) {
+	reason := "agent-guard/" + string(d.Class) + "/" + string(d.Mode)
+	if s.guardrails != nil {
+		s.guardrails.RecordSecurityRefusal(reason)
+	}
+	if s.logger != nil {
+		s.logger.Printf("agent guard: refused %s client in %s mode on %s %s (typed code %s, guard working as designed)", d.Class, d.Mode, r.Method, r.URL.Path, d.Code)
 	}
 }
 
