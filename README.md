@@ -25,7 +25,6 @@ what to do when one goes down.
 **Contents** ·
 [What this is](#what-this-is) ·
 [Why people use it](#why-people-use-it) ·
-[The Promise](#the-promise) ·
 [Features](#feature-overview) ·
 [Architecture](#architecture) ·
 [Routing](#routing-engine) ·
@@ -86,40 +85,6 @@ for the request you made. State lives in a local SQLite ledger.
 - **Honest by construction.** A route that cannot do what its settings
   imply answers `501`, and a static audit (`scripts/audit-fake.sh`) fails
   the build if a known fake comes back.
-
-## The Promise
-
-Concrete commitments, each already true in the code today, each beside
-the file that proves it:
-
-- **Local-first, one binary, no runtime dependency.** Codvian Router is
-  a single Go binary with nothing else to install beside it: the build
-  sets `CGO_ENABLED=0` and the local ledger uses a pure-Go SQLite
-  driver, so there is no separate database, sidecar or service to run.
-  Proof: `Makefile` (the `CGO_ENABLED=0` build target), `Dockerfile`
-  ("Static binary: CGO_ENABLED=0 … a pure-Go SQLite driver").
-- **No provider key is ever bundled.** You pick a provider, add your own
-  key, and the router live-tests that key against the provider before it
-  will route; the catalog stores only documented key *prefixes*, never a
-  key. Proof: `internal/server/providers_add.go` (the add path runs a
-  live key test whose `/v1/models` probe is the source of truth for the
-  model list), `internal/provider/registry.go` ("key test failed for …"),
-  `internal/catalog/catalog.go` (`KeyPrefix` documents the shape only).
-- **Honest empty states, never fake data.** A setting that was never
-  honoured answers `501 feature_unavailable` instead of pretending, the
-  dashboard renders honest empty states rather than invented numbers,
-  and a static audit fails the build if a known fake is reintroduced.
-  Proof: `internal/server/unavailable_routes.go`, `web/index.html`
-  ("Honest empty states — never invented numbers"),
-  `scripts/audit-fake.sh`.
-- **The zero-spend guarantee fails closed.** In `zero-spend` mode a
-  candidate is dialled only when a live quota check verifies it is free
-  right now; anything unverified is excluded, and a request with no
-  verified candidate is refused instead of spending — it never silently
-  falls back to a paid provider. The fail-closed exclusion is built into
-  the mode with no new flag and no config field to weaken it, so the
-  refusal cannot be switched off. Proof: `internal/router/zerospend.go`,
-  `internal/router/a15_phase4_test.go`.
 
 ## Feature overview
 
@@ -567,38 +532,6 @@ Escape-to-close.
 > dashboard as functionally wired and test-covered, not visually
 > acceptance-tested.
 
-## Demo
-
-An animated visual walkthrough of the dashboard is generated end to end
-from a **live** gateway — nothing is staged. `scripts/gen-diagrams.go`
-reads the real dashboard endpoints and the live route table and renders
-twelve animated SVGs into [docs/diagrams/](docs/diagrams); each diagram
-carries real `<animate>`/CSS-keyframe motion, and empty stores render
-honest empty states rather than invented rows. `scripts/check-diagrams.sh`
-fails if any diagram is missing, not well-formed XML, or not animated.
-
-![Dashboard home — live KPI feed](docs/diagrams/01-dashboard-home.svg)
-
-| Diagram | Live source |
-|---|---|
-| [Dashboard home](docs/diagrams/01-dashboard-home.svg) | `GET /dashboard/overview` |
-| [Providers](docs/diagrams/02-providers.svg) | `GET /dashboard/providers` |
-| [Add-key flow](docs/diagrams/03-add-key-flow.svg) | `POST /api/providers` (201 body) |
-| [Routing flow](docs/diagrams/04-routing-flow.svg) | `GET /dashboard/trace` + live models |
-| [Failover flow](docs/diagrams/05-failover-flow.svg) | `GET /dashboard/trace` + `/dashboard/cooldown` |
-| [Strategies](docs/diagrams/06-strategies.svg) | `GET /dashboard/strategies` |
-| [Usage](docs/diagrams/07-usage.svg) | `GET /dashboard/usage` |
-| [Cost](docs/diagrams/08-cost.svg) | `GET /api/analytics/costs` |
-| [Evals](docs/diagrams/09-evals.svg) | `GET /api/eval/suites` |
-| [Webhooks](docs/diagrams/10-webhooks.svg) | `GET /api/webhooks` |
-| [Guardrails](docs/diagrams/11-guardrails.svg) | `GET /dashboard/guardrails` |
-| [Org](docs/diagrams/12-org.svg) | `GET /api/org/selected` |
-
-GitHub renders the SVGs as static images; open any file directly, or the
-[demo doc](docs/DEMO.md), to see the animation. The full end-to-end
-walkthrough — adding a provider key live, sending a test request, and
-forcing a failover — is in [docs/DEMO.md](docs/DEMO.md).
-
 ## Installation
 
 ```bash
@@ -750,9 +683,39 @@ to the routing default alone. The numbers are read back from the
 ledger's own usage rows, not estimated twice. Re-run with
 `go test -v -run TestCostPer1000Requests ./internal/costbench/`.
 
+## Growth by release
+
+Codvian Router's growth is published one row per release. Every number
+is re-measured from the live tree at write time — by
+`scripts/gen-growth-table.go`, which reads the live catalog registry,
+the strategies registered in `internal/strategy`, and the guard route
+table in `internal/server/guard.go` — never copied from prose, docs or
+an earlier row, and never back-filled with a guess.
+
+| Release | Providers | Models | Strategies | Routes |
+|---|---|---|---|---|
+| main (2026-12-11) | 607 | 3687 | 41 | 434 |
+
+- **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
+- **Models** — distinct model ids in the catalog's model data (the same
+  models.dev-sourced lists the 1,000-request cost benchmark prices from).
+  The cell is an em dash when the tree carries no model data: an absent
+  measurement is unknown, never a zero dressed up as one.
+- **Strategies** — strategies registered in `internal/strategy`.
+- **Routes** — route entries (the `Method:` rows) in the guard route
+  table, `internal/server/guard.go`, the single source the server's
+  guard classification reads.
+- `TestGrowthTableMatchesCatalog` re-measures the live tree and fails if
+  the newest row disagrees, so the table cannot rot.
+- Rows are added one per release, at release time, with that release's
+  measured counts; historical rows are never rewritten with guessed
+  numbers. The first row is labelled **main**, not a release, because
+  the repository carries no release tags yet (`git tag | wc -l` is `0`);
+  a release row appears only once a real tag exists.
+
 ## Testing and CI
 
-- **70 packages with tests** (of **72** packages), **6,235 test functions** (6235 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **71 packages with tests** (of **73** packages), **6,236 test functions** (6236 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
