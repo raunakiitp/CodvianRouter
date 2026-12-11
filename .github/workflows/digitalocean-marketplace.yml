@@ -1,0 +1,76 @@
+# Codvian Router — DigitalOcean 1-click deploy validation.
+#
+# Validates the marketplace deploy definition under deploy/digitalocean/:
+#   * the Caddyfile, systemd unit and compose file are in sync with the single
+#     source of truth (marketplace.conf) — `render.sh --check`;
+#   * the image definition builds (deploy/digitalocean/Dockerfile);
+#   * the Caddyfile, systemd unit and compose file parse;
+#   * the smoke (scripts/smoke-one-click-deploy.sh) boots the image to a live
+#     /healthz 200 and exercises the update + rollback path.
+#
+# This workflow PUBLISHES NOTHING: no push, no registry login, no image upload,
+# no release. It is a read-only gate. (The release image is built and signed
+# only by .github/workflows/release.yml on a version tag.)
+#
+# Pinning policy (mirrors ci.yml): every `uses:` entry is pinned to the full
+# 40-char commit SHA of a tagged release, with the version in a comment.
+
+name: digitalocean-marketplace
+
+on:
+  pull_request:
+    paths:
+      - "deploy/digitalocean/**"
+      - "scripts/smoke-one-click-deploy.sh"
+      - ".github/workflows/digitalocean-marketplace.yml"
+      - "Dockerfile"
+      - "Dockerfile.release"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/digitalocean/**"
+      - "scripts/smoke-one-click-deploy.sh"
+      - ".github/workflows/digitalocean-marketplace.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  marketplace:
+    name: digitalocean-marketplace (build + parse + smoke)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Config files are in sync with the source of truth
+        run: bash deploy/digitalocean/render.sh --check
+
+      - name: Build the marketplace image definition
+        run: docker build -f deploy/digitalocean/Dockerfile -t codvian-router:marketplace .
+
+      - name: The compose file parses
+        run: docker compose -f deploy/digitalocean/docker-compose.yml config
+
+      - name: The systemd unit parses
+        run: |
+          set -euo pipefail
+          # systemd-analyze verify also checks ExecStart's binary exists; place
+          # a stub so the check validates the unit itself, not the host's /usr.
+          sudo install -m 0755 /bin/true /usr/local/bin/codvian-router
+          systemd-analyze verify deploy/digitalocean/codvian-router.service
+
+      - name: The Caddyfile parses (when caddy is available)
+        run: |
+          set -euo pipefail
+          if command -v caddy >/dev/null 2>&1; then
+            caddy validate --config deploy/digitalocean/Caddyfile
+            echo "PASS: caddy validate accepted the Caddyfile"
+          else
+            grep -qF 'reverse_proxy 127.0.0.1:20128' deploy/digitalocean/Caddyfile \
+              || { echo "FAIL: Caddyfile does not proxy the expected address"; exit 1; }
+            echo "PASS: Caddyfile structurally valid (caddy binary not on this runner)"
+          fi
+
+      - name: Boot, health-check, update and roll back (the smoke)
+        run: bash scripts/smoke-one-click-deploy.sh

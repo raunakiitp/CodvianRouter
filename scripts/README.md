@@ -61,6 +61,11 @@ already exists: `COVER_PROFILE`, `MUTATION_REPORT`, `STATICCHECK_REPORT`,
 ## Smoke scripts (smoke-*.py) and status
 - `scripts/status.sh`, `scripts/gate.sh`, `scripts/wip.sh`,
   `scripts/pkgtest.sh` - developer conveniences.
+- `scripts/smoke-one-click-deploy.sh` - end-to-end smoke for the DigitalOcean
+  1-click deploy (`deploy/digitalocean/`): renders and parses the Caddyfile /
+  systemd unit / compose, builds the marketplace image, boots it to a live
+  `/healthz` 200, runs the update script and proves the rollback path. Needs a
+  running Docker engine; Caddy is optional (the certificate stage skips).
 - `scripts/smoke-*.py` - end-to-end smoke scripts (client, failover,
   budgets, responses, security cluster, ...). They exercise the real
   binary; see each file's header for its provider/credential needs.

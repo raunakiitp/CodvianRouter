@@ -1,0 +1,26 @@
+# GENERATED FILE — do not edit. Source of truth: deploy/digitalocean/marketplace.conf
+# Regenerate with: bash deploy/digitalocean/render.sh
+[Unit]
+Description=Codvian Router — self-hosted LLM API gateway (DigitalOcean 1-click)
+Documentation=https://github.com/raunakiitp/CodvianRouter/blob/main/docs/DEPLOYMENT.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# The SAME binary and the SAME data directory the container form uses.
+ExecStart=/usr/local/bin/codvian-router --config /etc/codvian-router/config.json serve --listen 127.0.0.1:20128
+# Start on boot (WantedBy below) and come back on failure.
+Restart=on-failure
+RestartSec=3
+# systemd creates and owns the data directory (/var/lib/codvian-router).
+StateDirectory=codvian-router
+Environment=HOME=/var/lib/codvian-router
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/codvian-router
+
+[Install]
+WantedBy=multi-user.target
