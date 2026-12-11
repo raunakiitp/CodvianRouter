@@ -1,0 +1,51 @@
+# Nightly property-based test run (G39).
+#
+# Runs the property tests (TestProperty*) over the routing, scoring and
+# compression packages: generated inputs asserting the invariants the
+# pinned unit tests cannot cover — the scorer is deterministic for
+# identical inputs, the compression pipeline never expands an input
+# above its stated budget, and routing always serves from the
+# configured chain. Advisory nightly: no PR blocking, the run log is
+# uploaded as an artifact.
+#
+# PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
+# full 40-char commit SHA of a tagged release, with the version in a
+# comment. Go is pinned to the exact patch release.yml pins (1.27.5);
+# the runner is pinned to ubuntu-24.04.
+name: nightly-property
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # 03:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  property-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Run the property tests, logging the run
+        run: go test ./... -run 'TestProperty' -count=1 -v > property-run.log 2>&1
+
+      - name: Print the run log on failure
+        if: failure()
+        run: cat property-run.log
+
+      - name: Upload the property run log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: property-run-log
+          path: property-run.log
+          if-no-files-found: error

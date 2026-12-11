@@ -1,0 +1,102 @@
+# Nightly compatibility matrix (G39).
+#
+# Matrix: current Go release and previous minor (1.27.5 / 1.26), Linux
+# and Windows runners, and Redis enabled vs disabled. go test ./... in
+# every cell; every cell must pass (fail-fast: false so a failing cell
+# is reported, and no cell is allowed to fail). Redis-enabled cells run
+# only on Linux: GitHub Actions service containers do not run on
+# Windows runners, so the Redis-enabled × Windows combination does not
+# exist — the Redis-disabled Windows cells cover the Windows surface,
+# and the Redis tests skip honestly without CODVIAN_TEST_REDIS_ADDR.
+# Advisory nightly: no PR blocking, the run log of each cell is
+# uploaded as an artifact.
+#
+# PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
+# full 40-char commit SHA of a tagged release, with the version in a
+# comment. Go versions: 1.27.5 is the exact patch release.yml pins.
+name: nightly-compat
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # 03:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compat-linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.27.5", "1.26"]
+        redis: [enabled, disabled]
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+    env:
+      # The live-Redis tests read this address and skip when it is
+      # unset (internal/cache/b2_redis_live_test.go) — so the disabled
+      # cells run the whole suite with no reachable Redis (the service
+      # container idles unused), the enabled cells with a real server.
+      CODVIAN_TEST_REDIS_ADDR: ${{ matrix.redis == 'enabled' && '127.0.0.1:6379' || '' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go ${{ matrix.go-version }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache: true
+
+      - name: Run the full test suite, logging the run (Redis ${{ matrix.redis }})
+        run: go test ./... -count=1 > compat-run.log 2>&1
+
+      - name: Print the run log on failure
+        if: failure()
+        run: tail -200 compat-run.log
+
+      - name: Upload the compat cell run log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: compat-run-log-go-${{ matrix.go-version }}-linux-redis-${{ matrix.redis }}
+          path: compat-run.log
+          if-no-files-found: error
+
+  compat-windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.27.5", "1.26"]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go ${{ matrix.go-version }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache: true
+
+      - name: Run the full test suite, logging the run (Redis disabled — service containers do not run on Windows runners)
+        shell: bash
+        run: go test ./... -count=1 > compat-run.log 2>&1
+
+      - name: Print the run log on failure
+        if: failure()
+        shell: bash
+        run: tail -200 compat-run.log
+
+      - name: Upload the compat cell run log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: compat-run-log-go-${{ matrix.go-version }}-windows-redis-disabled
+          path: compat-run.log
+          if-no-files-found: error

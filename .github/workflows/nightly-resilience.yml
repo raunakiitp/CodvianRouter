@@ -1,0 +1,65 @@
+# Nightly resilience run (G39).
+#
+# Runs the breaker, cooldown, failover and recovery suites with fault
+# injection enabled, plus a bounded load smoke run, and uploads the run
+# log as an artifact. Fault injection in this codebase is armed per
+# test through Engine.ArmFault (internal/router/faultinject.go) — there
+# is no build tag or env gate to switch on; running the
+# TestB2FaultInject* suite IS the fault-injection-enabled run, and it
+# fails if the machinery is not intercepting. Advisory nightly: no PR
+# blocking.
+#
+# PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
+# full 40-char commit SHA of a tagged release, with the version in a
+# comment. Go is pinned to the exact patch release.yml pins (1.27.5);
+# the runner is pinned to ubuntu-24.04.
+name: nightly-resilience
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # 03:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resilience:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Fault-injection suites (breaker, cooldown, failover) — router engine
+        run: |-
+          go test -count=1 ./internal/router/ -run 'TestB2FaultInject|TestBreaker|TestCooldown|TestSoftCooldown|TestNadirFailureCooldown|TestClampCooldowns' >> resilience-run.log 2>&1
+
+      - name: Fault-injection suites — provider breakers, degrade failover, recovery paths
+        run: |-
+          go test -count=1 ./internal/provider/ ./internal/degrade/ ./internal/adaptive/ ./internal/ledger/ ./internal/router/ -run 'TestVertexMintBreaker|TestEntraMintBreaker|Failover243|TestFailover|TestRegionFailover|TestCT1SingleFailoverOnly|TestLimiterGradient|TestAUD_REL_005|TestFailureDrill|TestProviderResetRedeemed' >> resilience-run.log 2>&1
+
+      - name: Panic-recovery paths (the engine must survive panicking hooks)
+        run: |-
+          go test -count=1 ./internal/router/ -run 'TestChatWithChainPanicInOrderHookRecovered|TestRunStreamPanicInOrderHookRecovered|TestPoolPanicRecovery|TestSchedulerRecoversPanic' >> resilience-run.log 2>&1
+
+      - name: Bounded load smoke (failover benchmarks, 2 iterations each — smoke, not a bench run)
+        run: |-
+          go test -count=1 -run '^$' -bench 'BenchmarkFailoverOn500|BenchmarkFailoverOn429' -benchtime=2x ./internal/router/ >> resilience-run.log 2>&1
+
+      - name: Print the run log on failure
+        if: failure()
+        run: cat resilience-run.log
+
+      - name: Upload the resilience run log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: resilience-run-log
+          path: resilience-run.log
+          if-no-files-found: error
