@@ -206,6 +206,7 @@ func TestEscalationLadder(t *testing.T) {
 		EngineLite,
 		EngineCaveman, EngineMessageAging, EngineHeuristicPrune,
 		EngineContextImage, EngineReadLifecycle, EngineLLM,
+		EngineLeanContext,
 	}
 	if len(ladder) != len(wantOrder) {
 		t.Fatalf("ladder has %d stages, want %d: %v", len(ladder), len(wantOrder), ladder)
@@ -222,7 +223,7 @@ func TestEscalationLadder(t *testing.T) {
 	// G16 lane engines (context-image, read-lifecycle, llm) are live
 	// too (lossless, registered in DefaultRegistry). Every stage
 	// reports available WITH a reason — never silently absent.
-	live := map[string]bool{EngineLite: true, EngineRTK: true, EngineHeadroom: true, EngineCaveman: true, EngineMessageAging: true, EngineHeuristicPrune: true, EngineSessionDedup: true, EngineContextImage: true, EngineReadLifecycle: true, EngineLLM: true}
+	live := map[string]bool{EngineLite: true, EngineRTK: true, EngineHeadroom: true, EngineCaveman: true, EngineMessageAging: true, EngineHeuristicPrune: true, EngineSessionDedup: true, EngineContextImage: true, EngineReadLifecycle: true, EngineLLM: true, EngineLeanContext: true}
 	for _, s := range ladder {
 		if live[s.Engine] {
 			if !s.Available {

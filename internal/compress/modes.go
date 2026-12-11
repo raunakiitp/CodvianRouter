@@ -77,6 +77,10 @@ const (
 	ModeRTK            Mode = "rtk"
 	ModeStacked        Mode = "stacked"
 	ModeContextImage   Mode = "context-image"
+	// ModeLeanContext is the G64 tool-output-heavy mode: the
+	// lean-context engine compacts tool output hard and skeletonises
+	// prose, preserving tool-call structure and argument fidelity.
+	ModeLeanContext Mode = "lean-context"
 )
 
 // AllModes lists every named mode in strength order (weakest first),
@@ -110,10 +114,10 @@ func modeRank(m Mode) int {
 func ParseMode(s string) (Mode, error) {
 	norm := Mode(strings.ToLower(strings.TrimSpace(s)))
 	switch norm {
-	case ModeOff, ModeLite, ModeCodexResponses, ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked, ModeContextImage:
+	case ModeOff, ModeLite, ModeCodexResponses, ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked, ModeContextImage, ModeLeanContext:
 		return norm, nil
 	default:
-		return "", fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, standard, aggressive, ultra, rtk, stacked, context-image)", s)
+		return "", fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, standard, aggressive, ultra, rtk, stacked, context-image, lean-context)", s)
 	}
 }
 
@@ -147,6 +151,7 @@ type EngineAvailability struct {
 	Summarization     bool // aggressive: extractive summariser (B4-34)
 	HeuristicPruning  bool // ultra: score-based token pruning
 	SLMTier           bool // ultra: optional SLM/LLM refine tier (no-op without an operator endpoint)
+	LeanContext       bool // G64: tool-output-heavy compaction with optional sidecar offload
 }
 
 // DefaultAvailability returns the engines that exist in this repo
@@ -179,6 +184,7 @@ func DefaultAvailability() EngineAvailability {
 		Summarization:     true,
 		HeuristicPruning:  true,
 		SLMTier:           true,
+		LeanContext:       true,
 	}
 }
 
@@ -209,6 +215,8 @@ func (a EngineAvailability) engineAvailable(engine string) bool {
 		return a.SLMTier
 	case EngineContextImage, EngineReadLifecycle, EngineLLM:
 		return a.Lossless
+	case EngineLeanContext:
+		return a.LeanContext
 	default:
 		return false
 	}
@@ -244,6 +252,8 @@ func (a EngineAvailability) unavailableReason(engine string) string {
 		return "SLM/LLM refine tier not available under this availability"
 	case EngineContextImage, EngineReadLifecycle, EngineLLM:
 		return engine + " engine not available under this availability"
+	case EngineLeanContext:
+		return "lean-context engine not available under this availability"
 	default:
 		return fmt.Sprintf("unknown engine %q", engine)
 	}
@@ -412,8 +422,13 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		// missing engine honestly instead of silently running a
 		// different pipeline.
 		steps = append(losslessSteps(avail), buildStep(EngineContextImage, 0, avail, false))
+	case ModeLeanContext:
+		// lean-context (G64): the lite lossless prefix, then the
+		// lean-context tool-output-heavy compaction engine, which is
+		// lossy and therefore runs only under the lossy opt-in.
+		steps = append(losslessSteps(avail), buildStep(EngineLeanContext, 0, avail, true))
 	default:
-		return ModePipeline{}, fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, standard, aggressive, ultra, rtk, stacked, context-image)", string(mode))
+		return ModePipeline{}, fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, standard, aggressive, ultra, rtk, stacked, context-image, lean-context)", string(mode))
 	}
 	p := ModePipeline{Mode: mode, Steps: steps, Available: true}
 	for _, s := range steps {
@@ -460,6 +475,7 @@ func EscalationLadder(avail EngineAvailability) []LadderStep {
 		{EngineContextImage, ""},   // G16: context-image context compaction
 		{EngineReadLifecycle, ""},  // G16: read-lifecycle line compaction
 		{EngineLLM, ""},            // G16: llm content compaction
+		{EngineLeanContext, ""},    // G64: lean-context tool-output-heavy compaction
 	}
 	// NOTE on the "lite" stage: the stage is named "lite" directly
 	// and is Available exactly when the lossless steps are. The
