@@ -44,6 +44,9 @@ var m10_0NewNavViews = []string{
 	"org-actions",
 	// A9.4 DASH-4: operator accounts, translators, price book, compression
 	"operators", "translators", "prices", "compression", "lockouts",
+	// Lane G35: ten real dashboard views, each with a live feed.
+	"gamification", "free-tiers", "conductor", "playground", "relay",
+	"log-export", "chaos", "onboarding", "tokens", "tools",
 }
 
 // m10_0AdminDashboardPOSTs are the dashboard POST paths that sent no
@@ -133,9 +136,11 @@ func TestDashboardM10_0NavSlots(t *testing.T) {
 	// Minus 1 duplicate batch button removed (P2-UI-02). Plus 1 P1.1
 	// Quota Intelligence entry, plus 1 A9.2 Organization / Team actions
 	// entry, plus the four A9.4 DASH-4 entries (operators, translators,
-	// prices, compression) = 37.
-	if got := strings.Count(body, "data-view="); got != 38 {
-		t.Errorf("nav data-view count = %d, want 37 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4)", got)
+	// prices, compression) = 37. Plus the ten G35 dashboard views
+	// (gamification, free-tiers, conductor, playground, relay,
+	// log-export, chaos, onboarding, tokens, tools) = 48.
+	if got := strings.Count(body, "data-view="); got != 48 {
+		t.Errorf("nav data-view count = %d, want 48 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4 + 10 G35 views)", got)
 	}
 	// No nav button may point at a missing section: every data-view
 	// value must have a matching id="view-<name>" section, so no dead
@@ -166,7 +171,11 @@ func TestDashboardM10_0NavSlots(t *testing.T) {
 			t.Errorf("M10-0 design token missing: %q", want)
 		}
 	}
-	// Playground stays removed, entirely.
+	// Playground stays removed, entirely (the canned B2 surface). Lane
+	// G35's real routed-call view deliberately does not reuse that
+	// banned label — it is served as "Test calls" (id="view-playground",
+	// wired to POST /dashboard/playground/call, asserted live by
+	// TestG35PlaygroundView) while this ban keeps the canned surface out.
 	if strings.Contains(body, "Playground") {
 		t.Error("dashboard must not contain Playground")
 	}

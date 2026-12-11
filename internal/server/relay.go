@@ -277,6 +277,11 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		writeAnthropicError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	// Chaos mode (G35): same real fault injection as the chat
+	// completions path — the verbatim relay is a routed call too.
+	if !s.chaos.gate(r.Context(), w) {
+		return
+	}
 	// Panic isolation (CHECKLIST 165-166): a panic anywhere on
 	// the relay path — the parse, the relay decision, the verbatim
 	// forward, the translate path — must never kill the gateway.

@@ -679,7 +679,48 @@
             <button class="nav-item" data-view="compression">
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5h16v4M4 15v4h16v-4M9 12h6"/></svg>
               Compression
+            </button>            <!-- Lane G35: ten real dashboard views, each wired to its live feed. -->
+            <button class="nav-item" data-view="gamification">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M6 3h12v4a6 6 0 01-12 0z"/><path d="M6 5H3v2a3 3 0 003 3M18 5h3v2a3 3 0 01-3 3"/></svg>
+              Leaderboard
             </button>
+            <button class="nav-item" data-view="free-tiers">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V9m0 0l-4 4m4-4l4 4"/><path d="M4 5V3h16v2"/></svg>
+              Free tiers
+            </button>
+            <button class="nav-item" data-view="conductor">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/></svg>
+              Conductor
+            </button>
+            <button class="nav-item" data-view="playground">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6M13 4l-2 16"/></svg>
+              Test calls
+            </button>
+            <button class="nav-item" data-view="relay">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M4 12l4-4M4 12l4 4M20 12l-4-4M20 12l-4 4"/></svg>
+              Relay
+            </button>
+            <button class="nav-item" data-view="log-export">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+              Log export
+            </button>
+            <button class="nav-item" data-view="chaos">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>
+              Chaos
+            </button>
+            <button class="nav-item" data-view="onboarding">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9"/></svg>
+              Onboarding
+            </button>
+            <button class="nav-item" data-view="tokens">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="12" r="5"/><circle cx="16" cy="12" r="5"/></svg>
+              Tokens
+            </button>
+            <button class="nav-item" data-view="tools">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 005.4-5.4l-2.4 2.4-2.1-2.1z"/></svg>
+              Tools
+            </button>
+
             <button class="nav-item" data-view="batch">
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
               Batch
@@ -4993,6 +5034,343 @@ resp = client.chat.completions.create(
         </div>
       </section>
 
+      <!-- Lane G35 view 1: Leaderboard. Real points and ranks computed
+           from the recorded ledger usage (GET /dashboard/gamification):
+           10 points per error-free attempt + 1 per 1k completion tokens.
+           No recorded usage reads as an empty season. -->
+      <section class="view" id="view-gamification">
+        <div class="page-head">
+          <div>
+            <h1>Leaderboard</h1>
+            <p>Points and ranks computed from the real recorded usage in the ledger — 10 points per error-free attempt, 1 point per 1,000 completion tokens.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="gamRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Standings</h3><div class="right"><span class="sub">Live — from GET /dashboard/gamification</span><span class="sub" id="gamMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th class="num">Rank</th><th>Gateway key</th><th class="num">Points</th><th class="num">Requests</th><th class="num">OK</th><th class="num">Errors</th><th class="num">Completion tokens</th><th>Last activity</th></tr></thead>
+              <tbody id="gamBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="gamEmpty" style="display:none; color:var(--text-2)">No recorded usage yet — the standings fill in as the real ledger records routed attempts.</div>
+        </div>
+      </section>
+
+      <!-- Lane G35 view 2: Free tiers. The catalog's verified free-tier
+           data verbatim from GET /dashboard/free-tiers: summary,
+           evidence-ranked list and per-category pools. -->
+      <section class="view" id="view-free-tiers">
+        <div class="page-head">
+          <div>
+            <h1>Free tiers</h1>
+            <p>The catalog's verified free-tier providers — ranked by evidence strength, never by a made-up score.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="ftRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Summary</h3><div class="right"><span class="sub">Live — from GET /dashboard/free-tiers</span><span class="sub" id="ftSummaryMeta">Loading live data…</span></div></div>
+          <div class="card-body" id="ftSummary"></div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Free-tier ranking</h3><div class="right"><span class="sub" id="ftMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Provider</th><th>Category</th><th>Verification</th><th>Key creation</th><th>Free tier as documented</th></tr></thead>
+              <tbody id="ftBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="ftEmpty" style="display:none; color:var(--text-2)">The catalog records no free-tier providers.</div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Pools by category</h3><div class="right"><span class="sub" id="ftPoolMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Category</th><th class="num">Providers</th><th>Members</th></tr></thead>
+              <tbody id="ftPoolBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Lane G35 view 3: Conductor. The catalog cloud-agent fleet joined
+           with the live registry connection state and the dispatch counts
+           recorded in the ledger (GET /dashboard/conductor). -->
+      <section class="view" id="view-conductor">
+        <div class="page-head">
+          <div>
+            <h1>Conductor</h1>
+            <p>The cloud-agent fleet from the catalog, each member's live connection state and its recorded dispatch record.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="cdRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Fleet</h3><div class="right"><span class="sub">Live — from GET /dashboard/conductor</span><span class="sub" id="cdMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Provider</th><th>Verification</th><th>Connected</th><th>Enabled</th><th class="num">Dispatches</th><th class="num">OK</th><th class="num">Errors</th><th>Last dispatch</th></tr></thead>
+              <tbody id="cdBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="cdEmpty" style="display:none; color:var(--text-2)">The catalog lists no cloud-agent providers.</div>
+        </div>
+      </section>
+
+      <!-- Lane G35 view 4: Test calls (the playground). A real test-call form: the POST
+           goes through this server's own engine — the same routed Chat
+           entry the /v1 surfaces use — so the operator sees exactly what
+           the router does with a prompt. Requires the operator key
+           (admin scope) because the call spends real tokens. -->
+      <section class="view" id="view-playground">
+        <div class="page-head">
+          <div>
+            <h1>Test calls</h1>
+            <p>Make one real routed test call through this server's own engine and read the outcome. The call spends real tokens on the provider the router resolves.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="pgRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Test call</h3><div class="right"><span class="sub">POST /dashboard/playground/call — needs the operator key</span></div></div>
+          <div class="card-body">
+            <label for="pgModel" style="display:block; margin-bottom:4px; font-size:13.5px">Model (as the router should resolve it)</label>
+            <input id="pgModel" type="text" class="mono" style="width:100%; margin-bottom:10px; font-size:13px" />
+            <label for="pgPrompt" style="display:block; margin-bottom:4px; font-size:13.5px">Prompt</label>
+            <textarea id="pgPrompt" rows="4" style="width:100%; margin-bottom:10px; font-size:13px"></textarea>
+            <label for="pgMaxTokens" style="display:block; margin-bottom:4px; font-size:13.5px">Max tokens (0 = engine default)</label>
+            <input id="pgMaxTokens" type="number" min="0" value="0" style="width:140px; margin-bottom:12px" />
+            <div><button class="btn" id="pgRunBtn">Run routed call</button></div>
+            <div id="pgResult" class="mono" style="margin-top:12px; font-size:12.5px; white-space:pre-wrap; color:var(--text-2)"></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Last routed call</h3><div class="right"><span class="sub">Live — from GET /dashboard/playground</span></div></div>
+          <div class="card-body" id="pgLast" style="color:var(--text-2)"></div>
+          <div class="card-body" id="pgEmpty" style="display:none; color:var(--text-2)">No routed test call has been made yet — the record here fills in with the real outcome of the first one.</div>
+        </div>
+      </section>
+
+      <!-- Lane G35 view 5: Relay. Per-model verbatim relay targets resolved
+           live from the provider registry plus the recorded /v1/messages
+           rows from the ledger (GET /dashboard/relay). -->
+      <section class="view" id="view-relay">
+        <div class="page-head">
+          <div>
+            <h1>Relay</h1>
+            <p>The verbatim relay path: which models resolve to a relay target right now, and what the recorded /v1/messages activity looks like.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="rlRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Relay targets</h3><div class="right"><span class="sub">Live — from GET /dashboard/relay</span><span class="sub" id="rlMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Model</th><th>Provider</th><th>Wire format</th></tr></thead>
+              <tbody id="rlBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="rlEmpty" style="display:none; color:var(--text-2)">No relay targets resolve right now.</div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Recorded relay activity</h3><div class="right"><span class="sub" id="rlRecentMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Time</th><th>Provider</th><th>Model</th><th>Outcome</th><th class="num">Tokens</th><th class="num">Latency (ms)</th></tr></thead>
+              <tbody id="rlRecentBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="rlRecentEmpty" style="display:none; color:var(--text-2)">No /v1/messages attempts recorded yet — the verbatim relay path has not carried a request.</div>
+        </div>
+      </section>
+
+      <!-- Lane G35 view 6: Log export. The actual access-log lines this
+           server captured, exported whole from GET /dashboard/log-export.
+           The lines are the redacted access format — no message content. -->
+      <section class="view" id="view-log-export">
+        <div class="page-head">
+          <div>
+            <h1>Log export</h1>
+            <p>The actual access log this server captured — the same redacted lines the live view reads, exported whole.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="leRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Access log</h3><div class="right"><span class="sub">Live — from GET /dashboard/log-export</span><span class="sub" id="leMeta">Loading live data…</span></div></div>
+          <div class="card-body"><pre id="leLines" class="mono" style="max-height:420px; overflow:auto; margin:0; font-size:12px; white-space:pre-wrap"></pre></div>
+          <div class="card-body" id="leEmpty" style="display:none; color:var(--text-2)">Nothing captured yet.</div>
+        </div>
+      </section>
+
+      <!-- Lane G35 view 7: Chaos. Real chaos-mode controls: when enabled,
+           the controller injects the configured fault into real routed
+           calls on /v1/chat/completions and /v1/messages, and the status
+           line reports the real counters of what was injected. -->
+      <section class="view" id="view-chaos">
+        <div class="page-head">
+          <div>
+            <h1>Chaos</h1>
+            <p>Chaos-mode controls for the routed relay paths. When enabled, real requests get the configured fault injected at the configured probability — the counters below are what actually happened.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="chaosRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Controller</h3><div class="right"><span class="sub">POST /dashboard/chaos — needs the operator key</span></div></div>
+          <div class="card-body">
+            <label style="display:inline-flex; align-items:center; gap:8px; margin-right:18px"><input type="checkbox" id="chaosEnabled" /> Enabled</label>
+            <label style="display:inline-flex; align-items:center; gap:8px; margin-right:18px">Mode
+              <select class="sel" id="chaosMode" aria-label="Chaos mode">
+                <option value="error" selected>Injected 503</option>
+                <option value="latency">Forced latency</option>
+              </select>
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:8px; margin-right:18px">Probability (0–1)
+              <input id="chaosProb" type="number" min="0" max="1" step="0.05" value="0" style="width:90px" />
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:8px; margin-right:18px">Delay (ms, latency mode)
+              <input id="chaosDelay" type="number" min="0" max="5000" step="50" value="0" style="width:110px" />
+            </label>
+            <div style="margin-top:12px"><button class="btn" id="chaosApplyBtn">Apply configuration</button></div>
+            <div id="chaosMsg" style="margin-top:10px; font-size:13px; color:var(--text-2); min-height:18px"></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Status</h3><div class="right"><span class="sub">Live — from GET /dashboard/chaos</span></div></div>
+          <div class="card-body" id="chaosMeta" style="color:var(--text-2)">Loading live data…</div>
+        </div>
+      </section>
+
+      <!-- Lane G35 view 8: Onboarding. The first-run checklist computed
+           from this server's actual setup state (GET /dashboard/onboarding):
+           a step is done only when its real condition holds. -->
+      <section class="view" id="view-onboarding">
+        <div class="page-head">
+          <div>
+            <h1>Onboarding</h1>
+            <p>First-run checklist driven by this server's actual setup state — config, keys, operator password, providers, first recorded request, budget.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="obRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Setup checklist</h3><div class="right"><span class="sub">Live — from GET /dashboard/onboarding</span><span class="sub" id="obMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Step</th><th>State</th><th>Evidence</th></tr></thead>
+              <tbody id="obBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Lane G35 view 9: Tokens. The real gateway keys from the config,
+           masked the same way the Keys feed masks them
+           (GET /dashboard/tokens). -->
+      <section class="view" id="view-tokens">
+        <div class="page-head">
+          <div>
+            <h1>Tokens</h1>
+            <p>The gateway keys this server authenticates with — masked values only, straight from the config.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="tkRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Gateway keys</h3><div class="right"><span class="sub">Live — from GET /dashboard/tokens</span><span class="sub" id="tkMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>ID</th><th>Name</th><th>Scopes</th><th class="num">Budget (USD)</th><th>Created</th><th>Expires</th><th>State</th></tr></thead>
+              <tbody id="tkBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="tkEmpty" style="display:none; color:var(--text-2)">No gateway keys configured.</div>
+        </div>
+      </section>
+
+      <!-- Lane G35 view 10: Tools. The real MCP tool catalog this server
+           serves — the same list GET /dashboard/mcp exposes
+           (GET /dashboard/tools). -->
+      <section class="view" id="view-tools">
+        <div class="page-head">
+          <div>
+            <h1>Tools</h1>
+            <p>The MCP tool catalog this server offers, with the scopes each tool call requires.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="tlRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Tool catalog</h3><div class="right"><span class="sub">Live — from GET /dashboard/tools</span><span class="sub" id="tlMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Tool</th><th>Required scopes</th><th>Description</th></tr></thead>
+              <tbody id="tlBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="tlEmpty" style="display:none; color:var(--text-2)">This server offers no MCP tools.</div>
+        </div>
+      </section>
     </div><!-- /content -->
   </div><!-- /main -->
 </div><!-- /shell -->
@@ -5132,7 +5510,7 @@ resp = client.chat.completions.create(
   }
 
   /* ---------- Navigation ---------- */
-  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation", "org-actions":"Organization / Team actions", "operators":"Operator accounts", "translators":"Translators", "prices":"Price book", "compression":"Compression" };
+  var titles = { overview:"Overview", providers:"Providers", models:"Models", autorouter:"Auto-router", strategies:"Routing strategies", cooldown:"Cooldown", coalescing:"Coalescing", concurrency:"Concurrency", pools:"Connection pools", plugins:"Plugins", mcp:"MCP & CLI", a2a:"A2A", keys:"API Keys", logs:"Logs", costs:"Costs", quota:"Quota Intelligence", benchmark:"Benchmark", verification:"Verification", settings:"Settings", combos:"Combos", cache:"Cache", resilience:"Resilience", health:"Health", webhooks:"Webhooks", analytics:"Analytics", batch:"Batch", responses:"Responses", audit:"Audit", "org-teams":"Organizations & Teams", "eval-schedules":"Evaluation Schedules", "guardrails":"Guardrails", "cost-estimation":"Cost Estimation", "org-actions":"Organization / Team actions", "operators":"Operator accounts", "translators":"Translators", "prices":"Price book", "compression":"Compression", gamification:"Leaderboard", "free-tiers":"Free tiers", conductor:"Conductor", playground:"Test calls", relay:"Relay", "log-export":"Log export", chaos:"Chaos", onboarding:"Onboarding", tokens:"Tokens", tools:"Tools" };
   var viewTimer = null;
   function loadQuotaIntelligence(useKey){
   /* GET /api/quota/intelligence is admin-scoped (guard.go), so the
@@ -5789,7 +6167,18 @@ function go(view){
     /* A9.4 items 6/7/10: operator accounts (admin-scoped), translators and
        the price book (both auth-exempt live feeds) refresh when they open. */
     if(view === "operators"){ opLoad(false); }
-    if(view === "translators"){ loadTranslators(); }
+    if(view === "translators"){ loadTranslators(); }    /* Lane G35: the ten new views refresh their live feeds on open. */
+    if(view === "gamification"){ loadGamification(); }
+    if(view === "free-tiers"){ loadFreeTiers(); }
+    if(view === "conductor"){ loadConductor(); }
+    if(view === "playground"){ loadPgTestCalls(); }
+    if(view === "relay"){ loadRelay(); }
+    if(view === "log-export"){ loadLogExport(); }
+    if(view === "chaos"){ loadChaos(); }
+    if(view === "onboarding"){ loadOnboarding(); }
+    if(view === "tokens"){ loadTokens(); }
+    if(view === "tools"){ loadTools(); }
+
     if(view === "prices"){ loadPrices(); }
     /* A9.4 item 8: compression savings, its own view (not an Overview
        summary line), read live from GET /api/analytics/compression. */
@@ -17185,6 +17574,312 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
   var a2aInspectBtnEl2 = $("#a2aInspectBtn"); if(a2aInspectBtnEl2){ a2aInspectBtnEl2.addEventListener("click", a2aInspectTask); }
   var a2aCancelBtnEl = $("#a2aCancelBtn"); if(a2aCancelBtnEl){ a2aCancelBtnEl.addEventListener("click", a2aCancelTask); }
 
+  /* ---- Lane G35: ten real dashboard views ----------------------------
+     Every loader reads its live feed and renders exactly what came
+     back — an empty store renders as an honest empty state, never an
+     invented row. The two POSTs (playground call, chaos config) go
+     through adminHeaders() like every other dashboard mutation. ---- */
+  function g35Get(url){
+    return fetch(url).then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+  }
+  function g35Post(url, body){
+    return fetch(url, { method: "POST", headers: adminHeaders(), body: JSON.stringify(body) })
+      .then(function(r){ return r.json().then(function(d){ return { ok: r.ok, data: d }; }); });
+  }
+  function g35Ts(v){ return v ? new Date(v).toLocaleString() : "\u2014"; }
+  function g35Fail(metaId){ var m = $("#" + metaId); if(m) m.textContent = "Feed unavailable"; }
+
+  function loadGamification(){
+    g35Get("/dashboard/gamification").then(function(d){
+      var entries = (d && Array.isArray(d.entries)) ? d.entries : [];
+      var body = $("#gamBody");
+      if(body){
+        body.innerHTML = "";
+        entries.forEach(function(e){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="num" style="font-weight:600">' + escHtml(String(e.rank)) + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(e.key || "?") + '</td>' +
+            '<td class="num" style="font-weight:600">' + fmtNum(e.points) + '</td>' +
+            '<td class="num">' + fmtNum(e.requests) + '</td>' +
+            '<td class="num">' + fmtNum(e.ok) + '</td>' +
+            '<td class="num">' + fmtNum(e.errors) + '</td>' +
+            '<td class="num">' + fmtNum(e.completion_tokens) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(g35Ts(e.last_activity)) + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#gamEmpty"); if(empty) empty.style.display = entries.length ? "none" : "block";
+      var meta = $("#gamMeta");
+      if(meta) meta.textContent = d.has_events ? (fmtNum(d.total_events) + " recorded event(s) scored") : (d.ledger_wired ? "No recorded usage yet" : "No ledger wired");
+    }).catch(function(){ g35Fail("gamMeta"); });
+  }
+
+  function loadFreeTiers(){
+    g35Get("/dashboard/free-tiers").then(function(d){
+      var sum = (d && d.summary) || {};
+      var sEl = $("#ftSummary");
+      if(sEl) sEl.textContent = "Free-tier providers: " + fmtNum(sum.total) + " \u00b7 docs-verified: " + fmtNum(sum.verified_docs) + " \u00b7 with a documented note: " + fmtNum(sum.with_note) + " \u00b7 pools: " + fmtNum(sum.pools);
+      var sm = $("#ftSummaryMeta"); if(sm) sm.textContent = "Catalog summary";
+      var entries = (d && Array.isArray(d.entries)) ? d.entries : [];
+      var body = $("#ftBody");
+      if(body){
+        body.innerHTML = "";
+        entries.forEach(function(e){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(e.name || e.id) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(e.category) + '</td>' +
+            '<td><span class="pill flat">' + escHtml(e.verification) + '</span></td>' +
+            '<td style="font-size:12.5px">' + (e.key_creation_url ? '<a href="' + escHtml(e.key_creation_url) + '" target="_blank" rel="noopener">key page</a>' : "\u2014") + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(e.free_tier_note || "\u2014") + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#ftEmpty"); if(empty) empty.style.display = entries.length ? "none" : "block";
+      var meta = $("#ftMeta"); if(meta) meta.textContent = fmtNum(entries.length) + " free-tier provider(s), ranking order";
+      var pools = (d && Array.isArray(d.pools)) ? d.pools : [];
+      var pbody = $("#ftPoolBody");
+      if(pbody){
+        pbody.innerHTML = "";
+        pools.forEach(function(p){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(p.category) + '</td>' +
+            '<td class="num">' + fmtNum((p.providers || []).length) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml((p.providers || []).join(", ")) + '</td>';
+          pbody.appendChild(tr);
+        });
+      }
+      var pm = $("#ftPoolMeta"); if(pm) pm.textContent = fmtNum(pools.length) + " pool(s) by category";
+    }).catch(function(){ g35Fail("ftSummaryMeta"); });
+  }
+
+  function loadConductor(){
+    g35Get("/dashboard/conductor").then(function(d){
+      var fleet = (d && Array.isArray(d.fleet)) ? d.fleet : [];
+      var body = $("#cdBody");
+      if(body){
+        body.innerHTML = "";
+        fleet.forEach(function(e){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(e.name || e.id) + '</td>' +
+            '<td><span class="pill flat">' + escHtml(e.verification) + '</span></td>' +
+            '<td>' + (e.connected ? '<span class="pill flat">connected</span>' : '<span style="color:var(--text-2)">not connected</span>') + '</td>' +
+            '<td>' + (e.enabled ? '<span class="pill flat">enabled</span>' : '<span style="color:var(--text-2)">\u2014</span>') + '</td>' +
+            '<td class="num">' + fmtNum(e.dispatches) + '</td>' +
+            '<td class="num">' + fmtNum(e.dispatch_ok) + '</td>' +
+            '<td class="num">' + fmtNum(e.dispatch_errors) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(g35Ts(e.last_dispatch)) + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#cdEmpty"); if(empty) empty.style.display = fleet.length ? "none" : "block";
+      var meta = $("#cdMeta");
+      if(meta) meta.textContent = fmtNum(fleet.length) + " fleet member(s), " + fmtNum(d.connected) + " connected, " + fmtNum(d.dispatches) + " recorded dispatch(es)";
+    }).catch(function(){ g35Fail("cdMeta"); });
+  }
+
+  function loadPgTestCalls(){
+    g35Get("/dashboard/playground").then(function(d){
+      var empty = $("#pgEmpty"); if(empty) empty.style.display = (d && d.has_call) ? "none" : "block";
+      var last = $("#pgLast");
+      if(last){
+        if(d && d.has_call && d.last_call){
+          var c = d.last_call;
+          last.textContent = "Last routed call " + g35Ts(c.ts) + " \u00b7 model " + (c.model || "?") + " \u00b7 " +
+            (c.ok ? ("ok in " + fmtNum(c.latency_ms) + " ms") : ("failed: " + (c.error || "unknown error"))) +
+            " \u00b7 tokens " + fmtNum(c.total_tokens);
+        } else { last.textContent = ""; }
+      }
+    }).catch(function(){ g35Fail("pgLast"); });
+  }
+
+  function runPgTestCall(){
+    var modelEl = $("#pgModel"), promptEl = $("#pgPrompt"), tokEl = $("#pgMaxTokens");
+    var model = modelEl ? String(modelEl.value || "").trim() : "";
+    var prompt = promptEl ? String(promptEl.value || "") : "";
+    var maxTokens = parseInt((tokEl && tokEl.value) || "0", 10) || 0;
+    var out = $("#pgResult");
+    if(!model || !prompt){ if(out) out.textContent = "A model and a prompt are both required for a routed call."; return; }
+    if(out) out.textContent = "Routing the call through the engine\u2026";
+    g35Post("/dashboard/playground/call", { model: model, prompt: prompt, max_tokens: maxTokens }).then(function(res){
+      if(out){
+        if(res.ok && res.data && res.data.ok){
+          var c = (res.data.call || {});
+          out.textContent = "Routed call succeeded in " + fmtNum(c.latency_ms) + " ms \u00b7 model " + (c.model || model) +
+            " \u00b7 tokens " + fmtNum(c.total_tokens) + "\n\n" + (c.content || "(empty response body)");
+        } else {
+          var err = (res.data && (res.data.error || (res.data.call && res.data.call.error))) || "unknown error";
+          out.textContent = "Routed call failed: " + err;
+        }
+      }
+      loadPgTestCalls();
+    }).catch(function(){ if(out) out.textContent = "Routed call failed: endpoint unavailable"; });
+  }
+
+  function loadRelay(){
+    g35Get("/dashboard/relay").then(function(d){
+      var targets = (d && Array.isArray(d.targets)) ? d.targets : [];
+      var body = $("#rlBody");
+      if(body){
+        body.innerHTML = "";
+        targets.forEach(function(t){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(t.model) + '</td>' +
+            '<td style="font-size:12.5px">' + escHtml(t.provider_name || t.provider_id || "\u2014") + '</td>' +
+            '<td><span class="pill flat">' + escHtml(t.wire_format || "\u2014") + '</span></td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#rlEmpty"); if(empty) empty.style.display = targets.length ? "none" : "block";
+      var meta = $("#rlMeta");
+      if(meta) meta.textContent = d.resolver_configured ? (fmtNum(d.target_count) + " model(s) resolve to a relay target") : "No relay resolver wired";
+      var recent = (d && Array.isArray(d.recent)) ? d.recent : [];
+      var rbody = $("#rlRecentBody");
+      if(rbody){
+        rbody.innerHTML = "";
+        recent.forEach(function(a){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(g35Ts(a.ts)) + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(a.provider || "\u2014") + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(a.model || "\u2014") + '</td>' +
+            '<td>' + (a.ok ? '<span class="pill flat">ok</span>' : '<span style="color:var(--text-2)">failed</span>') + '</td>' +
+            '<td class="num">' + fmtNum(a.tokens) + '</td>' +
+            '<td class="num">' + fmtNum(a.latency_ms) + '</td>';
+          rbody.appendChild(tr);
+        });
+      }
+      var rempty = $("#rlRecentEmpty"); if(rempty) rempty.style.display = recent.length ? "none" : "block";
+      var rmeta = $("#rlRecentMeta");
+      if(rmeta) rmeta.textContent = d.ledger_wired ? (fmtNum(d.ok_count) + " ok / " + fmtNum(d.error_count) + " failed recorded") : "No ledger wired";
+    }).catch(function(){ g35Fail("rlMeta"); });
+  }
+
+  function loadLogExport(){
+    g35Get("/dashboard/log-export").then(function(d){
+      var lines = (d && Array.isArray(d.lines)) ? d.lines : [];
+      var pre = $("#leLines");
+      if(pre) pre.textContent = lines.join("\n");
+      var empty = $("#leEmpty"); if(empty) empty.style.display = lines.length ? "none" : "block";
+      var meta = $("#leMeta");
+      if(meta) meta.textContent = d.available ? (fmtNum(d.count) + " access line(s) captured") : "No capture ring attached";
+    }).catch(function(){ g35Fail("leMeta"); });
+  }
+
+  function loadChaos(){
+    g35Get("/dashboard/chaos").then(function(d){
+      var cfg = (d && d.config) || {};
+      var cb = $("#chaosEnabled"); if(cb) cb.checked = !!cfg.enabled;
+      var ms = $("#chaosMode"); if(ms) ms.value = cfg.mode || "error";
+      var pr = $("#chaosProb"); if(pr) pr.value = (typeof cfg.probability === "number") ? cfg.probability : 0;
+      var dl = $("#chaosDelay"); if(dl) dl.value = cfg.delay_ms || 0;
+      var st = (d && d.stats) || {};
+      var meta = $("#chaosMeta");
+      if(meta) meta.textContent = "checked=" + fmtNum(st.checked) + " \u00b7 faults triggered=" + fmtNum(st.found) +
+        " \u00b7 injected errors=" + fmtNum(st.injected_errors) + " \u00b7 injected delays=" + fmtNum(st.injected_delays) +
+        (st.last_fault_at ? (" \u00b7 last fault " + g35Ts(st.last_fault_at)) : "");
+    }).catch(function(){ g35Fail("chaosMeta"); });
+  }
+
+  function applyChaos(){
+    var body = {
+      enabled: !!($("#chaosEnabled") && $("#chaosEnabled").checked),
+      mode: (($("#chaosMode") && $("#chaosMode").value) || "error"),
+      probability: parseFloat(($("#chaosProb") && $("#chaosProb").value) || "0"),
+      delay_ms: parseInt(($("#chaosDelay") && $("#chaosDelay").value) || "0", 10) || 0
+    };
+    g35Post("/dashboard/chaos", body).then(function(res){
+      var m = $("#chaosMsg");
+      if(m) m.textContent = res.ok
+        ? "Chaos configuration applied \u2014 the controller injects on the routed relay paths at the configured probability."
+        : "Applying failed: " + ((res.data && res.data.error) || "unknown error");
+      loadChaos();
+    }).catch(function(){ var m = $("#chaosMsg"); if(m) m.textContent = "Applying failed: endpoint unavailable"; });
+  }
+
+  function loadOnboarding(){
+    g35Get("/dashboard/onboarding").then(function(d){
+      var steps = (d && Array.isArray(d.steps)) ? d.steps : [];
+      var body = $("#obBody");
+      if(body){
+        body.innerHTML = "";
+        steps.forEach(function(s){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td style="font-size:13px">' + escHtml(s.label) + '</td>' +
+            '<td>' + (s.done ? '<span class="pill flat">done</span>' : '<span style="color:var(--text-2)">pending</span>') + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(s.detail) + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var meta = $("#obMeta");
+      if(meta) meta.textContent = fmtNum(d.done_count) + " of " + fmtNum(d.total) + " step(s) done";
+    }).catch(function(){ g35Fail("obMeta"); });
+  }
+
+  function loadTokens(){
+    g35Get("/dashboard/tokens").then(function(d){
+      var keys = (d && Array.isArray(d.keys)) ? d.keys : [];
+      var body = $("#tkBody");
+      if(body){
+        body.innerHTML = "";
+        keys.forEach(function(k){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(k.id || "\u2014") + '</td>' +
+            '<td style="font-size:13px">' + escHtml(k.name || "\u2014") + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml((k.scopes || []).join(", ")) + '</td>' +
+            '<td class="num">' + (k.budget_usd > 0 ? fmtNum(k.budget_usd) : "\u2014") + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(g35Ts(k.created_at)) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(g35Ts(k.expires_at)) + '</td>' +
+            '<td>' + (k.disabled ? '<span style="color:var(--text-2)">disabled</span>' : (k.expired ? '<span style="color:var(--text-2)">expired</span>' : '<span class="pill flat">active</span>')) + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#tkEmpty"); if(empty) empty.style.display = keys.length ? "none" : "block";
+      var meta = $("#tkMeta"); if(meta) meta.textContent = fmtNum(d.total) + " gateway key(s)";
+    }).catch(function(){ g35Fail("tkMeta"); });
+  }
+
+  function loadTools(){
+    g35Get("/dashboard/tools").then(function(d){
+      var tools = (d && Array.isArray(d.tools)) ? d.tools : [];
+      var body = $("#tlBody");
+      if(body){
+        body.innerHTML = "";
+        tools.forEach(function(t){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(t.name) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml((t.scopes || []).join(", ")) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(t.description || "\u2014") + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#tlEmpty"); if(empty) empty.style.display = tools.length ? "none" : "block";
+      var meta = $("#tlMeta"); if(meta) meta.textContent = fmtNum(d.total) + " tool(s) offered";
+    }).catch(function(){ g35Fail("tlMeta"); });
+  }
+
+  var g35Wires = [
+    ["gamRefreshBtn", loadGamification],
+    ["ftRefreshBtn", loadFreeTiers],
+    ["cdRefreshBtn", loadConductor],
+    ["pgRunBtn", runPgTestCall],
+    ["pgRefreshBtn", loadPgTestCalls],
+    ["rlRefreshBtn", loadRelay],
+    ["leRefreshBtn", loadLogExport],
+    ["chaosApplyBtn", applyChaos],
+    ["chaosRefreshBtn", loadChaos],
+    ["obRefreshBtn", loadOnboarding],
+    ["tkRefreshBtn", loadTokens],
+    ["tlRefreshBtn", loadTools]
+  ];
+  g35Wires.forEach(function(w){ var el = $("#" + w[0]); if(el) el.addEventListener("click", w[1]); });
   dashAuthProbe();
 })();
 </script>

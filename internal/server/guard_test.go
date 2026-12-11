@@ -209,6 +209,12 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/model-lockouts", "POST /api/model-lockouts/re-enable",
 		"POST /api/terminal-credentials/clear",
 		"GET /api/terminal-credentials",
+		// Lane G35: ten real dashboard views and their live feeds.
+		"GET /dashboard/gamification", "GET /dashboard/free-tiers", "GET /dashboard/conductor",
+		"GET /dashboard/playground", "POST /dashboard/playground/call",
+		"GET /dashboard/relay", "GET /dashboard/log-export",
+		"GET /dashboard/chaos", "POST /dashboard/chaos",
+		"GET /dashboard/onboarding", "GET /dashboard/tokens", "GET /dashboard/tools",
 	}
 	if len(expected) != len(table) {
 		t.Errorf("route table has %d entries, expected %d (a route was added without updating the table, or vice versa)", len(table), len(expected))
@@ -274,8 +280,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 325 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/325: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 337 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/337: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
@@ -1115,8 +1121,8 @@ func TestExemptRoutesAreReadOnlyGet(t *testing.T) {
 	// GET /.well-known/agent.json in M9.9 — the A2A agent card,
 	// public by spec: a discovery document clients must fetch
 	// before they can present a credential — and GET
-	if exempt != 70 {
-		t.Errorf("exempt route count = %d, want 70 (health, openapi.json, static dashboard, read-only feeds, public catalog, pricing, agent card, G36 operator-session feed, G32 telegram webhook)", exempt)
+	if exempt != 80 {
+		t.Errorf("exempt route count = %d, want 70 (health, openapi.json, static dashboard, read-only feeds, public catalog, pricing, agent card, G36 operator-session feed, G32 telegram webhook, G35 dashboard feed views)", exempt)
 	}
 }
 

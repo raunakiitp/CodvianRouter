@@ -445,6 +445,130 @@
   },
   {
     "method": "GET",
+    "path": "/dashboard/gamification",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Leaderboard points and ranks computed from the recorded ledger usage (10 points per error-free attempt + 1 per 1k completion tokens) \u2014 derived counts only, no message content.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/free-tiers",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Catalog free-tier data: the honest free-tier summary, the evidence-ranked free-tier provider list and the per-category pools \u2014 public catalog facts only, no keys, no base URLs.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/conductor",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Cloud-agent fleet: catalog profiles joined with the live registry connection state and the recorded dispatch counts from the ledger \u2014 statuses and counts only, no keys, no message content.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/playground",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Playground state: whether a routing engine is configured and the recorded result of the last real routed test call, or an honest empty state.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/dashboard/playground/call",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Makes one real routed test call through this server's own engine (the same Chat entry the /v1 surfaces use) and records the outcome. Spends real tokens on the resolved provider. Admin gateway key required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/relay",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Relay status: per-model verbatim relay targets resolved live from the provider registry plus the recorded /v1/messages rows from the ledger \u2014 model and provider names, counts only, no keys, no base URLs.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/log-export",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Exports the actual access-log lines this server captured (the same redacted access format /api/logs serves: method, path, model, status, latency, request id) \u2014 no message content, no keys.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/chaos",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Chaos-mode status: the live controller configuration and the real counters of injected faults on the routed relay paths.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/dashboard/chaos",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Sets the chaos-mode configuration (enabled, mode=error|latency, probability, delay). When enabled the controller injects real faults into routed calls on /v1/chat/completions and /v1/messages. Changes routing behavior \u2014 admin gateway key required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/onboarding",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "First-run checklist computed from the actual setup state: config loaded, gateway keys, operator password, providers connected, first recorded request, spend budget \u2014 real states only, never assumed.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/tokens",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Gateway keys from the config (id, name, scopes, budget, created, expiry, disabled) \u2014 masked values only, never a raw key or hash.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/tools",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "MCP tool catalog: every tool this server offers with its required scopes \u2014 the same list GET /dashboard/mcp serves. Tool names and scopes only, no keys, no message content.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
     "path": "/dashboard/auto-route",
     "tier": "MANAGEMENT",
     "spawn_capable": false,

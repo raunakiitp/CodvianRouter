@@ -956,6 +956,11 @@ func (c *GatewayClient) ApiDashboardCatalogAuditGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/catalog-audit", nil)
 }
 
+// ApiDashboardChaosGet calls GET /dashboard/chaos on the gateway.
+func (c *GatewayClient) ApiDashboardChaosGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/chaos", nil)
+}
+
 // ApiDashboardCoalescingGet calls GET /dashboard/coalescing on the gateway.
 func (c *GatewayClient) ApiDashboardCoalescingGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/coalescing", nil)
@@ -969,6 +974,11 @@ func (c *GatewayClient) ApiDashboardCodeOutcomesGet() (*APIResponse, error) {
 // ApiDashboardConcurrencyGet calls GET /dashboard/concurrency on the gateway.
 func (c *GatewayClient) ApiDashboardConcurrencyGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/concurrency", nil)
+}
+
+// ApiDashboardConductorGet calls GET /dashboard/conductor on the gateway.
+func (c *GatewayClient) ApiDashboardConductorGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/conductor", nil)
 }
 
 // ApiDashboardContextFitGet calls GET /dashboard/context-fit on the gateway.
@@ -989,6 +999,16 @@ func (c *GatewayClient) ApiDashboardFeedbackGet() (*APIResponse, error) {
 // ApiDashboardFeedsModalityBridgeGet calls GET /dashboard/feeds/modality-bridge on the gateway.
 func (c *GatewayClient) ApiDashboardFeedsModalityBridgeGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/feeds/modality-bridge", nil)
+}
+
+// ApiDashboardFreeTiersGet calls GET /dashboard/free-tiers on the gateway.
+func (c *GatewayClient) ApiDashboardFreeTiersGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/free-tiers", nil)
+}
+
+// ApiDashboardGamificationGet calls GET /dashboard/gamification on the gateway.
+func (c *GatewayClient) ApiDashboardGamificationGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/gamification", nil)
 }
 
 // ApiDashboardGroupsGet calls GET /dashboard/groups on the gateway.
@@ -1054,6 +1074,11 @@ func (c *GatewayClient) ApiDashboardLearnedGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/learned", nil)
 }
 
+// ApiDashboardLogExportGet calls GET /dashboard/log-export on the gateway.
+func (c *GatewayClient) ApiDashboardLogExportGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/log-export", nil)
+}
+
 // ApiDashboardLogsGet calls GET /dashboard/logs on the gateway.
 func (c *GatewayClient) ApiDashboardLogsGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/logs", nil)
@@ -1102,6 +1127,11 @@ func (c *GatewayClient) ApiDashboardOauthProvidersGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/oauth/providers", nil)
 }
 
+// ApiDashboardOnboardingGet calls GET /dashboard/onboarding on the gateway.
+func (c *GatewayClient) ApiDashboardOnboardingGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/onboarding", nil)
+}
+
 // ApiDashboardOperatorSessionsGet calls GET /dashboard/operator-sessions on the gateway.
 func (c *GatewayClient) ApiDashboardOperatorSessionsGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/operator-sessions", nil)
@@ -1110,6 +1140,11 @@ func (c *GatewayClient) ApiDashboardOperatorSessionsGet() (*APIResponse, error) 
 // ApiDashboardOverviewGet calls GET /dashboard/overview on the gateway.
 func (c *GatewayClient) ApiDashboardOverviewGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/overview", nil)
+}
+
+// ApiDashboardPlaygroundGet calls GET /dashboard/playground on the gateway.
+func (c *GatewayClient) ApiDashboardPlaygroundGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/playground", nil)
 }
 
 // ApiDashboardPluginsGet calls GET /dashboard/plugins on the gateway.
@@ -1161,6 +1196,11 @@ func (c *GatewayClient) ApiDashboardReasoningGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/reasoning", nil)
 }
 
+// ApiDashboardRelayGet calls GET /dashboard/relay on the gateway.
+func (c *GatewayClient) ApiDashboardRelayGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/relay", nil)
+}
+
 // ApiDashboardReleaseVerifyGet calls GET /dashboard/release-verify on the gateway.
 func (c *GatewayClient) ApiDashboardReleaseVerifyGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/release-verify", nil)
@@ -1209,6 +1249,16 @@ func (c *GatewayClient) ApiDashboardSuggestionsGet() (*APIResponse, error) {
 // ApiDashboardTeamsGet calls GET /dashboard/teams on the gateway.
 func (c *GatewayClient) ApiDashboardTeamsGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/teams", nil)
+}
+
+// ApiDashboardTokensGet calls GET /dashboard/tokens on the gateway.
+func (c *GatewayClient) ApiDashboardTokensGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/tokens", nil)
+}
+
+// ApiDashboardToolsGet calls GET /dashboard/tools on the gateway.
+func (c *GatewayClient) ApiDashboardToolsGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/tools", nil)
 }
 
 // ApiDashboardTraceGet calls GET /dashboard/trace on the gateway.
@@ -2231,6 +2281,11 @@ func (c *GatewayClient) ApiDashboardAuthTotpVerifyPost(body []byte) (*APIRespons
 	return c.Do("POST", "/dashboard/auth/totp/verify", body)
 }
 
+// ApiDashboardChaosPost calls POST /dashboard/chaos on the gateway.
+func (c *GatewayClient) ApiDashboardChaosPost(body []byte) (*APIResponse, error) {
+	return c.Do("POST", "/dashboard/chaos", body)
+}
+
 // ApiDashboardCooldownPost calls POST /dashboard/cooldown on the gateway.
 func (c *GatewayClient) ApiDashboardCooldownPost(body []byte) (*APIResponse, error) {
 	return c.Do("POST", "/dashboard/cooldown", body)
@@ -2327,6 +2382,11 @@ func (c *GatewayClient) ApiDashboardOperatorSessionsByJtiRevokePost(jti string, 
 		p["jti"] = jti
 	}
 	return c.Do("POST", fillPath("/dashboard/operator-sessions/{jti}/revoke", p), body)
+}
+
+// ApiDashboardPlaygroundCallPost calls POST /dashboard/playground/call on the gateway.
+func (c *GatewayClient) ApiDashboardPlaygroundCallPost(body []byte) (*APIResponse, error) {
+	return c.Do("POST", "/dashboard/playground/call", body)
 }
 
 // ApiDashboardQuotaPoolsPost calls POST /dashboard/quota-pools on the gateway.
@@ -2787,13 +2847,17 @@ var apiWrapperIndex = map[string]string{
 	"GET /dashboard/benchmark":                                   "ApiDashboardBenchmarkGet",
 	"GET /dashboard/benchmark/history":                           "ApiDashboardBenchmarkHistoryGet",
 	"GET /dashboard/catalog-audit":                               "ApiDashboardCatalogAuditGet",
+	"GET /dashboard/chaos":                                       "ApiDashboardChaosGet",
 	"GET /dashboard/coalescing":                                  "ApiDashboardCoalescingGet",
 	"GET /dashboard/code-outcomes":                               "ApiDashboardCodeOutcomesGet",
 	"GET /dashboard/concurrency":                                 "ApiDashboardConcurrencyGet",
+	"GET /dashboard/conductor":                                   "ApiDashboardConductorGet",
 	"GET /dashboard/context-fit":                                 "ApiDashboardContextFitGet",
 	"GET /dashboard/cooldown":                                    "ApiDashboardCooldownGet",
 	"GET /dashboard/feedback":                                    "ApiDashboardFeedbackGet",
 	"GET /dashboard/feeds/modality-bridge":                       "ApiDashboardFeedsModalityBridgeGet",
+	"GET /dashboard/free-tiers":                                  "ApiDashboardFreeTiersGet",
+	"GET /dashboard/gamification":                                "ApiDashboardGamificationGet",
 	"GET /dashboard/groups":                                      "ApiDashboardGroupsGet",
 	"GET /dashboard/guard":                                       "ApiDashboardGuardGet",
 	"GET /dashboard/guardrails":                                  "ApiDashboardGuardrailsGet",
@@ -2805,6 +2869,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /dashboard/keys/{id}/access":                            "ApiDashboardKeysByIdAccessGet",
 	"GET /dashboard/keys/{id}/routing":                           "ApiDashboardKeysByIdRoutingGet",
 	"GET /dashboard/learned":                                     "ApiDashboardLearnedGet",
+	"GET /dashboard/log-export":                                  "ApiDashboardLogExportGet",
 	"GET /dashboard/logs":                                        "ApiDashboardLogsGet",
 	"GET /dashboard/mcp":                                         "ApiDashboardMcpGet",
 	"GET /dashboard/memstats":                                    "ApiDashboardMemstatsGet",
@@ -2813,8 +2878,10 @@ var apiWrapperIndex = map[string]string{
 	"GET /dashboard/oauth/connect/{provider}":                    "ApiDashboardOauthConnectByProviderGet",
 	"GET /dashboard/oauth/connections":                           "ApiDashboardOauthConnectionsGet",
 	"GET /dashboard/oauth/providers":                             "ApiDashboardOauthProvidersGet",
+	"GET /dashboard/onboarding":                                  "ApiDashboardOnboardingGet",
 	"GET /dashboard/operator-sessions":                           "ApiDashboardOperatorSessionsGet",
 	"GET /dashboard/overview":                                    "ApiDashboardOverviewGet",
+	"GET /dashboard/playground":                                  "ApiDashboardPlaygroundGet",
 	"GET /dashboard/plugins":                                     "ApiDashboardPluginsGet",
 	"GET /dashboard/pools":                                       "ApiDashboardPoolsGet",
 	"GET /dashboard/prices":                                      "ApiDashboardPricesGet",
@@ -2824,6 +2891,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /dashboard/quota/{provider}":                            "ApiDashboardQuotaByProviderGet",
 	"GET /dashboard/readiness":                                   "ApiDashboardReadinessGet",
 	"GET /dashboard/reasoning":                                   "ApiDashboardReasoningGet",
+	"GET /dashboard/relay":                                       "ApiDashboardRelayGet",
 	"GET /dashboard/release-verify":                              "ApiDashboardReleaseVerifyGet",
 	"GET /dashboard/request-budgets":                             "ApiDashboardRequestBudgetsGet",
 	"GET /dashboard/responses":                                   "ApiDashboardResponsesGet",
@@ -2834,6 +2902,8 @@ var apiWrapperIndex = map[string]string{
 	"GET /dashboard/streaming":                                   "ApiDashboardStreamingGet",
 	"GET /dashboard/suggestions":                                 "ApiDashboardSuggestionsGet",
 	"GET /dashboard/teams":                                       "ApiDashboardTeamsGet",
+	"GET /dashboard/tokens":                                      "ApiDashboardTokensGet",
+	"GET /dashboard/tools":                                       "ApiDashboardToolsGet",
 	"GET /dashboard/trace":                                       "ApiDashboardTraceGet",
 	"GET /dashboard/usage":                                       "ApiDashboardUsageGet",
 	"GET /dashboard/verification":                                "ApiDashboardVerificationGet",
@@ -2993,6 +3063,7 @@ var apiWrapperIndex = map[string]string{
 	"POST /dashboard/auth/totp/disable":                          "ApiDashboardAuthTotpDisablePost",
 	"POST /dashboard/auth/totp/enroll":                           "ApiDashboardAuthTotpEnrollPost",
 	"POST /dashboard/auth/totp/verify":                           "ApiDashboardAuthTotpVerifyPost",
+	"POST /dashboard/chaos":                                      "ApiDashboardChaosPost",
 	"POST /dashboard/cooldown":                                   "ApiDashboardCooldownPost",
 	"POST /dashboard/feedback":                                   "ApiDashboardFeedbackPost",
 	"POST /dashboard/guardrails":                                 "ApiDashboardGuardrailsPost",
@@ -3007,6 +3078,7 @@ var apiWrapperIndex = map[string]string{
 	"POST /dashboard/oauth/providers/{provider}/import":          "ApiDashboardOauthProvidersByProviderImportPost",
 	"POST /dashboard/oauth/providers/{provider}/start":           "ApiDashboardOauthProvidersByProviderStartPost",
 	"POST /dashboard/operator-sessions/{jti}/revoke":             "ApiDashboardOperatorSessionsByJtiRevokePost",
+	"POST /dashboard/playground/call":                            "ApiDashboardPlaygroundCallPost",
 	"POST /dashboard/quota-pools":                                "ApiDashboardQuotaPoolsPost",
 	"POST /dashboard/quota-schedules":                            "ApiDashboardQuotaSchedulesPost",
 	"POST /dashboard/strategies":                                 "ApiDashboardStrategiesPost",
