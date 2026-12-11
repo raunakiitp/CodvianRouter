@@ -1338,6 +1338,29 @@ type NadirConfig struct {
 	CooldownMs int `json:"cooldown_ms,omitempty"`
 }
 
+// DeciderConfig is the operator-facing form of the per-request model
+// decider for the "decide" strategy (auto/decide, G63; see
+// decider.go in internal/autorouter). A nil block means the entry
+// point is OFF (the default). A present block selects the active
+// backend and, for the network backends, the endpoint. There is
+// deliberately NO default backend beyond in-process and NO default
+// URL: the backend and any egress destination must be an explicit,
+// reviewed choice — never a silent default.
+type DeciderConfig struct {
+	// Backend names the active decider backend: "" (or
+	// "in-process") is the local default with no network call;
+	// "decider-url" POSTs the prompt + candidate model ids to
+	// URL; "decider-service" POSTs the same wire to a local
+	// decider service at URL. An unknown value is rejected at
+	// load, naming the field.
+	Backend string `json:"backend,omitempty"`
+	// URL is the decider endpoint for the network backends
+	// ("decider-url" / "decider-service"). Required for those
+	// backends; an absolute http(s) URL. Ignored by the
+	// in-process backend.
+	URL string `json:"url,omitempty"`
+}
+
 type RoutingConfig struct {
 	GlobalStrategy   string `json:"global_strategy,omitempty"`
 	DeadlineBudgetMs int64  `json:"deadline_budget_ms,omitempty"`
@@ -1442,7 +1465,15 @@ type RoutingConfig struct {
 	// timeout; the API key stays out of the file entirely
 	// (CODVIAN_ROUTER_NADIR_API_KEY env var, see
 	// NadirConfig).
-	Nadir           *NadirConfig      `json:"nadir,omitempty"`
+	Nadir *NadirConfig `json:"nadir,omitempty"`
+	// Decider is the opt-in per-request model decider block (G63)
+	// for the "decide" strategy (auto/decide). Nil (the default)
+	// means the entry point is OFF: auto/decide answers the same
+	// honest unknown-variant error as any unknown id, never a
+	// silent downgrade. A present block selects the backend
+	// (default in-process) and, for the network backends, the
+	// endpoint (see DeciderConfig).
+	Decider         *DeciderConfig    `json:"decider,omitempty"`
 	ChainStrategies map[string]string `json:"chain_strategies,omitempty"`
 	WeightedWeights *RoutingWeights   `json:"weighted_weights,omitempty"`
 	// ChainWeights maps a model ID (the chain, same key as
@@ -1996,7 +2027,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: auto_router.thresholds[%q] must be in (0, 1] (got %v)", name, th)
 		}
 		if !autorouter.IsVirtualModel(name) {
-			return fmt.Errorf("config: auto_router.thresholds[%q] is not a known virtual model (auto, auto/fast, auto/cheap, auto/coding, auto/code, auto/reasoning, auto/rules, auto/score)", name)
+			return fmt.Errorf("config: auto_router.thresholds[%q] is not a known virtual model (auto, auto/fast, auto/cheap, auto/coding, auto/code, auto/reasoning, auto/rules, auto/score, auto/decide)", name)
 		}
 	}
 	if c.AutoRouter.DefaultTier != "" && !autorouter.IsTier(c.AutoRouter.DefaultTier) {
@@ -2140,6 +2171,27 @@ func (c *Config) Validate() error {
 			}
 			if nadir.CooldownMs < 0 {
 				return fmt.Errorf("config: routing.nadir.cooldown_ms must not be negative (got %v)", nadir.CooldownMs)
+			}
+		}
+		// Per-request model decider (G63), auto/decide: an absent
+		// block means OFF (the default). A present block selects the
+		// backend ("" / "in-process" is the local default;
+		// "decider-url" / "decider-service" are the network
+		// backends). The network backends REQUIRE an absolute
+		// http(s) URL; an unknown backend is an operator error at
+		// load, never a silent fall-back to another backend.
+		if decider := rc.Decider; decider != nil {
+			switch decider.Backend {
+			case "", "in-process":
+			case "decider-url", "decider-service":
+				if decider.URL == "" {
+					return fmt.Errorf("config: routing.decider.url is required for backend %q", decider.Backend)
+				}
+				if !validNadirEndpoint(decider.URL) {
+					return fmt.Errorf("config: routing.decider.url %q is not an absolute http(s) URL", decider.URL)
+				}
+			default:
+				return fmt.Errorf("config: routing.decider.backend %q is not a known decider backend (in-process, decider-url, decider-service)", decider.Backend)
 			}
 		}
 		if rc.DeadlineBudgetMs < 0 {

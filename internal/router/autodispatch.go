@@ -333,6 +333,32 @@ func (e *Engine) dispatchAutoVariant(ctx context.Context, req provider.ChatReque
 		req.Model = model
 		return req, autoDispatch{Strategy: "nadir", Ordered: ordered, OrderedExplicit: len(ordered) > 1}, true
 	}
+	// auto/decide (G63): the per-request model decider. Like
+	// auto/nadir, model selection cannot go through the pure
+	// resolver — it needs the configured decider — so it runs here,
+	// at dispatch, through the same flat-variant path: the decider
+	// picks the model, the account-selection chain picks the account.
+	// Off by default: with no decider installed the entry point is
+	// OFF and the request fails closed with the same honest
+	// unknown-variant error as any unknown id (never a silent
+	// downgrade to plain auto). A decider backend error surfaces as a
+	// typed *autorouter.DeciderError naming the backend.
+	if id == "auto/decide" {
+		res, err := autorouter.ResolveAutoDecide(ctx, catalog, lastUserPrompt(req), e.cfg.Decider)
+		dec := autorouter.Decision{VirtualModel: id, Model: res.Model, Reason: res.Notes}
+		if err != nil {
+			dec = autorouter.Decision{VirtualModel: id, Reason: err.Error()}
+		}
+		e.setLastAutoDecision(&dec)
+		if att := AttributionFrom(ctx); att != nil {
+			att.PublishDecision(&dec)
+		}
+		if err != nil {
+			return req, autoDispatch{Err: err}, true
+		}
+		req.Model = res.Model
+		return req, autoDispatch{Strategy: res.Strategy, Ordered: res.Ordered, OrderedExplicit: len(res.Ordered) > 1}, true
+	}
 	res, err := autorouter.ResolveAutoVariantWithPolicyRankerAndScorer(id, catalog, e.autoLastGood(), e.slaPolicy(), e.autoRanker(), e.autoScorer())
 	if err != nil {
 		dec := autorouter.Decision{VirtualModel: id, Reason: err.Error()}

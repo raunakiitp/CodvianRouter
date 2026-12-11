@@ -840,6 +840,16 @@ type Config struct {
 	// status and body. It is the test seam: production uses
 	// the default net/http transport. Nil means the default.
 	NadirTransport NadirTransport
+	// Decider is the per-request model decider for the auto/decide
+	// variant (G63): the dispatcher calls it to pick ONE concrete
+	// model from the request's candidate catalog; the existing
+	// account-selection chain then picks the account. Nil (the
+	// default) means the auto/decide entry point is OFF — a request
+	// naming auto/decide then answers the same honest unknown-variant
+	// error as any unknown id, never a silent downgrade. Built by
+	// main.go from routing.decider / the CODVIAN_ROUTER_DECIDER env
+	// flag (see decider.go in internal/autorouter).
+	Decider autorouter.Decider
 	// JudgeModel, when set, names the judge model for the fusion
 	// strategy's LLM judge (A2-3): the model the judge request
 	// (winner pick + synthesis) is sent to. When it returns "" — or

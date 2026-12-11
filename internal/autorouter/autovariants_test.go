@@ -413,6 +413,19 @@ func TestAutoRulesAndScoreKnown(t *testing.T) {
 	}
 }
 
+// TestAutoDecideKnown pins auto/decide as a KNOWN auto/* id: the
+// candidate endpoint's 404-vs-pool decision keys on IsKnownAutoID, and
+// the dispatch path handles every known variant (fail-closed, never a
+// silent downgrade to plain auto). The per-request decider itself is
+// OFF by default behind its env/config flag: a known id with the entry
+// point off answers the same honest unknown-variant error as any
+// unknown id (see TestAutoDecideResolve), never a silent pick.
+func TestAutoDecideKnown(t *testing.T) {
+	if !IsKnownAutoID("auto/decide") {
+		t.Errorf("IsKnownAutoID(%q) = false, want true", "auto/decide")
+	}
+}
+
 // TestAutoRulesScoreResolve pins how the two entry points resolve:
 // auto/rules is the rule-based balanced default (the same pick plain
 // auto's balanced path makes), auto/score is the explicit scored
