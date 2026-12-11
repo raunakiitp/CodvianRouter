@@ -814,10 +814,15 @@ def main():
     routes = parse_guard_table()
     fixtures = ROOT / "tests" / "fixtures" / "v1" / "m8.21"
     fixtures.mkdir(parents=True, exist_ok=True)
-    (fixtures / "routes.json").write_text(json.dumps(routes, indent=2) + "\n")
-    (ROOT / "docs" / "API_REFERENCE.md").write_text(build_api_reference(routes))
-    (ROOT / "docs" / "llm.txt").write_text(build_llm_txt(routes))
-    (ROOT / "web" / "tryit.html").write_text(build_tryit(routes))
+    # Byte-deterministic output: the three Markdown/HTML mirrors are stored
+    # in the repo as CRLF, routes.json as CRLF too. write_text() would translate
+    # "\n" to os.linesep, so a Linux CI run regenerates LF and the
+    # docs-sync gate reports drift that only exists because of the host OS.
+    # Pass explicit newlines so both platforms emit identical bytes.
+    (fixtures / "routes.json").write_text(json.dumps(routes, indent=2) + "\n", newline="\r\n")
+    (ROOT / "docs" / "API_REFERENCE.md").write_text(build_api_reference(routes), newline="\r\n")
+    (ROOT / "docs" / "llm.txt").write_text(build_llm_txt(routes), newline="\r\n")
+    (ROOT / "web" / "tryit.html").write_text(build_tryit(routes), newline="\r\n")
     print(f"routes: {len(routes)}")
     print("wrote tests/fixtures/v1/m8.21/routes.json")
     print("wrote docs/API_REFERENCE.md")

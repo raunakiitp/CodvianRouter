@@ -1869,6 +1869,64 @@ func validResetTime(s string) bool {
 // single-threaded (Load) or under the routing read lock AND
 // the prices read lock — Save takes both itself. Never call
 // it while holding the routing or prices write lock.
+// validateProviderEntry validates one configured provider entry: id, base
+// URL rules, region, and per-model price/region/fixed-param checks. Extracted
+// from Config.Validate so the umbrella validation function stays under the
+// complexity ratchet (scripts/check-complexity.sh) without weakening any check.
+func validateProviderEntry(i int, p ProviderConfig) error {
+	if p.ID == "" {
+		return fmt.Errorf("config: providers[%d] has an empty id", i)
+	}
+	// A catalog-linked provider may leave base_url empty: the
+	// registry resolves it from the catalog entry at load. A
+	// fully-custom provider must name its own base URL.
+	if p.BaseURL == "" && p.CatalogID == "" {
+		return fmt.Errorf("config: provider %q has an empty base_url", p.ID)
+	}
+	// Region (CHECKLIST 257): same single-token rule as
+	// model regions — "" (unknown) is always valid.
+	if err := provider.ValidateRegion(p.Region); err != nil {
+		return fmt.Errorf("config: provider %q region: %w", p.ID, err)
+	}
+	// Legacy per-model prices on the provider entry itself
+	// (USD per token) must not be negative: a negative price
+	// is never a valid operator entry, and the scorer would
+	// otherwise read it as a real (impossible) cost.
+	for _, m := range p.Models {
+		if m.InputPriceUSD < 0 {
+			return fmt.Errorf("config: provider %q model %q input_price_usd must not be negative (got %v)", p.ID, m.ID, m.InputPriceUSD)
+		}
+		if m.OutputPriceUSD < 0 {
+			return fmt.Errorf("config: provider %q model %q output_price_usd must not be negative (got %v)", p.ID, m.ID, m.OutputPriceUSD)
+		}
+		// Regions (CHECKLIST 257): a declared region must
+		// be a single token — "" (unknown) is always
+		// valid, and the value is never verified against
+		// a vendor's region list (the router must not
+		// guess which regions a provider offers).
+		if err := provider.ValidateRegion(m.Region); err != nil {
+			return fmt.Errorf("config: provider %q model %q region: %w", p.ID, m.ID, err)
+		}
+		// Deployment pins (CHECKLIST 245): a pinned value
+		// is applied to every request for this model, so
+		// an out-of-range pin must fail at load, naming
+		// the field, instead of sending a nonsense value
+		// upstream on every request.
+		if fp := m.FixedParams; fp != nil {
+			if fp.Temperature != nil && (*fp.Temperature < 0 || *fp.Temperature > 2) {
+				return fmt.Errorf("config: provider %q model %q fixed_params.temperature must be in [0, 2] (got %v)", p.ID, m.ID, *fp.Temperature)
+			}
+			if fp.TopP != nil && (*fp.TopP <= 0 || *fp.TopP > 1) {
+				return fmt.Errorf("config: provider %q model %q fixed_params.top_p must be in (0, 1] (got %v)", p.ID, m.ID, *fp.TopP)
+			}
+			if fp.MaxTokens != nil && *fp.MaxTokens < 1 {
+				return fmt.Errorf("config: provider %q model %q fixed_params.max_tokens must be >= 1 (got %v)", p.ID, m.ID, *fp.MaxTokens)
+			}
+		}
+	}
+	return nil
+}
+
 func (c *Config) Validate() error {
 	if c == nil {
 		return errors.New("config: nil config")
@@ -2591,55 +2649,8 @@ func (c *Config) Validate() error {
 		}
 	}
 	for i, p := range c.Providers {
-		if p.ID == "" {
-			return fmt.Errorf("config: providers[%d] has an empty id", i)
-		}
-		// A catalog-linked provider may leave base_url empty: the
-		// registry resolves it from the catalog entry at load. A
-		// fully-custom provider must name its own base URL.
-		if p.BaseURL == "" && p.CatalogID == "" {
-			return fmt.Errorf("config: provider %q has an empty base_url", p.ID)
-		}
-		// Region (CHECKLIST 257): same single-token rule as
-		// model regions — "" (unknown) is always valid.
-		if err := provider.ValidateRegion(p.Region); err != nil {
-			return fmt.Errorf("config: provider %q region: %w", p.ID, err)
-		}
-		// Legacy per-model prices on the provider entry itself
-		// (USD per token) must not be negative: a negative price
-		// is never a valid operator entry, and the scorer would
-		// otherwise read it as a real (impossible) cost.
-		for _, m := range p.Models {
-			if m.InputPriceUSD < 0 {
-				return fmt.Errorf("config: provider %q model %q input_price_usd must not be negative (got %v)", p.ID, m.ID, m.InputPriceUSD)
-			}
-			if m.OutputPriceUSD < 0 {
-				return fmt.Errorf("config: provider %q model %q output_price_usd must not be negative (got %v)", p.ID, m.ID, m.OutputPriceUSD)
-			}
-			// Regions (CHECKLIST 257): a declared region must
-			// be a single token — "" (unknown) is always
-			// valid, and the value is never verified against
-			// a vendor's region list (the router must not
-			// guess which regions a provider offers).
-			if err := provider.ValidateRegion(m.Region); err != nil {
-				return fmt.Errorf("config: provider %q model %q region: %w", p.ID, m.ID, err)
-			}
-			// Deployment pins (CHECKLIST 245): a pinned value
-			// is applied to every request for this model, so
-			// an out-of-range pin must fail at load, naming
-			// the field, instead of sending a nonsense value
-			// upstream on every request.
-			if fp := m.FixedParams; fp != nil {
-				if fp.Temperature != nil && (*fp.Temperature < 0 || *fp.Temperature > 2) {
-					return fmt.Errorf("config: provider %q model %q fixed_params.temperature must be in [0, 2] (got %v)", p.ID, m.ID, *fp.Temperature)
-				}
-				if fp.TopP != nil && (*fp.TopP <= 0 || *fp.TopP > 1) {
-					return fmt.Errorf("config: provider %q model %q fixed_params.top_p must be in (0, 1] (got %v)", p.ID, m.ID, *fp.TopP)
-				}
-				if fp.MaxTokens != nil && *fp.MaxTokens < 1 {
-					return fmt.Errorf("config: provider %q model %q fixed_params.max_tokens must be >= 1 (got %v)", p.ID, m.ID, *fp.MaxTokens)
-				}
-			}
+		if err := validateProviderEntry(i, p); err != nil {
+			return err
 		}
 	}
 	// Operator-configured prices (USD per 1M tokens): every entry

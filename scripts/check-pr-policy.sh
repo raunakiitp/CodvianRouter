@@ -18,7 +18,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-TEMPLATE=.github/pull_request_template.md
+TEMPLATE=""
+# GitHub accepts either casing; resolve whichever exists. A
+# $(ls a b | head -1) form would abort under set -euo pipefail when one
+# of the two names is missing, which is the normal case.
+for cand in .github/pull_request_template.md .github/PULL_REQUEST_TEMPLATE.md; do
+  if [ -f "$cand" ]; then TEMPLATE=$cand; break; fi
+done
 BODY="${1:-${PR_BODY_FILE:-}}"
 
 if [ -z "$BODY" ]; then

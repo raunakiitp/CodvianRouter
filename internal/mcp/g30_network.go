@@ -664,15 +664,3 @@ func toolResearchQuery(s *Server, args map[string]any) (map[string]any, string) 
 	}
 	return toolResult(out), ""
 }
-
-func researchTools() []g30ToolDef {
-	return []g30ToolDef{
-		{name: "research_query", desc: "Run a query against the real research API (a citations-bearing search endpoint) and pass its answer, results and citations through unchanged. Requires RESEARCH_TOKEN.", schema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"query": map[string]any{"type": "string", "description": "Research query (required)"},
-			},
-			"required": []string{"query"},
-		}, scopes: []string{ScopeReadCapabilities}, handler: toolResearchQuery},
-	}
-}

@@ -165,6 +165,12 @@ type Result struct {
 // cheapest-first default; with "priority" the declared chain order
 // stands.
 func Run(ctx context.Context, dir string, f Fixture, n int, declaredStrategy string) (Result, error) {
+	// A bench run measures a FRESH engine: the production ranker consults
+	// process-wide strategy stores (LKGP ordering, per-chain state), so a
+	// second run in the same process would inherit the first run's state
+	// and rank differently — the number would stop being reproducible.
+	// Reset them up front, exactly like a fresh CLI invocation.
+	strategy.ResetProcessState()
 	led, err := ledger.Open(filepath.Join(dir, "costbench.db"))
 	if err != nil {
 		return Result{}, err
@@ -248,6 +254,17 @@ func Run(ctx context.Context, dir string, f Fixture, n int, declaredStrategy str
 			copy(out, chain)
 			return out
 		}
+	}
+	// The arm is NAMED cheapest-first, so it must measure the cheapest
+	// ordering deterministically. Leave it on the engine default
+	// ("balanced") and the production spreading rule legitimately serves
+	// the second request from a different, pricier provider once the
+	// cheapest has served one — the arm would then describe a mixture, not
+	// its name. Declaring the "cheapest" strategy measures exactly what
+	// the arm claims; the balanced default's spreading is not this arm's
+	// subject.
+	if declaredStrategy == "" {
+		cfg.Strategy = "cheapest"
 	}
 
 	eng := router.NewEngine(clients, &ledgerSink{led: led, prices: prices}, cfg)
