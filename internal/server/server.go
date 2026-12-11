@@ -948,6 +948,14 @@ type Server struct {
 	// (LOCAL_ONLY) always checks loopback first.
 	authRelaxed bool
 	listenAddr  string
+	// G32 inbound Telegram chat bot: per-chat session history so a
+	// follow-up message in the same chat continues the conversation.
+	// turns holds the committed (user, assistant) turns per chat id;
+	// a turn is committed only after its reply was sent back to the
+	// chat — a refused turn (guardrails, budget, …) leaves nothing
+	// behind. telegramTurns is created lazily under telegramMu.
+	telegramMu    sync.Mutex
+	telegramTurns map[int64][]telegramTurn
 	// version is the release version reported by GET /openapi.json.
 	// Set by WithVersion; "" means the handler reports "0.1.0".
 	version string
@@ -2130,6 +2138,9 @@ func New(engine Engine, opts ...Option) *Server {
 	// translated to canonical OpenAI at the server edge and served
 	// through the same engine as OpenAI clients.
 	s.registerAntigravityIntakeRoutes(mux)
+	// G32: inbound Telegram chat bot webhook (dark unless
+	// telegram_bot.enabled is set in the config).
+	s.register(mux, "POST", "/api/telegram/update", s.handleTelegramUpdate)
 	// C2: WebSocket streaming endpoint.
 	s.register(mux, "GET", "/v1/ws", s.handleWebSocketChat)
 	// M9.8 A2A JSON-RPC endpoint (guard row POST /a2a).

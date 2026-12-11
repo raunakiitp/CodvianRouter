@@ -337,6 +337,17 @@ var guardRouteTable = []GuardRoute{
 	{Method: "POST", Path: "/v1beta/models/{rest...}", Tier: TierManagement, Description: "Gemini-native generateContent / streamGenerateContent — gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/chat/completions", Tier: TierManagement, Description: "Chat completions — gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/antigravity/chat/completions", Tier: TierManagement, Description: "Antigravity client intake — Antigravity-format requests translated to canonical OpenAI at the server edge. Gateway-key auth required.", Scopes: []string{"chat"}},
+	// G32 inbound Telegram chat bot webhook. The caller is
+	// Telegram's webhook delivery, not an API client: it can never
+	// present a gateway key, so this route is deliberately
+	// auth-exempt (the same deliberate public-POST carve-out as
+	// POST /oauth/token — client auth is the shared secret, not a
+	// key) and the handler verifies the X-Telegram-Bot-Api-Secret-
+	// Token header against config telegram_bot.webhook_secret with
+	// a constant-time compare BEFORE any update is accepted. The
+	// endpoint is dark (404) unless the operator set
+	// telegram_bot.enabled = true — off by default.
+	{Method: "POST", Path: "/api/telegram/update", Tier: TierManagement, Description: "Inbound Telegram chat bot webhook (G32): a verified Telegram-format update is translated to a canonical OpenAI chat completion and served through the same engine as API clients (provider selection, strategy, guardrails, cost accounting, ledger); the reply is sent back to the same Telegram chat. 404 unless telegram_bot.enabled is set in the config; every update is verified against telegram_bot.webhook_secret before any processing — the shared webhook secret, not a gateway key, is this route's credential.", AuthExempt: true},
 	// C2: WebSocket streaming endpoint — /v1/ws upgrades to WebSocket
 	// and streams chat completions over WebSocket frames. Gateway-key
 	// auth required with chat scope.

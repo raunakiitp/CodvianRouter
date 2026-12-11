@@ -2137,6 +2137,11 @@ func (c *GatewayClient) ApiApiTeamsPost(body []byte) (*APIResponse, error) {
 	return c.Do("POST", "/api/teams", body)
 }
 
+// ApiApiTelegramUpdatePost calls POST /api/telegram/update on the gateway.
+func (c *GatewayClient) ApiApiTelegramUpdatePost(body []byte) (*APIResponse, error) {
+	return c.Do("POST", "/api/telegram/update", body)
+}
+
 // ApiApiTerminalCredentialsClearPost calls POST /api/terminal-credentials/clear on the gateway.
 func (c *GatewayClient) ApiApiTerminalCredentialsClearPost(body []byte) (*APIResponse, error) {
 	return c.Do("POST", "/api/terminal-credentials/clear", body)
@@ -2970,6 +2975,7 @@ var apiWrapperIndex = map[string]string{
 	"POST /api/resilience/cooldowns":                             "ApiApiResilienceCooldownsPost",
 	"POST /api/settings/pii/preview":                             "ApiApiSettingsPiiPreviewPost",
 	"POST /api/teams":                                            "ApiApiTeamsPost",
+	"POST /api/telegram/update":                                  "ApiApiTelegramUpdatePost",
 	"POST /api/terminal-credentials/clear":                       "ApiApiTerminalCredentialsClearPost",
 	"POST /api/usage/budget":                                     "ApiApiUsageBudgetPost",
 	"POST /api/webhooks":                                         "ApiApiWebhooksPost",

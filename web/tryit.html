@@ -2126,6 +2126,16 @@ const ROUTES = [
     "bootstrap": false
   },
   {
+    "method": "POST",
+    "path": "/api/telegram/update",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Inbound Telegram chat bot webhook (G32): a verified Telegram-format update is translated to a canonical OpenAI chat completion and served through the same engine as API clients (provider selection, strategy, guardrails, cost accounting, ledger); the reply is sent back to the same Telegram chat. 404 unless telegram_bot.enabled is set in the config; every update is verified against telegram_bot.webhook_secret before any processing \u2014 the shared webhook secret, not a gateway key, is this route's credential.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
     "method": "GET",
     "path": "/v1/ws",
     "tier": "MANAGEMENT",

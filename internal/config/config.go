@@ -408,6 +408,14 @@ type Config struct {
 	// quota schedule blocks a request.
 	Webhooks []WebhookConfig `json:"webhooks,omitempty"`
 
+	// TelegramBot is the explicit operator opt-in for the inbound
+	// Telegram chat bot (G32, see telegrambot.go): Telegram-format
+	// chat updates arrive at POST /api/telegram/update, are routed
+	// through the normal chat path, and the reply is sent back to
+	// the same chat. Off by default — nil or enabled=false keeps
+	// the endpoint dark.
+	TelegramBot *TelegramBotConfig `json:"telegram_bot,omitempty"`
+
 	// Teams is the operator-configured cost centers (M5.12, see
 	// team.go): named groupings of gateway keys with an optional
 	// shared rolling 1d/7d/30d USD budget. At startup the entries
@@ -1682,6 +1690,7 @@ var knownConfigFields = map[string]bool{
 	"mcp":               true,
 	"pools":             true,
 	"key_budgets":       true,
+	"telegram_bot":      true,
 }
 
 // configAlias is Config without its MarshalJSON/UnmarshalJSON methods, so
@@ -3094,6 +3103,12 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
+	// Inbound Telegram chat bot (G32, see telegrambot.go): an
+	// enabled block must carry a webhook secret, a well-formed Bot
+	// API token and a model id — the bot never guesses any of them.
+	if err := c.TelegramBot.Validate(); err != nil {
+		return err
+	}
 	// Internal budgets (M5.11): ids unique, scope names its
 	// kind, the matching entity id is required for provider /
 	// model / pool (and must name an existing pool for pool
@@ -3893,6 +3908,13 @@ func (c *Config) Clone() *Config {
 			}
 			out.Webhooks[i] = w
 		}
+	}
+	// Deep-copy the G32 inbound Telegram bot block (pointer — a
+	// shared block would let a watcher mutate the live settings in
+	// place).
+	if c.TelegramBot != nil {
+		tb := *c.TelegramBot
+		out.TelegramBot = &tb
 	}
 	// Deep-copy the M5.11 internal budgets (plain structs — a
 	// slice copy is enough; there are no pointers or slices
