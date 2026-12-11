@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "description": "G43 quality baseline. Holds the FIRST MEASURED value of every quality metric. Each gate recomputes its metric and fails when the measurement is worse than the value here (direction per metric). A metric that could not be measured honestly is marked \"measured\": false with a reason and is never compared — no number in this file is estimated or invented.",
+  "measured_on": {
+    "commit": "1bf7e93",
+    "date_utc": "2026-12-11",
+    "host": "Windows 11 amd64, go1.27.4"
+  },
+  "metrics": {
+    "total_statement_coverage_percent": {
+      "value": 77.0,
+      "direction": "higher_is_better",
+      "unit": "%",
+      "measured": true,
+      "method": "go test -count=1 -coverprofile=<merged profile> ./... then `go tool cover -func` total line (Go 1.20+ merges all packages into one profile). Production and test statements across the whole module."
+    },
+    "mutation_killed_rate_percent": {
+      "value": null,
+      "direction": "higher_is_better",
+      "unit": "%",
+      "measured": false,
+      "reason": "gremlins v0.8.0 is not installed in the effort that produced this baseline and the local gremlins coverage-gathering phase failed on the load-sensitive TestG11BreakerHalfOpenProbeAfterReload (DEGRADED vs OPEN) while three heavy jobs ran concurrently. The gate (scripts/check-mutation.sh) installs the pinned tool and records the FIRST MEASURED rate on the runner; this entry stays unmeasured until then and is never compared.",
+      "method": "gremlins unleash --test-selection=true --timeout-max 3m over ./internal/router ./internal/strategy ./internal/compress/evalharness; killed_rate = 100*killed/(killed+survived). Same command as the G39 nightly mutation lane."
+    },
+    "deadcode_findings": {
+      "value": 54,
+      "direction": "lower_is_better",
+      "unit": "findings",
+      "measured": true,
+      "method": "staticcheck -checks=U1000 ./... (staticcheck v0.6.1 built with go1.27.4); count of lines carrying the U1000 check code."
+    },
+    "max_function_complexity": {
+      "value": 425,
+      "direction": "lower_is_better",
+      "unit": "cyclomatic",
+      "measured": true,
+      "method": "go run ./scripts/qualitymetrics complexity cmd internal (internal/quality.Complexity): 1 + one per if/for/range/non-default case/non-default select comm/&&/||, production .go files only. Worst at this baseline: (*Config).Validate in internal/config/config.go."
+    },
+    "duplication_percent": {
+      "value": 6.57,
+      "direction": "lower_is_better",
+      "unit": "%",
+      "measured": true,
+      "method": "go run ./scripts/qualitymetrics duplication cmd internal (internal/quality.Duplication): line-based clone coverage, 8-line minimum clone, whitespace-normalized lines with identifiers preserved."
+    },
+    "vuln_total_advisories": {
+      "value": 6,
+      "direction": "lower_is_better",
+      "unit": "advisories",
+      "measured": true,
+      "method": "govulncheck v1.10.0 -format json ./... ; distinct advisory IDs affecting the module graph."
+    },
+    "vuln_reachable_findings": {
+      "value": 88,
+      "direction": "lower_is_better",
+      "unit": "findings",
+      "measured": true,
+      "method": "govulncheck -format json ./... ; findings whose trace carries a function frame (the vulnerable symbol is reachable from this code)."
+    },
+    "vuln_import_only_findings": {
+      "value": 27,
+      "direction": "lower_is_better",
+      "unit": "findings",
+      "measured": true,
+      "method": "govulncheck -format json ./... ; findings whose trace stops at the module (imported but the vulnerable symbol is never reached)."
+    },
+    "generated_docs_stale_days": {
+      "value": 0,
+      "direction": "lower_is_better",
+      "unit": "days",
+      "measured": true,
+      "method": "python3 scripts/gen-api-docs.py followed by `git diff` on docs/API_REFERENCE.md, docs/llm.txt, tests/fixtures/v1/m8.21/routes.json, web/tryit.html. 0 = regeneration reproduces the committed files exactly; otherwise the age in days of the committed docs/API_REFERENCE.md."
+    },
+    "i18n_untracked_strings": {
+      "value": 0,
+      "direction": "lower_is_better",
+      "unit": "strings",
+      "measured": true,
+      "method": "python3 scripts/i18n_strings.py extract web/index.html minus the strings recorded in web/i18n/manifest.json (684 strings at this baseline). 0 = every current user-facing dashboard string is tracked."
+    }
+  },
+  "unmeasured": [
+    "vuln_by_severity"
+  ],
+  "severity_note": "vuln_by_severity (SBOM/advisory counts bucketed critical/high/medium/low) is UNMEASURED on purpose. The Go vulnerability database that govulncheck embeds carries no severity for these advisories: every OSV record's `severity` field is null and `database_specific` holds only `url` + `review_status` (verified against the raw govulncheck -format json output), and api.osv.dev returns the same record with severity null. No severity was invented to fill the bucket."
+}
