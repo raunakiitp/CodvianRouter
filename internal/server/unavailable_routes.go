@@ -134,6 +134,19 @@ func (s *Server) unavailableRoute(method, path string) http.HandlerFunc {
 	}
 }
 
+// capabilityUnavailable answers 501 feature_unavailable for an optional
+// engine capability the running engine does not implement. It is the
+// single documented 501 path for capability checks that are not part of
+// unavailableRoutes (the always-501 feature list): handlers that guard
+// an optional engine interface — the model-lockout reporter/re-enabler,
+// the terminal-credential reporter/clearer, the breaker reset — call
+// this instead of writing StatusNotImplemented inline, so every 501 in
+// production code answers from this file (the tree invariant that
+// scripts/audit-fake.sh enforces and TestUnavailableRoutesHonest reads).
+func capabilityUnavailable(w http.ResponseWriter, reason string) {
+	writeError(w, http.StatusNotImplemented, reason)
+}
+
 // registerUnavailable registers every unavailableRoutes entry.
 func (s *Server) registerUnavailable(mux *http.ServeMux) {
 	keys := make([]string, 0, len(unavailableRoutes))

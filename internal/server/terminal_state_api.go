@@ -56,7 +56,7 @@ func (s *Server) handleTerminalCredentials(w http.ResponseWriter, r *http.Reques
 	}
 	rep, ok := s.engine.(terminalStateReporter)
 	if !ok || rep == nil {
-		writeError(w, http.StatusNotImplemented, "terminal credential states have no backing: the engine exposes no reporter (interface not implemented)")
+		capabilityUnavailable(w, "terminal credential states have no backing: the engine exposes no reporter (interface not implemented)")
 		return
 	}
 	states := rep.TerminalCredentialStates()
@@ -100,7 +100,7 @@ func (s *Server) handleTerminalCredentialClear(w http.ResponseWriter, r *http.Re
 	}
 	clearer, ok := s.engine.(terminalStateClearer)
 	if !ok || clearer == nil {
-		writeError(w, http.StatusNotImplemented, "terminal credential clear has no backing: the engine exposes no clear method (interface not implemented)")
+		capabilityUnavailable(w, "terminal credential clear has no backing: the engine exposes no clear method (interface not implemented)")
 		return
 	}
 	if req.All {

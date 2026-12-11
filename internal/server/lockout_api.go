@@ -26,7 +26,7 @@ func (s *Server) handleModelLockouts(w http.ResponseWriter, r *http.Request) {
 	}
 	rep, ok := s.engine.(lockoutReporter)
 	if !ok || rep == nil {
-		writeError(w, http.StatusNotImplemented, "model lockouts have no backing: the engine exposes no lockout reporter (interface not implemented)")
+		capabilityUnavailable(w, "model lockouts have no backing: the engine exposes no lockout reporter (interface not implemented)")
 		return
 	}
 	locks := rep.ModelLockouts()
@@ -82,7 +82,7 @@ func (s *Server) handleModelLockoutReEnable(w http.ResponseWriter, r *http.Reque
 	}
 	enabler, ok := s.engine.(lockoutReEnabler)
 	if !ok || enabler == nil {
-		writeError(w, http.StatusNotImplemented, "model-lockout re-enable has no backing: the engine exposes no re-enable method (interface not implemented)")
+		capabilityUnavailable(w, "model-lockout re-enable has no backing: the engine exposes no re-enable method (interface not implemented)")
 		return
 	}
 	if !enabler.ReEnableModelLockout(req.ProviderID, req.KeyID, req.Model) {
