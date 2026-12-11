@@ -239,7 +239,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 1 of 8
-        run: go test -race -count=1 ./cmd/bench-compare ./cmd/codvian-bench ./cmd/codvian-router ./cmd/release-sbom ./internal/a2a ./internal/adaptive ./internal/apitest ./internal/autorouter ./internal/cache ./internal/growth ./scripts
+        run: go test -race -count=1 ./cmd/bench-compare ./cmd/codvian-bench ./cmd/codvian-router ./cmd/release-sbom ./internal/a2a ./internal/adaptive ./internal/apitest ./internal/autorouter ./internal/cache ./internal/growth ./internal/providerref ./scripts
 
   unit-shard-2:
     runs-on: ubuntu-24.04
