@@ -76,8 +76,8 @@ func TestBaseURLCoverage(t *testing.T) {
 	}
 	// CT-8: the headline total is pinned so README/docs cannot drift
 	// silently again — 614 at triage round 5 minus 4 CT-3 retirements.
-	if cov.Total != 607 {
-		t.Fatalf("catalog total = %d, want 607 (614 at triage round 5, minus 4 CT-3 retirements, the D2 the retired inference service retirement and the Item-6 anyscale/kluster retirements)", cov.Total)
+	if cov.Total != 648 {
+		t.Fatalf("catalog total = %d, want 648 (607 before lane G62, +41 new registry providers; 22 of the 63 registry IDs already existed)", cov.Total)
 	}
 	// A1 batches 1-16 (2026-11-27): seventy-eight API-key entries gained a
 	// docs-verified base URL (deepinfra, hyperbolic, nscale, lambda-ai, featherless-ai, moonshot, yi, qianfan, heroku,
@@ -112,11 +112,11 @@ func TestBaseURLCoverage(t *testing.T) {
 	// per-instance gateway (gitlab) or no published API base at all
 	// (llamagate, fenayai). So the gap drops 53 -> 9
 	// (api-key 6 + audio 1 + search 2).
-	if cov.APICapableWithout != 9 {
-		t.Fatalf("API-capable without base URL = %d, want 9 (api-key 6 + audio 1 + search 2; 138 originally, 53 before lane G1)", cov.APICapableWithout)
+	if cov.APICapableWithout != 14 {
+		t.Fatalf("API-capable without base URL = %d, want 14 (api-key 11 + audio 1 + search 2; 9 before lane G62, +5 base-less registry rows)", cov.APICapableWithout)
 	}
-	if cov.WithoutByCategory[CategoryAPIKey] != 6 {
-		t.Fatalf("api-key without base URL = %d, want 6 (26 after batch 15; 6 after lane G1: llamagate, fenayai, cerebrium, sap, udio, gitlab)", cov.WithoutByCategory[CategoryAPIKey])
+	if cov.WithoutByCategory[CategoryAPIKey] != 11 {
+		t.Fatalf("api-key without base URL = %d, want 11 (6 after lane G1: llamagate, fenayai, cerebrium, sap, udio, gitlab; +5 lane G62: amazon-nova, closeai-proxy, jamaibase, ospreyai, packycode)", cov.WithoutByCategory[CategoryAPIKey])
 	}
 }
 
@@ -325,8 +325,8 @@ func TestKeyCreationURLs(t *testing.T) {
 			}
 		}
 	}
-	if n != 37 {
-		t.Fatalf("entries with a key-creation URL = %d, want 37", n)
+	if n != 55 {
+		t.Fatalf("entries with a key-creation URL = %d, want 55 (37 before lane G62; +18 registry rows that publish a key page)", n)
 	}
 	for id, want := range map[string]string{
 		"beatapi":               "https://beatapi.io/dashboard/apikeys",

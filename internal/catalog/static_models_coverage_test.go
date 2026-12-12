@@ -14,7 +14,7 @@ import (
 // time covers them, and inventing IDs would breach the catalog's
 // honesty rules (see the PR for the named remainder).
 func TestStaticModelsCoverage(t *testing.T) {
-	const wantEntries = 308 // pinned: models.dev-sourced live entries carrying a list
+	const wantEntries = 309 // 308 models.dev-sourced + the lane-G62 SubQ entry (subq-savant-1.4)
 	var withModels, totalModels int
 	for _, p := range All() {
 		if len(p.Models) == 0 {

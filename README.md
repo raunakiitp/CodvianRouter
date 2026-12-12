@@ -899,7 +899,7 @@ an earlier row, and never back-filled with a guess.
 
 | Release | Providers | Models | Strategies | Routes |
 |---|---|---|---|---|
-| main (2026-12-11) | 607 | 3687 | 41 | 435 |
+| main (2026-12-12) | 648 | 3688 | 41 | 435 |
 
 - **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
 - **Models** — distinct model ids in the catalog's model data (the same
@@ -924,33 +924,33 @@ an earlier row, and never back-filled with a guess.
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
-- **71 packages with tests** (of **73** packages), **6,378 test functions** (6378 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **71 packages with tests** (of **73** packages), **6,368 test functions** (6368 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 =======
-- **71 packages with tests** (of **73** packages), **6,378 test functions** (6378 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **71 packages with tests** (of **73** packages), **6,368 test functions** (6368 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 >>>>>>> cd544ba (gap(G59): add desktop app and menu-bar tray app)
 =======
-- **72 packages with tests** (of **74** packages), **6,378 test functions** (6378 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **72 packages with tests** (of **74** packages), **6,368 test functions** (6368 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 =======
-- **72 packages with tests** (of **74** packages), **6,378 test functions** (6378 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **72 packages with tests** (of **74** packages), **6,368 test functions** (6368 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 =======
-- **71 packages with tests** (of **73** packages), **6,378 test functions** (6378 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **71 packages with tests** (of **73** packages), **6,368 test functions** (6368 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 =======
-- **71 packages with tests** (of **73** packages), **6,378 test functions** (6378 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **71 packages with tests** (of **73** packages), **6,368 test functions** (6368 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 >>>>>>> cd544ba (gap(G59): add desktop app and menu-bar tray app)
 =======
-- **72 packages with tests** (of **74** packages), **6,378 test functions** (6378 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **72 packages with tests** (of **74** packages), **6,368 test functions** (6368 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 =======
-- **72 packages with tests** (of **74** packages), **6,378 test functions** (6378 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **72 packages with tests** (of **74** packages), **6,368 test functions** (6368 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 >>>>>>> c983b6d (gap(G56): generate OpenAPI YAML from the route table)
 =======
-- **74 packages with tests** (of **76** packages), **6,378 test functions** (6378 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **74 packages with tests** (of **76** packages), **6,368 test functions** (6368 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 =======
-- **74 packages with tests** (of **76** packages), **6,378 test functions** (6378 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **74 packages with tests** (of **76** packages), **6,368 test functions** (6368 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 >>>>>>> cd544ba (gap(G59): add desktop app and menu-bar tray app)
 =======
-- **74 packages with tests** (of **76** packages), **6,378 test functions** (6378 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **74 packages with tests** (of **76** packages), **6,368 test functions** (6368 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 =======
-- **74 packages with tests** (of **76** packages), **6,378 test functions** (6378 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **74 packages with tests** (of **76** packages), **6,368 test functions** (6368 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
 >>>>>>> 06acbb8 (gap(G43): add ratchet baselines and quality gates)
 >>>>>>> 057e611 (gap(G57): generate provider reference and README visuals)
 >>>>>>> 242bbc3 (gap(G57): generate provider reference and README visuals)
