@@ -823,8 +823,8 @@ func TestConfigGuardrailsExternalValidation(t *testing.T) {
 }
 func TestConfigAgentGuardValidation(t *testing.T) {
 	base := func() *Config { return DefaultConfig(t.TempDir()) }
-	// Valid modes: off (default), monitor, block.
-	for _, m := range []string{"", "off", "monitor", "block"} {
+	// Valid modes: off (default), monitor, block, strict.
+	for _, m := range []string{"", "off", "monitor", "block", "strict"} {
 		c := base()
 		c.Guardrails = &GuardrailsConfig{AgentGuard: AgentGuardConfig{Mode: m, Patterns: []string{"a-tool"}}}
 		if err := c.Validate(); err != nil {
@@ -838,6 +838,20 @@ func TestConfigAgentGuardValidation(t *testing.T) {
 		t.Fatalf("invalid agent_guard.mode must fail Validate")
 	} else if !strings.Contains(err.Error(), "agent_guard.mode") {
 		t.Fatalf("error should name agent_guard.mode, got: %v", err)
+	}
+}
+
+// TestAgentGuardConfigStrictModeAndClientLists proves the strict mode and
+// the explicit official / third-party client lists validate.
+func TestAgentGuardConfigStrictModeAndClientLists(t *testing.T) {
+	c := DefaultConfig(t.TempDir())
+	c.Guardrails = &GuardrailsConfig{AgentGuard: AgentGuardConfig{
+		Mode:              "strict",
+		OfficialClients:   []string{"codvian-cli"},
+		ThirdPartyClients: []string{"cursor"},
+	}}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("strict mode with client lists must Validate: %v", err)
 	}
 }
 
