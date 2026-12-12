@@ -4,7 +4,8 @@
 # LIVE OpenAPI document the server itself serves from
 # internal/server/openapi.go (GET /openapi.json — auth-exempt per the
 # guard table), with a bounded case count (--max-examples 100), and
-# uploads the report as an artifact. Advisory nightly: no PR blocking.
+# uploads the report as an artifact. BLOCKING nightly: the job fails
+# when schemathesis reports any failed check or schema error.
 #
 # The gateway is local-only and auth-ON by design: unauthenticated
 # probes get 401s, which Schemathesis treats as expected 4xx behaviour —
@@ -69,16 +70,12 @@ jobs:
           echo "server did not serve /openapi.json within 60s"; cat "$G39_DIR/server.log"; exit 1
 
       - name: Run Schemathesis against the live document (bounded)
-        # ADVISORY: this workflow watches for 5xx responses and contract
-        # breaks in a nightly report; it never blocks a pull request.
-        # The first honest run measured 313 failed checks and 121 schema
-        # errors against the generated document, so a hard exit here would
-        # make the nightly permanently red and prove nothing. The step
-        # records the exit code and the measured counts into the job
-        # summary and the log artifact, and fails only when the run itself
-        # could not execute (no spec, no log).
+        # BLOCKING: this workflow validates the API contract against the
+        # live OpenAPI document. It FAILS when schemathesis finds ANY
+        # contract violations (failed checks or schema errors). The fix
+        # for each failure must be in the code or the schema, never in
+        # this workflow.
         run: |-
-          set +e
           schemathesis run "http://127.0.0.1:$G39_PORT/openapi.json" \
             --max-examples 100 \
             --report junit,har \
@@ -90,12 +87,20 @@ jobs:
             echo "schemathesis produced no log — the runner itself failed" >&2
             exit 1
           fi
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo "## Nightly Schemathesis FAILED"
+              echo ""
+              echo "Exit code: $rc"
+              echo ""
+              grep -E "failed|errors" schemathesis-run.log | tail -10
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           {
-            echo "## Nightly Schemathesis (advisory)"
+            echo "## Nightly Schemathesis PASSED"
             echo ""
-            echo "Exit code: $rc (findings do not fail the workflow)"
-            echo ""
-            grep -E "failed|errors" schemathesis-run.log | tail -5
+            echo "Exit code: 0 (0 failed checks, 0 schema errors)"
           } >> "$GITHUB_STEP_SUMMARY"
           exit 0
 

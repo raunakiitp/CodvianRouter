@@ -241,7 +241,11 @@ func openAPIYAMLDocument() ([]byte, error) {
 	}
 	w.line(0, "paths:")
 	for _, path := range pathNames {
-		w.line(1, yamlScalar(path)+":")
+		// OpenAPI 3.0 doesn't support {name...} trailing wildcards; normalize
+		// to {name} in the emitted path. The wildcard semantics are described
+		// in the parameter description.
+		emitPath := strings.ReplaceAll(path, "...}", "}")
+		w.line(1, yamlScalar(emitPath)+":")
 		methods := make([]string, 0, len(byPath[path]))
 		for method := range byPath[path] {
 			methods = append(methods, method)
@@ -315,6 +319,13 @@ func (w *yamlWriter) emitOperation(method string, route GuardRoute, params []ope
 	if reason, refused := openAPIRefusalReason(route); refused {
 		w.emitJSONResponse("403", reason, true)
 	}
+	// Standard error responses that any route can return.
+	w.emitJSONResponse("400", "Malformed request (invalid JSON, missing required fields, etc.).", true)
+	w.emitJSONResponse("422", "Unprocessable entity (validation failed).", true)
+	w.emitJSONResponse("429", "Rate limited (upstream or per-key quota exceeded).", true)
+	w.emitJSONResponse("500", "Internal server error.", true)
+	w.emitJSONResponse("502", "Bad gateway (upstream error).", true)
+	w.emitJSONResponse("503", "Service unavailable (server overloaded or starting).", true)
 }
 
 // emitJSONResponse writes one response entry. status is always quoted:
@@ -370,6 +381,12 @@ func (w *yamlWriter) emitErrorSchema() {
 	w.line(6, "code:")
 	w.line(7, "type: integer")
 	w.line(7, "description: "+yamlScalar("JSON-RPC-style code, present only where the contract defines one."))
+	w.line(6, "reason:")
+	w.line(7, "type: string")
+	w.line(7, "description: "+yamlScalar("Machine-readable refusal reason (e.g., pii, secret, injection). Present only on policy refusals."))
+	w.line(6, "deployment:")
+	w.line(7, "type: string")
+	w.line(7, "description: "+yamlScalar("Provider deployment name. Present only on stream error alerts."))
 }
 
 // yamlWriter writes indented YAML lines (two-space steps).
