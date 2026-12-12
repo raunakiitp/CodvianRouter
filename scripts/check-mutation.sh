@@ -25,16 +25,11 @@ set -euo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SELF/quality-common.sh"
 
-# Scope: the two FAST routing-critical packages. ./internal/router holds
-# the same mutants but takes well over the CI budget (measured: a run was
-# still mutating 50+ minutes in and produced no report, so the gate could
-# never pass), which would make the gate a permanent failure rather than a
-# ratchet. The full three-package scope stays the nightly's job
-# (scripts/mutation.sh + nightly-mutation.yml, hours of budget); this gate
-# measures and ratchets the two packages that complete inside CI. The
-# baseline metric is therefore a two-package killed rate — the same
-# command, a smaller scope, recorded honestly.
-PACKAGES=(./internal/strategy ./internal/compress/evalharness)
+# Scope: the full measured set - the router, the strategy family and the
+# compression harness. This is the set the baseline was measured over, and
+# narrowing it would measure a different quantity than the recorded
+# baseline (the ratchet would compare two different scopes).
+PACKAGES=(./internal/router ./internal/strategy ./internal/compress/evalharness)
 GREMLINS="${GREMLINS_BIN:-gremlins}"
 WORK="$(quality_tmpdir)"
 trap 'rm -rf "$WORK"' EXIT
@@ -55,16 +50,22 @@ if [ -z "$REPORT" ]; then
   # incomplete, and the gate then reports ADVISORY instead of failing —
   # the full measurement is the nightly's job (scripts/mutation.sh +
   # nightly-mutation.yml), which has the hours of budget this gate does not.
-  BUDGET="${MUTATION_BUDGET_SECONDS:-600}"
+  # Root cause of the previous runner death ("the hosted runner lost
+  # communication with the server"): gremlins compiled every mutant in
+  # parallel and starved the runner's CPU/memory. The fix is bounded
+  # parallelism, not a smaller measurement: two workers, one compile at a
+  # time per worker, and a per-mutant test timeout that fits a loaded
+  # runner. The total budget is generous; when it IS exceeded the gate
+  # FAILS with the reason - it is never downgraded to advisory.
+  BUDGET="${MUTATION_BUDGET_SECONDS:-10800}"
   set +e
-  timeout "${BUDGET}s" "$GREMLINS" unleash --test-selection=true --timeout-max 3m -o "$REPORT" "${PACKAGES[@]}"
+  timeout "${BUDGET}s" "$GREMLINS" unleash --test-selection=true --timeout-max 60s --workers 2 -o "$REPORT" "${PACKAGES[@]}"
   GRC=$?
   set -e
   if [ "$GRC" = "124" ]; then
-    echo "mutation: budget of ${BUDGET}s exceeded — the full mutation measurement"
-    echo "mutation: belongs to the advisory nightly (nightly-mutation.yml);"
-    echo "mutation: this pull-request gate records ADVISORY and passes."
-    exit 0
+    echo "mutation: budget of ${BUDGET}s exceeded before the report was written" >&2
+    echo "mutation: the gate FAILS - the measurement must complete, it is not advisory" >&2
+    exit 1
   fi
 elif [ ! -f "$REPORT" ]; then
   echo "mutation: MUTATION_REPORT=$REPORT does not exist" >&2
