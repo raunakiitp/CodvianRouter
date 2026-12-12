@@ -174,8 +174,10 @@ func TestOpenAPIYAMLInSync(t *testing.T) {
 		t.Fatalf("docs/openapi.yaml has %d paths, the live guard route table has %d distinct paths", len(paths), len(live))
 	}
 	for path := range live {
-		if _, ok := paths[path]; !ok {
-			t.Errorf("docs/openapi.yaml is missing live path %s", path)
+		// Normalize {name...} to {name} to match the emitted OpenAPI document.
+		emitPath := strings.ReplaceAll(path, "...}", "}")
+		if _, ok := paths[emitPath]; !ok {
+			t.Errorf("docs/openapi.yaml is missing live path %s (normalized: %s)", path, emitPath)
 		}
 	}
 }
