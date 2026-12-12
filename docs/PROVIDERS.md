@@ -8,7 +8,7 @@
 This reference is generated from the live catalog registry
 (`internal/catalog`) at generation time — one row per provider the
 catalog currently serves, re-measured on every run. The table below
-had **607 rows** when it was generated.
+had **648 rows** when it was generated.
 
 Every fact in a row comes from the catalog entry itself:
 
@@ -32,9 +32,9 @@ Every fact in a row comes from the catalog entry itself:
 
 Verification labels in this snapshot (re-measured at generation time):
 
-- `verified-from-docs`: **177** entries — base URL, auth scheme and free-tier facts checked against the provider's own official documentation.
+- `verified-from-docs`: **213** entries — base URL, auth scheme and free-tier facts checked against the provider's own official documentation.
 - `from-reference-metadata-only`: **430** entries — taken from reference metadata; base URL and auth are NOT independently verified. Treat these rows as leads, not verified facts.
-- `unverified`: **0** entries — name only — must never be routed to.
+- `unverified`: **5** entries — name only — must never be routed to.
 
 Notes:
 
@@ -82,9 +82,11 @@ Notes:
 | alibaba | api-key | bearer | https://dashscope-intl.aliyuncs.com/compatible-mode/v1 | static (49 models) | from-reference-metadata-only |
 | alibaba-cn | api-key | bearer | https://dashscope.aliyuncs.com/compatible-mode/v1 | static (71 models) | from-reference-metadata-only |
 | alibaba-token-plan | api-key | bearer | https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1 | static (28 models) | from-reference-metadata-only |
+| amazon-nova | api-key | bearer | — | none (live /v1/models at add) | unverified |
 | amazon-q | oauth | oauth | https://q.us-east-1.amazonaws.com | none (live /v1/models at add) | verified-from-docs |
 | ambient | api-key | bearer | https://api.ambient.xyz/v1 | static (9 models) | from-reference-metadata-only |
 | amd | api-key | bearer | https://developer.amd.com.cn/radeon/api/v1 | static (11 models) | from-reference-metadata-only |
+| amux | api-key | bearer | https://gateway.amux.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | anonrouter | api-key | bearer | https://api.anonrouter.ai/v1 | static (3 models) | from-reference-metadata-only |
 | ant-ling | api-key | bearer | https://api.ant-ling.com/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | anthropic | api-key | bearer | https://api.anthropic.com | static (16 models) | verified-from-docs |
@@ -94,10 +96,12 @@ Notes:
 | aoru | api-key | bearer | https://aoru.ai/api/v1 | none (live /v1/models at add) | verified-from-docs |
 | api-airforce | api-key | bearer | https://api.airforce/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | apiko | api-key | bearer | https://api.apiko.app/v1 | static (3 models) | from-reference-metadata-only |
+| apimart | api-key | bearer | https://api.apimart.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | apmix | api-key | bearer | https://api.apmix.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | arcee | api-key | bearer | https://api.arcee.ai/api/v1 | static (11 models) | from-reference-metadata-only |
 | arcee-ai | api-key | bearer | https://api.arcee.ai/api/v1 | static (11 models) | verified-from-docs |
 | assemblyai | audio | bearer | https://api.assemblyai.com/v2 | none (live /v1/models at add) | from-reference-metadata-only |
+| atlascloud | api-key | bearer | https://api.atlascloud.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | atomic-chat | api-key | bearer | http://127.0.0.1:1337/v1 | static (5 models) | from-reference-metadata-only |
 | auggie | no-auth | none | — | none (live /v1/models at add) | from-reference-metadata-only |
 | augure | api-key | bearer | https://api.augureai.ca/v1 | static (6 models) | from-reference-metadata-only |
@@ -142,6 +146,7 @@ Notes:
 | cheapest-token | api-key | bearer | https://api.cheapest-token.com/v1 | static (19 models) | from-reference-metadata-only |
 | cheapllm | api-key | bearer | https://cheapllm.shop/v1 | static (1 models) | from-reference-metadata-only |
 | chenzk | api-key | bearer | https://chenzk.top/v1 | none (live /v1/models at add) | from-reference-metadata-only |
+| cherryin | api-key | bearer | https://open.cherryin.net/v1 | none (live /v1/models at add) | verified-from-docs |
 | chutes | api-key | bearer | https://llm.chutes.ai/v1 | static (26 models) | from-reference-metadata-only |
 | clarifai | api-key | bearer | https://api.clarifai.com/v2/ext/openai/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | claude | oauth | oauth (oauth-pkce) | https://api.anthropic.com | none (live /v1/models at add) | verified-from-docs |
@@ -152,11 +157,13 @@ Notes:
 | clinepass | oauth | oauth | https://api.cline.bot/api/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | cliproxyapi | upstream-proxy | bearer | — | none (live /v1/models at add) | from-reference-metadata-only |
 | cloakapi | api-key | bearer | https://api.cloakapi.io/api/v1 | none (live /v1/models at add) | verified-from-docs |
+| closeai-proxy | api-key | bearer | — | none (live /v1/models at add) | unverified |
 | cloudcode-one | api-key | bearer | https://api.cloudcode.one/v1 | static (5 models) | from-reference-metadata-only |
 | cloudferro-sherlock | api-key | bearer | https://api-sherlock.cloudferro.com/openai/v1/ | static (5 models) | from-reference-metadata-only |
 | cloudflare-ai-gateway | api-key | bearer | https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/{provider} | static (88 models) | verified-from-docs |
 | cloudflare-playground | no-auth | none | — | none (live /v1/models at add) | from-reference-metadata-only |
 | cloudflare-workers-ai | api-key | bearer | https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1 | static (18 models) | verified-from-docs |
+| cloudgpu | api-key | bearer | https://cloudgpu.app/v1 | none (live /v1/models at add) | verified-from-docs |
 | clova-studio | api-key | x-api-key | https://clovastudio.stream.ntruss.com | none (live /v1/models at add) | verified-from-docs |
 | cluster-protocol | api-key | bearer | https://api.clusterprotocol.ai | none (live /v1/models at add) | verified-from-docs |
 | codebuddy-cn | oauth | oauth | — | none (live /v1/models at add) | from-reference-metadata-only |
@@ -168,6 +175,7 @@ Notes:
 | codex-search | search | bearer | — | none (live /v1/models at add) | from-reference-metadata-only |
 | codvian | api-key | bearer | https://api.codvian.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | cohere | api-key | bearer | https://api.cohere.com | static (19 models) | verified-from-docs |
+| cometapi | api-key | bearer | https://api.cometapi.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | comfyui | local | none | http://127.0.0.1:8188 | none (live /v1/models at add) | verified-from-docs |
 | command-code | api-key | bearer | https://api.commandcode.ai/provider/v1 | static (90 models) | from-reference-metadata-only |
 | comtegra | api-key | bearer | https://llm.comtegra.cloud/v1 | none (live /v1/models at add) | verified-from-docs |
@@ -179,10 +187,12 @@ Notes:
 | coralbricks | api-key | bearer | https://inference.coralbricks.ai/v1 | static (4 models) | from-reference-metadata-only |
 | cortecs | api-key | bearer | https://api.cortecs.ai/v1 | static (114 models) | from-reference-metadata-only |
 | coze | api-key | bearer | https://api.coze.com | none (live /v1/models at add) | from-reference-metadata-only |
+| crazyrouter | api-key | bearer | https://api.crazyrouter.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | crof | api-key | bearer | https://crof.ai/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | crossmodel | api-key | bearer | https://api.crossmodel.ai/v1 | static (78 models) | from-reference-metadata-only |
 | crusoe | api-key | bearer | https://api.inference.crusoecloud.com/v1 | static (17 models) | from-reference-metadata-only |
 | cscs | api-key | bearer | https://api.inference.cscs.ch/v1 | none (live /v1/models at add) | verified-from-docs |
+| cubence | api-key | bearer | https://api.cubence.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | cursor | oauth | oauth | https://api2.cursor.sh | none (live /v1/models at add) | verified-from-docs |
 | cursor-api | api-key | bearer | https://api.cursor.com | none (live /v1/models at add) | verified-from-docs |
 | dahl | api-key | bearer | https://inference.dahl.global/v1 | none (live /v1/models at add) | verified-from-docs |
@@ -205,11 +215,13 @@ Notes:
 | digitalocean | api-key | bearer | https://inference.do-ai.run/v1 | static (87 models) | from-reference-metadata-only |
 | dinference | api-key | bearer | https://api.dinference.com/v1 | static (3 models) | from-reference-metadata-only |
 | dit | api-key | bearer | https://api.dit.ai/v1 | none (live /v1/models at add) | from-reference-metadata-only |
+| dmxapi | api-key | bearer | https://www.dmxapi.cn/v1 | none (live /v1/models at add) | verified-from-docs |
 | docker-model-runner | local | none | http://localhost:12434/engines/v1 | none (live /v1/models at add) | verified-from-docs |
 | dothoosh | api-key | bearer | https://gateway.dothoosh.com/v1 | static (16 models) | from-reference-metadata-only |
 | doubao | api-key | bearer | https://ark.cn-beijing.volces.com/api/v3 | static (19 models) | verified-from-docs |
 | doubao-web | web-cookie | cookie | — | none (live /v1/models at add) | from-reference-metadata-only |
 | doubleword | api-key | bearer | https://api.doubleword.ai/v1 | static (18 models) | from-reference-metadata-only |
+| dreamprompting | api-key | bearer | https://dreamprompting.com/api/v1 | none (live /v1/models at add) | verified-from-docs |
 | duckduckgo-web | no-auth | none | — | none (live /v1/models at add) | from-reference-metadata-only |
 | dxnt | api-key | bearer | https://www.dxnt.com/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | ebcloud | api-key | bearer | https://maas-api.ebcloud.com/v1 | static (4 models) | from-reference-metadata-only |
@@ -230,6 +242,7 @@ Notes:
 | fastrouter | api-key | bearer | https://api.fastrouter.ai/api/v1 | static (60 models) | from-reference-metadata-only |
 | featherless-ai | api-key | bearer | https://api.featherless.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | fenayai | api-key | bearer | — | none (live /v1/models at add) | from-reference-metadata-only |
+| fenno | api-key | bearer | https://api.fenno.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | fiftyx | api-key | bearer | https://api.ai.50x.energy/v1 | static (1 models) | from-reference-metadata-only |
 | firecrawl | search | bearer | https://api.firecrawl.dev/v2 | none (live /v1/models at add) | from-reference-metadata-only |
 | fireworks | api-key | bearer | https://api.fireworks.ai/inference/v1 | static (44 models) | verified-from-docs |
@@ -261,11 +274,13 @@ Notes:
 | gitlab-duo | oauth | oauth | https://{gitlab-instance}/api/v4 | none (live /v1/models at add) | verified-from-docs |
 | gitlawb | api-key | bearer | https://api.twigpine.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | gitlawb-gmi | api-key | bearer | https://api.twigpine.com/v1 | none (live /v1/models at add) | verified-from-docs |
+| gizmo | api-key | bearer | https://api.gizmoplatforms.com/api/v1 | none (live /v1/models at add) | verified-from-docs |
 | gladia | audio | bearer | https://api.gladia.io | none (live /v1/models at add) | from-reference-metadata-only |
 | glm | api-key | bearer | https://api.z.ai/api/coding/paas/v4 | static (19 models) | verified-from-docs |
 | glm-cn | api-key | bearer | https://open.bigmodel.cn/api/anthropic | static (19 models) | verified-from-docs |
 | glmt | api-key | bearer | https://open.bigmodel.cn/api/paas/v4 | static (19 models) | verified-from-docs |
 | gmicloud | api-key | bearer | https://api.gmi-serving.com/v1 | static (17 models) | verified-from-docs |
+| gonkarouter | api-key | bearer | https://api.gonkarouter.io/v1 | none (live /v1/models at add) | verified-from-docs |
 | google-pse-search | search | bearer | https://www.googleapis.com/customsearch/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | gpt4all | local | none | http://localhost:4891/v1 | none (live /v1/models at add) | verified-from-docs |
 | graphn | api-key | bearer | https://model.graphn.ai/v1 | static (7 models) | from-reference-metadata-only |
@@ -293,6 +308,7 @@ Notes:
 | hyperbolic | api-key | bearer | https://api.hyperbolic.ai/inference/v1 | none (live /v1/models at add) | verified-from-docs |
 | ideogram | api-key | x-api-key | https://api.ideogram.ai/v2 | none (live /v1/models at add) | verified-from-docs |
 | iflytek | api-key | bearer | https://spark-api-open.xf-yun.com/v1 | none (live /v1/models at add) | verified-from-docs |
+| ifm | api-key | bearer | https://api.ifm.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | impossibl | api-key | bearer | https://api.impossibl.com/v1 | static (67 models) | from-reference-metadata-only |
 | inception | api-key | bearer | https://api.inceptionlabs.ai/v1 | static (4 models) | from-reference-metadata-only |
 | inceptron | api-key | bearer | https://api.inceptron.io/v1 | static (6 models) | from-reference-metadata-only |
@@ -300,6 +316,7 @@ Notes:
 | infer | api-key | bearer | https://infer.flow7.org/v1 | static (10 models) | from-reference-metadata-only |
 | infer-flow7 | api-key | bearer | https://infer.flow7.org/v1 | none (live /v1/models at add) | verified-from-docs |
 | inferall | api-key | bearer | https://api.inferall.ai/v1 | static (3 models) | from-reference-metadata-only |
+| inferbase | api-key | bearer | https://api.inferbase.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | inference-coop | api-key | bearer | https://gateway.inference.coop/v1 | static (8 models) | from-reference-metadata-only |
 | inference-net | api-key | bearer | https://inference.net/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | inferenceapis | api-key | bearer | https://api.inferenceapis.com/v1 | static (11 models) | from-reference-metadata-only |
@@ -309,6 +326,7 @@ Notes:
 | inferway | api-key | bearer | https://api.inferway.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | inferx | api-key | bearer | https://model.inferx.net/endpoints/v1 | static (12 models) | from-reference-metadata-only |
 | infomaniak | api-key | bearer | https://api.infomaniak.com/2/ai/${INFOMANIAK_PRODUCT_ID}/openai/v1 | static (10 models) | from-reference-metadata-only |
+| infron | api-key | bearer | https://llm.onerouter.pro/v1 | none (live /v1/models at add) | verified-from-docs |
 | inner-ai | web-cookie | cookie | — | none (live /v1/models at add) | from-reference-metadata-only |
 | internlm | api-key | bearer | https://chat.intern-ai.org.cn/api/v1 | none (live /v1/models at add) | verified-from-docs |
 | inworld | audio | bearer | https://api.inworld.ai/v1 | none (live /v1/models at add) | verified-from-docs |
@@ -318,7 +336,9 @@ Notes:
 | iteracompute | api-key | bearer | https://api.iteracompute.com/v1 | static (22 models) | from-reference-metadata-only |
 | jad-ai | api-key | bearer | https://jadai.freesrv.com/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | jalapeno | api-key | bearer | https://api.jalapeno-cloud.ai/v1 | static (17 models) | from-reference-metadata-only |
+| jamaibase | api-key | bearer | — | none (live /v1/models at add) | unverified |
 | jan | local | none | http://127.0.0.1:1337/v1 | none (live /v1/models at add) | verified-from-docs |
+| jembatanai | api-key | bearer | https://freeai.jembatanai.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | jiekou | api-key | bearer | https://api.jiekou.ai/openai | static (38 models) | from-reference-metadata-only |
 | jina-ai | api-key | bearer | https://api.jina.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | jina-reader | api-key | bearer | https://r.jina.ai | none (live /v1/models at add) | verified-from-docs |
@@ -339,6 +359,7 @@ Notes:
 | kimi-search | search | bearer | https://api.moonshot.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | kimi-web | web-cookie | cookie | — | none (live /v1/models at add) | from-reference-metadata-only |
 | kiomon | api-key | bearer | https://api.kiomon.com/v1 | none (live /v1/models at add) | verified-from-docs |
+| kiosapi | api-key | bearer | https://kiosapi.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | kiro | oauth | oauth | https://q.us-east-1.amazonaws.com | none (live /v1/models at add) | verified-from-docs |
 | kitani | api-key | bearer | https://api.kitani.ai/v1 | static (9 models) | from-reference-metadata-only |
 | klavo | api-key | bearer | https://api.klavo.ru/v1 | static (10 models) | verified-from-docs |
@@ -371,6 +392,7 @@ Notes:
 | logits | api-key | bearer | https://api.logits.com/v1 | static (2 models) | from-reference-metadata-only |
 | longcat | api-key | bearer | https://api.longcat.chat/openai | static (2 models) | from-reference-metadata-only |
 | lowrouter | api-key | bearer | https://api.lowrouter.ai/v1 | static (45 models) | from-reference-metadata-only |
+| lucidity | api-key | bearer | https://composite.lucidity.sh/v1 | none (live /v1/models at add) | verified-from-docs |
 | lucidquery | api-key | bearer | https://api.lucidquery.com/v1 | static (4 models) | from-reference-metadata-only |
 | lyceum | api-key | bearer | https://api.lyceum.technology/openai/v1 | static (9 models) | from-reference-metadata-only |
 | lynkr | api-key | bearer | http://127.0.0.1:8081/v1 | static (1 models) | from-reference-metadata-only |
@@ -378,14 +400,17 @@ Notes:
 | mallard | api-key | bearer | https://api.mallardai.co.uk/v1 | static (1 models) | from-reference-metadata-only |
 | mancer | api-key | bearer | https://neuro.mancer.tech/oai/v1 | none (live /v1/models at add) | verified-from-docs |
 | maritalk | api-key | bearer | https://chat.maritaca.ai/api | none (live /v1/models at add) | verified-from-docs |
+| martllm | api-key | bearer | https://api.martllm.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | maxai | web-cookie | cookie | — | none (live /v1/models at add) | from-reference-metadata-only |
 | megabrain | oauth | oauth | — | none (live /v1/models at add) | from-reference-metadata-only |
 | meganova | api-key | bearer | https://api.meganova.ai/v1 | static (18 models) | from-reference-metadata-only |
 | meganova-ai | api-key | bearer | https://api.meganova.ai/v1 | static (18 models) | from-reference-metadata-only |
+| meldport | api-key | bearer | https://api.meldport.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | melious | api-key | bearer | https://api.melious.ai/v1 | static (7 models) | from-reference-metadata-only |
 | meragpt | api-key | bearer | https://meragpt.com/v1 | static (1 models) | from-reference-metadata-only |
 | merge-gateway | api-key | bearer | https://api-gateway.merge.dev/v1/openai | static (221 models) | verified-from-docs |
 | meta-llama | api-key | bearer | https://api.meta.ai/v1 | static (8 models) | verified-from-docs |
+| miapi | api-key | bearer | https://api.mirapi.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | minimax | api-key | bearer | https://api.minimax.io/v1 | static (9 models) | from-reference-metadata-only |
 | minimax-cn | api-key | bearer | https://api.minimax.cn/v1 | static (9 models) | from-reference-metadata-only |
 | minimax-code | no-auth | none | — | none (live /v1/models at add) | from-reference-metadata-only |
@@ -419,6 +444,8 @@ Notes:
 | navy | api-key | bearer | https://api.navy/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | nearai | api-key | bearer | https://cloud-api.near.ai/v1 | static (59 models) | from-reference-metadata-only |
 | nebius | api-key | bearer | https://api.tokenfactory.nebius.com/v1 | static (25 models) | from-reference-metadata-only |
+| neosantara | api-key | bearer | https://api.neosantara.xyz/v1 | none (live /v1/models at add) | verified-from-docs |
+| netwrck | api-key | bearer | https://netwrck.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | neuralwatt | api-key | bearer | https://api.neuralwatt.com/v1 | static (23 models) | from-reference-metadata-only |
 | nimble-search | search | bearer | https://sdk.nimbleway.com/v2 | none (live /v1/models at add) | from-reference-metadata-only |
 | nlpcloud | api-key | bearer | https://api.nlpcloud.io/v1/gpu/ | none (live /v1/models at add) | from-reference-metadata-only |
@@ -456,8 +483,10 @@ Notes:
 | openvecta | api-key | bearer | https://api.openvecta.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | opper | api-key | bearer | https://api.opper.ai/v3/compat | static (54 models) | from-reference-metadata-only |
 | orcarouter | api-key | bearer | https://api.orcarouter.ai/v1 | static (139 models) | from-reference-metadata-only |
+| ospreyai | api-key | bearer | — | none (live /v1/models at add) | unverified |
 | outerlabs | api-key | bearer | https://api.outerlabs.ai/v1 | static (18 models) | from-reference-metadata-only |
 | ovhcloud | api-key | bearer | https://oai.endpoints.kepler.ai.cloud.ovh.net/v1 | static (19 models) | from-reference-metadata-only |
+| packycode | api-key | bearer | — | none (live /v1/models at add) | unverified |
 | parallel-search | search | bearer | https://api.parallel.ai | none (live /v1/models at add) | from-reference-metadata-only |
 | paraloncloud | api-key | bearer | https://paraloncloud.com/v1 | static (1 models) | from-reference-metadata-only |
 | parasail | api-key | bearer | https://api.parasail.io/v1 | none (live /v1/models at add) | verified-from-docs |
@@ -473,6 +502,7 @@ Notes:
 | pioneer | api-key | bearer | https://api.pioneer.ai/v1 | static (12 models) | from-reference-metadata-only |
 | plamo | api-key | bearer | https://api.platform.preferredai.jp/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | playht | audio | bearer | https://api.play.ht | none (live /v1/models at add) | from-reference-metadata-only |
+| plugsky | api-key | bearer | https://api.plugsky.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | poe | api-key | bearer | https://api.poe.com/v1 | static (139 models) | from-reference-metadata-only |
 | poe-web | web-cookie | cookie | — | none (live /v1/models at add) | from-reference-metadata-only |
 | poixe-ai | api-key | bearer | https://api.poixe.com/v1 | none (live /v1/models at add) | from-reference-metadata-only |
@@ -491,6 +521,8 @@ Notes:
 | qoder | oauth | oauth | https://api.qoder.com/api/v1/cloud | none (live /v1/models at add) | verified-from-docs |
 | qwen-cloud | api-key | bearer | https://dashscope.aliyuncs.com/compatible-mode/v1 | static (49 models) | verified-from-docs |
 | qwen-cloud-token-plan | api-key | bearer | https://dashscope.aliyuncs.com/compatible-mode/v1 | static (49 models) | verified-from-docs |
+| qwenwork | api-key | bearer | https://openapi.qwenwork.ai | none (live /v1/models at add) | verified-from-docs |
+| qwenwork-enterprise | api-key | bearer | https://openapi.qwenwork.ai | none (live /v1/models at add) | verified-from-docs |
 | rayline | api-key | bearer | https://api.rayline.ai/v1 | static (2 models) | from-reference-metadata-only |
 | recraft | api-key | bearer | https://external.api.recraft.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | reflection | api-key | bearer | https://api.reflection.ai/openai/v1 | static (1 models) | from-reference-metadata-only |
@@ -501,6 +533,8 @@ Notes:
 | replicate | api-key | bearer | https://api.replicate.com/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | requesty | api-key | bearer | https://router.requesty.ai/v1 | static (212 models) | from-reference-metadata-only |
 | rev-ai | audio | bearer | https://api.rev.ai | none (live /v1/models at add) | from-reference-metadata-only |
+| rewind | api-key | bearer | https://api.rewind.ai/v1 | none (live /v1/models at add) | verified-from-docs |
+| routerplex | api-key | bearer | https://api.routerplex.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | routeway | api-key | bearer | https://api.routeway.ai/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | routing-run | api-key | bearer | https://api.routing.run/v1 | static (3 models) | from-reference-metadata-only |
 | ruapi | api-key | bearer | https://www.ruapi.ai/v1 | static (10 models) | from-reference-metadata-only |
@@ -524,9 +558,12 @@ Notes:
 | seekai | api-key | bearer | https://seekai.cc/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | segmind | api-key | bearer | https://api.segmind.com/v1/ | none (live /v1/models at add) | from-reference-metadata-only |
 | sensenova | api-key | bearer | https://token.sensenova.cn/v1 | static (6 models) | from-reference-metadata-only |
+| septor | api-key | bearer | https://api.septorlabs.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | serper-search | search | bearer | https://google.serper.dev | none (live /v1/models at add) | from-reference-metadata-only |
+| shengsuanyun | api-key | bearer | https://router.shengsuanyun.com/api | none (live /v1/models at add) | verified-from-docs |
 | siliconflow | api-key | bearer | https://api.siliconflow.com/v1 | static (57 models) | from-reference-metadata-only |
 | siliconflow-cn | api-key | bearer | https://api.siliconflow.cn/v1 | static (39 models) | from-reference-metadata-only |
+| simplellm | api-key | bearer | https://api.simplellm.eu/v1 | none (live /v1/models at add) | verified-from-docs |
 | snowflake-cortex | api-key | bearer | https://${SNOWFLAKE_ACCOUNT}.snowflakecomputing.com/api/v2/cortex/v1 | static (25 models) | from-reference-metadata-only |
 | sokkan | api-key | bearer | https://router.sokkan.ch/v1 | static (4 models) | from-reference-metadata-only |
 | soniox | audio | bearer | https://api.soniox.com/v1 | none (live /v1/models at add) | from-reference-metadata-only |
@@ -543,8 +580,10 @@ Notes:
 | stepping-stone | api-key | bearer | https://llm.stoney-cloud.com/v1 | static (15 models) | from-reference-metadata-only |
 | subconscious | api-key | bearer | https://api.subconscious.dev/v1 | static (2 models) | from-reference-metadata-only |
 | submodel | api-key | bearer | https://llm.submodel.ai/v1 | static (9 models) | from-reference-metadata-only |
+| subq | api-key | bearer | https://api.subq.ai/v1 | static (1 models) | verified-from-docs |
 | sumopod | api-key | bearer | https://ai.sumopod.com/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | superbot-gg | api-key | bearer | https://api.superbot.gg/v1 | static (2 models) | from-reference-metadata-only |
+| synap | api-key | bearer | https://synap402.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | synthetic | api-key | bearer | https://api.synthetic.new/openai/v1 | static (7 models) | from-reference-metadata-only |
 | synthorai | api-key | bearer | https://synthorai.io/v1 | static (12 models) | from-reference-metadata-only |
 | syntx | web-cookie | cookie | — | none (live /v1/models at add) | from-reference-metadata-only |
@@ -556,6 +595,7 @@ Notes:
 | tencent | api-key | bearer | https://api.hunyuan.cloud.tencent.com/v1 | none (live /v1/models at add) | verified-from-docs |
 | tencent-aistudio-web | web-cookie | cookie | — | none (live /v1/models at add) | from-reference-metadata-only |
 | tencent-tokenhub | api-key | bearer | https://tokenhub.tencentmaas.com/v1 | static (33 models) | from-reference-metadata-only |
+| tensormesh | api-key | bearer | https://serverless.tensormesh.ai/v1 | none (live /v1/models at add) | verified-from-docs |
 | tensorx | api-key | bearer | https://api.tensorx.ai/v1 | static (25 models) | from-reference-metadata-only |
 | tenstorrent | api-key | bearer | https://console.tenstorrent.com/v1 | static (4 models) | from-reference-metadata-only |
 | the-grid-ai | api-key | bearer | https://api.thegrid.ai/v1 | static (17 models) | from-reference-metadata-only |
@@ -603,6 +643,7 @@ Notes:
 | v0-vercel | api-key | bearer | https://api.v0.dev/v1 | none (live /v1/models at add) | from-reference-metadata-only |
 | v0-vercel-web | web-cookie | cookie | — | none (live /v1/models at add) | from-reference-metadata-only |
 | vancine | api-key | bearer | https://vancine.com/v1 | static (8 models) | from-reference-metadata-only |
+| vectoree | api-key | bearer | https://vectoree.ai/api/v1 | none (live /v1/models at add) | verified-from-docs |
 | venice | api-key | bearer | https://api.venice.ai/api/v1 | static (128 models) | verified-from-docs |
 | venice-web | web-cookie | cookie | — | none (live /v1/models at add) | from-reference-metadata-only |
 | veoaifree-web | no-auth | none | — | none (live /v1/models at add) | from-reference-metadata-only |
