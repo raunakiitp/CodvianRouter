@@ -61,9 +61,9 @@ func TestA1Batch1EntriesFilled(t *testing.T) {
 // Update these numbers in the same commit that changes the catalog,
 // with the reason in the commit message.
 func TestCatalogShapePins(t *testing.T) {
-	const wantTotal = 607 // 609 before the Item-6 anyscale/kluster retirements
+	const wantTotal = 648 // 607 before lane G62; +41 new registry providers (22 of the 63 registry IDs already existed and were left untouched)
 	nilByCategory := map[Category]int{
-		CategoryAPIKey:        6, // 105 originally; 99 after A1 batch 1; 98 after D2; 92 after batch 2; 87 after batch 3; 84 after batch 4; 79 after batch 5; 75 after batch 6; 71 after batch 7; 69 after batch 8; 64 after batch 9; 60 after batch 10; 58 after batch 11; 55 after batch 12; 52 after batch 13; 50 after batch 14; 26 after batch 15; 6 after lane G1 (20 filled; llamagate, fenayai, cerebrium, sap, udio, gitlab remain with no single provider-owned base)
+		CategoryAPIKey:        11, // 105 originally; 99 after A1 batch 1; 98 after D2; 92 after batch 2; 87 after batch 3; 84 after batch 4; 79 after batch 5; 75 after batch 6; 71 after batch 7; 69 after batch 8; 64 after batch 9; 60 after batch 10; 58 after batch 11; 55 after batch 12; 52 after batch 13; 50 after batch 14; 26 after batch 15; 6 after lane G1 (20 filled; llamagate, fenayai, cerebrium, sap, udio, gitlab remain with no single provider-owned base); 11 after lane G62 (+5: amazon-nova, closeai-proxy, jamaibase, ospreyai, packycode publish no base URL of their own)
 		CategoryWebCookie:     37,
 		CategoryOAuth:         15, // 28 originally; 15 after the A3 item 7 batch (13 docs-verified fills; the 15 that remain have no documented base in their own docs)
 		CategorySearch:        2,  // 21 originally; 17 after batch 16 (exa, x-search, perplexity, kimi-search); 2 after lane G1 (15 filled; codex-search is web-only, searxng-search is self-hosted)

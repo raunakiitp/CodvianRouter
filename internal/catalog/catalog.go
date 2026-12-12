@@ -605,6 +605,17 @@ func allIncludingRetired() []Provider {
 		byID[p.ID] = len(out)
 		out = append(out, p.Clone())
 	}
+	// Lane G62 (2026-12-11): the new registry providers, appended after
+	// the additional set. Like additionalProviders, a registry row never
+	// shadows an existing ID — the 13 registry IDs already live when this
+	// lane started stay untouched.
+	for _, p := range registryG62Providers {
+		if _, ok := byID[p.ID]; ok {
+			continue // never shadow an existing ID
+		}
+		byID[p.ID] = len(out)
+		out = append(out, p.Clone())
+	}
 	// Key-creation links (G7, parity tracker Area 3): fill KeyCreationURL
 	// from the seed map where the entry records none. The fill
 	// runs last so it covers reference, verified-only, triage and
