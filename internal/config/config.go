@@ -1108,12 +1108,25 @@ type GuardrailsConfig struct {
 
 // AgentGuardConfig is the persisted shape of the A8.4 agent guard.
 type AgentGuardConfig struct {
-	// Mode is "off" (default), "monitor" or "block". Anything else
-	// is rejected at config load.
+	// Mode is "off" (default), "monitor", "block" or "strict".
+	// Anything else is rejected at config load. block refuses known
+	// third-party agent clients; strict additionally refuses
+	// unidentified clients (official clients only).
 	Mode string `json:"mode,omitempty"`
 	// Patterns is the operator-supplied case-insensitive substring
 	// list matched against User-Agent and X-Codvian-App.
 	Patterns []string `json:"patterns,omitempty"`
+	// OfficialClients is an explicit allowlist of this product's own
+	// client identifiers (exact, case-insensitive token match against
+	// the User-Agent product tokens and SDK headers). Empty uses the
+	// checked-in default list. The list is explicit — never a fuzzy
+	// pattern — so no ordinary client is misclassified official.
+	OfficialClients []string `json:"official_clients,omitempty"`
+	// ThirdPartyClients is an explicit list of known third-party
+	// agent-client identifiers (exact, case-insensitive token match).
+	// Empty uses the checked-in default list. Any client matching
+	// neither list is "unidentified".
+	ThirdPartyClients []string `json:"third_party_clients,omitempty"`
 }
 
 // CustomPatternConfig is the persisted shape of one operator
@@ -2584,7 +2597,7 @@ func (c *Config) Validate() error {
 	// unknown kind, a duplicate id or an unknown mode fails at
 	// load, naming the field, instead of failing at startup or
 	// silently doing nothing.
-	if c.Guardrails != nil && (len(c.Guardrails.External) > 0 || len(c.Guardrails.DisabledTypes) > 0 || len(c.Guardrails.CustomPatterns) > 0 || c.Guardrails.ResponseGuardMode != "" || c.Guardrails.AgentGuard.Mode != "" || len(c.Guardrails.AgentGuard.Patterns) > 0) {
+	if c.Guardrails != nil && (len(c.Guardrails.External) > 0 || len(c.Guardrails.DisabledTypes) > 0 || len(c.Guardrails.CustomPatterns) > 0 || c.Guardrails.ResponseGuardMode != "" || c.Guardrails.AgentGuard.Mode != "" || len(c.Guardrails.AgentGuard.Patterns) > 0 || len(c.Guardrails.AgentGuard.OfficialClients) > 0 || len(c.Guardrails.AgentGuard.ThirdPartyClients) > 0) {
 		gc := guardrails.Config{}
 		gc.DisabledTypes = append([]string(nil), c.Guardrails.DisabledTypes...)
 		for _, e := range c.Guardrails.External {
@@ -2601,11 +2614,11 @@ func (c *Config) Validate() error {
 		default:
 			return fmt.Errorf("config: guardrails.response_guard_mode must be \"redact\", \"warn\" or \"block\" (got %q)", c.Guardrails.ResponseGuardMode)
 		}
-		// A8.4 agent guard mode: off (default) / monitor / block.
+		// A8.4 agent guard mode: off (default) / monitor / block / strict.
 		switch c.Guardrails.AgentGuard.Mode {
-		case "", "off", "monitor", "block":
+		case "", "off", "monitor", "block", "strict":
 		default:
-			return fmt.Errorf("config: guardrails.agent_guard.mode must be \"off\", \"monitor\" or \"block\" (got %q)", c.Guardrails.AgentGuard.Mode)
+			return fmt.Errorf("config: guardrails.agent_guard.mode must be \"off\", \"monitor\", \"block\" or \"strict\" (got %q)", c.Guardrails.AgentGuard.Mode)
 		}
 		seenIDs := map[string]bool{}
 		for i, p := range c.Guardrails.CustomPatterns {
