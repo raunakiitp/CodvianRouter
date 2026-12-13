@@ -276,6 +276,7 @@ var openAPIHTMLResponses = map[string]bool{
 	"GET /dashboard":                          true,
 	"GET /admin/provider/login/callback":      true,
 	"GET /dashboard/settings/modality-bridge": true, // serves the dashboard SPA (handleDashboard)
+	"GET /dashboard/quota/{provider}":         true, // self-contained server-rendered operator page: every answer is HTML
 }
 
 // openAPIFormRoutes lists the OAuth2 token operations. RFC 6749 defines
