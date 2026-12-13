@@ -28,6 +28,8 @@ import (
 	"strings"
 
 	"github.com/raunakiitp/codvian-router/internal/oauth"
+
+	"errors"
 )
 
 // oauthIssuer returns this server's OAuth issuer, creating it on
@@ -294,8 +296,25 @@ func oauthTokenParams(r *http.Request) map[string]string {
 	return out
 }
 
+// oauthGrants is the single source both the token handler and the
+// OpenAPI document consume: each supported grant maps to its required
+// form fields. The handler walks this map and the generator emits the
+// schema's enum/required lists from it, so the wire schema cannot
+// drift from what the handler accepts.
+var oauthGrants = map[string][]string{
+	"authorization_code": {"grant_type", "code", "client_id", "redirect_uri", "code_verifier"},
+	"refresh_token":      {"grant_type", "refresh_token", "client_id"},
+}
+
 func oauthTokenError(w http.ResponseWriter, code, desc string) {
-	writeJSON(w, http.StatusBadRequest, map[string]string{"error": code, "error_description": desc})
+	oauthTokenErrorStatus(w, http.StatusBadRequest, code, desc)
+}
+
+// oauthTokenErrorStatus writes an RFC 6749 section 5.2 error with an
+// explicit HTTP status (invalid_client is 401; every other token
+// error stays 400).
+func oauthTokenErrorStatus(w http.ResponseWriter, status int, code, desc string) {
+	writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
 }
 
 // handleOAuthToken serves POST /oauth/token (AuthExempt — it is
@@ -315,33 +334,49 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := oauthTokenParams(r)
-	switch p["grant_type"] {
-	case "authorization_code":
-		if p["code"] == "" || p["client_id"] == "" || p["redirect_uri"] == "" || p["code_verifier"] == "" {
-			oauthTokenError(w, "invalid_request", "authorization_code requires code, client_id, redirect_uri and code_verifier")
+	required, supported := oauthGrants[p["grant_type"]]
+	if !supported {
+		if p["grant_type"] == "" {
+			oauthTokenError(w, "invalid_request", "grant_type is required")
 			return
 		}
+		oauthTokenError(w, "unsupported_grant_type", "grant_type "+p["grant_type"]+" is not supported")
+		return
+	}
+	for _, field := range required {
+		if p[field] == "" {
+			oauthTokenError(w, "invalid_request", "the "+p["grant_type"]+" grant requires "+strings.Join(required, ", "))
+			return
+		}
+	}
+	switch p["grant_type"] {
+	case "authorization_code":
 		resp, err := iss.ExchangeCode(p["code"], p["client_id"], p["redirect_uri"], p["code_verifier"], p["client_secret"])
 		if err != nil {
-			oauthTokenError(w, "invalid_grant", err.Error())
+			s.oauthTokenGrantError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
 	case "refresh_token":
-		if p["refresh_token"] == "" || p["client_id"] == "" {
-			oauthTokenError(w, "invalid_request", "refresh_token requires refresh_token and client_id")
-			return
-		}
 		resp, err := iss.RefreshToken(p["refresh_token"], p["client_id"], p["client_secret"])
 		if err != nil {
-			oauthTokenError(w, "invalid_grant", err.Error())
+			s.oauthTokenGrantError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
-	case "":
-		oauthTokenError(w, "invalid_request", "grant_type is required")
+	}
+}
+
+// oauthTokenGrantError maps an issuer grant error to its RFC 6749
+// section 5.2 response: client-authentication failures are
+// invalid_client with HTTP 401; a bad or expired code / refresh token
+// presented by a KNOWN client stays invalid_grant with HTTP 400.
+func (s *Server) oauthTokenGrantError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, oauth.ErrUnknownClient), errors.Is(err, oauth.ErrInvalidClientCredentials):
+		oauthTokenErrorStatus(w, http.StatusUnauthorized, "invalid_client", err.Error())
 	default:
-		oauthTokenError(w, "unsupported_grant_type", "grant_type "+p["grant_type"]+" is not supported")
+		oauthTokenErrorStatus(w, http.StatusBadRequest, "invalid_grant", err.Error())
 	}
 }
 

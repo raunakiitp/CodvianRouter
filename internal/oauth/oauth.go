@@ -177,6 +177,14 @@ type revokedEntry struct {
 // and refresh tokens persist to <data-dir>/oauth.json (0600)
 // whenever a data dir is configured. With no data dir everything
 // is in-memory and tokens die with the process.
+// RFC 6749 section 5.2 client-authentication failures. The token
+// endpoint maps these to invalid_client with HTTP 401; everything
+// else about a grant stays invalid_grant with HTTP 400.
+var (
+	ErrUnknownClient            = errors.New("oauth: unknown client_id")
+	ErrInvalidClientCredentials = errors.New("oauth: invalid client credentials")
+)
+
 type Issuer struct {
 	mu      sync.Mutex
 	file    string // "" = in-memory only
@@ -514,6 +522,18 @@ func (iss *Issuer) authenticateClient(client *Client, secret string) bool {
 func (iss *Issuer) ExchangeCode(code, clientID, redirectURI, verifier, secret string) (*TokenResponse, error) {
 	iss.mu.Lock()
 	defer iss.mu.Unlock()
+	// Client authentication comes FIRST (RFC 6749 section 4.1.3
+	// ordering; section 5.2 maps client failures to invalid_client /
+	// 401). Checking the client before consuming the code also stops
+	// an attacker from burning a legitimate client's single-use code
+	// by presenting it with their own client_id.
+	client, ok := iss.clients[clientID]
+	if !ok {
+		return nil, ErrUnknownClient
+	}
+	if !iss.authenticateClient(client, secret) {
+		return nil, ErrInvalidClientCredentials
+	}
 	hash := sha256Hex(code)
 	ac, ok := iss.codes[hash]
 	delete(iss.codes, hash)
@@ -529,13 +549,6 @@ func (iss *Issuer) ExchangeCode(code, clientID, redirectURI, verifier, secret st
 	if !VerifyCodeChallenge(ac.Challenge, ac.Method, verifier) {
 		return nil, errors.New("oauth: code_verifier does not match the code_challenge")
 	}
-	client, ok := iss.clients[clientID]
-	if !ok {
-		return nil, errors.New("oauth: unknown client_id")
-	}
-	if !iss.authenticateClient(client, secret) {
-		return nil, errors.New("oauth: invalid client credentials")
-	}
 	return iss.mintLocked(client, ac.Scopes)
 }
 
@@ -545,6 +558,16 @@ func (iss *Issuer) ExchangeCode(code, clientID, redirectURI, verifier, secret st
 func (iss *Issuer) RefreshToken(refresh, clientID, secret string) (*TokenResponse, error) {
 	iss.mu.Lock()
 	defer iss.mu.Unlock()
+	// Client authentication first (see ExchangeCode): the refresh
+	// token is not consumed for a client-authentication failure, and
+	// client failures map to invalid_client / 401.
+	client, ok := iss.clients[clientID]
+	if !ok {
+		return nil, ErrUnknownClient
+	}
+	if !iss.authenticateClient(client, secret) {
+		return nil, ErrInvalidClientCredentials
+	}
 	hash := sha256Hex(refresh)
 	rt, ok := iss.refresh[hash]
 	delete(iss.refresh, hash)
@@ -561,13 +584,6 @@ func (iss *Issuer) RefreshToken(refresh, clientID, secret string) (*TokenRespons
 	}
 	if rt.ClientID != clientID {
 		return nil, errors.New("oauth: refresh_token does not belong to this client")
-	}
-	client, ok := iss.clients[clientID]
-	if !ok {
-		return nil, errors.New("oauth: unknown client_id")
-	}
-	if !iss.authenticateClient(client, secret) {
-		return nil, errors.New("oauth: invalid client credentials")
 	}
 	resp, err := iss.mintLocked(client, rt.Scopes)
 	if err != nil {
