@@ -45,6 +45,14 @@ func (e *Engine) SetSessionLimits(s sessionLimitSource) {
 	e.sessionLimits = s
 }
 
+// SessionLimitsInstalled reports whether a subscription session-limit
+// tracker is installed on this engine. It is the wiring probe: main
+// installs the production tracker at startup, and with no tracker
+// installed both the recording and the credential filter are no-ops.
+func (e *Engine) SessionLimitsInstalled() bool {
+	return e.sessionLimitsFor() != nil
+}
+
 // sessionLimitsFor returns the installed tracker (nil when none).
 func (e *Engine) sessionLimitsFor() sessionLimitSource {
 	e.mu.Lock()
