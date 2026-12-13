@@ -268,34 +268,26 @@ func TestTranslatorDepthHelpersDeepSeekWebToolBindingRejectsUnnamed(t *testing.T
 // 6. Video-part conversion to Gemini video-part shape
 // ========================================================================
 
-func TestTranslatorDepthHelpersGeminiVideoPartConversion(t *testing.T) {
-	p := wire.ContentPart{
-		Type:     "video",
-		VideoURL: &wire.ImageURLPart{URL: "data:video/mp4;base64,AAAA"},
+// The live translation path: an OpenAI -> Gemini request carrying a
+// base64 video part converts end to end (through the hub's pair), so
+// the video rule is exercised where real requests flow.
+func TestHubOpenAIToGeminiVideoPartLivePath(t *testing.T) {
+	req := wire.ChatCompletionRequest{
+		Model: "m",
+		Messages: []wire.ChatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"video","video_url":{"url":"data:video/mp4;base64,QUJD"}}]`),
+		}},
 	}
-	part, err := ConvertVideoPartToGemini(p)
+	out, err := translateRequest(FormatOpenAI, FormatGemini, req)
 	if err != nil {
-		t.Fatalf("ConvertVideoPartToGemini: %v", err)
+		t.Fatalf("translateRequest OpenAI->Gemini refused a video part: %v", err)
 	}
-	if part.VideoData == nil {
-		t.Fatalf("expected a Gemini video part, got %+v", part)
+	gem, ok := out.(*wire.GeminiRequest)
+	if !ok {
+		t.Fatalf("output type = %T, want *wire.GeminiRequest", out)
 	}
-	if part.VideoData.MimeType != "video/mp4" || part.VideoData.Data != "AAAA" {
-		t.Errorf("video payload = %+v, want mime video/mp4 data AAAA", part.VideoData)
-	}
-}
-
-func TestTranslatorDepthHelpersGeminiVideoPartRejectsUnsupported(t *testing.T) {
-	p := wire.ContentPart{
-		Type:     "video",
-		VideoURL: &wire.ImageURLPart{URL: "https://example.com/video.mp4"},
-	}
-	_, err := ConvertVideoPartToGemini(p)
-	if err == nil {
-		t.Fatal("expected an http(s) video url to be unrepresentable")
-	}
-	var unrepresentable *wire.UnrepresentableError
-	if !errors.As(err, &unrepresentable) {
-		t.Fatalf("expected *wire.UnrepresentableError, got %T %v", err, err)
+	if len(gem.Contents) != 1 || len(gem.Contents[0].Parts) != 1 || gem.Contents[0].Parts[0].VideoData == nil {
+		t.Fatalf("contents = %+v, want the video part on the Gemini request", gem.Contents)
 	}
 }

@@ -317,31 +317,8 @@ func BindDeepSeekWebTools(systemPrompt string, tools []wire.ToolDefinition) (str
 }
 
 // ========================================================================
-// 6. Video-part conversion to Gemini video-part shape
-// ========================================================================
-
-// ConvertVideoPartToGemini converts one OpenAI content part of type
-// "video" into a Gemini video part carrying base64 video data. The video
-// url must be a base64 data: url; arbitrary http(s) urls and missing
-// payloads are unrepresentable on the Gemini wire and return
-// *wire.UnrepresentableError.
-func ConvertVideoPartToGemini(p wire.ContentPart) (wire.GeminiPart, error) {
-	if p.Type != "video" || p.VideoURL == nil || strings.TrimSpace(p.VideoURL.URL) == "" {
-		return wire.GeminiPart{}, &wire.UnrepresentableError{Reason: "translate: video part has no video url"}
-	}
-	url := strings.TrimSpace(p.VideoURL.URL)
-	if !strings.HasPrefix(url, "data:") {
-		return wire.GeminiPart{}, &wire.UnrepresentableError{Reason: fmt.Sprintf("translate: video url %q is not a base64 data url", url)}
-	}
-	rest := strings.TrimPrefix(url, "data:")
-	semi := strings.Index(rest, ";base64,")
-	if semi < 0 {
-		return wire.GeminiPart{}, &wire.UnrepresentableError{Reason: fmt.Sprintf("translate: video url %q is not a base64 data url", url)}
-	}
-	mimeType := rest[:semi]
-	data := rest[semi+len(";base64,"):]
-	if strings.TrimSpace(data) == "" {
-		return wire.GeminiPart{}, &wire.UnrepresentableError{Reason: fmt.Sprintf("translate: video url %q has empty video data", url)}
-	}
-	return wire.GeminiPart{VideoData: &wire.GeminiVideoData{MimeType: mimeType, Data: data}}, nil
-}
+// (6. Video-part conversion moved into internal/wire as
+// VideoPartToGeminiPart and wired into ConvertGeminiRequest's parts
+// switch: the OpenAI -> Gemini request conversion now ACCEPTS a
+// base64 "video" part instead of refusing it, so the rule lives on
+// the live path rather than in a dead helper here.)
