@@ -753,17 +753,47 @@ jobs:
       - name: Dead-code ratchet (staticcheck U1000)
         run: bash scripts/check-deadcode.sh
 
+  mutation-plan:
+    # The FULL measured scope (internal/router, internal/strategy,
+    # internal/compress/evalharness), split into jobs that can each
+    # finish inside a hosted runner. A large package is split by FILE
+    # GROUPS: each bucket runs the package with the other buckets'
+    # files excluded, so the union of the jobs is the whole package —
+    # the scope is never reduced, only distributed.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Plan the mutation matrix (buckets over the full scope)
+        id: plan
+        run: bash scripts/mutation-plan.sh 12 plan.json gh >> "$GITHUB_OUTPUT"
+
+      - name: Upload the plan (the combine step verifies every job report)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: mutation-plan
+          path: plan.json
+
   mutation-gate:
+    needs: mutation-plan
     env:
-      # The measurement runs the full package scope with bounded
-      # parallelism (see scripts/check-mutation.sh): two mutant workers, one
-      # compile at a time each, and a per-mutant test timeout that fits a
-      # loaded runner. The budget is generous; exceeding it FAILS the gate.
-      MUTATION_BUDGET_SECONDS: "10800"
+      # Bounded parallelism on every job: two mutant workers, two
+      # compiles at a time, a per-mutant test timeout that fits a
+      # loaded runner. Each job's budget is sized to finish; exceeding
+      # it FAILS that job (never advisory).
+      MUTATION_BUDGET_SECONDS: "5400"
+      MUTATION_WORKERS: "2"
       GOMAXPROCS: "2"
       GOFLAGS: "-buildvcs=false -p=2"
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.mutation-plan.outputs.matrix) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
+    timeout-minutes: 150
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -777,7 +807,41 @@ jobs:
       - name: Install gremlins (pinned mutation tool, same pin as G39)
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
 
-      - name: Mutation ratchet (gremlins killed rate)
+      - name: Measure ${{ matrix.name }}
+        run: bash scripts/mutation-package.sh "mutation-report-${{ matrix.name }}.json" "${{ matrix.package }}" "${{ matrix.exclude }}"
+
+      - name: Upload the ${{ matrix.name }} report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: mutation-report-${{ matrix.name }}
+          path: mutation-report-${{ matrix.name }}.json
+
+  mutation-ratchet:
+    needs: [mutation-plan, mutation-gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download every per-job report
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          path: mutation-reports
+
+      - name: Flatten the downloaded reports
+        run: |
+          mkdir -p combined
+          find mutation-reports -name 'mutation-report-*.json' -exec cp {} combined/ \;
+          find mutation-reports -name 'plan.json' -exec cp {} combined/ \;
+          ls -1 combined
+
+      - name: Combine (fails when any job report is missing or outside its bucket)
+        run: bash scripts/mutation-combine.sh combined combined/plan.json combined/mutation-combined.json
+
+      - name: Mutation ratchet (killed rate vs the recorded baseline)
+        env:
+          MUTATION_REPORT: combined/mutation-combined.json
         run: bash scripts/check-mutation.sh
 
   docs-sync-gate:
