@@ -200,6 +200,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "409":
+          description: "Bootstrap already complete: a gateway key already exists."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /admin/budget-templates:
     get:
       summary: Lists named, reusable per-key budget templates. A template names a set of budget limits; applying one writes a real, enforced key-budgets row. Gateway-key auth required.
@@ -2833,57 +2839,57 @@ paths:
         "200":
           description: Successful response.
           content:
-            application/json:
+            text/html:
               schema:
-                type: object
+                type: string
         "401":
           description: Missing or invalid gateway key.
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "403":
           description: "Request did not originate from loopback: LOCAL_ONLY routes are reachable only from the local machine."
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "422":
           description: Unprocessable entity (validation failed).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "429":
           description: Rate limited (upstream or per-key quota exceeded).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "500":
           description: Internal server error.
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "502":
           description: Bad gateway (upstream error).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "503":
           description: Service unavailable (server overloaded or starting).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
   /admin/restart:
     post:
       summary: "Graceful restart: answers 202, stops the HTTP server, flushes caches, then starts a replacement process (under the tray supervisor: exits with the restart code and the supervisor relaunches the gateway; unsupervised: re-launches the same binary with the same arguments). 503 when the process has no restart hook."
@@ -4822,6 +4828,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -4939,6 +4951,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -5055,6 +5073,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -8288,6 +8312,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -8567,6 +8597,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -11085,6 +11121,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -11329,6 +11371,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -11520,6 +11568,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -12537,6 +12591,65 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
   /api/resilience/cooldowns:
+    delete:
+      summary: Clears one model's cooldown-mode override so it inherits the global mode again; idempotent — a model with no override still answers 200. The model id uses the multi-segment wildcard because model ids contain a slash. Management auth (admin scope) required.
+      tags:
+        - MANAGEMENT
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing or invalid gateway key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Gateway key authenticated but lacks a required scope (admin).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
     post:
       summary: Sets one model's cooldown mode (hard / soft-demote); an empty mode is 400 — clearing an override is DELETE /api/resilience/cooldowns/{model...}. Management auth (admin scope) required.
       tags:
@@ -15076,6 +15189,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          description: The inbound Telegram chat bot is disabled (telegram_bot.enabled is false in the config).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/telemetry/model-latency-stats:
     get:
       summary: Per-(provider, model) measured latency percentiles p50/p95/p99 from recorded request samples, with sample counts; optional ?provider= / ?model= exact-match filters. Read-only counts and latencies, no keys, no message content.
@@ -15089,6 +15208,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -15986,45 +16111,45 @@ paths:
         "200":
           description: Successful response.
           content:
-            application/json:
+            text/html:
               schema:
-                type: object
+                type: string
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "422":
           description: Unprocessable entity (validation failed).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "429":
           description: Rate limited (upstream or per-key quota exceeded).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "500":
           description: Internal server error.
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "502":
           description: Bad gateway (upstream error).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "503":
           description: Service unavailable (server overloaded or starting).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
   /dashboard/audit:
     get:
       summary: "Audit feed: guard-denial counts (live counters), key-lifecycle events, management POSTs, and the MCP tool-call audit join — counts + redacted identifiers only, no prompts, no keys, no message content. Management auth (admin scope) required."
@@ -16681,6 +16806,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "409":
+          description: "The operator password is already set: use POST /dashboard/auth/change to change it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /dashboard/auth/totp/backup-codes:
     post:
       summary: Regenerates single-use backup codes. Requires a valid session and current password.
@@ -17089,6 +17220,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17138,6 +17275,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17187,6 +17330,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17236,6 +17385,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17285,6 +17440,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17334,6 +17495,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17449,6 +17616,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17498,6 +17671,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17547,6 +17726,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17596,6 +17781,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17645,6 +17836,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17694,6 +17891,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17809,6 +18012,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17924,6 +18133,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17973,6 +18188,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18022,6 +18243,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18071,6 +18298,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18120,6 +18353,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18169,6 +18408,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18284,6 +18529,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18333,6 +18584,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18448,6 +18705,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18563,6 +18826,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18678,6 +18947,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18861,6 +19136,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18910,6 +19191,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18959,6 +19246,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19008,6 +19301,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19057,6 +19356,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19106,6 +19411,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19920,6 +20231,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19969,6 +20286,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20093,6 +20416,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20142,6 +20471,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20258,6 +20593,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20307,6 +20648,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20356,6 +20703,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20405,6 +20758,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20454,6 +20813,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20569,6 +20934,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20691,6 +21062,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20740,6 +21117,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20789,6 +21172,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20838,6 +21227,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20887,6 +21282,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20936,6 +21337,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20985,6 +21392,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21034,6 +21447,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21083,6 +21502,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21132,6 +21557,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21247,6 +21678,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21296,6 +21733,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21345,6 +21788,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21460,6 +21909,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21649,6 +22104,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21698,6 +22159,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21747,6 +22214,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21796,6 +22269,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21845,6 +22324,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -22248,12 +22733,19 @@ paths:
         - MANAGEMENT
       x-auth-exempt: true
       requestBody:
-        required: false
-        description: JSON request body; the route summary and docs/API_REFERENCE.md carry the shape.
+        required: true
+        description: Form-encoded request body per RFC 6749 section 4.3 (grant_type and friends); the route summary carries the fields.
         content:
-          application/json:
+          application/x-www-form-urlencoded:
             schema:
               type: object
+              properties:
+                token:
+                  type: string
+                  description: The token to revoke (RFC 7009).
+                  minLength: 1
+              required:
+                - token
       responses:
         "200":
           description: Successful response.
@@ -22266,37 +22758,37 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "422":
           description: Unprocessable entity (validation failed).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "429":
           description: Rate limited (upstream or per-key quota exceeded).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "500":
           description: Internal server error.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "502":
           description: Bad gateway (upstream error).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "503":
           description: Service unavailable (server overloaded or starting).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
   /oauth/token:
     post:
       summary: "OAuth 2.0 token endpoint: authorization_code (PKCE) and refresh_token grants; issues HS256 JWT access tokens (1h) + rotating refresh tokens (30d). No gateway key — client authentication is the code_verifier and the client secret."
@@ -22304,12 +22796,19 @@ paths:
         - MANAGEMENT
       x-auth-exempt: true
       requestBody:
-        required: false
-        description: JSON request body; the route summary and docs/API_REFERENCE.md carry the shape.
+        required: true
+        description: Form-encoded request body per RFC 6749 section 4.3 (grant_type and friends); the route summary carries the fields.
         content:
-          application/json:
+          application/x-www-form-urlencoded:
             schema:
               type: object
+              properties:
+                grant_type:
+                  type: string
+                  description: OAuth2 grant type (authorization_code, refresh_token).
+                  minLength: 1
+              required:
+                - grant_type
       responses:
         "200":
           description: Successful response.
@@ -22322,37 +22821,37 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "422":
           description: Unprocessable entity (validation failed).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "429":
           description: Rate limited (upstream or per-key quota exceeded).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "500":
           description: Internal server error.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "502":
           description: Bad gateway (upstream error).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
         "503":
           description: Service unavailable (server overloaded or starting).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OAuthError"
   /openapi.json:
     get:
       summary: OpenAPI spec for the management surface, generated live from this route table. Every operation carries x-loopback-only / x-always-protected / x-spawn-capable extensions matching its tier — the consistency check is TestOpenAPIConsistency.
@@ -25501,7 +26000,9 @@ paths:
           required: true
           description: Path parameter from the route template.
           schema:
-            type: string
+            type: integer
+            maximum: 9223372036854775807
+            minimum: 0
       responses:
         "200":
           description: Successful response.
@@ -25541,6 +26042,12 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Video handle unknown or expired.
           content:
             application/json:
               schema:
@@ -27303,6 +27810,72 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+    post:
+      summary: Gemini-native generateContent / streamGenerateContent — gateway-key auth required.
+      tags:
+        - MANAGEMENT
+      requestBody:
+        required: false
+        description: JSON request body; the route summary and docs/API_REFERENCE.md carry the shape.
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing or invalid gateway key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Gateway key authenticated but lacks a required scope (chat).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1beta/models/{rest}:
     post:
       summary: Gemini-native generateContent / streamGenerateContent — gateway-key auth required.
@@ -27399,3 +27972,12 @@ components:
             deployment:
               type: string
               description: Provider deployment name. Present only on stream error alerts.
+    OAuthError:
+      type: object
+      properties:
+        error:
+          type: string
+          description: OAuth2 error code (invalid_request, invalid_client, invalid_grant, ...).
+        error_description:
+          type: string
+          description: Human-readable explanation of the error.

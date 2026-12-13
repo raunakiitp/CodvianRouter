@@ -12,14 +12,9 @@
 // from the spec, any spec operation is missing from the table, or
 // any extension disagrees with the tier.
 //
-// The JSON endpoint stays intentionally minimal — paths, methods, a
-// one-line summary per operation, and the tier extensions. The fuller
-// generated document, docs/openapi.yaml, is emitted by WriteOpenAPIYAML
-// from the same table: one operation per route, path parameters taken
-// from the route templates, and request/response shapes derived
-// mechanically from the method and tier (generic JSON bodies, the
-// shared error envelope, and the auth refusals the guard actually
-// answers with). Regenerate it with one documented command:
+// The JSON endpoint serves the same generated document the repo commits
+// at docs/openapi.yaml — one generator, two serialisations, never
+// divergent. Regenerate the committed YAML with one documented command:
 //
 //	go run scripts/gen-openapi-yaml.go
 //
@@ -38,41 +33,24 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	yaml "go.yaml.in/yaml/v3"
 )
-
-// openAPIInfo is the spec's info block.
-type openAPIInfo struct {
-	Title   string `json:"title"`
-	Version string `json:"version"`
-}
-
-// openAPIOperation is one method on one path.
-type openAPIOperation struct {
-	Summary         string `json:"summary"`
-	LoopbackOnly    *bool  `json:"x-loopback-only,omitempty"`
-	AlwaysProtected *bool  `json:"x-always-protected,omitempty"`
-	SpawnCapable    *bool  `json:"x-spawn-capable,omitempty"`
-}
-
-// openAPISpec is the whole document.
-type openAPISpec struct {
-	OpenAPI string                                 `json:"openapi"`
-	Info    openAPIInfo                            `json:"info"`
-	Servers []openAPIServer                        `json:"servers,omitempty"`
-	Paths   map[string]map[string]openAPIOperation `json:"paths"`
-}
-
-type openAPIServer struct {
-	URL string `json:"url"`
-}
-
-func boolPtr(b bool) *bool { return &b }
 
 // handleOpenAPI serves GET /openapi.json: the machine-readable
 // spec generated live from the guard route table. It is Tier 3
 // with AuthExempt (like the other dashboard feeds): the spec
 // describes the public surface and carries no secrets — route
 // paths, tiers, and one-line descriptions only.
+//
+// The JSON document is converted from the SAME generated document as
+// docs/openapi.yaml (openAPIYAMLDocument): one generator, two serialisations.
+// That guarantees the two never diverge — the standalone hand-built JSON
+// spec this endpoint used to serve omitted path parameters, responses and
+// the wildcard normalisation, which made the live document invalid
+// OpenAPI (schemathesis: "Path parameter 'id' is not defined") even while
+// the YAML was correct. The wired release version and the actual listen
+// address are stamped over the document's defaults after conversion.
 func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -82,40 +60,41 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	if version == "" {
 		version = "0.1.0"
 	}
-	spec := openAPISpec{
-		OpenAPI: "3.0.3",
-		Info: openAPIInfo{
-			Title:   "Codvian Router API",
-			Version: version,
-		},
-		Paths: map[string]map[string]openAPIOperation{},
+	spec, err := openAPISpecMap(version, s.listenAddr)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	if addr := s.listenAddr; addr != "" {
+	writeJSON(w, http.StatusOK, spec)
+}
+
+// openAPISpecMap converts the generated OpenAPI document (the exact bytes
+// WriteOpenAPIYAML persists) into the in-memory form GET /openapi.json
+// serves, stamping the wired release version and listen address over the
+// document defaults.
+func openAPISpecMap(version, listenAddr string) (map[string]any, error) {
+	doc, err := openAPIYAMLDocument()
+	if err != nil {
+		return nil, fmt.Errorf("generating the OpenAPI document: %w", err)
+	}
+	var spec map[string]any
+	if err := yaml.Unmarshal(doc, &spec); err != nil {
+		return nil, fmt.Errorf("parsing the generated OpenAPI document: %w", err)
+	}
+	if info, ok := spec["info"].(map[string]any); ok {
+		info["version"] = version
+	}
+	if addr := listenAddr; addr != "" {
 		host := addr
 		if strings.HasPrefix(host, ":") {
 			host = "127.0.0.1" + host
 		}
-		spec.Servers = []openAPIServer{{URL: "http://" + host}}
+		spec["servers"] = []map[string]any{{
+			"url":         "http://" + host,
+			"description": "Local gateway; override with --listen.",
+		}}
 	}
-	for _, route := range RouteTable() {
-		methods, ok := spec.Paths[route.Path]
-		if !ok {
-			methods = map[string]openAPIOperation{}
-			spec.Paths[route.Path] = methods
-		}
-		op := openAPIOperation{Summary: route.Description}
-		switch route.Tier {
-		case TierLocalOnly:
-			op.LoopbackOnly = boolPtr(true)
-		case TierAlwaysProtected:
-			op.AlwaysProtected = boolPtr(true)
-		}
-		if route.SpawnCapable {
-			op.SpawnCapable = boolPtr(true)
-		}
-		methods[strings.ToLower(route.Method)] = op
-	}
-	writeJSON(w, http.StatusOK, spec)
+	return spec, nil
 }
 
 // --- Generated YAML document (docs/openapi.yaml) ---
@@ -138,6 +117,8 @@ type openAPITag struct {
 	name        string
 	description string
 }
+
+func boolPtr(b bool) *bool { return &b }
 
 // openAPITierTags lists the guard tiers as document tags. The
 // descriptions restate the tier contract from guard.go's own table
@@ -204,6 +185,28 @@ func openAPIYAMLDocument() ([]byte, error) {
 		}
 		methods[strings.ToLower(route.Method)] = route
 	}
+	// Mirror bare paths (openAPIMirrorPaths): Go's ServeMux redirects a
+	// bare-path request onto the trailing-wildcard route (the wildcard
+	// matches the empty remainder), so the bare path genuinely serves
+	// the same operations — merge the wildcard route's methods into the
+	// bare path entry, without path parameters. Methods the bare path
+	// already registers are kept as-is.
+	for _, wildcard := range openAPIMirrorPaths {
+		wild, ok := byPath[wildcard[:len(wildcard)-1]+"...}"]
+		if !ok {
+			continue
+		}
+		bare := wildcard[:strings.LastIndex(wildcard, "/")]
+		if byPath[bare] == nil {
+			byPath[bare] = map[string]GuardRoute{}
+		}
+		for m, route := range wild {
+			if _, dup := byPath[bare][m]; !dup {
+				byPath[bare][m] = route
+			}
+		}
+	}
+
 	pathNames := make([]string, 0, len(byPath))
 	for path := range byPath {
 		pathNames = append(pathNames, path)
@@ -252,12 +255,82 @@ func openAPIYAMLDocument() ([]byte, error) {
 		}
 		sort.Strings(methods)
 		for _, method := range methods {
-			w.emitOperation(method, byPath[path][method], paramsFor[path])
+			w.emitOperation(method, byPath[path][method], paramsFor[path], emitPath)
 		}
 	}
 	w.emitErrorSchema()
+	w.emitOAuthErrorSchema()
 	return []byte(b.String()), nil
 }
+
+// openAPIOverrides: mechanical per-route annotations for behaviour the
+// guard table's generic derivation cannot express. Each entry cites the
+// handler behaviour it documents; a test in openapi_test.go proves every
+// one against the live handler, so an override whose behaviour drifts
+// fails the build rather than lying in the document.
+
+// openAPIHTMLResponses lists operations whose responses are HTML pages
+// served to a browser, not JSON: the dashboard shell and the provider
+// login callback result page (see loginCallbackPage / handleDashboard).
+var openAPIHTMLResponses = map[string]bool{
+	"GET /dashboard":                     true,
+	"GET /admin/provider/login/callback": true,
+}
+
+// openAPIFormRoutes lists the OAuth2 token operations. RFC 6749 defines
+// their request bodies as application/x-www-form-urlencoded and their
+// error responses as {"error", "error_description"} strings — a different
+// shape from the gateway's JSON-RPC-style error object (the handlers
+// answer exactly that shape; see handleOAuthToken / handleOAuthRevoke).
+// openAPIFormFields lists the form fields each OAuth2 token operation
+// carries (the handlers answer 400 without the required ones), each
+// with its description.
+var openAPIFormFields = map[string][][2]string{
+	"POST /oauth/token":  {{"grant_type", "OAuth2 grant type (authorization_code, refresh_token)."}},
+	"POST /oauth/revoke": {{"token", "The token to revoke (RFC 7009)."}},
+}
+
+var openAPIFormRoutes = map[string]bool{
+	"POST /oauth/token":  true,
+	"POST /oauth/revoke": true,
+}
+
+// openAPIExtraResponses lists (status, description) pairs an operation
+// can additionally answer with, proven from the handler:
+//   - POST /admin/bootstrap: 409 when the gateway key already exists.
+//   - POST /dashboard/auth/setup: 409 when the operator password is set.
+//   - POST /api/telegram/update: 404 when the inbound Telegram bot is
+//     disabled in config (the handler answers 404 feature_unavailable).
+//   - GET /v1/modality/video/handles/{id}/frames/{n}: 404 for an unknown
+//     or expired video handle.
+var openAPIExtraResponses = map[string][][2]string{
+	"POST /admin/bootstrap":                          {{"409", "Bootstrap already complete: a gateway key already exists."}},
+	"POST /dashboard/auth/setup":                     {{"409", "The operator password is already set: use POST /dashboard/auth/change to change it."}},
+	"POST /api/telegram/update":                      {{"404", "The inbound Telegram chat bot is disabled (telegram_bot.enabled is false in the config)."}},
+	"GET /v1/modality/video/handles/{id}/frames/{n}": {{"404", "Video handle unknown or expired."}},
+}
+
+// openAPIParamSchema lists per-parameter schema overrides where the
+// handler constrains a path parameter beyond "any string":
+//   - {n} on the video-frame route is a numeric frame index (the handler
+//     parses it as an integer and answers 400 for anything else).
+var openAPIParamSchema = map[string]map[string]string{
+	"GET /v1/modality/video/handles/{id}/frames/{n}": {"n": "integer"},
+}
+
+// openAPIOverrideKey normalises the per-route override key: the
+// generator lowercases route methods before emitting, so every override
+// table is keyed the same way.
+func openAPIOverrideKey(method, emitPath string) string {
+	return strings.ToUpper(method) + " " + emitPath
+}
+
+// openAPIMirrorPaths lists trailing-wildcard routes whose bare path is
+// also served (Go's ServeMux redirects the bare path onto the wildcard
+// route, which matches the empty remainder — verified by the mirror
+// test in openapi_test.go). Each bare path is emitted with the same
+// operations and no path parameters.
+var openAPIMirrorPaths = []string{"/v1beta/models/{rest}", "/api/resilience/cooldowns/{model}"}
 
 // emitOperation writes one operation: summary, tier tag and extensions,
 // path parameters, a generic JSON request body for the methods that
@@ -266,7 +339,7 @@ func openAPIYAMLDocument() ([]byte, error) {
 // loopback tier or the bootstrap token can refuse an otherwise valid
 // caller). All of it is derived from the GuardRoute — no per-route
 // prose is invented here.
-func (w *yamlWriter) emitOperation(method string, route GuardRoute, params []openAPIPathParam) {
+func (w *yamlWriter) emitOperation(method string, route GuardRoute, params []openAPIPathParam, emitPath string) {
 	w.line(2, method+":")
 	w.line(3, "summary: "+yamlScalar(route.Description))
 	w.line(3, "tags:")
@@ -298,50 +371,119 @@ func (w *yamlWriter) emitOperation(method string, route GuardRoute, params []ope
 				w.line(5, "description: "+yamlScalar("Path parameter from the route template."))
 			}
 			w.line(5, "schema:")
-			w.line(6, "type: string")
+			// A handler may constrain a path parameter beyond "any
+			// string" (openAPIParamSchema — each proven by a test).
+			if ptype, ok := openAPIParamSchema[openAPIOverrideKey(method, emitPath)][param.name]; ok {
+				w.line(6, "type: "+ptype)
+				if ptype == "integer" {
+					// The handler parses the value as a non-negative
+					// int64; state the real bounds so the document
+					// matches what the endpoint actually accepts.
+					w.line(6, "maximum: 9223372036854775807")
+					w.line(6, "minimum: 0")
+				}
+			} else {
+				w.line(6, "type: string")
+			}
 		}
 	}
 	switch method {
 	case "post", "put", "patch":
-		w.line(3, "requestBody:")
-		w.line(4, "required: false")
-		w.line(4, "description: "+yamlScalar("JSON request body; the route summary and docs/API_REFERENCE.md carry the shape."))
-		w.line(4, "content:")
-		w.line(5, "application/json:")
-		w.line(6, "schema:")
-		w.line(7, "type: object")
+		if openAPIFormRoutes[openAPIOverrideKey(method, emitPath)] {
+			// RFC 6749: the OAuth2 token operations take
+			// application/x-www-form-urlencoded bodies, and both
+			// handlers refuse a request without one (400 invalid_request).
+			w.line(3, "requestBody:")
+			w.line(4, "required: true")
+			w.line(4, "description: "+yamlScalar("Form-encoded request body per RFC 6749 section 4.3 (grant_type and friends); the route summary carries the fields."))
+			w.line(4, "content:")
+			w.line(5, "application/x-www-form-urlencoded:")
+			w.line(6, "schema:")
+			w.line(7, "type: object")
+			fields := openAPIFormFields[openAPIOverrideKey(method, emitPath)]
+			w.line(7, "properties:")
+			for _, f := range fields {
+				w.line(8, f[0]+":")
+				w.line(9, "type: string")
+				w.line(9, "description: "+yamlScalar(f[1]))
+				// The handlers refuse an empty value; say so.
+				w.line(9, "minLength: 1")
+			}
+			w.line(7, "required:")
+			for _, f := range fields {
+				w.line(8, "- "+yamlScalar(f[0]))
+			}
+		} else {
+			w.line(3, "requestBody:")
+			w.line(4, "required: false")
+			w.line(4, "description: "+yamlScalar("JSON request body; the route summary and docs/API_REFERENCE.md carry the shape."))
+			w.line(4, "content:")
+			w.line(5, "application/json:")
+			w.line(6, "schema:")
+			w.line(7, "type: object")
+		}
 	}
+	html := openAPIHTMLResponses[openAPIOverrideKey(method, emitPath)]
+	form := openAPIFormRoutes[openAPIOverrideKey(method, emitPath)]
 	w.line(3, "responses:")
-	w.emitJSONResponse("200", "Successful response.", false)
-	if !route.AuthExempt {
-		w.emitJSONResponse("401", "Missing or invalid gateway key.", true)
+	w.emitContentResponse("200", "Successful response.", false, html, false)
+	switch {
+	case !route.AuthExempt:
+		w.emitContentResponse("401", "Missing or invalid gateway key.", true, html, form)
+	case isSessionGatedFeed(emitPath):
+		w.emitContentResponse("401", "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set).", true, html, false)
 	}
 	if reason, refused := openAPIRefusalReason(route); refused {
-		w.emitJSONResponse("403", reason, true)
+		w.emitContentResponse("403", reason, true, html, form)
 	}
 	// Standard error responses that any route can return.
-	w.emitJSONResponse("400", "Malformed request (invalid JSON, missing required fields, etc.).", true)
-	w.emitJSONResponse("422", "Unprocessable entity (validation failed).", true)
-	w.emitJSONResponse("429", "Rate limited (upstream or per-key quota exceeded).", true)
-	w.emitJSONResponse("500", "Internal server error.", true)
-	w.emitJSONResponse("502", "Bad gateway (upstream error).", true)
-	w.emitJSONResponse("503", "Service unavailable (server overloaded or starting).", true)
+	w.emitContentResponse("400", "Malformed request (invalid JSON, missing required fields, etc.).", true, html, form)
+	w.emitContentResponse("422", "Unprocessable entity (validation failed).", true, html, form)
+	w.emitContentResponse("429", "Rate limited (upstream or per-key quota exceeded).", true, html, form)
+	w.emitContentResponse("500", "Internal server error.", true, html, form)
+	w.emitContentResponse("502", "Bad gateway (upstream error).", true, html, form)
+	w.emitContentResponse("503", "Service unavailable (server overloaded or starting).", true, html, form)
+	// Additional statuses proven from the handler (openAPIExtraResponses).
+	for _, extra := range openAPIExtraResponses[openAPIOverrideKey(method, emitPath)] {
+		w.emitContentResponse(extra[0], extra[1], true, html, form)
+	}
 }
 
 // emitJSONResponse writes one response entry. status is always quoted:
 // an unquoted 200 would parse as an integer, and OpenAPI requires
 // status codes to be strings.
-func (w *yamlWriter) emitJSONResponse(status, description string, refError bool) {
+// emitContentResponse writes one response entry. status is always
+// quoted: an unquoted 200 would parse as an integer, and OpenAPI
+// requires status codes to be strings. html switches the response
+// content to text/html (the browser-facing pages), oauthError switches
+// the error body to the RFC 6749 string-shaped error object.
+func (w *yamlWriter) emitContentResponse(status, description string, refError, html, oauthError bool) {
 	w.line(4, `"`+status+`":`)
 	w.line(5, "description: "+yamlScalar(description))
 	w.line(5, "content:")
-	w.line(6, "application/json:")
-	w.line(7, "schema:")
-	if refError {
-		w.line(8, "$ref: "+yamlScalar("#/components/schemas/Error"))
-		return
+	switch {
+	case html:
+		w.line(6, "text/html:")
+		w.line(7, "schema:")
+		w.line(8, "type: string")
+	case oauthError && refError:
+		w.line(6, "application/json:")
+		w.line(7, "schema:")
+		w.line(8, "$ref: "+yamlScalar("#/components/schemas/OAuthError"))
+	default:
+		w.line(6, "application/json:")
+		w.line(7, "schema:")
+		if refError {
+			w.line(8, "$ref: "+yamlScalar("#/components/schemas/Error"))
+			return
+		}
+		w.line(8, "type: object")
 	}
-	w.line(8, "type: object")
+}
+
+// emitJSONResponse is emitContentResponse with the default JSON content.
+func (w *yamlWriter) emitJSONResponse(status, description string, refError bool) {
+	w.emitContentResponse(status, description, refError, false, false)
 }
 
 // openAPIRefusalReason returns the 403 description for a route that can
@@ -364,6 +506,21 @@ func openAPIRefusalReason(route GuardRoute) (string, bool) {
 // emitErrorSchema writes components.schemas.Error — the gateway error
 // envelope the writeError/writeServerError/writeUpstreamError helpers
 // emit on every refusal and failure.
+// emitOAuthErrorSchema writes components.schemas.OAuthError — the
+// RFC 6749 section 5.2 error shape the OAuth2 token operations answer
+// with (string "error" code, not the gateway's object envelope).
+func (w *yamlWriter) emitOAuthErrorSchema() {
+	w.line(2, "OAuthError:")
+	w.line(3, "type: object")
+	w.line(3, "properties:")
+	w.line(4, "error:")
+	w.line(5, "type: string")
+	w.line(5, "description: "+yamlScalar("OAuth2 error code (invalid_request, invalid_client, invalid_grant, ...)."))
+	w.line(4, "error_description:")
+	w.line(5, "type: string")
+	w.line(5, "description: "+yamlScalar("Human-readable explanation of the error."))
+}
+
 func (w *yamlWriter) emitErrorSchema() {
 	w.line(0, "components:")
 	w.line(1, "schemas:")

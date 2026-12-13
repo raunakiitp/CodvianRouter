@@ -215,10 +215,11 @@ func TestProviderLoginCallbackGuards(t *testing.T) {
 		t.Errorf("remote callback: status %d, want 403", rec.Code)
 	}
 	// On-host WITHOUT a gateway key the handler runs (browser
-	// redirect): missing params is a 400 page, not a 401.
+	// redirect): missing code/state is a missing credential (the
+	// one-time state IS this flow's credential) — a 401 page, not a 400.
 	rec = doReqPeer(t, srv, "GET", "/admin/provider/login/callback", "", "", loopbackPeer)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("keyless loopback callback: status %d, want 400 (handler reached)", rec.Code)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("keyless loopback callback: status %d, want 401 (handler reached, credential missing)", rec.Code)
 	}
 	if m.calls.Load() != 0 {
 		t.Error("guarded requests reached the exchange endpoint")
@@ -257,10 +258,11 @@ func TestProviderLoginCallbackHappyPath(t *testing.T) {
 	if m.lastVerif == "" {
 		t.Error("exchange did not carry the PKCE verifier")
 	}
-	// The state is single-use: a replay is refused.
+	// The state is single-use: a replay is refused — the state is the
+	// credential, so the refusal is 401.
 	rec = doReqPeer(t, srv, "GET", "/admin/provider/login/callback?code=auth-code-1&state="+url.QueryEscape(state), "", "", loopbackPeer)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("replayed callback: status %d, want 400", rec.Code)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("replayed callback: status %d, want 401", rec.Code)
 	}
 }
 
@@ -274,7 +276,7 @@ func TestProviderLoginCallbackBadFlows(t *testing.T) {
 
 	t.Run("unknown state", func(t *testing.T) {
 		rec := doReqPeer(t, srv, "GET", "/admin/provider/login/callback?code=c&state=never-issued", "", "", loopbackPeer)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Unknown or already-used") {
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "Unknown or already-used") {
 			t.Errorf("status %d body %q", rec.Code, rec.Body.String())
 		}
 	})
@@ -282,7 +284,7 @@ func TestProviderLoginCallbackBadFlows(t *testing.T) {
 		out := startLogin(t, srv, `{"provider":"openrouter","mode":"headless"}`)
 		now = now.Add(providerlogin.OpenRouterPendingTTL + time.Second)
 		rec := doReqPeer(t, srv, "GET", "/admin/provider/login/callback?code=c&state="+url.QueryEscape(out["state"].(string)), "", "", loopbackPeer)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "expired") {
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "expired") {
 			t.Errorf("status %d body %q", rec.Code, rec.Body.String())
 		}
 	})

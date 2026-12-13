@@ -542,6 +542,14 @@ func (a providerRegistryAdapter) Models(_ context.Context) ([]Model, error) {
 // Server is the OpenAI-compatible HTTP gateway.
 type Server struct {
 	engine Engine
+	// registeredMeth records the (path -> methods) pairs actually wired
+	// through register(), in registration order. The OPTIONS handler and
+	// the method-not-allowed guard consult it: the guard TABLE
+	// classifies, but conditional registrations (e.g. the A2A agent
+	// card, wired only with a listen address) mean the table alone can
+	// claim a route the running server did not register.
+	registeredMu   sync.Mutex
+	registeredMeth map[string][]string
 	// VideoExtractor extracts frames from uploaded videos; nil
 	// means the default ffmpeg extractor, which refuses honestly
 	// when ffmpeg is not installed — no frames are ever faked.
@@ -2436,7 +2444,30 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "GET", "/dashboard/feeds/modality-bridge", s.handleModalityBridgeFeed)
 	s.register(mux, "PATCH", "/api/settings/modality", s.handleModalitySettingsPatch)
 
-	s.handler = s.withLogging(s.withIPControl(s.withAudit(injectionMiddleware(mux))))
+	// OPTIONS is not a supported method anywhere in the surface: answer
+	// 405 with an Allow header computed from the guard table for the
+	// EXACT path. Without this, Go's ServeMux computes Allow from every
+	// pattern whose path template could match the request — a wildcard
+	// sibling ("/api/resilience/cooldowns/{model}") then advertises its
+	// method on the bare path ("/api/resilience/cooldowns") even though
+	// a bare-path request redirects instead of routing, and schema-
+	// driven clients flag the header as lying about the contract.
+	// Go's mux rejects some exact-path OPTIONS patterns as conflicting
+	// with a wildcard sibling (e.g. OPTIONS /api/org/{id}/roles vs
+	// OPTIONS /api/org/teams/{id}); those paths keep the mux's own
+	// computed Allow instead — recover() skips exactly the conflicting
+	// registration, no behaviour is masked.
+	for _, p := range s.registeredPaths() {
+		func() {
+			defer func() { _ = recover() }()
+			mux.HandleFunc("OPTIONS "+p, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Allow", strings.Join(s.registeredMethodsForPath(p), ", "))
+				writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			})
+		}()
+	}
+
+	s.handler = s.withLogging(s.withIPControl(s.withAudit(injectionMiddleware(s.methodNotAllowedGuard(mux)))))
 	return s
 }
 
@@ -9523,4 +9554,94 @@ func (s *Server) handleModalityStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+// methodNotAllowedGuard answers 405 with the truthful Allow header for
+// a request whose exact path IS a registered route but whose method is
+// not — before Go's ServeMux can send it down a redirect that ends in a
+// misleading status (schema-driven clients probe undeclared methods and
+// expect 405). Two pass-through cases keep real behaviour intact:
+//   - the exact (method, path) IS registered — the mux handles it;
+//   - a trailing-wildcard route serves this method at the bare path
+//     (ServeMux redirects the bare path onto the wildcard, which
+//     matches the empty remainder) — the redirect flow runs.
+func (s *Server) methodNotAllowedGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if s.registeredServesMethod(r.Method, p) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if len(s.registeredMethodsForPath(p)) > 0 {
+			if s.registeredWildcardServes(r.Method, p) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Allow", strings.Join(s.registeredMethodsForPath(p), ", "))
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// registeredMethodsForPath lists the methods actually registered for
+// the exact path (empty when none — e.g. a conditional route that was
+// not wired, or an unknown path).
+func (s *Server) registeredMethodsForPath(path string) []string {
+	s.registeredMu.Lock()
+	defer s.registeredMu.Unlock()
+	out := make([]string, len(s.registeredMeth[path]))
+	copy(out, s.registeredMeth[path])
+	return out
+}
+
+// registeredPaths lists every path with at least one registration.
+func (s *Server) registeredPaths() []string {
+	s.registeredMu.Lock()
+	defer s.registeredMu.Unlock()
+	paths := make([]string, 0, len(s.registeredMeth))
+	for p := range s.registeredMeth {
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+// registeredServesMethod reports whether the exact (method, path) is
+// registered, honouring Go's ServeMux rule that a GET pattern also
+// serves HEAD.
+func (s *Server) registeredServesMethod(method, path string) bool {
+	methods := s.registeredMethodsForPath(path)
+	for _, m := range methods {
+		if m == method {
+			return true
+		}
+	}
+	if method == http.MethodHead {
+		for _, m := range methods {
+			if m == http.MethodGet {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// registeredWildcardServes reports whether a trailing-wildcard route
+// registered for this method serves the bare path (ServeMux redirects
+// the bare path onto the wildcard, which matches the empty remainder).
+func (s *Server) registeredWildcardServes(method, barePath string) bool {
+	s.registeredMu.Lock()
+	defer s.registeredMu.Unlock()
+	for path, methods := range s.registeredMeth {
+		if !strings.HasPrefix(path, barePath+"/{") || !strings.HasSuffix(path, "...}") {
+			continue
+		}
+		for _, m := range methods {
+			if m == method {
+				return true
+			}
+		}
+	}
+	return false
 }

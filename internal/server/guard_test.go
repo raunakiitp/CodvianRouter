@@ -905,14 +905,15 @@ func TestScopeEnforcedTableDriven(t *testing.T) {
 			// Bootstrap takes no key by design. /admin/bootstrap
 			// is 409 once a key exists (never 401). The provider
 			// login callback is the browser redirect target: with
-			// no code/state it is a 400 page (never 401/403 from
+			// no code/state it is a 401 page (never 403 from
 			// loopback) — its credential is the one-time PKCE
-			// state, checked in the handler (TestProviderLogin*).
+			// state, and a callback without one is an
+			// unauthenticated call (TestProviderLogin*).
 			if route.Bootstrap {
 				rec := doReqPeer(t, srv, route.Method, path, body, "", loopbackPeer)
 				if route.Path == "/admin/provider/login/callback" {
-					if rec.Code != http.StatusBadRequest {
-						t.Errorf("login callback without key/params: status %d, want 400 (handler reached, params missing)", rec.Code)
+					if rec.Code != http.StatusUnauthorized {
+						t.Errorf("login callback without key/params: status %d, want 401 (handler reached, credential missing)", rec.Code)
 					}
 					return
 				}

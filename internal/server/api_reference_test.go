@@ -206,7 +206,10 @@ func TestOpenAPIGapIsDocumented(t *testing.T) {
 		t.Fatalf("openapi.json is not JSON: %v", err)
 	}
 	for _, r := range RouteTable() {
-		methods, ok := spec.Paths[r.Path]
+		// The live document normalises trailing wildcards ({name...}) to
+		// plain OpenAPI path parameters ({name}) — look the route up by
+		// the same normalised key.
+		methods, ok := spec.Paths[strings.ReplaceAll(r.Path, "...}", "}")]
 		if !ok {
 			t.Errorf("live /openapi.json is missing path %s", r.Path)
 			continue
