@@ -4833,7 +4833,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -4956,7 +4956,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -5078,7 +5078,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -8317,7 +8317,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -8602,7 +8602,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -11126,7 +11126,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -11376,7 +11376,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -11573,7 +11573,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -15219,7 +15219,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17231,7 +17231,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17286,7 +17286,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17341,7 +17341,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17396,7 +17396,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17451,7 +17451,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17506,7 +17506,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17627,7 +17627,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17682,7 +17682,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17737,7 +17737,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17792,7 +17792,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17847,7 +17847,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -17902,7 +17902,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18023,7 +18023,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18144,7 +18144,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18199,7 +18199,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18254,7 +18254,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18309,7 +18309,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18364,7 +18364,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18419,7 +18419,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18540,7 +18540,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18595,7 +18595,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18716,7 +18716,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18837,7 +18837,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -18958,7 +18958,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19147,7 +19147,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19202,7 +19202,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19257,7 +19257,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19312,7 +19312,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19367,7 +19367,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -19422,7 +19422,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20242,7 +20242,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20297,7 +20297,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20427,7 +20427,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20482,7 +20482,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20604,7 +20604,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20659,7 +20659,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20714,7 +20714,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20769,7 +20769,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20824,7 +20824,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -20945,7 +20945,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21071,9 +21071,9 @@ paths:
         "401":
           description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
           content:
-            text/html:
+            application/json:
               schema:
-                type: string
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21134,7 +21134,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21189,7 +21189,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21244,7 +21244,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21299,7 +21299,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21354,7 +21354,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21409,7 +21409,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21464,7 +21464,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21517,9 +21517,9 @@ paths:
         "401":
           description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
           content:
-            text/html:
+            application/json:
               schema:
-                type: string
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21574,7 +21574,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21695,7 +21695,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21750,7 +21750,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21805,7 +21805,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -21926,7 +21926,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -22121,7 +22121,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -22176,7 +22176,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -22231,7 +22231,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -22286,7 +22286,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -22341,7 +22341,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: object
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
@@ -22746,7 +22746,7 @@ paths:
       x-auth-exempt: true
       requestBody:
         required: true
-        description: Form-encoded request body per RFC 6749 section 4.3 (grant_type and friends); the route summary carries the fields.
+        description: Form-encoded request body per RFC 7009; the handler refuses a request without a token.
         content:
           application/x-www-form-urlencoded:
             schema:
@@ -22809,18 +22809,61 @@ paths:
       x-auth-exempt: true
       requestBody:
         required: true
-        description: Form-encoded request body per RFC 6749 section 4.3 (grant_type and friends); the route summary carries the fields.
+        description: "Form-encoded request body per RFC 6749 section 4.3: one branch per supported grant, each naming its required fields."
         content:
           application/x-www-form-urlencoded:
             schema:
-              type: object
-              properties:
-                grant_type:
-                  type: string
-                  description: OAuth2 grant type (authorization_code, refresh_token).
-                  minLength: 1
-              required:
-                - grant_type
+              oneOf:
+                - type: object
+                  properties:
+                    grant_type:
+                      type: string
+                      enum:
+                        - authorization_code
+                      description: OAuth2 grant type; this document lists exactly the grants the handler implements.
+                    code:
+                      type: string
+                      description: Required for the authorization_code grant (RFC 6749); the handler refuses an empty value.
+                      minLength: 1
+                    client_id:
+                      type: string
+                      description: Required for the authorization_code grant (RFC 6749); the handler refuses an empty value.
+                      minLength: 1
+                    redirect_uri:
+                      type: string
+                      description: Required for the authorization_code grant (RFC 6749); the handler refuses an empty value.
+                      minLength: 1
+                    code_verifier:
+                      type: string
+                      description: Required for the authorization_code grant (RFC 6749); the handler refuses an empty value.
+                      minLength: 1
+                  required:
+                    - grant_type
+                    - code
+                    - client_id
+                    - redirect_uri
+                    - code_verifier
+                  additionalProperties: false
+                - type: object
+                  properties:
+                    grant_type:
+                      type: string
+                      enum:
+                        - refresh_token
+                      description: OAuth2 grant type; this document lists exactly the grants the handler implements.
+                    refresh_token:
+                      type: string
+                      description: Required for the refresh_token grant (RFC 6749); the handler refuses an empty value.
+                      minLength: 1
+                    client_id:
+                      type: string
+                      description: Required for the refresh_token grant (RFC 6749); the handler refuses an empty value.
+                      minLength: 1
+                  required:
+                    - grant_type
+                    - refresh_token
+                    - client_id
+                  additionalProperties: false
       responses:
         "200":
           description: Successful response.
@@ -22828,6 +22871,12 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: "Client authentication failed: unknown client_id or bad client secret (RFC 6749 invalid_client)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:

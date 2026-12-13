@@ -393,13 +393,13 @@ func (w *yamlWriter) emitOperation(method string, route GuardRoute, params []ope
 	}
 	switch method {
 	case "post", "put", "patch":
-		if openAPIFormRoutes[openAPIOverrideKey(method, emitPath)] {
-			// RFC 6749: the OAuth2 token operations take
-			// application/x-www-form-urlencoded bodies, and both
-			// handlers refuse a request without one (400 invalid_request).
+		if openAPIFormRoutes[openAPIOverrideKey(method, emitPath)] && emitPath != "/oauth/token" {
+			// RFC 7009: the revocation endpoint takes the same
+			// form-encoded body shape (a single token field), and the
+			// handler refuses a request without one (400 invalid_request).
 			w.line(3, "requestBody:")
 			w.line(4, "required: true")
-			w.line(4, "description: "+yamlScalar("Form-encoded request body per RFC 6749 section 4.3 (grant_type and friends); the route summary carries the fields."))
+			w.line(4, "description: "+yamlScalar("Form-encoded request body per RFC 7009; the handler refuses a request without a token."))
 			w.line(4, "content:")
 			w.line(5, "application/x-www-form-urlencoded:")
 			w.line(6, "schema:")
@@ -410,12 +410,55 @@ func (w *yamlWriter) emitOperation(method string, route GuardRoute, params []ope
 				w.line(8, f[0]+":")
 				w.line(9, "type: string")
 				w.line(9, "description: "+yamlScalar(f[1]))
-				// The handlers refuse an empty value; say so.
 				w.line(9, "minLength: 1")
 			}
 			w.line(7, "required:")
 			for _, f := range fields {
 				w.line(8, "- "+yamlScalar(f[0]))
+			}
+		} else if openAPIFormRoutes[openAPIOverrideKey(method, emitPath)] {
+			// RFC 6749: the token endpoint takes
+			// application/x-www-form-urlencoded bodies, and both
+			// handlers refuse a request without one (400 invalid_request).
+			// The schema is a oneOf over the SUPPORTED GRANTS
+			// (oauthGrants — the same source the handler walks), each
+			// branch naming that grant's required fields and its
+			// grant_type enum value, so a schema-valid request always
+			// carries a grant the handler actually implements.
+			w.line(3, "requestBody:")
+			w.line(4, "required: true")
+			w.line(4, "description: "+yamlScalar("Form-encoded request body per RFC 6749 section 4.3: one branch per supported grant, each naming its required fields."))
+			w.line(4, "content:")
+			w.line(5, "application/x-www-form-urlencoded:")
+			w.line(6, "schema:")
+			w.line(7, "oneOf:")
+			grants := make([]string, 0, len(oauthGrants))
+			for g := range oauthGrants {
+				grants = append(grants, g)
+			}
+			sort.Strings(grants)
+			for _, grant := range grants {
+				w.line(8, "- type: object")
+				w.line(9, "properties:")
+				w.line(10, "grant_type:")
+				w.line(11, "type: string")
+				w.line(11, "enum:")
+				w.line(12, "- "+yamlScalar(grant))
+				w.line(11, "description: "+yamlScalar("OAuth2 grant type; this document lists exactly the grants the handler implements."))
+				for _, field := range oauthGrants[grant] {
+					if field == "grant_type" {
+						continue
+					}
+					w.line(10, field+":")
+					w.line(11, "type: string")
+					w.line(11, "description: "+yamlScalar("Required for the "+grant+" grant (RFC 6749); the handler refuses an empty value."))
+					w.line(11, "minLength: 1")
+				}
+				w.line(9, "required:")
+				for _, field := range oauthGrants[grant] {
+					w.line(10, "- "+yamlScalar(field))
+				}
+				w.line(9, "additionalProperties: false")
 			}
 		} else {
 			w.line(3, "requestBody:")
@@ -432,10 +475,17 @@ func (w *yamlWriter) emitOperation(method string, route GuardRoute, params []ope
 	w.line(3, "responses:")
 	w.emitContentResponse("200", "Successful response.", false, html, false)
 	switch {
+	case form && method == "post" && emitPath == "/oauth/token":
+		// RFC 6749 section 5.2: client-authentication failures at the
+		// token endpoint answer invalid_client with HTTP 401 (the
+		// handler maps unknown client_id and bad client secret there).
+		w.emitContentResponse("401", "Client authentication failed: unknown client_id or bad client secret (RFC 6749 invalid_client).", true, html, true)
 	case !route.AuthExempt:
 		w.emitContentResponse("401", "Missing or invalid gateway key.", true, html, form)
 	case isSessionGatedFeed(emitPath):
-		w.emitContentResponse("401", "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set).", true, html, false)
+		// These dashboard pages answer HTML on success; the 401 is the
+		// dashboard JSON error envelope, so document JSON here.
+		w.emitContentResponse("401", "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set).", false, false, false)
 	}
 	if reason, refused := openAPIRefusalReason(route); refused {
 		w.emitContentResponse("403", reason, true, html, form)
