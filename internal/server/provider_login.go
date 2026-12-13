@@ -147,7 +147,10 @@ func (s *Server) handleProviderLoginCallback(w http.ResponseWriter, r *http.Requ
 	}
 	state, code := q.Get("state"), q.Get("code")
 	if state == "" || code == "" || len(state) > 128 || len(code) > 4096 {
-		s.loginCallbackPage(w, http.StatusBadRequest, "Missing authorization code",
+		// The state is this flow's credential (see the guard-table row):
+		// a callback without it is an unauthenticated call, not a
+		// malformed one — answer 401 like any other credential check.
+		s.loginCallbackPage(w, http.StatusUnauthorized, "Missing authorization code",
 			"This callback needs the code and state parameters from the provider's redirect. Start a new login from POST /admin/provider/login.")
 		return
 	}
@@ -159,10 +162,14 @@ func (s *Server) handleProviderLoginCallback(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		switch {
 		case errors.Is(err, providerlogin.ErrUnknownState):
-			s.loginCallbackPage(w, http.StatusBadRequest, "Unknown or already-used login state",
+			// The state is this flow's credential (see the guard-table
+			// row): presenting an unknown or already-consumed one is a
+			// failed credential check, not a malformed request — answer
+			// 401 so schema-driven clients can tell refusal from error.
+			s.loginCallbackPage(w, http.StatusUnauthorized, "Unknown or already-used login state",
 				"This login flow was already completed, expired, or never started on this router. Start a new login.")
 		case errors.Is(err, providerlogin.ErrLoginExpired):
-			s.loginCallbackPage(w, http.StatusBadRequest, "Login flow expired",
+			s.loginCallbackPage(w, http.StatusUnauthorized, "Login flow expired",
 				"Authorization codes live 10 minutes. Start a new login and authorize again.")
 		default:
 			s.logger.Printf("provider login exchange failed: %v", guardrails.RedactLogLine(err.Error()))

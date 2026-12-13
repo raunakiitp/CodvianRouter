@@ -949,6 +949,12 @@ func (s *Server) register(mux *http.ServeMux, method, path string, handler http.
 	// panic on a pattern conflict, even though the guard table
 	// classifies them as distinct routes.
 	mux.HandleFunc(method+" "+path, h)
+	s.registeredMu.Lock()
+	if s.registeredMeth == nil {
+		s.registeredMeth = map[string][]string{}
+	}
+	s.registeredMeth[path] = append(s.registeredMeth[path], method)
+	s.registeredMu.Unlock()
 }
 
 // ---------------------------------------------------------------------------

@@ -831,6 +831,9 @@ doing nothing. Route-by-route reference:
 
 # OpenRouter account login (OAuth PKCE) — key live-tested, stored encrypted
 ./codvian-router provider login openrouter
+#   The login callback answers 401 when the one-time PKCE state is
+#   missing, unknown or expired — the state is the flow's credential.
+#   Both failure pages stay local and log no code, state or key.
 
 # Azure OpenAI via Microsoft Entra ID client credentials
 #   store {"tenant_id": "...", "client_id": "...", "client_secret": "..."} as the key
