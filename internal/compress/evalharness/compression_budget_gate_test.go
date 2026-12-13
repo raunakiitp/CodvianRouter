@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http/httptest"
+
+	"github.com/raunakiitp/codvian-router/internal/compress"
 	"os"
 	"strconv"
 	"strings"
@@ -124,7 +127,31 @@ func TestCompressionBudgetGate(t *testing.T) {
 			r.Mode, r.Factor, r.Pinned, r.Drift*100, r.InputTokens, r.OutputTokens, status)
 	}
 
+	// G15: the tier-active ultra measurement is ratcheted here too.
+	tierUltra, terr := measureTierUltraFactor()
+	if terr != nil {
+		t.Fatalf("compression budget gate: tier-active measurement failed: %v", terr)
+	}
+	agg := measured["aggressive"].Factor
+	if tierUltra >= agg {
+		problems = append(problems, fmt.Sprintf("tier-active ultra %.6f does not beat aggressive %.6f", tierUltra, agg))
+	}
+	tierDrift := 0.0
+	if pin.TierUltraFactor <= 0 {
+		problems = append(problems, "tier_ultra_factor: missing from the ratchet")
+	} else {
+		tierDrift = math.Abs(tierUltra-float64(pin.TierUltraFactor)) / float64(pin.TierUltraFactor)
+		if tierDrift > compressionBudgetTolerance {
+			problems = append(problems, fmt.Sprintf("tier-active ultra: measured %.6f vs pinned %.3f, drift %.2f%% (limit %.0f%%)",
+				tierUltra, float64(pin.TierUltraFactor), tierDrift*100, compressionBudgetTolerance*100))
+		}
+	}
+
+	t.Logf("%-11s %12.6f %10.3f %7.2f%% %8s %8s  %s", "ultra+tier", tierUltra, float64(pin.TierUltraFactor), tierDrift*100, "-", "-",
+		map[bool]string{true: "PASS", false: "FAIL"}[pin.TierUltraFactor > 0 && tierDrift <= compressionBudgetTolerance])
+
 	if os.Getenv("COMPRESSION_BUDGET_UPDATE") == "1" {
+		updateCompressionBudgetTier(t, pin, tierUltra)
 		updateCompressionBudget(t, pin, measured)
 		return
 	}
@@ -138,6 +165,66 @@ func TestCompressionBudgetGate(t *testing.T) {
 	}
 	t.Logf("compression budget gate: PASS — all %d modes are within %.0f%% of the checked-in ratchet",
 		len(rows), compressionBudgetTolerance*100)
+}
+
+// measureTierUltraFactor measures the ultra mode over the corpus with
+// the documented SLM/LLM tier stub configured (the same stub the A7.3
+// tier test drives) and returns the measured output/input factor. It
+// is the ratcheted proof that the tier beats the heuristic-only ultra.
+func measureTierUltraFactor() (float64, error) {
+	calls := map[string]int{}
+	slm := httptest.NewServer(tierStub(0.60, false, calls))
+	defer slm.Close()
+	llm := httptest.NewServer(tierStub(0, true, calls))
+	defer llm.Close()
+	tier := compress.NewTierClient(compress.TierConfig{
+		SLMURL:           slm.URL,
+		LLMURL:           llm.URL,
+		TargetRatio:      0.40,
+		MinMessageTokens: 12,
+	})
+	rows, err := MeasureModeWithOptions("", Corpus(), MeasureModeOptions{
+		Apply: compress.ApplyOptions{Tier: tier},
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, tm := range ModeTotalsFor(rows) {
+		if tm.Mode == "ultra" {
+			if calls["slm"] == 0 {
+				return 0, fmt.Errorf("the SLM tier endpoint was never called")
+			}
+			return tm.Factor, nil
+		}
+	}
+	return 0, fmt.Errorf("the harness did not measure the ultra mode")
+}
+
+// updateCompressionBudgetTier records the measured tier-active ultra
+// factor into the ratchet (inside the same reason-gated update path).
+func updateCompressionBudgetTier(t *testing.T, pin compressionBudgetPin, tierUltra float64) {
+	if pin.TierUltraFactor > 0 && math.Abs(tierUltra-float64(pin.TierUltraFactor))/float64(pin.TierUltraFactor) <= compressionBudgetTolerance {
+		return
+	}
+	path := "compression_budget.json"
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("compression budget gate: read %s: %v", path, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("compression budget gate: parse %s: %v", path, err)
+	}
+	doc["tier_ultra_factor"] = budgetFactor(math.Round(tierUltra*1000) / 1000)
+	doc["tier_ultra_note"] = "ultra with the documented SLM/LLM tier stub configured; must stay strictly below the pinned aggressive factor (G15)"
+	out, err := json.MarshalIndent(doc, "", " ")
+	if err != nil {
+		t.Fatalf("compression budget gate: encode %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, append(out, '\n'), 0o644); err != nil {
+		t.Fatalf("compression budget gate: write %s: %v", path, err)
+	}
+	t.Logf("compression budget gate: recorded tier_ultra_factor %.3f", tierUltra)
 }
 
 type compressionBudgetRow struct {
@@ -172,6 +259,14 @@ type compressionBudgetPin struct {
 	MeasuredOn  string                     `json:"measured_on"`
 	LastReason  string                     `json:"last_reason"`
 	Modes       []compressionBudgetPinMode `json:"modes"`
+	// TierUltraFactor is the G15 ratchet for the ultra mode WITH the
+	// documented SLM/LLM tier stub configured (a weak 60%-rune SLM
+	// escalating to a budget-honouring LLM — see tierStub). It is the
+	// measured proof that the tier closes the gap the heuristic-only
+	// ultra leaves: the value must stay strictly below the pinned
+	// aggressive factor, and a drift beyond tolerance fails the build.
+	TierUltraFactor float64 `json:"tier_ultra_factor,omitempty"`
+	TierUltraNote   string  `json:"tier_ultra_note,omitempty"`
 }
 
 func parseCompressionBudgetPin(data []byte) (compressionBudgetPin, error) {

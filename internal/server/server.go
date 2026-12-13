@@ -542,6 +542,10 @@ func (a providerRegistryAdapter) Models(_ context.Context) ([]Model, error) {
 // Server is the OpenAI-compatible HTTP gateway.
 type Server struct {
 	engine Engine
+	// compressionTier is the operator-configured SLM/LLM refine tier
+	// the ultra compression mode may use (G15). Nil (the default)
+	// keeps ultra heuristic-only.
+	compressionTier *compress.TierClient
 	// registeredMeth records the (path -> methods) pairs actually wired
 	// through register(), in registration order. The OPTIONS handler and
 	// the method-not-allowed guard consult it: the guard TABLE
@@ -1251,6 +1255,13 @@ func WithModelsDevStatus(f func() modelsync.Status) Option {
 // the async ledger writer was given via its own SetPrices, so
 // the gate and the ledger can never disagree about whether a
 // model is priced. A nil map means "no ledger prices".
+// SetCompressionTier installs the operator-configured SLM/LLM
+// refine tier (G15) used by the ultra compression mode on the HTTP
+// path. Nil disables the tier (heuristic-only ultra).
+func (s *Server) SetCompressionTier(t *compress.TierClient) {
+	s.compressionTier = t
+}
+
 func (s *Server) SetLedgerPrices(p ledger.Prices) {
 	s.ledgerPricesMu.Lock()
 	s.ledgerPrices = p

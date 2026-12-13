@@ -63,6 +63,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/cache"
 	"github.com/raunakiitp/codvian-router/internal/capability"
 	"github.com/raunakiitp/codvian-router/internal/catalog"
+	"github.com/raunakiitp/codvian-router/internal/compress"
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/crypto"
 	"github.com/raunakiitp/codvian-router/internal/degrade"
@@ -1713,6 +1714,11 @@ type stack struct {
 	// Server's EvalModelSignal into it once the Server exists.
 	evalSignal *evalSignalHolder
 	serving    server.Engine // degrade-wrapped engine: what serve() serves
+	// compressionTier is the operator-configured SLM/LLM refine tier
+	// (G15) built in openStack from config and handed to the Server in
+	// runServe, so both compression paths use the same client. Nil
+	// when no tier is configured.
+	compressionTier *compress.TierClient
 	// quota is the live quota service built in openStack (G6): the
 	// self-service surface and the zero-spend verifier read the SAME
 	// fetchers + cache.
@@ -4271,6 +4277,9 @@ func openStack(opts options) (*stack, error) {
 		handoff.Model = bestModel
 		return handoff, nil
 	}
+	// G15: the SLM/LLM refine tier built from config below; handed to
+	// both compression paths (engine config here, Server in runServe).
+	var compressionTier *compress.TierClient
 	engCfg := router.Config{
 		ChainFor:  chainFor,
 		QuotaHint: quotaHint,
@@ -4599,6 +4608,22 @@ func openStack(opts options) (*stack, error) {
 	// model, and lossy is never configured here.
 	if cfg.Compression != nil {
 		engCfg.CompressionLosslessModels = cfg.Compression.LosslessModels
+		// G15: the SLM/LLM refine tier is built once, here, and
+		// handed to BOTH compression paths (the engine's
+		// maybeCompress and the server's HTTP pre-pass). It is a
+		// client of operator-run endpoints; with none configured
+		// the tier client is nil and ultra stays heuristic-only.
+		if tierCfg := cfg.Compression.Tier; tierCfg.Active() {
+			tierClient := compress.NewTierClient(compress.TierConfig{
+				SLMURL:           tierCfg.SLMURL,
+				LLMURL:           tierCfg.LLMURL,
+				TargetRatio:      tierCfg.TargetRatio,
+				MinMessageTokens: tierCfg.MinMessageTokens,
+				Timeout:          time.Duration(tierCfg.TimeoutMS) * time.Millisecond,
+			})
+			engCfg.CompressionTier = tierClient
+			compressionTier = tierClient
+		}
 	}
 	// A15 Phase 4 — the live quota service. One fetcher per
 	// registered provider that publishes a live usage / billing
@@ -5417,9 +5442,10 @@ func openStack(opts options) (*stack, error) {
 		cfg: cfg, path: path, listen: listen,
 		reg: reg, clients: clients,
 		engine: engine, serving: serving, exact: exact, semantic: semantic,
-		quota:        quotaService,
-		evalSignal:   evalSignal,
-		persistExact: persistExact, persistSemantic: persistSemantic, persistReasoning: persistReasoning,
+		compressionTier: compressionTier,
+		quota:           quotaService,
+		evalSignal:      evalSignal,
+		persistExact:    persistExact, persistSemantic: persistSemantic, persistReasoning: persistReasoning,
 		autoRouter:   autoRouter,
 		priceBook:    priceBook,
 		modelsDev:    modelsDev,
@@ -6373,6 +6399,10 @@ func runServe(opts options) int {
 	// persisted store before serving — a restart resumes the
 	// pre-restart conversations instead of 404ing them.
 	srv.RestoreResponses()
+	// G15: hand the SLM/LLM refine tier (built from config above) to
+	// the server's HTTP compression pre-pass. Nil when no tier is
+	// configured, which keeps the ultra mode heuristic-only.
+	srv.SetCompressionTier(st.compressionTier)
 	// T7 provider-health webhooks: the engine's genuine circuit-breaker
 	// transitions (CLOSED->OPEN / OPEN->CLOSED) become the
 	// "provider.degraded" / "provider.recovered" webhook events,

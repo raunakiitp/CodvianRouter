@@ -1103,6 +1103,12 @@ type Config struct {
 	// per-call lossy_max_prompt_tokens. Nil/empty means no
 	// model compresses by default.
 	CompressionLosslessModels []string
+	// CompressionTier is the operator-configured SLM/LLM refine
+	// tier the ultra compression mode may use (G15). Nil (the
+	// default) keeps ultra heuristic-only: the tier step is a
+	// no-op, so behavior is unchanged unless an operator configures
+	// a tier endpoint.
+	CompressionTier *compress.TierClient
 	// OnTokenDivergence, if set, is called (synchronously, on the
 	// request path — it must be cheap and non-blocking) for every
 	// material divergence between the local tiktoken estimate of
@@ -4986,6 +4992,9 @@ func (e *Engine) maybeCompress(req provider.ChatRequest) provider.ChatRequest {
 		dedupStore = e.sessionDedupStore
 	}
 	msgs, res := compress.ApplyWithOptions(req.Model, req.Messages, req.Compression, e.cfg.CompressionLosslessModels, req.Compressed, compress.ApplyOptions{
+		// G15: the operator-configured SLM/LLM refine tier, when
+		// one is configured. Nil keeps ultra heuristic-only.
+		Tier:              e.cfg.CompressionTier,
 		IsCachingProvider: e.anyCachingProvider(),
 		HasCacheControl:   false,
 		FrozenPrefix:      e.prefixFreezeChecker,
