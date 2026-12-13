@@ -60,8 +60,21 @@ func seedLearnedEvidence(t *testing.T, store *feedback.Store, n int) {
 
 func TestLearnedEndpointNoStore(t *testing.T) {
 	srv := newTestServer(t, &fakeEngine{})
-	if rec := doReq(t, srv, http.MethodGet, "/dashboard/learned", "", ""); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("GET /dashboard/learned without a store: status = %d, want 503", rec.Code)
+	// Without a store the feed is an honest EMPTY state (status
+	// "unconfigured" + gate note), never a 5xx for an off feature.
+	rec := doReq(t, srv, http.MethodGet, "/dashboard/learned", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /dashboard/learned without a store: status = %d, want 200 empty state", rec.Code)
+	}
+	var sum struct {
+		Status   string `json:"status"`
+		GateNote string `json:"gate_note"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sum); err != nil {
+		t.Fatalf("decode learned empty state: %v (body %s)", err, rec.Body.String())
+	}
+	if sum.Status != "unconfigured" || sum.GateNote == "" {
+		t.Errorf("learned empty state: status = %q, gate_note empty = %v (want honest unconfigured note)", sum.Status, sum.GateNote == "")
 	}
 }
 

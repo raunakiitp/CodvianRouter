@@ -89,10 +89,21 @@ func TestIntentTiersFeed(t *testing.T) {
 
 func TestIntentTiersNoRouter(t *testing.T) {
 	srv := newTestServer(t, &fakeEngine{})
+	// Reads answer an honest EMPTY state (200, Configured=false /
+	// note naming why) — a feature that is simply off is never a 5xx.
 	for _, tc := range []struct{ method, path string }{
 		{"GET", "/dashboard/intent-tiers"},
-		{"POST", "/dashboard/intent-tiers"},
 		{"GET", "/dashboard/suggestions"},
+	} {
+		rec := doReq(t, srv, tc.method, tc.path, "", "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s %s: status = %d, want 200 empty state", tc.method, tc.path, rec.Code)
+		}
+	}
+	// Writes against an unwired feature still refuse honestly: the
+	// write cannot be served, and 503 names it.
+	for _, tc := range []struct{ method, path string }{
+		{"POST", "/dashboard/intent-tiers"},
 		{"POST", "/dashboard/suggestions"},
 	} {
 		if rec := doReq(t, srv, tc.method, tc.path, `{}`, "test-key-123"); rec.Code != http.StatusServiceUnavailable {

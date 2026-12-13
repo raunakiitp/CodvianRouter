@@ -273,8 +273,9 @@ func openAPIYAMLDocument() ([]byte, error) {
 // served to a browser, not JSON: the dashboard shell and the provider
 // login callback result page (see loginCallbackPage / handleDashboard).
 var openAPIHTMLResponses = map[string]bool{
-	"GET /dashboard":                     true,
-	"GET /admin/provider/login/callback": true,
+	"GET /dashboard":                          true,
+	"GET /admin/provider/login/callback":      true,
+	"GET /dashboard/settings/modality-bridge": true, // serves the dashboard SPA (handleDashboard)
 }
 
 // openAPIFormRoutes lists the OAuth2 token operations. RFC 6749 defines
@@ -304,6 +305,8 @@ var openAPIFormRoutes = map[string]bool{
 //   - GET /v1/modality/video/handles/{id}/frames/{n}: 404 for an unknown
 //     or expired video handle.
 var openAPIExtraResponses = map[string][][2]string{
+	"GET /api/providers/{id}/capabilities":           {{"404", "Unknown provider id."}},
+	"GET /dashboard/quota/{provider}":                {{"404", "Unknown provider."}},
 	"POST /admin/bootstrap":                          {{"409", "Bootstrap already complete: a gateway key already exists."}},
 	"POST /dashboard/auth/setup":                     {{"409", "The operator password is already set: use POST /dashboard/auth/change to change it."}},
 	"POST /api/telegram/update":                      {{"404", "The inbound Telegram chat bot is disabled (telegram_bot.enabled is false in the config)."}},

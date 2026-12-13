@@ -1740,8 +1740,22 @@ func TestAutoRouteClassifyErrors(t *testing.T) {
 
 func TestAutoRouteNoRouterConfigured(t *testing.T) {
 	srv := newTestServer(t, &fakeEngine{})
-	if rec := doReq(t, srv, http.MethodGet, "/dashboard/auto-route?model=auto&prompt=hello", "", ""); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("no router: status = %d; want 503, never an invented decision", rec.Code)
+	// No auto-router: an honest EMPTY state (200, zero-valued
+	// decision, note naming why) — never a 5xx for a feature that is
+	// simply off, and never an invented decision.
+	rec := doReq(t, srv, http.MethodGet, "/dashboard/auto-route?model=auto&prompt=hello", "", "")
+	if rec.Code != http.StatusOK {
+		t.Errorf("no router: status = %d; want 200 empty state with note", rec.Code)
+	}
+	var empty struct {
+		Note  string `json:"note"`
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &empty); err != nil {
+		t.Fatalf("no router body: %v (%s)", err, rec.Body.String())
+	}
+	if empty.Note == "" || empty.Model != "" {
+		t.Errorf("no router body: note = %q, model = %q (want a note and no invented model)", empty.Note, empty.Model)
 	}
 	if rec := doReq(t, srv, http.MethodGet, "/dashboard/auto-route/last", "", ""); rec.Code != http.StatusOK {
 		t.Errorf("last with no engine decision: status = %d; want 200 with has_decision=false", rec.Code)

@@ -11610,6 +11610,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          description: Unknown provider id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/providers/{id}/enabled:
     post:
       summary: "Enables or disables a provider: a disabled provider stops routing (the dashboard shows it as Not connected) and re-enabling returns it to the pool with no restart. Auth always required — it changes what routes."
@@ -21104,6 +21110,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          description: Unknown provider.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /dashboard/readiness:
     get:
       summary: "Live local-capability readiness: every gateway-provided local capability with its ready state and the Retry-After a client should honour while it is not ready — capability names and states only, no keys, no base URLs."
@@ -21499,51 +21511,51 @@ paths:
         "200":
           description: Successful response.
           content:
-            application/json:
+            text/html:
               schema:
-                type: object
+                type: string
         "401":
           description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "400":
           description: Malformed request (invalid JSON, missing required fields, etc.).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "422":
           description: Unprocessable entity (validation failed).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "429":
           description: Rate limited (upstream or per-key quota exceeded).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "500":
           description: Internal server error.
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "502":
           description: Bad gateway (upstream error).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
         "503":
           description: Service unavailable (server overloaded or starting).
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/Error"
+                type: string
   /dashboard/strategies:
     get:
       summary: Live routing strategies (global strategy, per-chain overrides, deadline budget, last live strategy) — no keys, no base URLs, no message content.

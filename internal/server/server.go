@@ -4492,6 +4492,9 @@ type modelPairPrice struct {
 
 type autoRouteEnriched struct {
 	autorouter.Decision
+	// Note carries an honest empty-state message when the auto-router
+	// is not wired (the decision is zero-valued then).
+	Note                string           `json:"note,omitempty"`
 	ModelCostUSDPer1M   *float64         `json:"model_cost_usd_per_1m,omitempty"`
 	ModelPriceKnown     bool             `json:"model_price_known"`
 	ModelPrices         []modelPairPrice `json:"model_prices,omitempty"`
@@ -4611,7 +4614,12 @@ func (s *Server) handleAutoRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.autoRouter == nil {
-		writeError(w, http.StatusServiceUnavailable, "auto-router is not configured")
+		// An unwired auto-router is an honest EMPTY state (see
+		// handleIntentTiers): the decision is zero-valued and the note
+		// says why, never a 5xx for a feature that is simply off.
+		resp := s.enrichDecision(r, autorouter.Decision{})
+		resp.Note = "The auto-router is not configured on this server: no routing decision is available."
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 	q := r.URL.Query()
@@ -5027,7 +5035,12 @@ func (s *Server) handleCodeOutcomes(w http.ResponseWriter, r *http.Request) {
 // evidence-ready (see learned.Refresher.Summary).
 func (s *Server) handleLearned(w http.ResponseWriter, r *http.Request) {
 	if s.learned == nil {
-		writeError(w, http.StatusServiceUnavailable, "learned auto-router is not configured (no feedback store or no auto-router)")
+		// No feedback store / no auto-router is an honest EMPTY state,
+		// not an error (see handleIntentTiers).
+		writeJSON(w, http.StatusOK, learned.Summary{
+			Status:   "unconfigured",
+			GateNote: "The learned auto-router is not configured on this server (no feedback store or no auto-router), so there is no evidence, training or calibration to report.",
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, s.learned.Summary(r.Context()))
