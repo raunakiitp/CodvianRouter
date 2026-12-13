@@ -755,12 +755,15 @@ jobs:
 
   mutation-gate:
     env:
-      # Bounded: the full mutation measurement belongs to the advisory
-      # nightly (nightly-mutation.yml); this gate measures what fits the
-      # pull-request budget and records ADVISORY when the budget expires.
-      MUTATION_BUDGET_SECONDS: "600"
+      # The measurement runs the full package scope with bounded
+      # parallelism (see scripts/check-mutation.sh): two mutant workers, one
+      # compile at a time each, and a per-mutant test timeout that fits a
+      # loaded runner. The budget is generous; exceeding it FAILS the gate.
+      MUTATION_BUDGET_SECONDS: "10800"
+      GOMAXPROCS: "2"
+      GOFLAGS: "-buildvcs=false -p=2"
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 200
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
