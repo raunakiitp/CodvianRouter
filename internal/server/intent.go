@@ -83,10 +83,10 @@ func (s *Server) handleIntentTiers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if s.autoRouter == nil {
-		writeError(w, http.StatusServiceUnavailable, "auto-router is not configured")
-		return
-	}
+	// No auto-router is an honest EMPTY state, not an error: the feed
+	// reports Configured=false with every tier unmapped (the same
+	// empty-state contract the coalescing feed uses — never a 5xx for
+	// a feature that is simply not wired).
 	writeJSON(w, http.StatusOK, s.intentTiersFeed())
 }
 
@@ -140,6 +140,7 @@ func (s *Server) handleIntentTiersUpdate(w http.ResponseWriter, r *http.Request)
 // the per-(task, model) stats behind them, and the applied-change
 // log for this run. Empty slices are honest empty states.
 type suggestionsResponse struct {
+	Note         string                      `json:"note,omitempty"`
 	Suggestions  []autorouter.Suggestion     `json:"suggestions"`
 	Stats        []autorouter.TaskModelStats `json:"stats"`
 	Log          []autorouter.AppliedChange  `json:"log"`
@@ -156,10 +157,7 @@ func (s *Server) handleSuggestions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if s.autoRouter == nil {
-		writeError(w, http.StatusServiceUnavailable, "auto-router is not configured")
-		return
-	}
+	// No auto-router is an honest EMPTY state (see handleIntentTiers).
 	writeJSON(w, http.StatusOK, s.suggestionsFeed())
 }
 
@@ -182,6 +180,17 @@ func writeSuggestionError(w http.ResponseWriter, err error) {
 // suggestionsFeed builds the live suggestions feed from the
 // auto-router's recorder and suggestion log.
 func (s *Server) suggestionsFeed() suggestionsResponse {
+	if s.autoRouter == nil {
+		return suggestionsResponse{
+			Suggestions:  []autorouter.Suggestion{},
+			Stats:        []autorouter.TaskModelStats{},
+			Log:          []autorouter.AppliedChange{},
+			MinSamples:   autorouter.SuggestionMinSamples,
+			SuccessFloor: autorouter.SuggestionSuccessFloor,
+			Rules:        suggestionsRules,
+			Note:         "The auto-router is not configured on this server: no suggestions, stats or applied changes exist yet.",
+		}
+	}
 	suggs := s.autoRouter.Suggestions()
 	if suggs == nil {
 		suggs = []autorouter.Suggestion{}

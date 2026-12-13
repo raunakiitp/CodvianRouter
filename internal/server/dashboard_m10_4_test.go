@@ -269,12 +269,24 @@ func TestDashboardM10_4PickerEqualsLiveFeed(t *testing.T) {
 // endpoints the Auto-router section reads, with and without a
 // wired auto-router.
 func TestDashboardM10_4AutoRouteFeeds(t *testing.T) {
-	// No auto-router wired: classification answers an honest
-	// 503, and last-decision answers an honest empty state.
+	// No auto-router wired: classification answers an honest EMPTY
+	// state (200, zero-valued decision, note naming why — the same
+	// contract the coalescing feed uses; a 5xx would flag a feature
+	// that is simply off as a server fault), and last-decision
+	// answers an honest empty state.
 	srv := newTestServer(t, &fakeEngine{})
 	rec := doReq(t, srv, http.MethodGet, "/dashboard/auto-route?model=auto&prompt=write+a+function", "", "")
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("unwired GET /dashboard/auto-route status = %d (want 503 auto-router is not configured), body = %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Errorf("unwired GET /dashboard/auto-route status = %d (want 200 empty state with note), body = %s", rec.Code, rec.Body.String())
+	}
+	var empty struct {
+		Note string `json:"note"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &empty); err != nil {
+		t.Fatalf("decode unwired auto-route: %v (body %s)", err, rec.Body.String())
+	}
+	if empty.Note == "" {
+		t.Errorf("unwired GET /dashboard/auto-route carries no note (want the honest empty-state note)")
 	}
 	rec = doReq(t, srv, http.MethodGet, "/dashboard/auto-route/last", "", "")
 	if rec.Code != http.StatusOK {
