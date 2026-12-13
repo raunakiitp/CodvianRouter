@@ -1421,6 +1421,12 @@ type Engine struct {
 	ledger    Ledger
 	cfg       Config
 
+	// sessionLimits is the subscription session-limit tracker (G11):
+	// recorded from an upstream limit response's reset headers and
+	// consulted before any dial, so a credential inside its session
+	// limit is never tried. Nil when not wired.
+	sessionLimits sessionLimitSource
+
 	// tokMu guards the local-token-count reconciliation counters
 	// (see TokenCountStats): compared/diverged attempts, counting
 	// failures, and the most recent material divergence.
@@ -5798,6 +5804,30 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 		}
 		chain = kept
 	}
+	// G11 — subscription session-limit exclusion. A credential whose
+	// plan limit has not reset cannot serve the request, so it is
+	// filtered out before any dial exactly like an unverified
+	// zero-spend candidate: no provider call is spent on it, every
+	// exclusion lands in the trace, and a chain left with nothing to
+	// try fails naming the earliest reset instead of dialing a
+	// credential the upstream would only refuse.
+	if t := e.sessionLimitsFor(); t != nil {
+		kept, dropped, reasons, earliest := e.filterSessionLimited(chain, time.Now())
+		for i, att := range dropped {
+			reason := "the credential is inside a subscription session-limit exclusion"
+			if i < len(reasons) {
+				reason = reasons[i]
+			}
+			addTraceAttempt(trace, att, 0, "skipped_session_limit", errors.New(reason))
+		}
+		if len(kept) == 0 && len(dropped) > 0 {
+			serr := &SessionLimitNoCandidateError{Candidates: len(dropped), Earliest: earliest}
+			e.setLastTrace(trace)
+			return nil, trace, serr
+		}
+		chain = kept
+	}
+
 	// Hedging vs explicit order (CHECKLIST 191): when the chain
 	// order is EXPLICIT — a per-request contract order, a
 	// routing-group member order, or a strategy-tree order — the

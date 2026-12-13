@@ -544,6 +544,15 @@ type AnthropicError struct {
 	// the router floors, an absent hint means backoff.
 	RetryAfterPresent bool
 	Retryable         bool
+	// SessionLimitResetRaw, SessionLimitStatus and SessionLimitClaim
+	// carry the subscription session-limit header family a 429 may
+	// present (anthropic-ratelimit-unified-*). They are the RAW header
+	// values: the caller that owns the rate-limit signal parses them,
+	// so a value that does not parse is never turned into an instant
+	// here. Empty when the response carried none.
+	SessionLimitResetRaw string
+	SessionLimitStatus   string
+	SessionLimitClaim    string
 }
 
 func (e *AnthropicError) Error() string {
@@ -685,13 +694,24 @@ func MapError(status int, headers http.Header, body []byte) error {
 		retryable = true
 	}
 	ra, raPresent := parseRetryAfter(headers)
+	sessionReset := strings.TrimSpace(headers.Get("anthropic-ratelimit-unified-reset"))
+	if sessionReset == "" {
+		sessionReset = strings.TrimSpace(headers.Get("anthropic-ratelimit-unified-5h-reset"))
+	}
+	sessionStatus := strings.TrimSpace(headers.Get("anthropic-ratelimit-unified-status"))
+	if sessionStatus == "" {
+		sessionStatus = strings.TrimSpace(headers.Get("anthropic-ratelimit-unified-overage-status"))
+	}
 	return &AnthropicError{
-		StatusCode:        status,
-		Type:              errType,
-		Message:           message,
-		RetryAfter:        ra,
-		RetryAfterPresent: raPresent,
-		Retryable:         retryable,
+		StatusCode:           status,
+		Type:                 errType,
+		Message:              message,
+		RetryAfter:           ra,
+		RetryAfterPresent:    raPresent,
+		Retryable:            retryable,
+		SessionLimitResetRaw: sessionReset,
+		SessionLimitStatus:   sessionStatus,
+		SessionLimitClaim:    strings.TrimSpace(headers.Get("anthropic-ratelimit-unified-representative-claim")),
 	}
 }
 
