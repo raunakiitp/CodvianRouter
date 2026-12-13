@@ -848,6 +848,14 @@ jobs:
           MUTATION_REPORT: combined/mutation-combined.json
         run: bash scripts/check-mutation.sh
 
+      - name: Upload the combined report (the umbrella baseline gate reuses it)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: mutation-combined
+          path: combined/mutation-combined.json
+          if-no-files-found: error
+
   docs-sync-gate:
     runs-on: ubuntu-24.04
     steps:
@@ -917,6 +925,13 @@ jobs:
     # Umbrella: recomputes every tree metric and fails if any is worse than
     # the recorded baseline. Runs the same gate scripts above so a local
     # `bash scripts/check-baseline.sh` and this job agree.
+    #
+    # The mutation metric is NOT re-measured here: the matrix chain owns
+    # the measurement and its combined report is reused (MUTATION_REPORT),
+    # which is the cheap path check-baseline.sh documents. Re-measuring the
+    # whole scope inside this umbrella is what made this job a multi-hour
+    # run that died to runner shutdowns three times.
+    needs: [mutation-ratchet]
     env:
       # The umbrella coverage run executes the chromedp browser-driver tests;
       # they need the CI sandbox opt-in (same as the coverage job).
@@ -939,5 +954,13 @@ jobs:
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2 # 2026.2.2: v0.6.1 cannot read Go 1.27 export data
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-      - name: Run the umbrella baseline check
+      - name: Download the mutation matrix's combined report
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: mutation-combined
+          path: mutation-combined
+
+      - name: Run the umbrella baseline check (mutation metric reused)
+        env:
+          MUTATION_REPORT: mutation-combined/mutation-combined.json
         run: bash scripts/check-baseline.sh
