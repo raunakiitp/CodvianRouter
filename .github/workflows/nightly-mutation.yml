@@ -22,10 +22,40 @@ permissions:
   contents: read
 
 jobs:
-  mutation-gate:
+  mutation-plan:
+    # Same distribution as the PR path: the full scope, bucketed so each
+    # job finishes on a hosted runner. The nightly and the PR gate invoke
+    # the identical measurement definition.
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Plan the mutation matrix (buckets over the full scope)
+        id: plan
+        run: bash scripts/mutation-plan.sh 12 plan.json gh >> "$GITHUB_OUTPUT"
+
+      - name: Upload the plan (the combine step verifies every job report)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: mutation-plan
+          path: plan.json
+
+  mutation-gate:
+    needs: mutation-plan
     env:
-      MUTATION_REPORT: mutation-report/mutation-report.json
+      MUTATION_BUDGET_SECONDS: "5400"
+      MUTATION_WORKERS: "2"
+      GOMAXPROCS: "2"
+      GOFLAGS: "-buildvcs=false -p=2"
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.mutation-plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,8 +69,42 @@ jobs:
       - name: Install gremlins (pinned mutation tool)
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
 
-      - name: Run the mutation gate, logging the run
-        run: bash scripts/mutation.sh > mutation-run.log 2>&1
+      - name: Measure ${{ matrix.name }}
+        run: bash scripts/mutation-package.sh "mutation-report-${{ matrix.name }}.json" "${{ matrix.package }}" "${{ matrix.exclude }}"
+
+      - name: Upload the ${{ matrix.name }} report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: mutation-report-${{ matrix.name }}
+          path: mutation-report-${{ matrix.name }}.json
+
+  mutation-ratchet:
+    needs: [mutation-plan, mutation-gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download every per-job report
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          path: mutation-reports
+
+      - name: Flatten the downloaded reports
+        run: |
+          mkdir -p combined
+          find mutation-reports -name 'mutation-report-*.json' -exec cp {} combined/ \;
+          find mutation-reports -name 'plan.json' -exec cp {} combined/ \;
+          ls -1 combined
+
+      - name: Combine, logging the run
+        run: bash scripts/mutation-combine.sh combined combined/plan.json combined/mutation-combined.json > mutation-run.log 2>&1
+
+      - name: Mutation ratchet (killed rate vs docs/mutation-baseline.json)
+        env:
+          MUTATION_REPORT: combined/mutation-combined.json
+        run: bash scripts/mutation.sh >> mutation-run.log 2>&1
 
       - name: Print the run log on failure
         if: failure()
@@ -54,10 +118,10 @@ jobs:
           path: mutation-run.log
           if-no-files-found: error
 
-      - name: Upload the mutation report
+      - name: Upload the combined report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
         with:
           name: mutation-report
-          path: mutation-report/mutation-report.json
+          path: combined/mutation-combined.json
           if-no-files-found: error

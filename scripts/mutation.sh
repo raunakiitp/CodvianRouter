@@ -33,17 +33,35 @@ BASELINE=docs/mutation-baseline.json
 REPORT="${MUTATION_REPORT:-docs/mutation-report.json}"
 GREMLINS="${GREMLINS_BIN:-gremlins}"
 
-if ! command -v "$GREMLINS" >/dev/null 2>&1; then
-    echo "mutation: $GREMLINS not found — install with:" >&2
-    echo "  go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0" >&2
-    exit 1
+if [ -z "${MUTATION_REPORT:-}" ] || [ ! -f "${MUTATION_REPORT:-}" ]; then
+    if ! command -v "$GREMLINS" >/dev/null 2>&1; then
+        echo "mutation: $GREMLINS not found — install with:" >&2
+        echo "  go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0" >&2
+        exit 1
+    fi
 fi
 
-echo "mutation: running gremlins over: ${PACKAGES[*]}"
-# --test-selection: each mutant is tested only by the tests that
-# execute its line, so the nightly stays bounded. --timeout-max caps
-# any single mutant's test run at 3 minutes.
-"$GREMLINS" unleash --test-selection=true --timeout-max 3m -o "$REPORT" "${PACKAGES[@]}"
+if [ -n "${MUTATION_REPORT:-}" ] && [ -f "${MUTATION_REPORT}" ]; then
+    # A per-job matrix already measured the scope (the PR path and the
+    # nightly both distribute the run); this invocation only compares
+    # the combined report against the baseline.
+    echo "mutation: comparing the supplied combined report $REPORT"
+else
+    # The SAME bounded measurement definition the PR matrix uses: plan
+    # the full scope into buckets, measure each with the shared
+    # per-job runner, then combine. No reduced scope, ever.
+    WORK="$(mktemp -d)"
+    trap 'rm -rf "$WORK"' EXIT
+    PLAN="$WORK/plan.json"
+    bash scripts/mutation-plan.sh "${MUTATION_BUCKET_FILES:-12}" "$PLAN" > /dev/null
+    JOBS="$(python3 -c 'import json,sys; [print(j["name"]+"\t"+j["package"]+"\t"+j.get("exclude","")) for j in json.load(open(sys.argv[1]))["include"]]' "$PLAN")"
+    while IFS=$'\t' read -r jname jpkg jexclude; do
+        [ -n "$jname" ] || continue
+        echo "mutation: measuring $jname ($jpkg)"
+        bash scripts/mutation-package.sh "$WORK/mutation-report-$jname.json" "$jpkg" "$jexclude"
+    done <<< "$JOBS"
+    bash scripts/mutation-combine.sh "$WORK" "$PLAN" "$REPORT"
+fi
 
 # Extract the killed/survived counts from gremlins' JSON report and
 # compare against (or record) the baseline. python3 or python is
@@ -107,13 +125,13 @@ rate = 100.0 * killed / (killed + survived)
 doc = {
     "schema": 1,
     "tool": "gremlins",
-    "command": "scripts/mutation.sh (gremlins unleash --test-selection=true --timeout-max 3m)",
+    "command": "scripts/mutation.sh — the bucketed matrix definition (mutation-plan.sh + mutation-package.sh + mutation-combine.sh): gremlins unleash --test-selection=true --timeout-max 60s --workers 2 per bucket, union of the full scope ./internal/router ./internal/strategy ./internal/compress/evalharness",
     "packages": ["./internal/router", "./internal/strategy", "./internal/compress/evalharness"],
     "killed": killed,
     "survived": survived,
     "killed_rate_percent": round(rate, 2),
     "measured_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-    "note": "First MEASURED run of scripts/mutation.sh. Re-measure before rewriting; the nightly gate fails only when the killed rate falls below this value.",
+    "note": "First MEASURED run of scripts/mutation.sh (bucketed matrix definition). Re-measure before rewriting; the nightly gate fails only when the killed rate falls below this value.",
 }
 with open(path, "w", encoding="utf-8") as f:
     json.dump(doc, f, indent=2)

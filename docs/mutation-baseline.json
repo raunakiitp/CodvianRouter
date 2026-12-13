@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "tool": "gremlins",
+  "command": "scripts/mutation.sh \u2014 the bucketed matrix definition (mutation-plan.sh + mutation-package.sh + mutation-combine.sh): gremlins unleash --test-selection=true --timeout-max 60s --workers 2 per bucket, union of the full scope ./internal/router ./internal/strategy ./internal/compress/evalharness",
+  "packages": [
+    "./internal/router",
+    "./internal/strategy",
+    "./internal/compress/evalharness"
+  ],
+  "killed": 2020,
+  "survived": 683,
+  "killed_rate_percent": 74.73,
+  "measured_at_utc": "2026-12-13T18:58:15+00:00",
+  "note": "First MEASURED run of scripts/mutation.sh (bucketed matrix definition). Re-measure before rewriting; the nightly gate fails only when the killed rate falls below this value."
+}
