@@ -537,6 +537,22 @@ func TestVaultRequestScopeClearsOwnTokens(t *testing.T) {
 // older than the TTL is evicted (and persisted), a fresh entry survives,
 // and an empty/negative TTL uses the default. The vault header promised a
 // pruning pass via CreatedUnix — this test pins it.
+// otherVaultID derives a token ID in the same shape as id but never
+// equal to it. The prune tests hand-craft an "old" entry beside a
+// freshly minted one; deriving that ID by swapping in a fixed prefix
+// could collide with the fresh ID (1 time in 256), which silently
+// replaced the fresh entry instead of sitting beside it and made the
+// test assert that the FRESH entry was evicted. A collision is now
+// impossible by construction.
+func otherVaultID(id string) string {
+	for _, prefix := range []string{"0f", "9f", "1e", "2d", "3c"} {
+		if candidate := prefix + id[2:]; candidate != id {
+			return candidate
+		}
+	}
+	return id + "0"
+}
+
 func TestVaultPruneEvictsOldEntries(t *testing.T) {
 	v := NewVault(newTestSealer(), "")
 	// Mint a fresh token.
@@ -547,7 +563,10 @@ func TestVaultPruneEvictsOldEntries(t *testing.T) {
 	// Backdate an old entry directly (simulate a token minted long ago).
 	v.mu.Lock()
 	m := TokenRegexp.FindStringSubmatch(fresh)
-	oldID := "0f" + m[2][2:]
+	oldID := otherVaultID(m[2])
+	if oldID == m[2] {
+		t.Fatalf("the crafted old id %q equals the fresh id; the derivation is still able to collide", oldID)
+	}
 	v.entries[oldID] = vaultEntry{Kind: "email", Sealed: "x", CreatedUnix: time.Now().Unix() - int64((72*time.Hour)/time.Second)}
 	v.mu.Unlock()
 
@@ -589,7 +608,7 @@ func TestVaultPrunePersistsToDisk(t *testing.T) {
 	}
 	fresh, _ := v.Mint("email", "alice@example.com")
 	m := TokenRegexp.FindStringSubmatch(fresh)
-	oldID := "9f" + m[2][2:]
+	oldID := otherVaultID(m[2])
 	v.mu.Lock()
 	v.entries[oldID] = vaultEntry{Kind: "email", Sealed: "z", CreatedUnix: time.Now().Unix() - int64((72*time.Hour)/time.Second)}
 	v.mu.Unlock()
@@ -647,4 +666,27 @@ func TestVaultClearConcurrentWithMint(t *testing.T) {
 		t.Fatalf("Count = %d, want between 0 and 20", n)
 	}
 	_ = v.Prune(time.Hour)
+}
+
+// TestOtherVaultIDNeverCollides pins the derivation the prune tests
+// rely on: for an ID that already carries any candidate prefix the
+// helper must pick a different one (this is the collision that made
+// nightly-compat fail one cell in 256 runs).
+func TestOtherVaultIDNeverCollides(t *testing.T) {
+	for _, id := range []string{"0f1234", "9f1234", "1e1234", "2d1234", "3c1234", "ab1234", "0f"} {
+		id = padVaultID(id)
+		if got := otherVaultID(id); got == id {
+			t.Errorf("otherVaultID(%q) = %q; it must never equal its input", id, got)
+		}
+	}
+}
+
+// padVaultID pads a short id to the shape the tokens carry (a
+// two-character prefix plus a body), so the table above exercises the
+// real derivation.
+func padVaultID(id string) string {
+	for len(id) < 8 {
+		id += "0"
+	}
+	return id
 }
