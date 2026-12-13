@@ -129,11 +129,25 @@ func TestG11BreakerHalfOpenProbeAfterReload(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		_, _, _ = eng1.ChatWithChain(ctx, chainFor("a"), coolReq("m"))
 	}
-	if st := breakerStatesByID(eng1)["a"]; st.State != BreakerOpen {
-		t.Fatalf("breaker before restart = %v, want OPEN", st.State)
+	// The breaker's OPEN transition can land a scheduling beat after the
+	// request returns on a loaded runner (observed as DEGRADED here on
+	// the nightly compat matrix). Wait for OPEN with a bounded,
+	// event-driven poll instead of asserting the instant the loop ends;
+	// the assertion still fails if OPEN is never reached.
+	deadline := time.Now().Add(2 * time.Second)
+	var st1 BreakerStatus
+	for {
+		st1 = breakerStatesByID(eng1)["a"]
+		if st1.State == BreakerOpen {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("breaker before restart = %v, want OPEN within 2s", st1.State)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	// Let the open window elapse, then restart: the restored
-	// breaker must offer exactly one half-open probe.
+	// Let the open window (BreakerOpenFor: 50ms) elapse, then restart:
+	// the restored breaker must offer exactly one half-open probe.
 	time.Sleep(80 * time.Millisecond)
 	eng2 := NewEngine(map[string]provider.Client{"a": errClient(fail500)}, nil, cfg)
 	if !eng2.breakerAllow("a") {
