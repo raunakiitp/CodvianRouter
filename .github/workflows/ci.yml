@@ -769,8 +769,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Plan the mutation matrix (buckets over the full scope)
+        # 6 files per bucket: the densest 12-file bucket measured
+        # 5421 s on a hosted runner and exhausted its 5400 s budget
+        # (the rest finished in 1585-2153 s), so the bucket size is set
+        # where even the densest one finishes well inside the budget.
         id: plan
-        run: bash scripts/mutation-plan.sh 12 plan.json gh >> "$GITHUB_OUTPUT"
+        run: bash scripts/mutation-plan.sh 6 plan.json gh >> "$GITHUB_OUTPUT"
 
       - name: Upload the plan (the combine step verifies every job report)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3

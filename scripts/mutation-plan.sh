@@ -28,7 +28,10 @@ include = []
 for pkg in packages:
     d = pkg
     files = sorted(f for f in os.listdir(d) if f.endswith(".go") and not f.endswith("_test.go"))
-    if len(files) <= per:
+    # A small package stays ONE job: splitting it would repeat the
+    # package's coverage gathering per bucket for no gain (its mutant
+    # count already fits the budget).
+    if len(files) <= 12 or len(files) <= per:
         include.append({"name": pkg.strip("./").replace("/", "-"), "package": pkg, "bucket": "", "report": pkg.strip("./").replace("/", "-")})
         continue
     buckets = [files[i:i+per] for i in range(0, len(files), per)]
