@@ -136,6 +136,40 @@ for the request you made. State lives in a local SQLite ledger.
   imply answers `501`, and a static audit (`scripts/audit-fake.sh`) fails
   the build if a known fake comes back.
 
+## The Promise
+
+Concrete commitments, each already true in the code today, each beside
+the file that proves it:
+
+- **Local-first, one binary, no runtime dependency.** Codvian Router is
+  a single Go binary with nothing else to install beside it: the build
+  sets `CGO_ENABLED=0` and the local ledger uses a pure-Go SQLite
+  driver, so there is no separate database, sidecar or service to run.
+  Proof: `Makefile` (the `CGO_ENABLED=0` build target), `Dockerfile`
+  ("Static binary: CGO_ENABLED=0 ... a pure-Go SQLite driver").
+- **No provider key is ever bundled.** You pick a provider, add your own
+  key, and the router live-tests that key against the provider before it
+  will route; the catalog stores only documented key *prefixes*, never a
+  key. Proof: `internal/server/providers_add.go` (the add path runs a
+  live key test whose `/v1/models` probe is the source of truth for the
+  model list), `internal/provider/registry.go` ("key test failed for ..."),
+  `internal/catalog/catalog.go` (`KeyPrefix` documents the shape only).
+- **Honest empty states, never fake data.** A setting that was never
+  honoured answers `501 feature_unavailable` instead of pretending, the
+  dashboard renders honest empty states rather than invented numbers,
+  and a static audit fails the build if a known fake is reintroduced.
+  Proof: `internal/server/unavailable_routes.go`, `web/index.html`
+  ("Honest empty states - never invented numbers"),
+  `scripts/audit-fake.sh`.
+- **The zero-spend guarantee fails closed.** In `zero-spend` mode a
+  candidate is dialled only when a live quota check verifies it is free
+  right now; anything unverified is excluded, and a request with no
+  verified candidate is refused instead of spending - it never silently
+  falls back to a paid provider. The fail-closed exclusion is built into
+  the mode with no new flag and no config field to weaken it, so the
+  refusal cannot be switched off. Proof: `internal/router/zerospend.go`,
+  `internal/router/a15_phase4_test.go`.
+
 ## Feature overview
 
 | Area | What you get |
@@ -368,7 +402,7 @@ reproducible and checked).
 | Structured output | Tool schemas (`parametersJsonSchema`) mapped and tested; response-side `responseSchema`/`responseMimeType` is **rejected with the field named** rather than silently dropped |
 | Usage accounting, cancellation, retry semantics, error mapping | Implemented and tested per surface |
 
-**60 routes answer `501 feature_unavailable` on purpose** — settings that
+**58 routes answer `501 feature_unavailable` on purpose** — settings that
 were stored but never applied (budget templates, management tokens, key
 pools, global IP filters, feature flags, CORS, stickiness, log
 destinations, and others). Each answer names the route to use instead
@@ -920,40 +954,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
-- **71 packages with tests** (of **73** packages), **6,390 test functions** (6390 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
-=======
-- **71 packages with tests** (of **73** packages), **6,390 test functions** (6390 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
->>>>>>> cd544ba (gap(G59): add desktop app and menu-bar tray app)
-=======
-- **72 packages with tests** (of **74** packages), **6,390 test functions** (6390 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
-=======
-- **72 packages with tests** (of **74** packages), **6,390 test functions** (6390 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
-=======
-- **71 packages with tests** (of **73** packages), **6,390 test functions** (6390 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
-=======
-- **71 packages with tests** (of **73** packages), **6,390 test functions** (6390 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
->>>>>>> cd544ba (gap(G59): add desktop app and menu-bar tray app)
-=======
-- **72 packages with tests** (of **74** packages), **6,390 test functions** (6390 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
-=======
-- **72 packages with tests** (of **74** packages), **6,390 test functions** (6390 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
->>>>>>> c983b6d (gap(G56): generate OpenAPI YAML from the route table)
-=======
 - **74 packages with tests** (of **76** packages), **6,390 test functions** (6390 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
-=======
-- **74 packages with tests** (of **76** packages), **6,390 test functions** (6390 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
->>>>>>> cd544ba (gap(G59): add desktop app and menu-bar tray app)
-=======
-- **74 packages with tests** (of **76** packages), **6,390 test functions** (6390 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
-=======
-- **74 packages with tests** (of **76** packages), **6,390 test functions** (6390 `func TestX(t *testing.T)` + 1 `TestMain` test driver; TestMain is not a standard-signature test),
->>>>>>> 06acbb8 (gap(G43): add ratchet baselines and quality gates)
->>>>>>> 057e611 (gap(G57): generate provider reference and README visuals)
->>>>>>> 242bbc3 (gap(G57): generate provider reference and README visuals)
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
@@ -975,7 +976,7 @@ an earlier row, and never back-filled with a guess.
 | Implemented, mock-tested upstream | Provider-specific wires (Anthropic, Gemini, Vertex, Bedrock, Cohere), audio, images, video, music, OCR and search passthroughs |
 | Supported with external login | Claude — you obtain the subscription token; the router dials with it and does not perform the login |
 | Metadata only | 120 catalog entries without a base URL and subscription-OAuth entries that would need an unbuilt sign-in flow; the 37 `web-cookie` entries have the web-cookie executor path above, but only execute live once their provider documents a cookie-session chat endpoint (otherwise the mock-surface contract is used by tests/self-hosted mocks and live origins are refused by the endpoint gate) |
-| Unsupported or deferred (`501 feature_unavailable`) | System service install, dynamic plugin loading, and 63 dashboard-era routes whose settings were never applied |
+| Unsupported or deferred (`501 feature_unavailable`) | System service install, dynamic plugin loading, and 58 dashboard-era routes whose settings were never applied |
 
 `scripts/audit-fake.sh` enforces this contract statically: a canned
 success, a fixed metric or an undocumented `501` fails the audit.
@@ -1030,6 +1031,22 @@ Issues and pull requests are welcome. The bar is high on purpose: every
 change needs a test that fails without it, and the full gate must stay
 green. Check [Known limitations](#known-limitations) before adding a
 feature — if it is listed there, that is the queue.
+
+## Join the community
+
+No community channels are published yet. The links for this section
+(Discord, Telegram, WhatsApp, website, GitHub follows) must come from the
+maintainer - none were supplied for this lane, so this section intentionally
+ships with zero links rather than guessed ones. No URL, handle or badge
+below is invented.
+
+Each channel gets one line here once the maintainer supplies it:
+
+- Discord: _waiting on maintainer-supplied invite link_
+- Telegram: _waiting on maintainer-supplied invite link_
+- WhatsApp: _waiting on maintainer-supplied invite link_
+- Website: _waiting on maintainer-supplied URL_
+- GitHub (follow / star): _waiting on maintainer-supplied repo or profile link_
 
 ## Sponsors & support
 
