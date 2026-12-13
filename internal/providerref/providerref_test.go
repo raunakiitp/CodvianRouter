@@ -36,9 +36,12 @@ func TestProviderReferenceInSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rendering provider reference from the live catalog: %v", err)
 	}
-	if !bytes.Equal([]byte(rendered), onDisk) {
+	// Line endings are normalised before the byte comparison: git
+	// checkouts can carry CRLF without any content drift (the same
+	// normLF pattern the OpenAPI sync test uses).
+	if !bytes.Equal(normLF([]byte(rendered)), normLF(onDisk)) {
 		t.Fatalf("%s is out of sync with the live catalog (%d providers): regenerate with `go run scripts/gen-provider-reference.go` — %s",
-			DefaultPath, len(all), firstDiff(string(onDisk), rendered))
+			DefaultPath, len(all), firstDiff(string(normLF(onDisk)), string(normLF([]byte(rendered)))))
 	}
 
 	// Regenerate to a temp file through the real writer path and fail
@@ -52,7 +55,7 @@ func TestProviderReferenceInSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("re-reading regenerated temp file: %v", err)
 	}
-	if !bytes.Equal(regen, onDisk) {
+	if !bytes.Equal(normLF(regen), normLF(onDisk)) {
 		t.Fatalf("regenerated %s differs from the committed file: %s",
 			regenPath, firstDiff(string(onDisk), string(regen)))
 	}
@@ -106,6 +109,13 @@ func TestProviderReferenceDeterministic(t *testing.T) {
 	if !bytes.Equal(raw1, raw2) {
 		t.Fatalf("two temp-file writes of the same catalog differ — generation is not deterministic")
 	}
+}
+
+// normLF normalises CRLF line endings to LF so the committed file and
+// a fresh regeneration compare equal regardless of checkout settings
+// (the same pattern the OpenAPI sync test uses).
+func normLF(b []byte) []byte {
+	return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 }
 
 // firstDiff returns a compact description of the first line that

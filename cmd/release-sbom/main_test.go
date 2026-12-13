@@ -13,9 +13,13 @@ import (
 func TestRunProducesValidSBOM(t *testing.T) {
 	dir := t.TempDir()
 
-	// Write a minimal go.mod so `go list -m -json all` has something to list.
+	// Write a minimal go.mod so `go list -m -json all` has something to
+	// list. Deliberately NO `go` directive: pinning one would make this
+	// hermetic test attempt a toolchain switch (or fail) whenever the
+	// test binary is built by a different Go version than the pinned
+	// line — the failure the nightly compat matrix hit on Windows.
 	goMod := filepath.Join(dir, "go.mod")
-	if err := os.WriteFile(goMod, []byte("module example.com/test\n\ngo 1.27.4\n"), 0o644); err != nil {
+	if err := os.WriteFile(goMod, []byte("module example.com/test\n"), 0o644); err != nil {
 		t.Fatalf("write go.mod: %v", err)
 	}
 

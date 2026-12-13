@@ -43,6 +43,11 @@ jobs:
       # cells run the whole suite with no reachable Redis (the service
       # container idles unused), the enabled cells with a real server.
       CODVIAN_TEST_REDIS_ADDR: ${{ matrix.redis == 'enabled' && '127.0.0.1:6379' || '' }}
+      # The webexec browser tests launch a real browser through chromedp,
+      # which on the ubuntu-24.04 runner needs the no-sandbox flag (the
+      # same env the ci.yml test jobs set) — without it every compat cell
+      # failed TestBrowserDriverLaunchLoadClose.
+      CODVIAN_WEBEXEC_NO_SANDBOX: "1"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
