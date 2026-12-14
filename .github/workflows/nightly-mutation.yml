@@ -54,6 +54,13 @@ jobs:
       GOFLAGS: "-buildvcs=false -p=2"
     strategy:
       fail-fast: false
+      # The hosted fleet shuts a runner down mid-measurement when the
+      # account holds too many runners at once (the observed deaths:
+      # "The runner has received a shutdown signal" + exit 143, after
+      # 1.5 and 46 minutes). Ten buckets at a time keeps the fleet
+      # pressure down; the SCOPE is unchanged - every bucket still
+      # runs, with the same files and the same measurement.
+      max-parallel: 10
       matrix: ${{ fromJSON(needs.mutation-plan.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
