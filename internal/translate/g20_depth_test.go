@@ -230,47 +230,6 @@ func TestTranslatorDepthHelpersResponsesToolHistoryNotFoundTyped(t *testing.T) {
 	}
 }
 
-// ========================================================================
-// 5. DeepSeek web-tool prompt binding
-// ========================================================================
-
-func TestTranslatorDepthHelpersDeepSeekWebToolBinding(t *testing.T) {
-	bound, err := BindDeepSeekWebTools("You are a coding assistant.", []wire.ToolDefinition{
-		g20DepthTool("get_weather", json.RawMessage(`{"type":"object"}`)),
-	})
-	if err != nil {
-		t.Fatalf("BindDeepSeekWebTools: %v", err)
-	}
-	if !strings.HasPrefix(bound, "You are a coding assistant.") {
-		t.Errorf("bound prompt lost the system prompt: %q", bound)
-	}
-	for _, want := range []string{"<tools>", "get_weather", "</tools>"} {
-		if !strings.Contains(bound, want) {
-			t.Errorf("bound prompt missing %q: %q", want, bound)
-		}
-	}
-}
-
-func TestTranslatorDepthHelpersDeepSeekWebToolBindingRejectsUnnamed(t *testing.T) {
-	var unnamed wire.ToolDefinition
-	unnamed.Type = "function"
-	_, err := BindDeepSeekWebTools("prompt", []wire.ToolDefinition{unnamed})
-	if err == nil {
-		t.Fatal("expected binding a nameless tool to be rejected")
-	}
-	var bindingErr *ErrWebToolBinding
-	if !errors.As(err, &bindingErr) {
-		t.Fatalf("expected *ErrWebToolBinding, got %T %v", err, err)
-	}
-}
-
-// ========================================================================
-// 6. Video-part conversion to Gemini video-part shape
-// ========================================================================
-
-// The live translation path: an OpenAI -> Gemini request carrying a
-// base64 video part converts end to end (through the hub's pair), so
-// the video rule is exercised where real requests flow.
 func TestHubOpenAIToGeminiVideoPartLivePath(t *testing.T) {
 	req := wire.ChatCompletionRequest{
 		Model: "m",

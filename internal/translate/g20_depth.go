@@ -284,37 +284,13 @@ func RestoreToolHistory(store *responses.Store, previousID, owner string) ([]wir
 }
 
 // ========================================================================
-// 5. DeepSeek web-tool prompt binding
-// ========================================================================
-
-// ErrWebToolBinding is the typed error returned when web tools cannot be
-// bound into a DeepSeek prompt.
-type ErrWebToolBinding struct {
-	Reason string
-}
-
-func (e *ErrWebToolBinding) Error() string {
-	return "translate: deepseek web tool binding: " + e.Reason
-}
-
-// BindDeepSeekWebTools binds web-tool definitions into the system prompt
-// DeepSeek receives, as XML tool definitions. DeepSeek's OpenAI-wire
-// surface does not execute web tools on the mock-surface executor, so the
-// tools are bound into the prompt instead and parsed back from the model's
-// response with the XML tool-call parser. Every tool must carry a name,
-// otherwise binding is refused with *ErrWebToolBinding.
-func BindDeepSeekWebTools(systemPrompt string, tools []wire.ToolDefinition) (string, error) {
-	for _, t := range tools {
-		if strings.TrimSpace(t.Function.Name) == "" {
-			return "", &ErrWebToolBinding{Reason: "tool has no function name"}
-		}
-	}
-	bound := strings.TrimSpace(systemPrompt)
-	if len(tools) > 0 {
-		bound = bound + "\n\n" + MarshalToolsXML(tools)
-	}
-	return bound, nil
-}
+// 5. DeepSeek web-tool prompt binding moved DOWN into
+// internal/translate/webtool as BindWebTools and wired into the
+// provider client (internal/provider/client.go): a provider whose
+// surface cannot execute tools (the DeepSeek quirk) receives the tool
+// definitions inside the system prompt and its <tool-call> answer is
+// parsed back. The rule lives on the live path rather than in a dead
+// helper here.
 
 // ========================================================================
 // (6. Video-part conversion moved into internal/wire as
