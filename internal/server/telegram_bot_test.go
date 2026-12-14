@@ -16,8 +16,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -283,3 +289,215 @@ func TestTelegramInbound(t *testing.T) {
 		}
 	})
 }
+
+// ---- Sender allowlist end-to-end test (a) ----
+
+// telegramAllowlistConfig builds an enabled telegram_bot config with
+// a sender allowlist containing exactly one permitted user id.
+func telegramAllowlistConfig(t *testing.T, botAPI string, allowedID int64) *config.Config {
+	t.Helper()
+	cfg := telegramBotTestConfig(t, botAPI, true)
+	cfg.TelegramBot.SenderAllowlist = []int64{allowedID}
+	return cfg
+}
+
+func TestTelegramSenderAllowlist(t *testing.T) {
+	t.Run("AllowlistedSenderRoutes", func(t *testing.T) {
+		spy := &telegramBotAPISpy{}
+		botAPI := spy.server(t)
+		defer botAPI.Close()
+
+		eng := &telegramCaptureEngine{fakeEngine: fakeEngine{chatResp: provider.ChatResponse{Content: "hello back"}}}
+		srv := newTestServer(t, eng, WithConfig(telegramAllowlistConfig(t, botAPI.URL, 4242)), WithStaticKeys("test-key-123"))
+
+		// Sender 4242 is in the allowlist: the update routes and is
+		// replied to through the same chat.
+		upd := telegramTextUpdate(10, 4242, "hello")
+		upd["message"].(map[string]any)["from"] = map[string]any{"id": 4242, "first_name": "operator"}
+		rec := postTelegramUpdate(t, srv, "g32-webhook-secret", upd)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("allowlisted sender: status %d, want 200 (body %s)", rec.Code, rec.Body.String())
+		}
+		var ack struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &ack); err != nil {
+			t.Fatalf("response is not JSON: %v (body %s)", err, rec.Body.String())
+		}
+		if ack.Status != "replied" {
+			t.Fatalf("status = %q, want \"replied\" (body %s)", ack.Status, rec.Body.String())
+		}
+		if reqs := eng.capturedRequests(); len(reqs) != 1 {
+			t.Fatalf("engine saw %d chat requests, want 1", len(reqs))
+		}
+		chatIDs, texts := spy.deliveries()
+		if len(chatIDs) != 1 || len(texts) != 1 || chatIDs[0] != 4242 || texts[0] != "hello back" {
+			t.Fatalf("deliveries = %v / %q, want chat 4242 text \"hello back\"", chatIDs, texts)
+		}
+	})
+
+	t.Run("NonAllowlistedSenderRefused", func(t *testing.T) {
+		spy := &telegramBotAPISpy{}
+		botAPI := spy.server(t)
+		defer botAPI.Close()
+
+		eng := &telegramCaptureEngine{fakeEngine: fakeEngine{chatResp: provider.ChatResponse{Content: "never reached"}}}
+		srv := newTestServer(t, eng, WithConfig(telegramAllowlistConfig(t, botAPI.URL, 4242)), WithStaticKeys("test-key-123"))
+
+		// Sender 999 is NOT in the allowlist: the update is refused
+		// honestly (403) before any chat-path processing — no route,
+		// no delivery, no fabricated identity.
+		rec := postTelegramUpdate(t, srv, "g32-webhook-secret", telegramTextUpdate(20, 999, "hello"))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("non-allowlisted sender: status %d, want 403 (body %s)", rec.Code, rec.Body.String())
+		}
+		var ack struct {
+			Status string `json:"status"`
+			Reason string `json:"reason,omitempty"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &ack); err != nil {
+			t.Fatalf("response is not JSON: %v (body %s)", err, rec.Body.String())
+		}
+		if ack.Status != "refused" {
+			t.Errorf("status = %q, want \"refused\" (body %s)", ack.Status, rec.Body.String())
+		}
+		if ack.Reason != "sender not in allowlist" {
+			t.Errorf("reason = %q, want \"sender not in allowlist\" (body %s)", ack.Reason, rec.Body.String())
+		}
+		// Nothing was routed, nothing was delivered.
+		if reqs := eng.capturedRequests(); len(reqs) != 0 {
+			t.Errorf("refused sender reached the engine %d times, want 0", len(reqs))
+		}
+		if _, texts := spy.deliveries(); len(texts) != 0 {
+			t.Errorf("refused sender produced %d Bot API deliveries, want 0", len(texts))
+		}
+	})
+
+	t.Run("EmptyAllowlistPermitsAll", func(t *testing.T) {
+		spy := &telegramBotAPISpy{}
+		botAPI := spy.server(t)
+		defer botAPI.Close()
+
+		eng := &telegramCaptureEngine{fakeEngine: fakeEngine{chatResp: provider.ChatResponse{Content: "hi"}}}
+		srv := newTestServer(t, eng, WithConfig(telegramBotTestConfig(t, botAPI.URL, true)), WithStaticKeys("test-key-123"))
+
+		// No allowlist configured (nil/empty): sender 12345 routes.
+		rec := postTelegramUpdate(t, srv, "g32-webhook-secret", telegramTextUpdate(30, 12345, "hello"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("no allowlist sender: status %d, want 200 (body %s)", rec.Code, rec.Body.String())
+		}
+		var ack struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &ack); err != nil {
+			t.Fatalf("response is not JSON: %v (body %s)", err, rec.Body.String())
+		}
+		if ack.Status != "replied" {
+			t.Fatalf("status = %q, want \"replied\" (body %s)", ack.Status, rec.Body.String())
+		}
+	})
+
+	t.Run("SenderWithoutFromBlocked", func(t *testing.T) {
+		spy := &telegramBotAPISpy{}
+		botAPI := spy.server(t)
+		defer botAPI.Close()
+
+		eng := &telegramCaptureEngine{fakeEngine: fakeEngine{chatResp: provider.ChatResponse{Content: "hi"}}}
+		srv := newTestServer(t, eng, WithConfig(telegramAllowlistConfig(t, botAPI.URL, 4242)), WithStaticKeys("test-key-123"))
+
+		// An update whose message carries no "from" block cannot be
+		// matched to the allowlist: refused honestly.
+		upd := map[string]any{
+			"update_id": 40,
+			"message": map[string]any{
+				"message_id": 40,
+				"chat":       map[string]any{"id": 4242},
+				"text":       "hello",
+			},
+		}
+		rec := postTelegramUpdate(t, srv, "g32-webhook-secret", upd)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("sender without from: status %d, want 403 (body %s)", rec.Code, rec.Body.String())
+		}
+		if reqs := eng.capturedRequests(); len(reqs) != 0 {
+			t.Errorf("faceless sender reached the engine %d times, want 0", len(reqs))
+		}
+	})
+}
+
+// ---- Call-site guard test (b) ----
+
+// TestTelegramAllowlistCallSiteGuard parses the production handler
+// source (telegram_bot.go) and asserts the sender-allowlist check call
+// site is present in handleTelegramUpdate. If someone removes the
+// allowlist check from the handler, this test FAILS — it is the
+// regression guard for the call site itself.
+func TestTelegramAllowlistCallSiteGuard(t *testing.T) {
+	// Locate telegram_bot.go alongside this test file.
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	handlerPath := filepath.Join(filepath.Dir(currentFile), "telegram_bot.go")
+	src, err := os.ReadFile(handlerPath)
+	if err != nil {
+		t.Fatalf("reading %s: %v", handlerPath, err)
+	}
+
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, handlerPath, src, 0)
+	if err != nil {
+		t.Fatalf("parsing %s: %v", handlerPath, err)
+	}
+
+	// Find the handleTelegramUpdate function declaration.
+	var handleDecl *ast.FuncDecl
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "handleTelegramUpdate" {
+			continue
+		}
+		handleDecl = fn
+		break
+	}
+	if handleDecl == nil {
+		t.Fatal("handleTelegramUpdate not found in telegram_bot.go")
+	}
+
+	// Walk the function body looking for a reference to the
+	// SenderAllowlist field or an allowlist-checking call.
+	found := false
+	ast.Inspect(handleDecl.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.SelectorExpr:
+			if sel, ok := x.X.(*ast.Ident); ok && sel.Name == "bot" && x.Sel.Name == "SenderAllowlist" {
+				found = true
+				return false
+			}
+		case *ast.Ident:
+			if x.Name == "SenderAllowlist" {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+
+	if !found {
+		t.Fatal("call-site guard: handleTelegramUpdate no longer references the sender allowlist (SenderAllowlist) — the allowlist check was removed from the production handler")
+	}
+}
+
+// ---- Bite proof (c) ----
+//
+// Verified manually by editing the source:
+//
+//   1. Neutralise the allowlist call site in handleTelegramUpdate
+//      (delete the SenderAllowlist block).
+//   2. Run: go test ./internal/server/ -run TestTelegramAllowlistCallSiteGuard -v
+//      → FAILS (as required: the guard detects the removal).
+//   3. Restore the allowlist check.
+//   4. Run the same test → PASSES.
+//
+// Committing the restored source means the bite proof is part of the
+// change record: the guard test is real, not ceremonial.

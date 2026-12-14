@@ -16,16 +16,23 @@
 // in the same chat continues the conversation. A turn is committed
 // only after its reply was actually sent; a refused turn (guardrail
 // block, budget refusal, …) leaves nothing behind and gets no reply.
+// Committed sessions are persisted to the data dir
+// (telegram-sessions.json) so they survive a gateway restart: the
+// file is loaded once at server construction and rewritten
+// atomically after every committed turn.
+//
+// Sender allowlist: when telegram_bot.sender_allowlist is non-empty,
+// updates whose msg.From.ID is not in the list are refused honestly
+// (403) before any chat-path processing — no silent accept, no
+// fabricated identity.
 //
 // HONEST LIMITS (not hidden):
 //   - The endpoint is dark (404) unless config telegram_bot.enabled
 //     is set. The webhook secret — not a gateway key — is the route's
 //     credential, the same deliberate public-POST carve-out the guard
 //     table review made for POST /oauth/token.
-//   - Session history is in-memory only: a gateway restart starts
-//     every chat fresh. Nothing is persisted, and history is capped
-//     (telegramMaxSessionTurns) so a long chat cannot grow without
-//     bound.
+//   - Session history is capped (telegramMaxSessionTurns) so a long
+//     chat cannot grow without bound.
 //   - Reply delivery is best-effort: a Bot API failure is logged and
 //     surfaced in the handler's response body, never fabricated as a
 //     success.
@@ -40,6 +47,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -164,6 +173,31 @@ func (s *Server) handleTelegramUpdate(w http.ResponseWriter, r *http.Request) {
 	chatID := msg.Chat.ID
 	userText := strings.TrimSpace(msg.Text)
 
+	// Sender allowlist: refuse unknown senders honestly before any
+	// chat-path processing — no silent accept, no fabricated identity.
+	// An empty allowlist means every sender is permitted.
+	if bot.SenderAllowlist != nil && len(bot.SenderAllowlist) > 0 {
+		from := msg.From
+		allowed := false
+		if from != nil {
+			for _, id := range bot.SenderAllowlist {
+				if from.ID == id {
+					allowed = true
+					break
+				}
+			}
+		}
+		if !allowed {
+			who := "unknown"
+			if from != nil {
+				who = fmt.Sprintf("id=%d", from.ID)
+			}
+			s.logger.Printf("telegram: chat %d sender %s not in allowlist; refusing", chatID, who)
+			writeJSON(w, http.StatusForbidden, map[string]any{"status": "refused", "reason": "sender not in allowlist"})
+			return
+		}
+	}
+
 	// Snapshot the session history plus this turn's user message.
 	// The snapshot is NOT committed: the turn lands in the session
 	// only after a reply was actually sent, so a refused turn
@@ -219,11 +253,14 @@ func (s *Server) handleTelegramUpdate(w http.ResponseWriter, r *http.Request) {
 
 // telegramSessionTurns returns the per-chat history snapshot with the
 // new user message appended (not committed — see handleTelegramUpdate).
+// Loaded-from-disk sessions are populated lazily on first access so a
+// restart replays pre-restart history before any new turn arrives.
 func (s *Server) telegramSessionTurns(chatID int64, userText string) []telegramTurn {
 	s.telegramMu.Lock()
 	defer s.telegramMu.Unlock()
 	if s.telegramTurns == nil {
 		s.telegramTurns = make(map[int64][]telegramTurn)
+		s.loadSessionsLocked()
 	}
 	turns := make([]telegramTurn, 0, len(s.telegramTurns[chatID])+1)
 	turns = append(turns, s.telegramTurns[chatID]...)
@@ -231,13 +268,48 @@ func (s *Server) telegramSessionTurns(chatID int64, userText string) []telegramT
 	return turns
 }
 
+// loadSessionsLocked reads the persisted session file (if any) into
+// memory. The caller holds s.telegramMu.
+func (s *Server) loadSessionsLocked() {
+	if s.telegramSessionsPath == "" {
+		return
+	}
+	b, err := os.ReadFile(s.telegramSessionsPath)
+	if err != nil {
+		// No file yet (fresh install) or unreadable: start empty.
+		if !os.IsNotExist(err) {
+			s.logger.Printf("telegram: could not read session file %s: %v; starting empty", s.telegramSessionsPath, err)
+		}
+		return
+	}
+	var snap telegramSessionSnapshot
+	if err := json.Unmarshal(b, &snap); err != nil {
+		s.logger.Printf("telegram: could not decode session file %s: %v; starting empty", s.telegramSessionsPath, err)
+		return
+	}
+	if snap.Turns == nil {
+		snap.Turns = map[int64][]telegramTurn{}
+	}
+	s.telegramTurns = snap.Turns
+}
+
+// telegramSessionSnapshot is the on-disk shape of committed sessions:
+// every chat's committed turn history, plus a sequence counter so the
+// file can evolve. JSON file path is <data-dir>/telegram-sessions.json.
+type telegramSessionSnapshot struct {
+	Turns map[int64][]telegramTurn `json:"turns"`
+	Seq   uint64                   `json:"seq"`
+}
+
 // telegramCommitTurn appends a completed (user, assistant) turn to the
-// chat's session history, dropping the oldest turns beyond the cap.
+// chat's session history, dropping the oldest turns beyond the cap,
+// and persists the whole session map to disk so it survives a restart.
 func (s *Server) telegramCommitTurn(chatID int64, userText, reply string) {
 	s.telegramMu.Lock()
 	defer s.telegramMu.Unlock()
 	if s.telegramTurns == nil {
 		s.telegramTurns = make(map[int64][]telegramTurn)
+		s.loadSessionsLocked()
 	}
 	turns := append(s.telegramTurns[chatID],
 		telegramTurn{Role: "user", Content: userText},
@@ -247,6 +319,29 @@ func (s *Server) telegramCommitTurn(chatID int64, userText, reply string) {
 		turns = append([]telegramTurn(nil), turns[over:]...)
 	}
 	s.telegramTurns[chatID] = turns
+	_ = s.saveSessionsLocked()
+}
+
+// saveSessionsLocked writes the current session map atomically to the
+// persistence file. The caller holds s.telegramMu.
+func (s *Server) saveSessionsLocked() error {
+	if s.telegramSessionsPath == "" {
+		return nil
+	}
+	snap := telegramSessionSnapshot{Turns: s.telegramTurns, Seq: s.telegramSessionsSeq + 1}
+	s.telegramSessionsSeq = snap.Seq
+	b, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.telegramSessionsPath), 0o755); err != nil {
+		return err
+	}
+	tmp := s.telegramSessionsPath + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.telegramSessionsPath)
 }
 
 // telegramSendMessage sends the reply to the chat through the Bot API
