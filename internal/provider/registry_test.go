@@ -426,3 +426,125 @@ func TestRegistryApplySyncedContextWindow(t *testing.T) {
 		}
 	}
 }
+
+// TestRegistryApplySyncedReasoning — the sync sets a model's
+// reasoning flag in memory only; the provider store is untouched.
+func TestRegistryApplySyncedReasoning(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "providers.json")
+	store := NewJSONFileStore(path)
+	if err := store.Save([]ProviderConfig{{
+		ID: "openai", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Enabled: true,
+		Models: []Model{{ID: "gpt-4o"}, {ID: "gpt-4o-mini"}},
+	}}); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	reg := NewRegistry(store)
+	if err := reg.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	reasoningOf := func(model string) bool {
+		for _, p := range reg.List() {
+			for _, m := range p.Models {
+				if m.ID == model {
+					return m.Reasoning
+				}
+			}
+		}
+		return false
+	}
+	if err := reg.ApplySyncedReasoning("openai", "gpt-4o", true); err != nil {
+		t.Fatalf("ApplySyncedReasoning(true): %v", err)
+	}
+	if !reasoningOf("gpt-4o") {
+		t.Fatal("gpt-4o Reasoning still false after sync-apply true")
+	}
+	if reasoningOf("gpt-4o-mini") {
+		t.Fatal("gpt-4o-mini Reasoning moved: other models must be untouched")
+	}
+	// Clearing works too.
+	if err := reg.ApplySyncedReasoning("openai", "gpt-4o", false); err != nil {
+		t.Fatalf("ApplySyncedReasoning(false): %v", err)
+	}
+	if reasoningOf("gpt-4o") {
+		t.Fatal("gpt-4o Reasoning still true after sync-apply false")
+	}
+	if err := reg.ApplySyncedReasoning("openai", "no-such-model", true); err == nil {
+		t.Fatal("ApplySyncedReasoning for an unknown model succeeded, want an error")
+	}
+	if err := reg.ApplySyncedReasoning("no-such-provider", "gpt-4o", true); err == nil {
+		t.Fatal("ApplySyncedReasoning for an unknown provider succeeded, want an error")
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Error("synced reasoning was persisted to the provider store — the sync must stay in-memory only")
+	}
+}
+
+// TestRegistryApplySyncedTools — the sync sets a model's tool-call
+// flag (tri-state *bool) in memory only; the provider store is untouched.
+func TestRegistryApplySyncedTools(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "providers.json")
+	store := NewJSONFileStore(path)
+	if err := store.Save([]ProviderConfig{{
+		ID: "openai", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Enabled: true,
+		Models: []Model{{ID: "gpt-4o"}, {ID: "gpt-4o-mini"}},
+	}}); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	reg := NewRegistry(store)
+	if err := reg.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	toolsOf := func(model string) *bool {
+		for _, p := range reg.List() {
+			for _, m := range p.Models {
+				if m.ID == model {
+					return m.Tools
+				}
+			}
+		}
+		return nil
+	}
+	if err := reg.ApplySyncedTools("openai", "gpt-4o", true); err != nil {
+		t.Fatalf("ApplySyncedTools(true): %v", err)
+	}
+	if toolsOf("gpt-4o") == nil || !*toolsOf("gpt-4o") {
+		t.Fatal("gpt-4o Tools not set to true after sync-apply true")
+	}
+	if toolsOf("gpt-4o-mini") != nil {
+		t.Fatal("gpt-4o-mini Tools moved: other models must be untouched")
+	}
+	// Clearing works too.
+	if err := reg.ApplySyncedTools("openai", "gpt-4o", false); err != nil {
+		t.Fatalf("ApplySyncedTools(false): %v", err)
+	}
+	if toolsOf("gpt-4o") == nil || *toolsOf("gpt-4o") {
+		t.Fatal("gpt-4o Tools not set to false after sync-apply false")
+	}
+	if err := reg.ApplySyncedTools("openai", "no-such-model", true); err == nil {
+		t.Fatal("ApplySyncedTools for an unknown model succeeded, want an error")
+	}
+	if err := reg.ApplySyncedTools("no-such-provider", "gpt-4o", true); err == nil {
+		t.Fatal("ApplySyncedTools for an unknown provider succeeded, want an error")
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Error("synced tools was persisted to the provider store — the sync must stay in-memory only")
+	}
+}
