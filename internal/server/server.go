@@ -601,6 +601,12 @@ type Server struct {
 	// data dir). Guarded by dashAuthMu.
 	totpAuth    *totpStore
 	totpAuthErr error
+	// totpRotateOverride, when non-nil, replaces totpStore.ChangeSecret in
+	// handleTotpRotate. Test-only seam for the rotate bite-proof test.
+	totpRotateOverride func(string) error
+	// passkeyRevokeOverride, when non-nil, replaces passkeyStore.DeleteCredential
+	// in handlePasskeyRevoke. Test-only seam for the revoke bite-proof test.
+	passkeyRevokeOverride func(string) error
 	// oauthStore is the lazy dashboard OAuth connection store (PR #52):
 	// created on first OAuth use from cfg.DataDir. Guarded by dashAuthMu.
 	oauthStore *oauthConnStore
@@ -2028,6 +2034,7 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/dashboard/auth/passkey/register/finish", s.handlePasskeyRegisterFinish)
 	s.register(mux, "POST", "/dashboard/auth/passkey/authenticate/begin", s.handlePasskeyAuthenticateBegin)
 	s.register(mux, "POST", "/dashboard/auth/passkey/authenticate/finish", s.handlePasskeyAuthenticateFinish)
+	s.register(mux, "POST", "/dashboard/auth/passkey/revoke", s.handlePasskeyRevoke)
 	// PR #51 TOTP endpoints:
 	s.register(mux, "GET", "/dashboard/auth/totp/status", s.handleTotpStatus)
 	s.register(mux, "POST", "/dashboard/auth/totp/enroll", s.handleTotpEnroll)
@@ -2035,6 +2042,7 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/dashboard/auth/totp/verify", s.handleTotpVerify)
 	s.register(mux, "POST", "/dashboard/auth/totp/disable", s.handleTotpDisable)
 	s.register(mux, "POST", "/dashboard/auth/totp/backup-codes", s.handleTotpBackupCodes)
+	s.register(mux, "POST", "/dashboard/auth/totp/rotate", s.handleTotpRotate)
 	// PR #52 OAuth provider connections:
 	s.register(mux, "GET", "/dashboard/oauth/connect/{provider}", s.handleOAuthConnect)
 	s.register(mux, "GET", "/dashboard/oauth/callback/{provider}", s.handleOAuthCallback)

@@ -138,6 +138,18 @@
     "bootstrap": false
   },
   {
+    "method": "POST",
+    "path": "/dashboard/auth/passkey/revoke",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Revokes one registered passkey credential (DeleteCredential): deletes the stored public key so it can no longer sign in. A session operator may revoke only their own credentials; an admin gateway key may revoke any.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
     "method": "GET",
     "path": "/dashboard/auth/totp/status",
     "tier": "MANAGEMENT",
@@ -203,6 +215,18 @@
     "tier": "MANAGEMENT",
     "spawn_capable": false,
     "description": "Regenerates single-use backup codes. Requires a valid session and current password.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/dashboard/auth/totp/rotate",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Rotates the TOTP secret (ChangeSecret): replaces the enrolled secret so the old code stops working immediately. Requires TOTP to be enabled and a valid dashboard session or admin gateway key.",
     "auth_exempt": false,
     "scopes": [
       "admin"

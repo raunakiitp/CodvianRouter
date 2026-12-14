@@ -795,3 +795,53 @@ func (s *Server) dashAuthStore() *dashAuthStore {
 	}
 	return st
 }
+
+// handleTotpRotate serves POST /dashboard/auth/totp/rotate: replaces the
+// enrolled TOTP secret with a new one (totpStore.ChangeSecret). Requires
+// TOTP to be enabled and a valid dashboard session or an admin gateway key.
+// The old secret stops working immediately once the new one is stored.
+func (s *Server) handleTotpRotate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !s.dashSessionValid(r) && !s.authorized(r) {
+		s.unauthorized(w, r)
+		return
+	}
+	st, err := s.totpStoreFor()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "totp unavailable: "+err.Error())
+		return
+	}
+	if !st.Enabled() {
+		writeError(w, http.StatusBadRequest, "TOTP is not enabled")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		NewSecret string `json:"new_secret"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid rotate request: expected {\"new_secret\": string}")
+		return
+	}
+	if strings.TrimSpace(req.NewSecret) == "" {
+		writeError(w, http.StatusBadRequest, "new_secret is required")
+		return
+	}
+	var rotateErr error
+	if s.totpRotateOverride != nil {
+		rotateErr = s.totpRotateOverride(req.NewSecret)
+	} else {
+		rotateErr = st.ChangeSecret(req.NewSecret)
+	}
+	if rotateErr != nil {
+		writeError(w, http.StatusBadRequest, "could not rotate TOTP secret: "+rotateErr.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"rotated": true,
+		"note":    "TOTP secret rotated — the previous code no longer works; provision the new secret in your authenticator app",
+	})
+}
