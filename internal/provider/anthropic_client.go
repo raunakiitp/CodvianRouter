@@ -121,6 +121,23 @@ func fromWireResponse(resp *wire.ChatCompletionResponse) (*ChatResponse, error) 
 	}, nil
 }
 
+// headerFromSessionLimit rebuilds the session-limit header set a wire
+// error captured, so the shared header parser produces the same
+// signal the live response would.
+func headerFromSessionLimit(ae *wire.AnthropicError) http.Header {
+	h := http.Header{}
+	if ae.SessionLimitResetRaw != "" {
+		h.Set("anthropic-ratelimit-unified-reset", ae.SessionLimitResetRaw)
+	}
+	if ae.SessionLimitStatus != "" {
+		h.Set("anthropic-ratelimit-unified-status", ae.SessionLimitStatus)
+	}
+	if ae.SessionLimitClaim != "" {
+		h.Set("anthropic-ratelimit-unified-representative-claim", ae.SessionLimitClaim)
+	}
+	return h
+}
+
 // mapAnthropicError converts a *wire.AnthropicError (or a
 // *wire.UnrepresentableError) into this package's typed errors. A
 // rate limit becomes *RateLimitError (router fails over on it);
@@ -134,7 +151,15 @@ func mapAnthropicError(err error) error {
 	var ae *wire.AnthropicError
 	if errors.As(err, &ae) {
 		if ae.IsRateLimit() {
-			return &RateLimitError{RetryAfter: ae.RetryAfter, RetryAfterPresent: ae.RetryAfterPresent, Body: ae.Message}
+			err := &RateLimitError{RetryAfter: ae.RetryAfter, RetryAfterPresent: ae.RetryAfterPresent, Body: ae.Message}
+			// The subscription session-limit headers a plan-limit 429
+			// carries become router signals, so the credential is
+			// excluded until the reset the upstream itself named.
+			if ae.SessionLimitResetRaw != "" || ae.SessionLimitStatus != "" || ae.SessionLimitClaim != "" {
+				sig := adaptive.ParseRateLimitHeaders(headerFromSessionLimit(ae), time.Now())
+				err.Signals = &sig
+			}
+			return err
 		}
 		if ae.Type == "billing_error" || ae.StatusCode == http.StatusPaymentRequired ||
 			(ae.StatusCode == http.StatusBadRequest && isQuotaBody(ae.Message)) {

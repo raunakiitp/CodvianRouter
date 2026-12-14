@@ -77,6 +77,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/metrics"
 	"github.com/raunakiitp/codvian-router/internal/modality"
 	"github.com/raunakiitp/codvian-router/internal/modelsync"
+	"github.com/raunakiitp/codvian-router/internal/oauth"
 	"github.com/raunakiitp/codvian-router/internal/observability"
 	"github.com/raunakiitp/codvian-router/internal/plugins"
 	"github.com/raunakiitp/codvian-router/internal/provider"
@@ -5035,6 +5036,12 @@ func openStack(opts options) (*stack, error) {
 	}
 	asyncLed := ledger.NewAsyncWriter(led, ledgerPrices, ledger.AsyncWriterConfig{})
 	engine = router.NewEngine(clients, &ledgerAdapter{w: asyncLed}, engCfg)
+	// G11: install the subscription session-limit tracker on the
+	// engine that actually serves. A plan-limit response from an OAuth
+	// coding credential then records the reset the upstream named, the
+	// credential is filtered out of the chain until it passes, and no
+	// request is spent on a credential that cannot answer.
+	installSessionLimits(engine)
 
 	// Cache-aware compression, prefix freeze (row :939): the
 	// engine observes each request's system prompt once (see
@@ -5821,6 +5828,21 @@ func semanticCacheStartupLine(threshold float64, embeddingProviders int, chainCa
 		return fmt.Sprintf("semantic cache: ON (similarity floor %.2f, 500 entries, 1h TTL; vectors: neural embeddings via %d embedding-capable provider(s) when the embedding call succeeds, bag-of-words token overlap on any failure; hits marked X-Codvian-Cache + X-Codvian-Cache-Embedding)", threshold, embeddingProviders)
 	}
 	return fmt.Sprintf("semantic cache: ON (similarity floor %.2f, 500 entries, 1h TTL; vectors: bag-of-words token overlap only - no embedding provider is configured for %s, so similarity is word overlap, not meaning; hits marked X-Codvian-Cache + X-Codvian-Cache-Embedding: bag-of-words)", threshold, cache.DefaultNeuralEmbeddingModel)
+}
+
+// installSessionLimits wires the subscription session-limit tracker
+// (G11) onto the serving engine and returns it. The tracker is the
+// production instance: an upstream plan-limit response recorded
+// through it excludes the credential until its reset, and
+// filterSessionLimited consults the same instance before every dial.
+// A nil engine installs nothing and returns nil.
+func installSessionLimits(eng *router.Engine) *oauth.SessionLimitTracker {
+	if eng == nil {
+		return nil
+	}
+	tracker := oauth.NewSessionLimitTracker()
+	eng.SetSessionLimits(tracker)
+	return tracker
 }
 
 func runServe(opts options) int {
