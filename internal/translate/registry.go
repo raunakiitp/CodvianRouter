@@ -84,6 +84,12 @@ type Pair struct {
 	From, To Format
 	// Request converts a From-format request into a To-format request.
 	Request func(any) (any, error)
+	// Followup converts a follow-up request in the From format into a
+	// To-format follow-up request: the continuation of a conversation the
+	// provider already holds server-side (e.g. a Cursor create request's
+	// follow-up turn). Nil means follow-up conversion is not supported on
+	// this pair; callers must check before invoking it.
+	Followup func(any) (any, error)
 	// Response converts a To-format response back into a From-format
 	// response.
 	Response func(any) (any, error)
@@ -277,6 +283,7 @@ func init() {
 	RegisterPair(&Pair{
 		From: FormatOpenAI, To: FormatCursor,
 		Request:  func(req any) (any, error) { return ConvertCursorCreateRequest(mustChatRequest(req)) },
+		Followup: func(req any) (any, error) { return ConvertCursorFollowupRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return ConvertCursorRunResult(mustCursorResultEvent(resp), "") },
 		MapError: MapCursorToOpenAI,
 		Stream: func(r io.Reader, emit func(wire.ChatChunk) error) (wire.StreamResult, error) {
