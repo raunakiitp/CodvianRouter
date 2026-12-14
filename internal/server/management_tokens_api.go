@@ -95,12 +95,12 @@ func (s *Server) handleAPIManagementTokensCreate(w http.ResponseWriter, r *http.
 	}
 	// Return the raw token exactly once.
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"id":        tok.ID,
-		"name":      tok.Name,
-		"token":     rawToken,
-		"scopes":    tok.Scopes,
+		"id":         tok.ID,
+		"name":       tok.Name,
+		"token":      rawToken,
+		"scopes":     tok.Scopes,
 		"created_at": tok.CreatedAt,
-		"warning":   "store this token — it is shown only once",
+		"warning":    "store this token — it is shown only once",
 	})
 }
 

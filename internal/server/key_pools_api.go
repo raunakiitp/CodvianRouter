@@ -418,11 +418,11 @@ func (s *Server) registerKeyPoolRoutes(mux *http.ServeMux) {
 }
 
 type keyPoolView struct {
-	ID                  string                      `json:"id"`
-	Name                string                      `json:"name"`
-	SaturationThreshold float64                     `json:"saturation_threshold"`
-	Dimensions          []keyPoolDimensionView      `json:"dimensions"`
-	Allocations         []keyPoolAllocationView     `json:"allocations"`
+	ID                  string                  `json:"id"`
+	Name                string                  `json:"name"`
+	SaturationThreshold float64                 `json:"saturation_threshold"`
+	Dimensions          []keyPoolDimensionView  `json:"dimensions"`
+	Allocations         []keyPoolAllocationView `json:"allocations"`
 }
 
 type keyPoolDimensionView struct {
@@ -449,12 +449,12 @@ type keyPoolsResponse struct {
 }
 
 type keyPoolUpdate struct {
-	ID                 string                            `json:"id,omitempty"`
-	Name               *string                           `json:"name,omitempty"`
+	ID                  string                            `json:"id,omitempty"`
+	Name                *string                           `json:"name,omitempty"`
 	SaturationThreshold *float64                          `json:"saturation_threshold,omitempty"`
-	AccountCount       *int                              `json:"account_count,omitempty"`
-	Dimensions         *[]config.KeyPoolDimensionConfig   `json:"dimensions,omitempty"`
-	Allocations        *[]config.KeyPoolAllocationConfig  `json:"allocations,omitempty"`
+	AccountCount        *int                              `json:"account_count,omitempty"`
+	Dimensions          *[]config.KeyPoolDimensionConfig  `json:"dimensions,omitempty"`
+	Allocations         *[]config.KeyPoolAllocationConfig `json:"allocations,omitempty"`
 }
 
 func keyPoolConfigToLedger(c config.KeyPoolConfig) ledger.KeyPool {
@@ -473,8 +473,8 @@ func keyPoolConfigToLedger(c config.KeyPoolConfig) ledger.KeyPool {
 	}
 	for _, a := range c.Allocations {
 		alloc := ledger.KeyPoolAllocation{
-			KeyID:  a.KeyID,
-			Weight: a.Weight,
+			KeyID:   a.KeyID,
+			Weight:  a.Weight,
 			CapUnit: a.CapUnit,
 			Policy:  a.Policy,
 		}
@@ -502,8 +502,8 @@ func keyPoolLedgerToConfig(p ledger.KeyPool) config.KeyPoolConfig {
 	}
 	for _, a := range p.Allocations {
 		alloc := config.KeyPoolAllocationConfig{
-			KeyID:  a.KeyID,
-			Weight: a.Weight,
+			KeyID:   a.KeyID,
+			Weight:  a.Weight,
 			CapUnit: a.CapUnit,
 			Policy:  a.Policy,
 		}

@@ -38,8 +38,8 @@ var unavailableRoutes = map[string]unavailableRoute{
 	"POST /admin/service/install": {Reason: "system service installation is not supported in this build", UseInst: "`codvian-router restart` starts a supervised background gateway"},
 	"POST /admin/plugin/load":     {Reason: "dynamic plugin loading is unsupported by design: plugins are compiled-in and enabled from config at startup (docs/plugins.md)"},
 
-	"GET /api/settings/ip-filter":          {Reason: "a global IP filter is not implemented: the stored lists filtered nothing", UseInst: "per-key ip_allowlist / ip_blocklist on the gateway key (enforced at auth)"},
-	"PATCH /api/settings/ip-filter":        {Reason: "a global IP filter is not implemented: the stored lists filtered nothing", UseInst: "per-key ip_allowlist / ip_blocklist on the gateway key (enforced at auth)"},
+	"GET /api/settings/ip-filter":   {Reason: "a global IP filter is not implemented: the stored lists filtered nothing", UseInst: "per-key ip_allowlist / ip_blocklist on the gateway key (enforced at auth)"},
+	"PATCH /api/settings/ip-filter": {Reason: "a global IP filter is not implemented: the stored lists filtered nothing", UseInst: "per-key ip_allowlist / ip_blocklist on the gateway key (enforced at auth)"},
 
 	// Combo settings that were never read by the router.
 	"GET /api/combos/{id}/capabilities":    {Reason: "capability-specific combo behaviour is not implemented"},

@@ -41,11 +41,11 @@ type KeyPoolAllocation struct {
 // allocations, and the saturation threshold. AccountCount is the number
 // of upstream accounts backing the pool.
 type KeyPool struct {
-	ID                  string            `json:"id"`
-	Name                string            `json:"name"`
-	SaturationThreshold float64           `json:"saturation_threshold"`
-	AccountCount        int               `json:"account_count"`
-	Dimensions          []KeyPoolDimension `json:"dimensions"`
+	ID                  string              `json:"id"`
+	Name                string              `json:"name"`
+	SaturationThreshold float64             `json:"saturation_threshold"`
+	AccountCount        int                 `json:"account_count"`
+	Dimensions          []KeyPoolDimension  `json:"dimensions"`
 	Allocations         []KeyPoolAllocation `json:"allocations"`
 }
 

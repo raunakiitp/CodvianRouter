@@ -306,9 +306,9 @@ func getDestStore() *destinationsStore {
 
 // destinationsStore is an in-memory store for log export destinations.
 type destinationsStore struct {
-	mu          sync.RWMutex
+	mu           sync.RWMutex
 	destinations map[string]logExportDestination
-	order       []string
+	order        []string
 }
 
 func newDestinationsStore() *destinationsStore {
@@ -454,10 +454,10 @@ func (s *Server) handleLogsDestinationByID(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"id":        d.ID,
-			"name":      d.Name,
-			"url":       d.URL,
-			"scopes":    d.Scopes,
+			"id":         d.ID,
+			"name":       d.Name,
+			"url":        d.URL,
+			"scopes":     d.Scopes,
 			"created_at": d.CreatedAt,
 		})
 	case http.MethodPatch:
@@ -507,10 +507,10 @@ func (s *Server) handleLogsDestinationPatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":        d.ID,
-		"name":      d.Name,
-		"url":       d.URL,
-		"scopes":    d.Scopes,
+		"id":         d.ID,
+		"name":       d.Name,
+		"url":        d.URL,
+		"scopes":     d.Scopes,
 		"created_at": d.CreatedAt,
 	})
 }

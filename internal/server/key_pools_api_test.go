@@ -17,10 +17,10 @@ import (
 // keyPoolSetup builds a real Server with a real ledger, a config,
 // and an admin-scoped gateway key.
 type keyPoolSetup struct {
-	cfg  *config.Config
-	led  *ledger.Ledger
-	raw  string
-	id   string
+	cfg *config.Config
+	led *ledger.Ledger
+	raw string
+	id  string
 }
 
 func newKeyPoolSetup(t *testing.T) *keyPoolSetup {
@@ -104,10 +104,10 @@ func TestD1KeyPoolCRUD(t *testing.T) {
 		t.Fatalf("get status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	var got struct {
-		ID                 string `json:"id"`
-		Name               string `json:"name"`
+		ID                  string  `json:"id"`
+		Name                string  `json:"name"`
 		SaturationThreshold float64 `json:"saturation_threshold"`
-		Allocations        []struct {
+		Allocations         []struct {
 			KeyID  string  `json:"key_id"`
 			Weight float64 `json:"weight"`
 		} `json:"allocations"`

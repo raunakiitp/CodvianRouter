@@ -90,8 +90,8 @@ func TestD1ManagementTokenCRUD(t *testing.T) {
 	}
 	var list struct {
 		Tokens []struct {
-			ID   string   `json:"id"`
-			Name string   `json:"name"`
+			ID     string   `json:"id"`
+			Name   string   `json:"name"`
 			Scopes []string `json:"scopes"`
 		} `json:"tokens"`
 	}

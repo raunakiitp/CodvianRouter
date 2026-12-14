@@ -92,9 +92,9 @@ func TestD1LogsDestinationsCRUD(t *testing.T) {
 		t.Fatalf("create status = %d, want 201: %s", rec.Code, rec.Body.String())
 	}
 	var created struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		URL   string `json:"url"`
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		URL    string `json:"url"`
 		Secret string `json:"secret"`
 	}
 	d1lgDecode(t, rec, &created)
@@ -110,9 +110,9 @@ func TestD1LogsDestinationsCRUD(t *testing.T) {
 	}
 	var list struct {
 		Destinations []struct {
-			ID    string   `json:"id"`
-			Name  string   `json:"name"`
-			URL   string   `json:"url"`
+			ID     string   `json:"id"`
+			Name   string   `json:"name"`
+			URL    string   `json:"url"`
 			Scopes []string `json:"scopes"`
 		} `json:"destinations"`
 	}
@@ -127,9 +127,9 @@ func TestD1LogsDestinationsCRUD(t *testing.T) {
 		t.Fatalf("get status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	var got struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		URL   string `json:"url"`
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		URL    string `json:"url"`
 		Secret string `json:"secret"`
 	}
 	d1lgDecode(t, rec, &got)

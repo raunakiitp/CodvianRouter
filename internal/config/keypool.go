@@ -29,10 +29,10 @@ type KeyPoolAllocationConfig struct {
 // pool's global usage reaches that fraction of the limit. AccountCount
 // is the number of upstream accounts backing the pool.
 type KeyPoolConfig struct {
-	ID                  string                   `json:"id"`
-	Name                string                   `json:"name"`
-	SaturationThreshold float64                  `json:"saturation_threshold,omitempty"`
-	AccountCount        int                      `json:"account_count,omitempty"`
-	Dimensions          []KeyPoolDimensionConfig `json:"dimensions"`
+	ID                  string                    `json:"id"`
+	Name                string                    `json:"name"`
+	SaturationThreshold float64                   `json:"saturation_threshold,omitempty"`
+	AccountCount        int                       `json:"account_count,omitempty"`
+	Dimensions          []KeyPoolDimensionConfig  `json:"dimensions"`
 	Allocations         []KeyPoolAllocationConfig `json:"allocations"`
 }

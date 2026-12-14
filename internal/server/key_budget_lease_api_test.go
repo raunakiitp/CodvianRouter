@@ -74,11 +74,11 @@ func TestD1KeyBudget(t *testing.T) {
 		t.Fatalf("budget status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	var got struct {
-		KeyID string `json:"key_id"`
+		KeyID  string `json:"key_id"`
 		Budget struct {
 			WarningThreshold float64 `json:"warning_threshold"`
-			ResetInterval string `json:"reset_interval"`
-			ResetTime string `json:"reset_time"`
+			ResetInterval    string  `json:"reset_interval"`
+			ResetTime        string  `json:"reset_time"`
 		} `json:"budget"`
 	}
 	kbDecode(t, rec, &got)
@@ -127,7 +127,7 @@ func TestD1KeyLease(t *testing.T) {
 		t.Fatalf("lease status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	var got struct {
-		ID    string `json:"id"`
+		ID     string `json:"id"`
 		Leased bool   `json:"leased"`
 	}
 	kbDecode(t, rec, &got)
