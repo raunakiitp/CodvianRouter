@@ -31,7 +31,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PLAN_OUT="${1:-}"
 GH_OUT="${2:-}"
-PER_MUTANTS="${MUTATION_BUCKET_MUTANTS:-120}"
+PER_MUTANTS="${MUTATION_BUCKET_MUTANTS:-80}"
 PER_FILES="${MUTATION_BUCKET_FILES:-6}"
 BUDGET_FLOOR="${MUTATION_BUDGET_SECONDS:-2700}"
 WORKERS_LIGHT="${MUTATION_WORKERS:-2}"
@@ -67,17 +67,23 @@ def weight(pkg, name):
     return per_files
 
 
+# The SLOWEST per-mutant cost measured on a hosted runner: the buckets
+# that died to runner shutdowns had run 46 and 51 minutes without
+# finishing, which puts the worst per-mutant cost at ~45 s (some
+# packages' tests are heavy). The budget assumes that worst case, so
+# a bucket is never cut short by its own budget.
+COST_PER_MUTANT_SECONDS = 60.0
+
+
 def budget_for(mutants, workers):
-    """The measurement budget for one bucket: the observed pace is
-    about 7 s per mutant at two workers on a hosted runner, so the
-    budget is ~20 s per mutant scaled by the worker count, with a
+    """The measurement budget for one bucket: the worst measured
+    per-mutant cost scaled by the worker count, with 2.5x margin, a
     floor and a ceiling that fits inside the job timeout."""
-    pace = 20.0 * (2.0 / workers)
-    budget = int(mutants * pace)
+    budget = int(mutants * COST_PER_MUTANT_SECONDS * 2.5 / workers)
     if budget < budget_floor:
         budget = budget_floor
-    if budget > 18000:
-        budget = 18000
+    if budget > 19000:
+        budget = 19000
     return budget
 
 
@@ -107,7 +113,11 @@ for pkg in packages:
         mutants = sum(weights[f] for f in bucket)
         others = [f for f in files if f not in bucket]
         # A dense bucket gets more workers; the pace scales with them.
-        workers = workers_light if mutants <= per_mutants * 2 else 4
+        # A bucket at the target size runs on the runner's full width
+        # (4 workers): the slow buckets are the ones that got killed
+        # mid-measurement, and finishing sooner is what keeps them
+        # inside the window where the hosted fleet stays healthy.
+        workers = workers_light if mutants < per_mutants else 4
         budget = budget_for(mutants, workers)
         name = pkg.strip("./").replace("/", "-") + "-" + str(i)
         include.append({
