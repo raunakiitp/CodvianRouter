@@ -209,6 +209,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/model-lockouts", "POST /api/model-lockouts/re-enable",
 		"POST /api/terminal-credentials/clear",
 		"GET /api/terminal-credentials",
+		"POST /api/ccr/expand",
 		// Lane G35: ten real dashboard views and their live feeds.
 		"GET /dashboard/gamification", "GET /dashboard/free-tiers", "GET /dashboard/conductor",
 		"GET /dashboard/playground", "POST /dashboard/playground/call",
@@ -280,8 +281,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 338 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/338: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 339 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/339: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint; +1 MANAGEMENT for the B16 CCR expansion inspection endpoint)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 

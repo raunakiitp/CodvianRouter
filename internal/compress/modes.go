@@ -332,7 +332,7 @@ func lossySteps(budgetTokens int, avail EngineAvailability) []ModeStep {
 // budgetTokens (0 = no target) is attached as the per-step budget
 // of the lossy drop/truncate steps; negative budgets are an error.
 // NOTE: budget 0 means UNCAPPED here — unlike the dials
-// (PickCheapestFitting/EscalateFrom), which reject budgetTokens
+// (PickCheapestFitting), which reject budgetTokens
 // <= 0; do not pass a dial budget into ResolveMode expecting the
 // same meaning.
 // Unknown modes are an error. The returned pipeline ALWAYS lists
@@ -442,55 +442,6 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		}
 	}
 	return p, nil
-}
-
-// LadderStep is one stage of the escalation ladder, in the sector-typical
-// order (adaptiveCompression/ladder.ts DEFAULT_LADDER):
-// session-dedup → rtk → headroom → lite → caveman → aggressive →
-// ultra. Intensity mirrors the sector-typical per-stage intensity where
-// one is defined (rtk "standard", caveman "full"); empty elsewhere.
-type LadderStep struct {
-	Engine            string
-	Intensity         string
-	Available         bool
-	UnavailableReason string // "" when Available
-}
-
-// EscalationLadder returns the full ladder with live availability
-// per stage. Stages naming engines that do not exist are present
-// with Available=false and a reason — the ladder never silently
-// skips them; the dial records each skipped stage explicitly.
-func EscalationLadder(avail EngineAvailability) []LadderStep {
-	engines := []struct {
-		engine    string
-		intensity string
-	}{
-		{EngineSessionDedup, ""},
-		{EngineRTK, "standard"},
-		{EngineHeadroom, ""},
-		{EngineLite, ""}, // "lite" stage: the lite pipeline (whitespace + dedupe + tool-results)
-		{EngineCaveman, "full"},
-		{EngineMessageAging, ""},   // "aggressive" stage: aging is its defining step
-		{EngineHeuristicPrune, ""}, // "ultra" stage: heuristic pruning is its defining step
-		{EngineContextImage, ""},   // G16: context-image context compaction
-		{EngineReadLifecycle, ""},  // G16: read-lifecycle line compaction
-		{EngineLLM, ""},            // G16: llm content compaction
-		{EngineLeanContext, ""},    // G64: lean-context tool-output-heavy compaction
-	}
-	// NOTE on the "lite" stage: the stage is named "lite" directly
-	// and is Available exactly when the lossless steps are. The
-	// dial works on MODES, not ladder engines, so this naming does
-	// not leak into mode resolution.
-	out := make([]LadderStep, 0, len(engines))
-	for _, e := range engines {
-		out = append(out, LadderStep{
-			Engine:            e.engine,
-			Intensity:         e.intensity,
-			Available:         avail.engineAvailable(e.engine),
-			UnavailableReason: avail.unavailableReason(e.engine),
-		})
-	}
-	return out
 }
 
 // AutoTriggerConfig tunes the auto-trigger. Zero values take the
@@ -659,17 +610,6 @@ func EstimateAfterTokens(mode Mode, promptTokens int) (after int, source string)
 	return int(float64(promptTokens) * factor), source
 }
 
-// Escalation records one step up the strength order while chasing
-// a budget fit.
-type Escalation struct {
-	From   Mode
-	To     Mode
-	Reason string // why the previous mode was left (estimate vs budget).
-	// An entry can also record a FALLBACK to a weaker mode when the
-	// start mode is unavailable — read Reason, not just From/To,
-	// to tell an escalation from a fallback.
-}
-
 // ModeSkip records a mode that was passed over because it is not
 // available in this build — with the reason, so the skip is
 // explicit in the result, never silent.
@@ -691,10 +631,8 @@ type DialResult struct {
 	// sent at the strongest available mode and the overage is
 	// reported honestly, never hidden.
 	Fit bool
-	// Escalations lists every step up the strength order, in order.
-	Escalations []Escalation
 	// SkippedUnavailable lists every unavailable mode passed over
-	// while escalating, with the missing engine(s).
+	// while selecting, with the missing engine(s).
 	SkippedUnavailable []ModeSkip
 	// StrongestAvailable is the strongest mode whose pipeline is
 	// fully available in this build (ModeOff when nothing is).
@@ -793,172 +731,4 @@ func PickCheapestFitting(promptTokens, budgetTokens int, avail EngineAvailabilit
 	res.EstimateSource = source
 	res.Fit = false
 	return res, nil
-}
-
-// EscalateFrom implements the escalation ladder from a starting
-// mode: while the current mode's estimate does not fit the budget,
-// step to the next stronger AVAILABLE mode, recording each step.
-// Unavailable modes on the way up are recorded in
-// SkippedUnavailable with their reasons. It stops at the strongest
-// available mode — never loops, never claims a fit that did not
-// happen (Fit=false when the strongest available estimate still
-// exceeds the budget). When the prompt already fits at the start
-// mode, no escalation happens. When the start mode itself is
-// unavailable, that is recorded as a skip and escalation begins
-// from the next stronger available mode (falling back to the
-// strongest available mode overall when no stronger one exists).
-// Errors: unknown start mode, promptTokens < 0, budgetTokens <= 0.
-func EscalateFrom(start Mode, promptTokens, budgetTokens int, avail EngineAvailability) (DialResult, error) {
-	if _, err := ParseMode(string(start)); err != nil {
-		return DialResult{}, err
-	}
-	if promptTokens < 0 {
-		return DialResult{}, fmt.Errorf("promptTokens %d must be >= 0", promptTokens)
-	}
-	if budgetTokens <= 0 {
-		return DialResult{}, fmt.Errorf("budgetTokens %d must be > 0", budgetTokens)
-	}
-	res := DialResult{
-		StartMode:          start,
-		PromptTokens:       promptTokens,
-		BudgetTokens:       budgetTokens,
-		StrongestAvailable: strongestAvailableMode(avail),
-	}
-	// Already fits with no compression: stay at the start mode
-	// only if it is available; otherwise the cheapest honest
-	// answer is off (it fits and is available).
-	if promptTokens <= budgetTokens {
-		if p, _ := ResolveMode(start, budgetTokens, avail); p.Available {
-			res.SelectedMode = start
-		} else {
-			res.SelectedMode = ModeOff
-			res.recordSkip(start, unavailableModeReason(p))
-		}
-		res.EstimatedAfterTokens = promptTokens
-		res.EstimateSource = EstimateExact
-		res.Fit = true
-		return res, nil
-	}
-
-	startRank := modeRank(start)
-	// RTK has no rank: it cannot be a rung on the strength ladder.
-	// Treat an RTK start as "escalate from the strongest mode at
-	// or below the tool-output tier" — in practice, begin the walk
-	// at lite (the weakest lossy-capable rung is standard, but
-	// lite is the weakest available compression rung) and record
-	// the RTK start as skipped-with-reason when unavailable, or
-	// as the current mode when available.
-	current := start
-	if start == ModeRTK {
-		if p, _ := ResolveMode(ModeRTK, budgetTokens, avail); p.Available {
-			after, source := EstimateAfterTokens(ModeRTK, promptTokens)
-			if after <= budgetTokens {
-				res.SelectedMode = ModeRTK
-				res.EstimatedAfterTokens = after
-				res.EstimateSource = source
-				res.Fit = true
-				return res, nil
-			}
-			// RTK available but does not fit: escalate past it
-			// to stacked (its only stronger peer for tool output).
-			res.Escalations = append(res.Escalations, Escalation{
-				From:   ModeRTK,
-				To:     ModeStacked,
-				Reason: fmt.Sprintf("rtk estimate %d tokens exceeds budget %d", after, budgetTokens),
-			})
-			current = ModeStacked
-			startRank = modeRank(ModeStacked)
-		} else {
-			res.recordSkip(ModeRTK, unavailableModeReason(p))
-			// Record the fallback as an escalation entry (same
-			// shape as the generic unavailable-start path below):
-			// the RTK start was left for lite, which is weaker.
-			res.Escalations = append(res.Escalations, Escalation{
-				From:   ModeRTK,
-				To:     ModeLite,
-				Reason: fmt.Sprintf("start mode %q unavailable (%s); fell back to weakest available compression rung %q", string(ModeRTK), unavailableModeReason(p), string(ModeLite)),
-			})
-			current = ModeLite
-			startRank = modeRank(ModeLite)
-		}
-	}
-
-	// If the start mode is unavailable, record the skip and begin
-	// at the next stronger available mode.
-	if p, _ := ResolveMode(current, budgetTokens, avail); !p.Available {
-		res.recordSkip(current, unavailableModeReason(p))
-		next := ModeOff
-		found := false
-		for _, m := range AllModes {
-			if modeRank(m) <= startRank {
-				continue
-			}
-			if q, _ := ResolveMode(m, budgetTokens, avail); q.Available {
-				next = m
-				found = true
-				break
-			} else {
-				res.recordSkip(m, unavailableModeReason(q))
-			}
-		}
-		if !found {
-			// No stronger available mode: fall back to the
-			// strongest available mode overall (weaker than the
-			// start) and report the fallback honestly.
-			strongest := res.StrongestAvailable
-			res.Escalations = append(res.Escalations, Escalation{
-				From:   current,
-				To:     strongest,
-				Reason: fmt.Sprintf("start mode %q unavailable and no stronger available mode exists; fell back to strongest available %q", string(current), string(strongest)),
-			})
-			current = strongest
-		} else {
-			res.Escalations = append(res.Escalations, Escalation{
-				From:   current,
-				To:     next,
-				Reason: fmt.Sprintf("start mode %q unavailable (%s); escalated to next available mode %q", string(current), unavailableModeReason(p), string(next)),
-			})
-			current = next
-		}
-	}
-
-	// Walk up while the current mode's estimate does not fit.
-	for {
-		after, source := EstimateAfterTokens(current, promptTokens)
-		if after <= budgetTokens {
-			res.SelectedMode = current
-			res.EstimatedAfterTokens = after
-			res.EstimateSource = source
-			res.Fit = true
-			return res, nil
-		}
-		// Find the next stronger available mode.
-		next := ModeOff
-		found := false
-		for _, m := range AllModes {
-			if modeRank(m) <= modeRank(current) {
-				continue
-			}
-			q, _ := ResolveMode(m, budgetTokens, avail)
-			if q.Available {
-				next = m
-				found = true
-				break
-			}
-			res.recordSkip(m, unavailableModeReason(q))
-		}
-		if !found {
-			res.SelectedMode = current
-			res.EstimatedAfterTokens = after
-			res.EstimateSource = source
-			res.Fit = false
-			return res, nil
-		}
-		res.Escalations = append(res.Escalations, Escalation{
-			From:   current,
-			To:     next,
-			Reason: fmt.Sprintf("%s estimate %d tokens exceeds budget %d", string(current), after, budgetTokens),
-		})
-		current = next
-	}
 }
