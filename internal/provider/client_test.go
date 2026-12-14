@@ -547,3 +547,101 @@ func TestValidReasoningEffort(t *testing.T) {
 		t.Errorf("NormalizeReasoningEffort(LOW) = %q, want low", NormalizeReasoningEffort("LOW"))
 	}
 }
+
+// TestChatStripRetry400ThenSuccess is the e2e strip-retry proof: an
+// upstream 400 on the first attempt triggers one stripped retry on the
+// same target, and the retry succeeds. The retry is reactive — the
+// second answer stands, so a second 400 would propagate instead.
+func TestChatStripRetry400ThenSuccess(t *testing.T) {
+	var hits int
+	var lastBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		body, _ := io.ReadAll(r.Body)
+		lastBody = string(body)
+		if hits == 1 {
+			// First attempt: plain upstream 400 (no model-not-found
+			// signal, so it is not retryable and would stop the chain
+			// without the strip-retry).
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unsupported parameter: temperature","type":"bad_request_error","code":400}}`))
+			return
+		}
+		// Second attempt: the stripped request is accepted.
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-2","model":"gpt-4o-mini","choices":[{"message":{"role":"assistant","content":"stripped ok"}}],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}}`))
+	}))
+	defer srv.Close()
+
+	resp, err := mustClient(t, srv).Chat(context.Background(), ChatRequest{
+		Model:       "gpt-4o-mini",
+		Messages:    []Message{{Role: "user", Content: "Hi"}},
+		Temperature: 0.7,
+		TopP:        0.9,
+		Stop:        []string{"\n"},
+	})
+	if err != nil {
+		t.Fatalf("Chat: %v (expected the stripped retry to succeed)", err)
+	}
+	if resp.Content != "stripped ok" {
+		t.Errorf("Content = %q, want \"stripped ok\" (strip-retry did not take effect)", resp.Content)
+	}
+	if hits != 2 {
+		t.Errorf("hits = %d, want 2 (original attempt + one stripped retry)", hits)
+	}
+	for _, param := range []string{"temperature", "top_p", "stop"} {
+		if strings.Contains(lastBody, param) {
+			t.Errorf("retry body still contains %q: %s", param, lastBody)
+		}
+	}
+}
+
+// TestChatStripRetryNotOn429 proves the guard: a 429 is not a strip
+// condition, so there is exactly one attempt and no retry.
+func TestChatStripRetryNotOn429(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"rate limited","type":"rate_limit_error"}}`))
+	}))
+	defer srv.Close()
+
+	_, err := mustClient(t, srv).Chat(context.Background(), ChatRequest{
+		Model:       "m",
+		Messages:    []Message{{Role: "user", Content: "Hi"}},
+		Temperature: 0.7,
+	})
+	if err == nil {
+		t.Fatal("expected an error from the 429 upstream")
+	}
+	if hits != 1 {
+		t.Errorf("hits = %d, want 1 (no strip-retry on 429)", hits)
+	}
+}
+
+// TestIsStripRetryableGuard covers the call-site guard: strip-retry
+// fires only for a terminal upstream 400 (not retryable, no
+// model-not-found signal). Everything else — 429, 5xx, a retryable
+// 400, nil, non-upstream errors — never strip-retries.
+func TestIsStripRetryableGuard(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"plain 400", &UpstreamError{StatusCode: http.StatusBadRequest, Retryable: false, Body: "boom"}, true},
+		{"model-not-found 400 fails over instead", &UpstreamError{StatusCode: http.StatusBadRequest, Retryable: true, Body: "model not found at this target"}, false},
+		{"429", &RateLimitError{Body: "rate limited"}, false},
+		{"500", &UpstreamError{StatusCode: http.StatusInternalServerError, Retryable: false, Body: "boom"}, false},
+		{"nil", nil, false},
+		{"non-upstream error", errors.New("connection reset"), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isStripRetryable(tc.err); got != tc.want {
+				t.Errorf("isStripRetryable(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}

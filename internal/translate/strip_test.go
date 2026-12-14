@@ -572,3 +572,25 @@ func TestMaxOutputLookupClamp(t *testing.T) {
 		t.Errorf("max_tokens = %d, want 50000 (unknown model: limit never invented)", out.MaxTokens)
 	}
 }
+
+// TestMaxOutputLookupCatalogDriven proves the clamp is catalog-driven:
+// a declared maximum clamps only models catalog.All() lists as served
+// by some provider. claude-3-opus carries a declared maximum (4096)
+// but no catalogued provider lists it statically, so it is never
+// clamped; gpt-4o is catalog-listed, so it clamps to 4096; an unknown
+// model is never clamped (limits are never invented).
+func TestMaxOutputLookupCatalogDriven(t *testing.T) {
+	prev := MaxOutputLookup
+	t.Cleanup(func() { MaxOutputLookup = prev })
+	MaxOutputLookup = maxOutputForModel
+
+	if max, ok := MaxOutputLookup("gpt-4o"); !ok || max != 4096 {
+		t.Errorf("MaxOutputLookup(gpt-4o) = (%d, %v), want (4096, true) (catalog-listed model is clamped)", max, ok)
+	}
+	if max, ok := MaxOutputLookup("claude-3-opus"); ok {
+		t.Errorf("MaxOutputLookup(claude-3-opus) = (%d, true), want ok=false (declared maximum but not catalog-listed: never clamped)", max)
+	}
+	if max, ok := MaxOutputLookup("no-such-model"); ok {
+		t.Errorf("MaxOutputLookup(no-such-model) = (%d, true), want ok=false (unknown model: limit never invented)", max)
+	}
+}
