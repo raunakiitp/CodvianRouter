@@ -2234,6 +2234,7 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/api/settings/pii/preview", s.handlePIISettingsPreview)
 	s.register(mux, "GET", "/api/usage/om-usage", s.handleOmUsage)
 	s.register(mux, "GET", "/api/cache/stats", s.handleCacheStats)
+	s.register(mux, "POST", "/api/ccr/expand", s.handleCCRExpand)
 	s.register(mux, "GET", "/api/telemetry/model-latency-stats", s.handleModelLatencyStats)
 	// M8.15 pricing + cache management.
 	s.register(mux, "GET", "/api/pricing", s.handleAPIPricing)
@@ -3161,6 +3162,33 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleCCRExpand exposes CCR expansion through a real inspection
+// endpoint: it replaces [ccr:ref sha=…] markers in the given
+// messages with their stored content from the live CCR store.
+// Inspection only — the send path keeps markers; this endpoint lets
+// operators view what a marker stands for. A process without a CCR
+// store answers 503, never fabricated content.
+func (s *Server) handleCCRExpand(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	store := s.getCCRStore()
+	if store == nil {
+		writeError(w, http.StatusServiceUnavailable, "ccr store not available in this process")
+		return
+	}
+	var req struct {
+		Messages []provider.Message `json:"messages"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	out := compress.ExpandCCR(req.Messages, store)
+	writeJSON(w, http.StatusOK, map[string]any{"messages": out})
 }
 
 // handleReadyz serves GET /readyz — READINESS, not liveness

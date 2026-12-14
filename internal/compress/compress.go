@@ -1222,11 +1222,6 @@ type EngineContext struct {
 	// (B4-29): sentences matching it are always kept. Nil means
 	// no preserve filter.
 	PreserveRegex *regexp.Regexp
-	// LeanSidecar is the optional offload endpoint for the G64
-	// lean-context engine. Nil means no sidecar: the engine runs
-	// the identical compaction in-process, and a missing sidecar
-	// never fails the request.
-	LeanSidecar *LeanSidecar
 }
 
 // EngineDescriptor describes one registered engine: its id, its

@@ -8,9 +8,9 @@ the per-route sections; regenerate instead:
 python3 scripts/gen-api-docs.py
 ```
 
-Coverage: **435 routes** (221 GET, 153 POST, 28 DELETE, 27 PATCH, 6 PUT) —
+Coverage: **436 routes** (221 GET, 154 POST, 28 DELETE, 27 PATCH, 6 PUT) —
 12 `LOCAL_ONLY`, 85 `ALWAYS_PROTECTED`,
-338 `MANAGEMENT`; 80 auth-exempt, 342 scope-gated, 13 key-only (gateway key, no scope).
+339 `MANAGEMENT`; 80 auth-exempt, 342 scope-gated, 14 key-only (gateway key, no scope).
 Enforced by `TestAPIReferenceCoversEveryRoute`
 (`internal/server/api_reference_test.go`): the test reads the guard
 table and this doc and FAILS if any route is missing. That test is
@@ -2730,6 +2730,22 @@ its key field; the key is kept only in page memory, never stored.
 
   ```sh
   curl -X GET http://127.0.0.1:8080/api/cache/stats
+  ```
+
+  Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
+
+### `POST /api/ccr/expand`
+
+- **Tier:** `MANAGEMENT`
+- **Scope(s):** any authenticated key (no scope listed)
+- **Auth:** Gateway key required (unless auth was explicitly relaxed)
+- **Spawn-capable:** no
+- **Description:** CCR expansion: replaces [ccr:ref sha=…] markers in the posted messages with their stored content from the live CCR store. Inspection only — the send path keeps markers and the endpoint never fabricates content; an unknown marker is returned as-is. Requires a configured CCR data dir. Management auth required.
+- **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
+- **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
+
+  ```sh
+  curl -X POST -H "Authorization: Bearer $CODVIAN_KEY" -d '{}' http://127.0.0.1:8080/api/ccr/expand
   ```
 
   Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.

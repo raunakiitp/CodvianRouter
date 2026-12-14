@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -108,6 +110,73 @@ func TestHealthz(t *testing.T) {
 	}
 	if got := strings.TrimSpace(rec.Body.String()); got != `{"status":"ok"}` {
 		t.Fatalf("body = %q, want {\"status\":\"ok\"}", got)
+	}
+}
+
+// TestCCRExpandEndpoint exposes CCR expansion through a real HTTP
+// inspection endpoint: [ccr:ref sha=…] markers in the posted messages
+// are expanded back to their stored content from the live CCR store.
+// Bite proof: removing the /api/ccr/expand route, or the ExpandCCR
+// call inside handleCCRExpand, makes this test fail.
+func TestCCRExpandEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.DefaultConfig(dir)
+	_, adminRaw := issueScopedKey(t, cfg, "ccr-expand", []string{"chat", "models", "admin"})
+	srv := newTestServer(t, &fakeEngine{}, WithConfig(cfg))
+	store := srv.getCCRStore()
+	if store == nil {
+		t.Fatalf("ccr store not opened; DataDir = %q", dir)
+	}
+
+	content := `{"id":42,"status":"shipped","total":19.99}`
+	sum := sha256.Sum256([]byte(content))
+	sha := hex.EncodeToString(sum[:])
+	if err := store.Put(sha, content); err != nil {
+		t.Fatalf("store.Put: %v", err)
+	}
+	marker := compress.CCRRefMarker(sha)
+
+	body, err := json.Marshal(map[string]any{
+		"messages": []provider.Message{{Role: "assistant", Content: marker}},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	rec := doReq(t, srv, http.MethodPost, "/api/ccr/expand", string(body), adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Messages []provider.Message `json:"messages"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(resp.Messages) != 1 {
+		t.Fatalf("messages = %d, want 1: %+v", len(resp.Messages), resp.Messages)
+	}
+	if resp.Messages[0].Content != content {
+		t.Fatalf("expanded content = %q, want %q", resp.Messages[0].Content, content)
+	}
+
+	// A marker with nothing stored stays as-is (expansion never
+	// fabricates content).
+	missing := compress.CCRRefMarker("0000000000000000")
+	body2, _ := json.Marshal(map[string]any{
+		"messages": []provider.Message{{Role: "assistant", Content: missing}},
+	})
+	rec2 := doReq(t, srv, http.MethodPost, "/api/ccr/expand", string(body2), adminRaw)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("missing marker status = %d, want 200 (body %q)", rec2.Code, rec2.Body.String())
+	}
+	var resp2 struct {
+		Messages []provider.Message `json:"messages"`
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(resp2.Messages) != 1 || resp2.Messages[0].Content != missing {
+		t.Fatalf("unknown marker must be left as-is, got %+v", resp2.Messages)
 	}
 }
 

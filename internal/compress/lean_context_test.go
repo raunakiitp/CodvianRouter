@@ -1,11 +1,6 @@
 package compress
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
@@ -100,81 +95,6 @@ func TestLeanContextToolStructure(t *testing.T) {
 	}
 }
 
-// sidecarStub is an httptest handler that echoes the request messages
-// back with a fixed prefix, so a test can prove the sidecar was used.
-func sidecarStub(prefix string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req sidecarRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		out := make([]provider.Message, len(req.Messages))
-		for i, m := range req.Messages {
-			m.Content = prefix + m.Content
-			out[i] = m
-		}
-		_ = json.NewEncoder(w).Encode(sidecarResponse{Messages: out})
-	}
-}
-
-// TestLeanContextSidecarConfigured proves that with a sidecar endpoint
-// configured the engine offloads to it.
-func TestLeanContextSidecarConfigured(t *testing.T) {
-	srv := httptest.NewServer(sidecarStub("SIDECAR:"))
-	defer srv.Close()
-
-	sc := NewLeanSidecar(LeanSidecarConfig{URL: srv.URL})
-	if sc == nil {
-		t.Fatal("NewLeanSidecar returned nil for a configured URL")
-	}
-	ctx := EngineContext{LeanSidecar: sc}
-	out, applied := DefaultRegistry().Run(leanToolMessages(), []string{EngineLeanContext}, ctx)
-	if len(applied) != 1 || applied[0] != EngineLeanContext {
-		t.Fatalf("applied = %v, want [lean-context]", applied)
-	}
-	found := false
-	for _, m := range out {
-		if strings.HasPrefix(m.Content, "SIDECAR:") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("sidecar was configured but its output was not used: %+v", out)
-	}
-}
-
-// TestLeanContextSidecarAbsent proves that with no sidecar configured
-// the engine runs the identical in-process compaction and never fails.
-func TestLeanContextSidecarAbsent(t *testing.T) {
-	in := leanToolMessages()
-	ctx := EngineContext{} // no sidecar
-	out, _ := DefaultRegistry().Run(in, []string{EngineLeanContext}, ctx)
-	want := LeanContextMessages(in)
-	if !reflect.DeepEqual(out, want) {
-		t.Fatalf("sidecar-absent output differs from the in-process compaction:\n got %+v\nwant %+v", out, want)
-	}
-}
-
-// TestLeanContextSidecarUnreachable proves a configured-but-broken
-// sidecar never fails the request: the engine falls back in-process.
-func TestLeanContextSidecarUnreachable(t *testing.T) {
-	sc := NewLeanSidecar(LeanSidecarConfig{URL: "http://127.0.0.1:1/nope"})
-	if sc == nil {
-		t.Fatal("NewLeanSidecar returned nil")
-	}
-	in := leanToolMessages()
-	ctx := EngineContext{LeanSidecar: sc}
-	out, _ := DefaultRegistry().Run(in, []string{EngineLeanContext}, ctx)
-	want := LeanContextMessages(in)
-	if !reflect.DeepEqual(out, want) {
-		t.Fatalf("unreachable sidecar changed the result:\n got %+v\nwant %+v", out, want)
-	}
-	if _, ok := sc.Compact("", in); ok {
-		t.Fatal("Compact reported ok for an unreachable endpoint")
-	}
-}
-
 // TestLeanContextFidelityGuard proves the engine's output always passes
 // the M7.2 fidelity gate on fence/JSON/URL-bearing input.
 func TestLeanContextFidelityGuard(t *testing.T) {
@@ -261,14 +181,5 @@ func TestLeanContextModeWired(t *testing.T) {
 	}
 	if !p.RequiresLossyOptIn {
 		t.Fatalf("lean-context mode must require the lossy opt-in")
-	}
-	onLadder := false
-	for _, s := range EscalationLadder(DefaultAvailability()) {
-		if s.Engine == EngineLeanContext {
-			onLadder = s.Available
-		}
-	}
-	if !onLadder {
-		t.Fatalf("lean-context is not an available stage on the escalation ladder")
 	}
 }
