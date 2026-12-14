@@ -209,6 +209,46 @@ Diagnostics-only (default behaviour is unchanged without them):
 | `CODVIAN_BENCH_HISTORY_DIR` | Directory for benchmark history artifacts | `main.go:5989` |
 | `CODVIAN_ROUTER_SUPERVISED` | Internal: set by the supervisor for its child process — do not set by hand | `internal/tray/supervisor.go:49` |
 
+## Undocumented environment variables
+
+The variables below are read by the code (`os.Getenv`/`os.LookupEnv`) but were not
+previously documented. They are derived from the source by `scripts/gen-env-docs.py`
+and listed in `.env.example` (empty values or obvious placeholders only — no real
+credentials). `scripts/sync-env-check.py` fails if the code and `.env.example`
+ever drift out of sync.
+
+| Variable | Effect | Evidence |
+| --- | --- | --- |
+| `CODVIAN_BENCH_STAGE_TIMING` | `1` enables benchmark stage timing | `internal/stage/stage.go:40` |
+| `CODVIAN_COPILOT_ENV_FILE` | Copilot env file used by `setup gb` agent-integration checks | `cmd/codvian-router/setup_gb.go:91` |
+| `CODVIAN_DASH_PASSKEY_MODE` | Dashboard passkey mode (off / on / only) | `internal/server/passkey.go:871` |
+| `CODVIAN_LETTA_SERVER_URL` | Letta server URL for `setup gb` agent integration | `cmd/codvian-router/setup_gb.go:204` |
+| `CODVIAN_OAUTH_CURSOR_CLIENT_ID` / `_SECRET` | OAuth client credentials for the Cursor provider | `internal/oauth/providers/cursor.go:67,68` |
+| `CODVIAN_OAUTH_GHE_HOST` | GitHub Enterprise host for OAuth | `internal/oauth/providers/ghecopilot.go:65` |
+| `CODVIAN_OAUTH_GITLAB_DUO_CLIENT_ID` | GitLab Duo OAuth client ID | `internal/oauth/providers/gitlabduo.go:56` |
+| `CODVIAN_OAUTH_OPENFERENCE_CLIENT_ID` | Openference OAuth client ID | `internal/oauth/providers/openference.go:53` |
+| `CODVIAN_OAUTH_TRAE_REALM` | Trae OAuth realm | `internal/oauth/providers/trae.go:72` |
+| `CODVIAN_OAUTH_WORKBUDDY_CLIENT_ID` / `_SECRET` | Workbuddy OAuth client credentials | `internal/oauth/providers/workbuddy.go:44,45` |
+| `CODVIAN_ROUTER_ALLOW_REMOTE_ADMIN` | `1`/`true` allows remote admin/mutating operations | `internal/server/guard.go:787` |
+| `CODVIAN_ROUTER_DECIDER` | Decider mode for composite routing | `cmd/codvian-router/main.go:2971` |
+| `CODVIAN_ROUTER_DECIDER_URL` | Decider endpoint URL | `cmd/codvian-router/main.go:2977` |
+| `CODVIAN_ROUTER_FORGE_LEGACY` | `1` enables the legacy forge setup path | `cmd/codvian-router/setup_ga1.go:278` |
+| `CODVIAN_ROUTER_LOWEND` | `1` enables the low-end GC profile (GOGC=off + memory limit) | `internal/gctune/gctune.go:280` |
+| `CODVIAN_ROUTER_MEMORY_LIMIT_MB` | Explicit Go memory limit in MiB | `internal/gctune/gctune.go:284` |
+| `CODVIAN_ROUTER_REQUIRE_SIGNATURE` | `1` requires a valid signature for update downloads | `cmd/codvian-router/update.go:165` |
+| `CODVIAN_ROUTER_UPDATE_API_BASE_URL` | API base URL for `update` release verification | `cmd/codvian-router/update.go:61` |
+| `CODVIAN_ROUTER_UPDATE_DOWNLOAD_BASE_URL` | Download base URL for `update` release verification | `cmd/codvian-router/update.go:74` |
+| `CODVIAN_VIDEO_BRIDGE_TEMP` | Temp directory for video bridge frames | `internal/modality/video.go:255` |
+| `CODVIAN_WEBEXEC_NO_SANDBOX` | `1`/`true`/`yes`/`on` disables the Chrome sandbox for webexec | `internal/webexec/browser.go:70` |
+| `CODEX_CONFIG_PATH` | Codex config path used by setup checks | `cmd/codvian-router/setup.go:172` |
+| `GROK_HOME` / `OPENCLAUDE_CONFIG_DIR` / `WHYCODES_HOME` / `PI_CODING_AGENT_DIR` / `PRIME_AGENT_CODING_AGENT_DIR` | Third-party coding-agent config directories discovered by setup | `cmd/codvian-router/setup_ga2.go:189,344,498,548`; `cmd/codvian-router/setup_ga3.go:966` |
+| `LIVE_EVAL_API_KEY` | Live-eval API key (secret — placeholder only in `.env.example`) | `cmd/codvian-liveeval/main.go:57,76` |
+| `LIVE_EVAL_ENABLED` | `true` opens the live-eval operator gate | `cmd/codvian-liveeval/main.go:57` |
+| `LIVE_EVAL_PROVIDER` | Live-eval upstream provider wire format | `cmd/codvian-liveeval/main.go:67` |
+| `LIVE_EVAL_RUNS_MD` | Path to write the live-eval runs markdown | `cmd/codvian-liveeval/main.go:101` |
+| `LIVE_EVAL_SCORECARD` | Path to the live-eval scorecard | `cmd/codvian-liveeval/main.go:97` |
+| `NOAUTH_DISABLED` | `1` disables the noauth bridge entirely (kill switch) | `internal/noauth/bridge.go:26` |
+
 `CODVIAN_ROUTER_PORT` is read only by the Dockerfile's healthcheck
 helper inside the container — the router binary itself takes its port
 from the config file or `--port`/`--listen`.
