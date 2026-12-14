@@ -866,8 +866,8 @@ func TestAutoDispatchCallSiteGuard(t *testing.T) {
 // TestAutoRulesScoreE2EDivergeFromBalanced drives balanced, auto/rules
 // and auto/score through Engine.Chat on the SAME catalog and proves each
 // mode reaches a different routing decision from balanced:
-//   - balanced (auto/chat, no ranker): catalog order over the chat pool
-//     -> chat-fast
+//   - balanced (auto/chat, no ranker): catalog order over the full
+//     pool (chat adds no pool filter) -> coder-best (pool[0])
 //   - auto/rules: cost-saver rule, cheapest priced model in the full pool
 //     -> free-model ($0)
 //   - auto/score: explicit 16-factor scored ranking, ranker's first
