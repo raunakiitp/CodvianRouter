@@ -1388,8 +1388,8 @@ func mcpRecordSpecs() []mcpRecordSpec {
 			request: `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 			assert: MCPAssert{ID: float64(2), RequiredFields: []string{"result.tools"},
 				JSONPaths:   mcpAllToolNamePins(),
-				JSONLengths: map[string]int{"result.tools": 110}},
-			notes: "The full current tool surface: 110 tools in alphabetical order as returned by the MCP server. Every tool carries an inputSchema (nil = presence-only). The length pin (json_lengths result.tools = 110) fails if a 111th tool appears or one goes missing.",
+				JSONLengths: map[string]int{"result.tools": 122}},
+			notes: "The full current tool surface: 122 tools in alphabetical order as returned by the MCP server. Every tool carries an inputSchema (nil = presence-only). The length pin (json_lengths result.tools = 122) fails if a 123rd tool appears or one goes missing.",
 		},
 		{
 			name:    "tools-call-router-status",
@@ -1516,8 +1516,8 @@ func mcpRecordSpecs() []mcpRecordSpec {
 			method:  "tools/call",
 			request: `{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"heartbeat","arguments":{}}}`,
 			assert: MCPAssert{ID: float64(20), RequiredFields: []string{"result.content", "result.structuredContent.tool_count"},
-				JSONPaths: map[string]any{"jsonrpc": "2.0", "result.structuredContent.uptime_seconds": float64(-1), "result.structuredContent.tool_count": float64(110), "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.audit_log": "disabled"}},
-			notes: "heartbeat: liveness snapshot — uptime -1 (no serving loop), 35 announced tools, protocol 2025-03-26, audit log disabled (not wired in the fixture server).",
+				JSONPaths: map[string]any{"jsonrpc": "2.0", "result.structuredContent.uptime_seconds": float64(-1), "result.structuredContent.tool_count": float64(122), "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.audit_log": "disabled"}},
+			notes: "heartbeat: liveness snapshot — uptime -1 (no serving loop), 122 announced tools, protocol 2025-03-26, audit log disabled (not wired in the fixture server).",
 		},
 		{
 			name:    "tools-call-tool-search",
@@ -2217,8 +2217,8 @@ func mcpRecordSpecs() []mcpRecordSpec {
 					"result.tools.12.name": "ccr_status", "result.tools.12.inputSchema": nil,
 					"result.tools.13.name": "check_quota", "result.tools.13.inputSchema": nil,
 					"result.tools.83.name": "tool_search", "result.tools.83.inputSchema": nil},
-				JSONLengths: map[string]int{"result.tools": 108}},
-			notes:       "tools/list with cache_stats and db_stats denied: 108 of the 110 tools remain and the survivors shift up in Tools() order — capability_discovery moves to index 6 (was 8), ccr_expand opens the ccr block at 7, ccr_status lands at 12, check_quota at 13, tool_search is at 83 (was 32), web_search last at 107. The denied tools leave no gap. The json_lengths pin (result.tools = 108) fails if a denied tool leaks back in or a survivor goes missing.",
+				JSONLengths: map[string]int{"result.tools": 120}},
+			notes:       "tools/list with cache_stats and db_stats denied: 120 of the 122 tools remain and the survivors shift up in Tools() order. The denied tools leave no gap. The json_lengths pin (result.tools = 120) fails if a denied tool leaks back in or a survivor goes missing.",
 			filterGroup: "deny-2",
 		},
 		{

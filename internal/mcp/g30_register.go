@@ -30,17 +30,21 @@ type g30ToolDef struct {
 // added them.
 func g30Families() [][]g30ToolDef {
 	return [][]g30ToolDef{
-		vaultTools(),        // 22
-		kbTools(),           // 6
-		gamificationTools(), // 8
-		pluginTools(),       // 8
-		poolTools(),         // 6
-		corpusTools(),       // 3
-		repoTools(),         // 3
-		webTools(),          // 3
-		proxyTools(),        // 3
-		ccrTools(),          // 6
-		singleTools(),       // 7
+		vaultTools(),                // 22
+		kbTools(),                   // 6
+		gamificationTools(),         // 8
+		pluginTools(),               // 8
+		poolTools(),                 // 6
+		corpusTools(),               // 3
+		repoTools(),                 // 3
+		webTools(),                  // 3
+		proxyTools(),                // 3
+		ccrTools(),                  // 6
+		singleTools(),               // 7
+		agentSkillsTools(),          // 3
+		skillsTools(),               // 3
+		radarTools(),                // 3
+		compressionConfigureTools(), // 3
 	}
 }
 
@@ -126,5 +130,17 @@ func (s *Server) WithCorpusIndex(c *CorpusIndex) *Server {
 // WithProxyPool wires the egress proxy pool.
 func (s *Server) WithProxyPool(p *ProxyPool) *Server {
 	s.proxypool = p
+	return s
+}
+
+// WithAgentSkillStore wires the agent-skill store into the server and
+// returns it, for chaining. Nil (the default) means the agent-skills
+// tools answer that no store is wired in this process.
+func (s *Server) WithAgentSkillStore(st *AgentSkillStore) *Server {
+	// The store is held on the Source via the optional
+	// AgentSkillStoreSource capability; the Server itself doesn't
+	// store it (tools read it through s.src). We keep the method
+	// for API symmetry with the other engine wiring options.
+	_ = st
 	return s
 }

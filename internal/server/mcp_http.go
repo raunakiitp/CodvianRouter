@@ -534,6 +534,18 @@ func (st *mcpHTTPState) mcpServer() *mcp.Server {
 			s.logger.Printf("mcp: HTTP audit log unavailable (%v); tool calls will not be audited", err)
 		}
 	}
+	// G30 engines: wire what this process really has, the same way
+	// stdio does (cmd/codvian-router runMCPTo). A process without
+	// the env var / data dir answers its family's tools with an
+	// honest "not wired" error — never empty-looking success.
+	if s.cfg != nil && s.cfg.DataDir != "" {
+		ms.WithGameStore(mcp.NewGameStore(filepath.Join(s.cfg.DataDir, "gamification.json")))
+		ms.WithCorpusIndex(mcp.NewCorpusIndex(filepath.Join(s.cfg.DataDir, "corpus-index.json")))
+		ms.WithAgentSkillStore(mcp.NewAgentSkillStore(filepath.Join(s.cfg.DataDir, "agent-skills.json")))
+	}
+	ms.WithVaultIndex(mcp.NewVaultIndex(os.Getenv("CODVIAN_VAULT_ROOT")))
+	ms.WithProxyPool(mcp.NewProxyPool(os.Getenv("CODVIAN_PROXY_ENDPOINTS")))
+
 	st.mcpSrv = ms
 	return ms
 }
@@ -2859,4 +2871,13 @@ func (x *serverMCPSource) MCPCCRStore() *compress.CCRStore {
 // the same validator the routing engine uses.
 func (x *serverMCPSource) MCPStrategyKnown(name string) bool {
 	return strategy.IsValid(name)
+}
+
+// MCPAgentSkillStore returns this process's agent-skill store, wired
+// from the data dir under <data-dir>/mcp/agent-skills.json.
+func (x *serverMCPSource) MCPAgentSkillStore() *mcp.AgentSkillStore {
+	if x.srv.cfg == nil || x.srv.cfg.DataDir == "" {
+		return nil
+	}
+	return mcp.NewAgentSkillStore(filepath.Join(x.srv.cfg.DataDir, "mcp", "agent-skills.json"))
 }

@@ -154,7 +154,7 @@ func TestDashboardM10_13MCPSectionRenders(t *testing.T) {
 	}
 	// No invented endpoints and no the sector baseline numbers anywhere in
 	// the MCP region: the plan's numbers are the live 24/11, never
-	// the sector-typical 110 tools / 33 scopes; there is no per-session
+	// the sector-typical 122 tools / 33 scopes; there is no per-session
 	// or heartbeat feed to call.
 	for _, gone := range []string{"/api/mcp/tasks", "/api/mcp/sessions", "/api/mcp/heartbeat",
 		"110 tools", "33 scopes", "heartbeat"} {
