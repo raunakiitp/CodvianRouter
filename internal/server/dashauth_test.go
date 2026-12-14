@@ -765,6 +765,38 @@ func TestLockoutLoginAndRecovery(t *testing.T) {
 	}
 }
 
+// TestLogoutRevokeSaveFailureReturns500 is the call-site guard test:
+// when the state file cannot be written, the logout handler must
+// surface the error (500) instead of reporting the token as revoked.
+// If the error check at the call site is removed (_ = st.RevokeToken),
+// this test fails because the handler returns 200 while the token
+// stays valid.
+func TestLogoutRevokeSaveFailureReturns500(t *testing.T) {
+	dir := t.TempDir()
+	srv, adminKey, _ := newDashAuthServer(t, dir)
+	dashSetupPassword(t, srv, adminKey, dashJWTTestPassword)
+
+	c := dashLoginOK(t, srv, dashJWTTestPassword)
+
+	// Force save failure: make the state file read-only.
+	statePath := filepath.Join(dir, dashJWTStateFile)
+	if err := os.Chmod(statePath, 0400); err != nil {
+		t.Fatalf("chmod state read-only: %v", err)
+	}
+	defer os.Chmod(statePath, 0600)
+
+	// Logout must surface the save failure: 500, not 200.
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/logout", "", "", "", c)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("logout with save failure status = %d, want 500 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// The token must still be valid: the revoke did not persist.
+	if rec := feedWithCookie(t, srv, c); rec.Code != http.StatusOK {
+		t.Fatalf("feed with token after failed logout-revoke status = %d, want 200 (token stayed valid)", rec.Code)
+	}
+}
+
 func enableTOTP(t *testing.T, srv *Server) (string, []string) {
 	t.Helper()
 	dashLoginOK(t, srv, dashJWTTestPassword)
