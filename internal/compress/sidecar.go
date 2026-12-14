@@ -4,10 +4,10 @@
 // process: tool outputs are compacted hard, prose skeletonised,
 // tool-call structure and argument fidelity preserved. It is lossy
 // and runs only under the lossy opt-in (see ModeLeanContext and
-// ResolveMode). There is no sidecar: NewLeanSidecar and the
-// LeanSidecar offload surface were removed because no production
-// caller ever configured one, so the identical compaction always
-// runs in-process and a missing sidecar can never fail a request.
+// ResolveMode). There is no sidecar: the lean-sidecar offload surface
+// was removed because no production caller ever configured one, so
+// the identical compaction always runs in-process and a missing
+// sidecar can never fail a request.
 package compress
 
 import (
