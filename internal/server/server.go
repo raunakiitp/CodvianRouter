@@ -851,6 +851,12 @@ type Server struct {
 	// mediaTimeout. Nil (the default) means no override.
 	mediaTimeouts map[string]time.Duration
 	logger        *log.Logger
+	// trafficRecord is the G41 recorded-traffic replay call site: it
+	// records each served chat request (redacted, bounded body + router
+	// decision) in the ledger. Wired in New when a ledger is configured;
+	// nil (the default) records nothing — replay then has no rows to
+	// re-route. See recordTrafficForReplay and ReplayTraffic.
+	trafficRecord trafficRecordFunc
 	// accessLogger writes the access line: same destination as
 	// logger, without the redactWriter's second pass (the line is
 	// redacted at the source - see New). rawLogWriter is the
@@ -2002,6 +2008,14 @@ func New(engine Engine, opts ...Option) *Server {
 		// changes nothing until real evidence activates it.
 		s.learned = learned.NewRefresher(s.feedback.TrainingPairs, s.learnedEnabled)
 		s.autoRouter.SetLearnedPredictor(learnedPredictorAdapter{r: s.learned})
+	}
+	// G41 recorded-traffic router-decision replay: wire the production
+	// call site that records each served chat request (redacted,
+	// bounded body + router decision) in the ledger. No ledger =>
+	// no recording => no rows to replay; the server still serves
+	// exactly as before.
+	if s.ledger != nil {
+		s.trafficRecord = s.ledger.RecordTraffic
 	}
 	mux := http.NewServeMux()
 	s.register(mux, "GET", "/healthz", s.handleHealthz)
@@ -6538,6 +6552,11 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	s.setAutoRouteHeader(ctx, w)
 	s.setStrategyHeader(w)
 	s.setDecisionHeader(w, model, req.Model)
+	// G41 recorded-traffic router-decision replay call site: record this
+	// served request (redacted, bounded body) with the router decision
+	// that served it, so a replay can re-route it and diff the decision.
+	// Best-effort — never withholds the response.
+	s.recordTrafficForReplay(ctx, r, rawBody, model)
 	s.setBridgeHeader(w)
 	s.setCompressionHeader(w, &req)
 	s.setMCPHeader(w, loop)

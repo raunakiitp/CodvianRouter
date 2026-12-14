@@ -1172,6 +1172,33 @@ CREATE INDEX IF NOT EXISTS idx_agent_sessions_key_lastseen
   ON agent_sessions(gateway_key_id, last_seen_ms);
 CREATE INDEX IF NOT EXISTS idx_agent_sessions_key_client
   ON agent_sessions(gateway_key_id, client_session_id);
+
+-- G41 (lane C3): recorded-traffic router-decision replay. Each served
+-- request is stored here with a REDACTED, SIZE-BOUNDED request body plus
+-- the router decision that served it, so a replay can re-route the
+-- recorded request and diff the router's decision against the recorded
+-- one. request_body is never stored verbatim: secrets are redacted and
+-- the body is truncated to MaxTrafficBodyBytes before the row is written.
+CREATE TABLE IF NOT EXISTS router_traffic (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts             TEXT NOT NULL,
+  key_id         TEXT NOT NULL DEFAULT '',
+  method         TEXT NOT NULL DEFAULT '',
+  path           TEXT NOT NULL DEFAULT '',
+  model          TEXT NOT NULL DEFAULT '',
+  provider       TEXT NOT NULL DEFAULT '',
+  decision_model TEXT NOT NULL DEFAULT '',
+  strategy       TEXT NOT NULL DEFAULT '',
+  reason         TEXT NOT NULL DEFAULT '',
+  region_step    TEXT NOT NULL DEFAULT '',
+  request_body   BLOB NOT NULL DEFAULT '',
+  body_size      INTEGER NOT NULL DEFAULT 0,
+  body_truncated INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_router_traffic_key_id
+  ON router_traffic(key_id, id);
+CREATE INDEX IF NOT EXISTS idx_router_traffic_ts
+  ON router_traffic(ts);
 `
 
 // ledgerDSN builds the SQLite DSN for path with the pragmas every

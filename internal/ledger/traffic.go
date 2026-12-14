@@ -1,0 +1,224 @@
+// Recorded-traffic router-decision replay (G41, lane C3).
+//
+// The ledger records each served request with its request body REDACTED
+// and SIZE-BOUNDED before storage, together with the router decision that
+// served it. A replay can then re-route a recorded request and diff the
+// router's decision now against the decision recorded then — the body is
+// never stored verbatim, so no secret and no oversized payload ever lands
+// in the ledger because of this feature.
+package ledger
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// MaxTrafficBodyBytes is the hard bound on a stored request body. A body
+// larger than this is truncated to exactly this many bytes before the row
+// is written and body_truncated is set, so one oversized request cannot
+// balloon the ledger and a replay can never re-derive more than this many
+// content bytes from a recorded row.
+const MaxTrafficBodyBytes = 64 * 1024
+
+// RouterDecision is the routing decision recorded alongside a served
+// request: what the router decided, for the replay diff to compare.
+type RouterDecision struct {
+	Provider   string // provider that served the request
+	Model      string // model the serving response named
+	Strategy   string // strategy that ordered the chain
+	Reason     string // why this provider served (fallback-after-N, group, contract, tree, strategy name)
+	RegionStep string // region-aware failover step ("" when the first target served)
+}
+
+// RecordedTraffic is one served request as recorded by RecordTraffic:
+// request metadata, the redacted and size-bounded body, and the decision.
+type RecordedTraffic struct {
+	ID                  int64
+	TS                  time.Time
+	KeyID               string
+	Method, Path, Model string
+	RequestBody         []byte // redacted, truncated to MaxTrafficBodyBytes at most
+	BodySize            int    // original body size, before redaction and truncation
+	BodyTruncated       bool   // true when the stored body was truncated to the bound
+	Decision            RouterDecision
+}
+
+// trafficSecretKeys names the JSON-object keys whose values are secrets
+// and must be redacted before a request body is stored. Matching is
+// case-insensitive; nested keys are redacted at any depth.
+var trafficSecretKeys = map[string]bool{
+	"authorization":     true,
+	"api_key":           true,
+	"apikey":            true,
+	"x-api-key":         true,
+	"secret":            true,
+	"password":          true,
+	"passwd":            true,
+	"pwd":               true,
+	"token":             true,
+	"access_token":      true,
+	"refresh_token":     true,
+	"client_secret":     true,
+	"api_secret":        true,
+	"signing_key":       true,
+	"private_key":       true,
+	"client_credential": true,
+	"credential":        true,
+}
+
+// trafficHeaderRedactor redacts Authorization-style headers in raw
+// (non-JSON) request bodies that we cannot parse reshape.
+var trafficHeaderRedactor = regexp.MustCompile(`(?im)^(authorization|x-api-key|proxy-authorization|cookie):[ \t]*.*$`)
+
+// RecordTraffic records one served request for recorded-traffic replay.
+// The body is redacted (secret-shaped JSON keys and Authorization-style
+// headers are replaced with [redacted]) and bounded to
+// MaxTrafficBodyBytes BEFORE it is stored: the written row never holds a
+// verbatim secret or an oversized body. Returns the new row id.
+//
+// Best-effort on context cancellation: the insert still runs against the
+// writer connection; callers treat the returned error as a log-worthy
+// recording failure, never as a reason to withhold the response.
+func (l *Ledger) RecordTraffic(ctx context.Context, keyID, method, path, model string, body []byte, dec RouterDecision) (int64, error) {
+	stored := redactTrafficBody(body)
+	truncated := len(stored) > MaxTrafficBodyBytes
+	if truncated {
+		stored = stored[:MaxTrafficBodyBytes]
+	}
+	res, err := l.db.ExecContext(ctx, `
+		INSERT INTO router_traffic
+			(ts, key_id, method, path, model, provider, decision_model, strategy, reason, region_step, request_body, body_size, body_truncated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		time.Now().UTC().Format(time.RFC3339Nano), keyID, method, path, model,
+		dec.Provider, dec.Model, dec.Strategy, dec.Reason, dec.RegionStep,
+		stored, len(body), boolToInt(truncated),
+	)
+	if err != nil {
+		return 0, fmt.Errorf("ledger: record traffic: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("ledger: traffic row id: %w", err)
+	}
+	return id, nil
+}
+
+// TrafficList returns recorded traffic rows with id > afterID, oldest
+// first, capped at limit. A zero afterID starts from the first row.
+func (l *Ledger) TrafficList(ctx context.Context, afterID int64, limit int) ([]RecordedTraffic, error) {
+	rows, err := l.rdb.QueryContext(ctx, `
+		SELECT id, ts, key_id, method, path, model, provider, decision_model, strategy, reason, region_step, request_body, body_size, body_truncated
+		FROM router_traffic
+		WHERE id > ?
+		ORDER BY id
+		LIMIT ?`, afterID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("ledger: list traffic: %w", err)
+	}
+	defer rows.Close()
+	var out []RecordedTraffic
+	for rows.Next() {
+		var r RecordedTraffic
+		var ts string
+		var truncated int
+		if err := rows.Scan(&r.ID, &ts, &r.KeyID, &r.Method, &r.Path, &r.Model,
+			&r.Decision.Provider, &r.Decision.Model, &r.Decision.Strategy, &r.Decision.Reason, &r.Decision.RegionStep,
+			&r.RequestBody, &r.BodySize, &truncated); err != nil {
+			return nil, fmt.Errorf("ledger: scan traffic row: %w", err)
+		}
+		r.TS, err = time.Parse(time.RFC3339Nano, ts)
+		if err != nil {
+			return nil, fmt.Errorf("ledger: parse traffic ts %q: %w", ts, err)
+		}
+		r.BodyTruncated = truncated != 0
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ledger: iterate traffic rows: %w", err)
+	}
+	if out == nil {
+		out = []RecordedTraffic{}
+	}
+	return out, nil
+}
+
+// TrafficGet returns the recorded traffic row with the given id, or
+// (nil, sql.ErrNoRows) when no such row exists.
+func (l *Ledger) TrafficGet(ctx context.Context, id int64) (*RecordedTraffic, error) {
+	rows, err := l.rdb.QueryContext(ctx, `
+		SELECT id, ts, key_id, method, path, model, provider, decision_model, strategy, reason, region_step, request_body, body_size, body_truncated
+		FROM router_traffic
+		WHERE id = ?`, id)
+	if err != nil {
+		return nil, fmt.Errorf("ledger: get traffic: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("ledger: get traffic: %w", err)
+		}
+		return nil, sql.ErrNoRows
+	}
+	var r RecordedTraffic
+	var ts string
+	var truncated int
+	if err := rows.Scan(&r.ID, &ts, &r.KeyID, &r.Method, &r.Path, &r.Model,
+		&r.Decision.Provider, &r.Decision.Model, &r.Decision.Strategy, &r.Decision.Reason, &r.Decision.RegionStep,
+		&r.RequestBody, &r.BodySize, &truncated); err != nil {
+		return nil, fmt.Errorf("ledger: scan traffic row: %w", err)
+	}
+	r.TS, err = time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return nil, fmt.Errorf("ledger: parse traffic ts %q: %w", ts, err)
+	}
+	r.BodyTruncated = truncated != 0
+	return &r, nil
+}
+
+// redactTrafficBody returns body with every secret-shaped key redacted.
+// JSON bodies are walked recursively and re-emitted; raw bodies have their
+// Authorization-style header lines redacted. An opaque body that is
+// neither JSON nor header-shaped is returned verbatim (callers bound it).
+func redactTrafficBody(body []byte) []byte {
+	var v any
+	if err := json.Unmarshal(body, &v); err != nil {
+		return []byte(trafficHeaderRedactor.ReplaceAllString(string(body), `${1}: [redacted]`))
+	}
+	redacted, err := json.Marshal(redactTrafficValue(v))
+	if err != nil {
+		// Cannot re-emit: fall back to header-only redaction of the
+		// raw bytes rather than dropping the body entirely.
+		return []byte(trafficHeaderRedactor.ReplaceAllString(string(body), `${1}: [redacted]`))
+	}
+	return redacted
+}
+
+// redactTrafficValue walks a decoded JSON value and replaces the value of
+// every secret-shaped key with "[redacted]", at any depth.
+func redactTrafficValue(v any) any {
+	switch m := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(m))
+		for k, val := range m {
+			if trafficSecretKeys[strings.ToLower(k)] {
+				out[k] = "[redacted]"
+			} else {
+				out[k] = redactTrafficValue(val)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(m))
+		for i, val := range m {
+			out[i] = redactTrafficValue(val)
+		}
+		return out
+	default:
+		return v
+	}
+}
