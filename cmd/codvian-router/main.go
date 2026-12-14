@@ -4633,21 +4633,14 @@ func openStack(opts options) (*stack, error) {
 	// Config.ZeroSpendVerifier when the zero-spend guarantee mode is
 	// selected: a candidate is dialled only when this service
 	// verifies it free right now.
-	quotaFetchers := make(map[string]quota.Fetcher)
-	for _, p := range reg.List() {
-		if !p.Enabled {
-			continue
-		}
-		quotaKey := ""
+	quotaFetchers := buildQuotaFetchers(reg.List(), func(p *provider.Provider) string {
 		if ks := p.EffectiveKeys(); len(ks) > 0 {
 			if plain, err := vault.Unseal(ks[0].Encrypted); err == nil {
-				quotaKey = string(plain)
+				return string(plain)
 			}
 		}
-		if f := quota.NewFetcher(p.ID, p.BaseURL, quotaKey, nil); f != nil {
-			quotaFetchers[p.ID] = f
-		}
-	}
+		return ""
+	})
 	quotaService := quota.NewService(quota.CuratedFacts(), quotaFetchers, quota.NewCache(quota.BalanceTTL, quota.BalanceStaleTTL), func(id string) string {
 		p, ok := reg.Get(id)
 		if !ok {
