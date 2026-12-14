@@ -778,6 +778,67 @@ func (c *MCPConfig) ControlsEngaged() bool {
 // in the request body), never an operator default.
 type CompressionConfig struct {
 	LosslessModels []string `json:"lossless_models,omitempty"`
+	// Tier configures the optional SLM/LLM refine tier the ultra
+	// mode uses (internal/compress/tier.go). It is a CLIENT of
+	// operator-run endpoints: the router bundles no runtime and
+	// ships no model. With no tier configured the tier step is a
+	// no-op and ultra behaves exactly as it did before the tier.
+	Tier *CompressionTierConfig `json:"tier,omitempty"`
+}
+
+// CompressionTierConfig is the persisted shape of the refine tier:
+// the small-model and full-LLM compressor endpoints an operator runs
+// (a local model exposed over HTTP is configured by its URL — the
+// router never launches one), the per-message output/input target
+// ratio, the shortest message worth refining, and the call timeout.
+type CompressionTierConfig struct {
+	SLMURL           string  `json:"slm_url,omitempty"`
+	LLMURL           string  `json:"llm_url,omitempty"`
+	TargetRatio      float64 `json:"target_ratio,omitempty"`
+	MinMessageTokens int     `json:"min_message_tokens,omitempty"`
+	TimeoutMS        int     `json:"timeout_ms,omitempty"`
+}
+
+// Active reports that at least one tier endpoint is configured — the
+// only condition under which the tier runs.
+func (c *CompressionTierConfig) Active() bool {
+	if c == nil {
+		return false
+	}
+	return strings.TrimSpace(c.SLMURL) != "" || strings.TrimSpace(c.LLMURL) != ""
+}
+
+// ValidateTier checks the tier block: endpoint URLs must be
+// absolute http(s) (an empty URL means that tier is simply not
+// configured), the ratio must be inside (0,1) when set, the
+// minimum-message length non-negative, and the timeout positive.
+func (c *CompressionTierConfig) ValidateTier() error {
+	if c == nil {
+		return nil
+	}
+	for _, u := range []struct{ name, value string }{
+		{"compression.tier.slm_url", c.SLMURL},
+		{"compression.tier.llm_url", c.LLMURL},
+	} {
+		v := strings.TrimSpace(u.value)
+		if v == "" {
+			continue
+		}
+		parsed, err := url.Parse(v)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return fmt.Errorf("%s must be an absolute http(s) URL, got %q", u.name, u.value)
+		}
+	}
+	if c.TargetRatio != 0 && (c.TargetRatio <= 0 || c.TargetRatio >= 1) {
+		return fmt.Errorf("compression.tier.target_ratio must be inside (0,1), got %v", c.TargetRatio)
+	}
+	if c.MinMessageTokens < 0 {
+		return fmt.Errorf("compression.tier.min_message_tokens must be non-negative, got %d", c.MinMessageTokens)
+	}
+	if c.TimeoutMS < 0 {
+		return fmt.Errorf("compression.tier.timeout_ms must be non-negative, got %d", c.TimeoutMS)
+	}
+	return nil
 }
 
 // EffectiveMode returns the mode in force: "direct" only when
@@ -1977,6 +2038,13 @@ func (c *Config) Validate() error {
 	}
 	if c.Version != CurrentVersion {
 		return fmt.Errorf("config: unsupported version %d (want %d)", c.Version, CurrentVersion)
+	}
+	// The compression tier block (G15) is validated here so a bad
+	// endpoint or ratio is refused at load, not at first request.
+	if c.Compression != nil {
+		if err := c.Compression.Tier.ValidateTier(); err != nil {
+			return err
+		}
 	}
 	host, port, err := net.SplitHostPort(c.Listen)
 	if err != nil {
@@ -4145,6 +4213,10 @@ func (c *Config) Clone() *Config {
 		out.Compression = &cc
 		if c.Compression.LosslessModels != nil {
 			cc.LosslessModels = append([]string(nil), c.Compression.LosslessModels...)
+		}
+		if c.Compression.Tier != nil {
+			tc := *c.Compression.Tier
+			cc.Tier = &tc
 		}
 	}
 	// Prices was already deep-copied under the prices read
