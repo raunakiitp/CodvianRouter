@@ -2954,6 +2954,9 @@ func (c *Config) Validate() error {
 		if k.MaxSessions < 0 {
 			return fmt.Errorf("config: gateway key %q max_sessions must not be negative (got %d)", k.ID, k.MaxSessions)
 		}
+		if err := ValidateRoutingOverrides(k.RoutingOverrides); err != nil {
+			return fmt.Errorf("config: gateway key %q: %w", k.ID, err)
+		}
 		// M5.10 access schedule: from/until are HH:MM (required
 		// when enabled), days are weekdays 0-6, tz must load.
 		if s := k.AccessSchedule; s != nil {
@@ -3962,6 +3965,12 @@ func (c *Config) Clone() *Config {
 			}
 			if k.Guardrails != nil {
 				k.Guardrails = append([]string(nil), k.Guardrails...)
+			}
+			if k.RoutingOverrides != nil {
+				k.RoutingOverrides = make(map[string]string, len(k.RoutingOverrides))
+				for model, strategy := range k.RoutingOverrides {
+					k.RoutingOverrides[model] = strategy
+				}
 			}
 			// Deep-copy the expiry pointer (CHECKLIST 195):
 			// a clone that shared it would let a watcher move

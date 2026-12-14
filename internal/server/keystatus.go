@@ -507,6 +507,10 @@ type keyUpdateRequest struct {
 	BlockedModels    *[]string `json:"blocked_models"`
 	AllowedEndpoints *[]string `json:"allowed_endpoints"`
 	ForcedModel      *string   `json:"forced_model"`
+	// RoutingOverrides replaces this key's model-to-strategy routing
+	// overrides. A pointer keeps "absent" (unchanged) distinct from
+	// a present empty map (clear every override).
+	RoutingOverrides *map[string]string `json:"routing_overrides"`
 }
 
 // policyRequest renders this update's policy section as a
@@ -572,6 +576,12 @@ func (s *Server) handleKeyUpdate(w http.ResponseWriter, r *http.Request) {
 	if update.MaxSessions != nil && *update.MaxSessions < 0 {
 		writeError(w, http.StatusBadRequest, "max_sessions must not be negative")
 		return
+	}
+	if update.RoutingOverrides != nil {
+		if err := config.ValidateRoutingOverrides(*update.RoutingOverrides); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid routing_overrides: "+err.Error())
+			return
+		}
 	}
 	// M5.10 access schedule: from/until are HH:MM (required
 	// when enabled), days are weekdays 0-6, tz must load.
@@ -700,6 +710,12 @@ func (s *Server) handleKeyUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if update.MaxSessions != nil {
 		key.MaxSessions = *update.MaxSessions
+	}
+	if update.RoutingOverrides != nil {
+		key.RoutingOverrides = make(map[string]string, len(*update.RoutingOverrides))
+		for model, strategyName := range *update.RoutingOverrides {
+			key.RoutingOverrides[model] = strategyName
+		}
 	}
 	// G15 Area 4: the merged policy (validated above, before
 	// any mutation) replaces the stored policy wholesale.
@@ -934,6 +950,12 @@ func (s *Server) handleKeyRotate(w http.ResponseWriter, r *http.Request) {
 	newKey.MaxSessions = old.MaxSessions
 	newKey.AllowUsageCommand = old.AllowUsageCommand
 	newKey.ApplyPolicy(old.PolicyOf())
+	if old.RoutingOverrides != nil {
+		newKey.RoutingOverrides = make(map[string]string, len(old.RoutingOverrides))
+		for model, strategyName := range old.RoutingOverrides {
+			newKey.RoutingOverrides[model] = strategyName
+		}
+	}
 	// A disabled key stays disabled across rotation (M1.3):
 	// rotating must not silently re-enable a killed key.
 	newKey.Disabled = old.Disabled

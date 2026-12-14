@@ -911,10 +911,11 @@ type Server struct {
 	// restarts). keyMu serialises the key-mutation endpoints
 	// (update + rotate) against each other, so two concurrent
 	// rotations can never issue from the same stale key list —
-	// and it guards the limiter's lazy backstop. It does NOT
-	// guard reads: auth and the traffic check read s.cfg live.
+	// and it guards the limiter's lazy backstop. Its read lock also
+	// protects the per-key routing-override map; ordinary auth and
+	// traffic checks continue to read s.cfg live.
 	traffic *keyTrafficLimiter
-	keyMu   sync.Mutex
+	keyMu   sync.RWMutex
 	// keySessions is the in-memory concurrent-session tracker
 	// (M5.10, maxSessions): never nil after New; counts live
 	// since server start, not across restarts.
@@ -6100,6 +6101,13 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// (B3-24): a key without the required bridge scope gets the
 	// legacy reroute/unbridged path, never a silent transform.
 	req.KeyScopes = s.keyScopes(r)
+	// Per-key routing overrides (B18): apply the authenticated
+	// key's stored model-to-strategy override to this request only.
+	// The call is deliberately here, after the model is final and
+	// before every routing/policy gate, so the engine receives the
+	// effective strategy and another key on this same endpoint keeps
+	// the global/per-chain strategy.
+	s.applyKeyRoutingOverrides(&req)
 	// B4-19 Idempotency-Key (billing safety):
 	// retries after a timeout must not double-charge. The claim
 	// runs here — after decode/validation, before every gate —
