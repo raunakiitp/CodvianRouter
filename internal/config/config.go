@@ -473,6 +473,15 @@ type BridgesConfig struct {
 	// Video enables the video bridge (extraction, contact sheet,
 	// drilldown) for video input.
 	Video bool `json:"video,omitempty"`
+	// VideoAllowlist lists the models/endpoints promoted to receive
+	// raw video natively, as bare model ids or "provider/model"
+	// entries (B3-24 video promotion). Empty (default): nothing is
+	// promoted, so every video the target cannot serve natively is
+	// routed through the frame-extraction bridge. Entries must be
+	// sourced from real evidence — the models.dev [modalities]
+	// table listing "video" under input for the (provider, model)
+	// pair — never guessed from a model id.
+	VideoAllowlist []string `json:"video_allowlist,omitempty"`
 	// Scope is the gateway-key scope required to use the bridge
 	// (e.g. "bridge"). Empty means no scope gate.
 	Scope string `json:"scope,omitempty"`

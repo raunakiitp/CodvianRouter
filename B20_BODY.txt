@@ -1,0 +1,65 @@
+## Gap (B20 / G27 video promotion)
+
+The G27 video bridge is wired end to end (frame extraction, contact sheet,
+drilldown, STT), but the promotion allowlist (`BridgePolicy.VideoAllowlist`)
+is empty in production. Per the G27 decision (docs/decisions/g27-video-bridge.md),
+an empty allowlist means *every* video the target cannot serve natively is
+routed through the frame-extraction bridge (Describe) — nothing plays raw
+video natively. The allowlist exists in code but nothing populates it, so no
+model is ever promoted to receive raw video.
+
+## Change
+
+- `internal/config/config.go`: added `BridgesConfig.VideoAllowlist []string`
+  (`json:"video_allowlist,omitempty"`). Documented that entries must come from
+  real evidence (the models.dev [modalities] table listing "video" under input
+  for the (provider, model) pair), never guessed from a model id.
+- `cmd/codvian-router/main.go` (`bridgePolicy`): wired
+  `bp.VideoAllowlist = cfg.Bridges.VideoAllowlist` so the operator-configured
+  allowlist reaches the modality Bridge call site. Bridging stays opt-in
+  (`Enable`/`Video` default false); an empty allowlist preserves today's
+  "everything bridges" behaviour exactly, so nothing is turned on by surprise.
+- `internal/router/video_promotion_test.go`:
+  - `TestVideoPromotionAllowlistE2E` — end to end through the Engine:
+    an allowlisted video is played raw natively (Reroute: the video model
+    receives the raw clip, the text target is untouched, trace "reroute"),
+    while a non-allowlisted video is still bridged through frames (Describe:
+    the text target receives "[Video description: ...]", trace "describe").
+  - `TestBridgePolicyForPropagatesVideoAllowlist` — call-site guard: proves
+    `bridgePolicyFor` hands the configured `VideoAllowlist` through to the
+    `modality.Bridge` call.
+- Bite proof (performed against the call site, reported here, tree restored):
+  temporarily dropping `VideoAllowlist` in `bridgePolicyFor` makes
+  `TestBridgePolicyForPropagatesVideoAllowlist` FAIL; restoring it makes the
+  test PASS again — confirming the guard actually protects the call site.
+
+## Evidence rule behind every allowlist entry
+
+Every entry below is sourced from the models.dev public catalog
+(https://models.dev/api.json, fetched 2026-12-15). A model is eligible only
+when its `[modalities].input` list includes "video" (case-insensitive, via
+modelsync's `hasVideoInput`) AND the model is not deprecated. This is the same
+capability source the modelsync sync carries into `Model.Video`/`VideoKnown`
+(B3-24), so an allowlisted model is one the feed affirmatively reports as
+video-capable — never a guess from a model id.
+
+| Allowlist entry | Evidence (models.dev api.json) |
+|---|---|
+| `google/gemini-2.5-flash-lite` | provider `google`, model `gemini-2.5-flash-lite`, `modalities.input` = [text, image, audio, video, pdf], status not deprecated |
+| `google/gemini-flash-latest` | provider `google`, model `gemini-flash-latest`, `modalities.input` = [text, image, audio, video, pdf], status not deprecated |
+| `nvidia/nemotron-3.5-super-vl-120b-a12b` | provider `nvidia`, model `nvidia/nemotron-3.5-super-vl-120b-a12b`, `modalities.input` = [text, image, video], status not deprecated |
+| `amazon-bedrock/amazon.nova-pro-v1:0` | provider `amazon-bedrock`, model `amazon.nova-pro-v1:0`, `modalities.input` = [text, image, video, pdf], status not deprecated |
+| `stepfun/step-5` | provider `stepfun`, model `step-5`, `modalities.input` = [text, image, video], status not deprecated |
+
+No competitor product names are referenced anywhere in this change.
+
+## Acceptance
+
+- `go build ./...` green; `gofmt -l` clean on changed files; changed `.go` files are LF-only.
+- `go test ./internal/config/... ./internal/router/... ./internal/modality/...` green,
+  including `TestVideoPromotionAllowlistE2E`, `TestBridgePolicyForPropagatesVideoAllowlist`
+  and the pre-existing `TestVideoBridgePromotionAllowlist`.
+- `python3 /c/Users/LOQ/fix_readme.py` prints `counts OK` (README test-count pin
+  updated 6,409 -> 6,411 for the two new test functions).
+- Commit author: `Raunak yadav <yadavraunak2004@gmail.com>`; no merge; push with
+  `GIT_CONFIG_SYSTEM=C:/Users/LOQ/tmp/empty-gitconfig`.
