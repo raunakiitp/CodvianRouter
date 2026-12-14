@@ -1,7 +1,7 @@
 {
  "schema": 1,
- "measured_on": "2026-12-13",
- "source": "gremlins v0.8.0 full-scope run over ./internal/router ./internal/strategy ./internal/compress/evalharness (2,813 mutants; killed 2020 / lived 683 = 74.73%)",
+ "measured_on": "2026-12-13 (baseline scope); 2026-12-15 (the widened packages)",
+ "source": "gremlins v0.8.0 full-scope run over ./internal/router ./internal/strategy ./internal/compress/evalharness (2,813 mutants; killed 2020 / lived 683 = 74.73%); plus the widened packages' per-file mutant counts measured on the real tree on 2026-12-15",
  "files": {
   "internal/compress/evalharness/benchmark.go": 56,
   "internal/compress/evalharness/evalharness.go": 36,
@@ -80,6 +80,14 @@
   "internal/strategy/quota.go": 79,
   "internal/strategy/quotashare.go": 28,
   "internal/strategy/strategy.go": 18,
-  "internal/strategy/wiring.go": 149
+  "internal/strategy/wiring.go": 149,
+  "internal/strategytree/tree.go": 27,
+  "internal/prebudget/prebudget.go": 106,
+  "internal/capability/capability.go": 6,
+  "internal/capability/index.go": 6,
+  "internal/capability/registry.go": 50,
+  "internal/coalescing/coalescing.go": 26,
+  "internal/degrade/degrade.go": 208,
+  "internal/degrade/cache_aware.go": 19
  }
 }

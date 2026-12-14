@@ -1073,6 +1073,48 @@
    "total_seconds": 56.0
   }
  },
- "method": "wall time between consecutive mutant log lines; the per-mutant timeout is 60 s",
+ "files_by_path": {
+  "internal/strategytree/tree.go": {
+   "mutants_observed": 27,
+   "total_seconds": 42.4,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone"
+  },
+  "internal/prebudget/prebudget.go": {
+   "mutants_observed": 106,
+   "total_seconds": 122.4,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone"
+  },
+  "internal/capability/capability.go": {
+   "mutants_observed": 6,
+   "total_seconds": 5.4,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone"
+  },
+  "internal/capability/index.go": {
+   "mutants_observed": 6,
+   "total_seconds": 5.5,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone"
+  },
+  "internal/capability/registry.go": {
+   "mutants_observed": 50,
+   "total_seconds": 32.5,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone"
+  },
+  "internal/coalescing/coalescing.go": {
+   "mutants_observed": 26,
+   "total_seconds": 36.8,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone"
+  },
+  "internal/degrade/degrade.go": {
+   "mutants_observed": 208,
+   "total_seconds": 317.8,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone"
+  },
+  "internal/degrade/cache_aware.go": {
+   "mutants_observed": 19,
+   "total_seconds": 52.6,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone"
+  }
+ },
+ "method": "wall time between consecutive mutant log lines; the per-mutant timeout is 60 s; the widened packages' rows (files_by_path) carry the mutation-phase elapsed time of the measurement of THAT file alone - the local gremlins log has no per-mutant timestamps, so no median/p95 is recorded for them",
  "source": "measured from the CI bucket logs of runs 49303626107 and 49263876937 (hosted runner ubuntu-24.04)"
 }

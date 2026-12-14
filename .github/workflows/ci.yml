@@ -755,12 +755,14 @@ jobs:
         run: bash scripts/check-deadcode.sh
 
   mutation-plan:
-    # The FULL measured scope (internal/router, internal/strategy,
-    # internal/compress/evalharness), split into jobs that can each
-    # finish inside a hosted runner. A large package is split by FILE
-    # GROUPS: each bucket runs the package with the other buckets'
-    # files excluded, so the union of the jobs is the whole package —
-    # the scope is never reduced, only distributed.
+    # The FULL measured scope, split into jobs that can each finish
+    # inside a hosted runner. The scope is the one recorded in
+    # config/quality/mutation-scope.json: the baseline population
+    # (internal/router, internal/strategy, internal/compress/evalharness)
+    # plus every package a widening added. A large package is split by
+    # FILE GROUPS: each bucket runs the package with every other
+    # bucket's files excluded, so the union of the jobs is the whole
+    # package — the scope is never reduced, only distributed.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -770,10 +772,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Plan the mutation matrix (buckets over the full scope)
-        # 6 files per bucket: the densest 12-file bucket measured
-        # 5421 s on a hosted runner and exhausted its 5400 s budget
-        # (the rest finished in 1585-2153 s), so the bucket size is set
-        # where even the densest one finishes well inside the budget.
+        # The buckets are sized by MEASURED COST
+        # (config/quality/mutation-cost.json), not by file count: the
+        # densest 12-file bucket measured 5421 s on a hosted runner and
+        # exhausted its 5400 s budget (the rest finished in 1585-2153
+        # s), so a bucket may hold at most MUTATION_BUCKET_COST_SECONDS
+        # of measured cost and its budget follows that cost.
         id: plan
         run: bash scripts/mutation-plan.sh plan.json gh >> "$GITHUB_OUTPUT"
 

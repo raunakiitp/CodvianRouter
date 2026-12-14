@@ -35,10 +35,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Plan the mutation matrix (buckets over the full scope)
-        # 6 files per bucket: the densest 12-file bucket measured
-        # 5421 s on a hosted runner and exhausted its 5400 s budget
-        # (the rest finished in 1585-2153 s), so the bucket size is set
-        # where even the densest one finishes well inside the budget.
+        # The scope is the one recorded in
+        # config/quality/mutation-scope.json (the baseline population
+        # plus every package a widening added) and the buckets are sized
+        # by MEASURED COST (config/quality/mutation-cost.json), not by
+        # file count: the densest 12-file bucket measured 5421 s on a
+        # hosted runner and exhausted its 5400 s budget (the rest
+        # finished in 1585-2153 s), so a bucket may hold at most
+        # MUTATION_BUCKET_COST_SECONDS of measured cost and its budget
+        # follows that cost.
         id: plan
         run: bash scripts/mutation-plan.sh plan.json gh >> "$GITHUB_OUTPUT"
 
