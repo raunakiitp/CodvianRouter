@@ -63,15 +63,15 @@ func TestA1Batch1EntriesFilled(t *testing.T) {
 func TestCatalogShapePins(t *testing.T) {
 	const wantTotal = 648 // 607 before lane G62; +41 new registry providers (22 of the 63 registry IDs already existed and were left untouched)
 	nilByCategory := map[Category]int{
-		CategoryAPIKey:        11, // 105 originally; 99 after A1 batch 1; 98 after D2; 92 after batch 2; 87 after batch 3; 84 after batch 4; 79 after batch 5; 75 after batch 6; 71 after batch 7; 69 after batch 8; 64 after batch 9; 60 after batch 10; 58 after batch 11; 55 after batch 12; 52 after batch 13; 50 after batch 14; 26 after batch 15; 6 after lane G1 (20 filled; llamagate, fenayai, cerebrium, sap, udio, gitlab remain with no single provider-owned base); 11 after lane G62 (+5: amazon-nova, closeai-proxy, jamaibase, ospreyai, packycode publish no base URL of their own)
-		CategoryWebCookie:     37,
-		CategoryOAuth:         15, // 28 originally; 15 after the A3 item 7 batch (13 docs-verified fills; the 15 that remain have no documented base in their own docs)
-		CategorySearch:        2,  // 21 originally; 17 after batch 16 (exa, x-search, perplexity, kimi-search); 2 after lane G1 (15 filled; codex-search is web-only, searxng-search is self-hosted)
-		CategoryLocal:         0,  // 13 originally; 5 after batch 16 (vllm, llama-cpp, xinference, docker-model-runner, lemonade, oobabooga, mlx-gemma, mlx-qwen); 0 after the A3 item 7 batch (opencode-server, llamafile, triton, sdwebui, comfyui)
-		CategoryAudio:         1,  // 12 originally; 10 after batch 16 (fishaudio, inworld); 1 after lane G1 (9 filled; aws-polly is a per-region {region} template)
-		CategoryNoAuth:        10, // A3 item 5 (2026-11-27): all ten stay nil - the five CT-4 entry-403 rows must stay un-addable (ct4_test.go), the five CLI bridges own their endpoints (mechanisms in internal/noauth), and the three web surfaces have no documented endpoint
-		CategoryCloudAgent:    3,
-		CategoryUpstreamProxy: 2,
+		CategoryAPIKey:        0,  // Lane D5 (G1, 2026-12-15): all 11 api-key base-less rows resolved — ospreyai filled with a verified base URL (https://open.ospreyai.cn); llamagate, fenayai, cerebrium, sap, udio, gitlab moved to honest categories; amazon-nova, closeai-proxy, jamaibase, packycode moved to honest categories
+		CategoryWebCookie:     39, // 37 before Lane D5; +2 (udio, codex-search moved here as web-only products with no public API)
+		CategoryOAuth:         15,
+		CategorySearch:        0, // Lane D5: codex-search and searxng-search moved out of search (web-only product; self-hosted)
+		CategoryLocal:         1, // Lane D5: searxng-search moved here (self-hosted metasearch)
+		CategoryAudio:         0, // Lane D5: aws-polly moved to cloud-agent (per-region SigV4, no single base URL)
+		CategoryNoAuth:        10,
+		CategoryCloudAgent:    7, // 3 before Lane D5; +4 (cerebrium, sap, aws-polly, amazon-nova — per-instance/per-region/exchange-auth, no single base URL)
+		CategoryUpstreamProxy: 8, // 2 before Lane D5; +6 (llamagate, fenayai, gitlab, closeai-proxy, jamaibase, packycode — gateways/proxies/relays with no single provider-owned base URL)
 	}
 	all := All()
 	if len(all) != wantTotal {

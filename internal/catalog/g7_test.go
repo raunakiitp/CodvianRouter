@@ -112,11 +112,22 @@ func TestBaseURLCoverage(t *testing.T) {
 	// per-instance gateway (gitlab) or no published API base at all
 	// (llamagate, fenayai). So the gap drops 53 -> 9
 	// (api-key 6 + audio 1 + search 2).
-	if cov.APICapableWithout != 14 {
-		t.Fatalf("API-capable without base URL = %d, want 14 (api-key 11 + audio 1 + search 2; 9 before lane G62, +5 base-less registry rows)", cov.APICapableWithout)
+	// Lane D5 (G1, 2026-12-15): every one of the 14 API-capable base-less rows
+	// (api-key 11 + audio 1 + search 2) is now resolved: each either carries a
+	// docs-verified base URL (ospreyai) or was moved to an honest category that
+	// by nature has no API surface, with the reason recorded in Notes. So the
+	// real gap is 0.
+	if cov.APICapableWithout != 0 {
+		t.Fatalf("API-capable without base URL = %d, want 0 (Lane D5 resolved all 14: ospreyai filled, the rest moved to honest categories)", cov.APICapableWithout)
 	}
-	if cov.WithoutByCategory[CategoryAPIKey] != 11 {
-		t.Fatalf("api-key without base URL = %d, want 11 (6 after lane G1: llamagate, fenayai, cerebrium, sap, udio, gitlab; +5 lane G62: amazon-nova, closeai-proxy, jamaibase, ospreyai, packycode)", cov.WithoutByCategory[CategoryAPIKey])
+	if cov.WithoutByCategory[CategoryAPIKey] != 0 {
+		t.Fatalf("api-key without base URL = %d, want 0 (Lane D5 moved all 11 to honest categories)", cov.WithoutByCategory[CategoryAPIKey])
+	}
+	if cov.WithoutByCategory[CategoryAudio] != 0 {
+		t.Fatalf("audio without base URL = %d, want 0 (aws-polly moved to cloud-agent)", cov.WithoutByCategory[CategoryAudio])
+	}
+	if cov.WithoutByCategory[CategorySearch] != 0 {
+		t.Fatalf("search without base URL = %d, want 0 (codex-search, searxng-search moved to honest categories)", cov.WithoutByCategory[CategorySearch])
 	}
 }
 
@@ -176,9 +187,10 @@ func TestBaseURLsHTTPSAndRoutable(t *testing.T) {
 		"xquik-search":      "https://xquik.com/api/v1",
 		"ollama-search":     "https://ollama.com/v1",
 		"context7":          "https://context7.com/api",
+		"ospreyai":          "https://open.ospreyai.cn",
 	}
-	if len(filled) != 44 {
-		t.Fatalf("lane-G1 filled table has %d entries, want 44", len(filled))
+	if len(filled) != 45 {
+		t.Fatalf("lane-G1 filled table has %d entries, want 45 (44 lane G1 fills + ospreyai from Lane D5)", len(filled))
 	}
 	for id, wantURL := range filled {
 		p, ok := ByID(id)
@@ -213,6 +225,23 @@ func TestProviderRoutable(t *testing.T) {
 	for _, tc := range cases {
 		if got := (Provider{BaseURLs: tc.urls}).Routable(); got != tc.want {
 			t.Fatalf("Routable(%v) = %v, want %v", tc.urls, got, tc.want)
+		}
+	}
+}
+
+// TestAPICapableProvidersHaveBaseURLOrHonestCategory (Lane D5 / G1, 2026-12-15):
+// every API-capable provider (api-key, audio, search) must either carry a
+// non-empty base URL or have been moved to an honest category that by nature
+// has no API surface. An API-capable entry with an empty base URL is a real gap
+// and must fail this test, so it guards against a base URL silently disappearing
+// or a provider drifting back into an API-capable category without a URL.
+func TestAPICapableProvidersHaveBaseURLOrHonestCategory(t *testing.T) {
+	for _, p := range All() {
+		switch p.Category {
+		case CategoryAPIKey, CategoryAudio, CategorySearch:
+			if len(p.BaseURLs) == 0 {
+				t.Fatalf("API-capable provider %q (category %q) has no base URL and was not moved to an honest category", p.ID, p.Category)
+			}
 		}
 	}
 }
@@ -267,8 +296,10 @@ func TestFreeTierProviders(t *testing.T) {
 // aggregate, and inventing one would breach the honesty rules.
 func TestFreeTierPoolsAndRanking(t *testing.T) {
 	pools := FreeTierPools()
-	if len(pools) != 7 {
-		t.Fatalf("free-tier pools = %d, want 7", len(pools))
+	// Lane D5 (G1, 2026-12-15): searxng-search (HasFreeTier) moved to
+	// CategoryLocal, so it forms its own local free-tier pool: 8 pools now.
+	if len(pools) != 8 {
+		t.Fatalf("free-tier pools = %d, want 8", len(pools))
 	}
 	sum := 0
 	for _, pool := range pools {
@@ -289,8 +320,8 @@ func TestFreeTierPoolsAndRanking(t *testing.T) {
 	// VerifiedDocs moved 18 -> 51 with the A1 batch fills (33
 	// free-tier entries became docs-verified across batches 1-16; their
 	// free-tier notes were already present and unchanged).
-	if s.Total != 162 || s.Pools != 7 || s.VerifiedDocs != 57 || s.WithNote != 145 {
-		t.Fatalf("free-tier summary = %+v, want {Total 162, VerifiedDocs 51, WithNote 145, Pools 7} (CT-3 retired 3 free-tier entries, all with notes; A1 batches added 33 docs-verified; the A3 item 7 batch docs-verified 6 more free-tier entries)", s)
+	if s.Total != 162 || s.Pools != 8 || s.VerifiedDocs != 57 || s.WithNote != 145 {
+		t.Fatalf("free-tier summary = %+v, want {Total 162, VerifiedDocs 51, WithNote 145, Pools 8} (CT-3 retired 3 free-tier entries, all with notes; A1 batches added 33 docs-verified; the A3 item 7 batch docs-verified 6 more free-tier entries; Lane D5 added a local free-tier pool via searxng-search)", s)
 	}
 	ranked := FreeTierRanking()
 	if len(ranked) != FreeTierCount() {
