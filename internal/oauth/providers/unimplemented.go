@@ -50,14 +50,14 @@ var unimplemented = []unimplementedInfo{
 		id:    "codebuddy-cn",
 		name:  "CodeBuddy CN",
 		alias: "cbcn",
-		reason: "Tencent's CodeBuddy docs (codebuddy.ai, tencentcloud.com) document IAM with API keys for the CLI; no OAuth endpoint paths or client registration are published " +
+		reason: "Tencent's CodeBuddy docs (codebuddy.ai, tencentcloud.com) document IAM with API keys for the CLI, and OAuth Client Credentials at copilot.tencent.com/oauth2/token for enterprise users only. The Client Credentials grant is not among this handler's supported flows (PKCE / device / browser); no authorize endpoint or end-user OAuth login flow is published " +
 			"for the CN deployment.",
 	},
 	{
 		id:    "codebuddy-intl",
 		name:  "CodeBuddy Intl",
 		alias: "cbai",
-		reason: "Tencent's CodeBuddy docs (codebuddy.ai, tencentcloud.com) document IAM with API keys for the CLI; no OAuth endpoint paths or client registration are published " +
+		reason: "Tencent's CodeBuddy docs (codebuddy.ai, tencentcloud.com) document IAM with API keys for the CLI, and OAuth Client Credentials at copilot.tencent.com/oauth2/token for enterprise users only. The Client Credentials grant is not among this handler's supported flows (PKCE / device / browser); no authorize endpoint or end-user OAuth login flow is published " +
 			"for the international deployment.",
 	},
 	{
