@@ -89,12 +89,12 @@ const (
 // auto-trigger for tool-heavy prompts, not by strength. codex-responses
 // is NOT in this order either: it shares lite's measured factor
 // (lossless plus the RTK tool-output filter, which changes nothing on
-// the fixed corpus), so the dial never prefers it over lite. Stacked is
-// strongest because it runs the most engines. context-image is NOT in
-// this order: its engine (G16) has not landed, so the mode is known by
-// name but not available to the dial until G16 lands and its factor is
-// measured.
-var AllModes = []Mode{ModeOff, ModeLite, ModeStandard, ModeAggressive, ModeUltra, ModeStacked}
+// the fixed corpus), so the dial never prefers it over lite.
+// context-image is NOT in this order: its engine (G16) has not landed,
+// so the mode is known by name but not available to the dial until G16
+// lands and its factor is measured. lean-context (G64) HAS landed and
+// measures the strongest of the lossy modes, so it walks last.
+var AllModes = []Mode{ModeOff, ModeLite, ModeStandard, ModeAggressive, ModeUltra, ModeStacked, ModeLeanContext}
 
 // modeRank is the strength order index; -1 for unknown (RTK is
 // deliberately unranked — see AllModes).
@@ -633,6 +633,15 @@ func estimatedFactor(mode Mode) (float64, string) {
 		// Re-measure and refresh compression_budget.json if the
 		// pipeline changes.
 		return 0.902, EstimateMeasured
+	case ModeLeanContext:
+		// MEASURED on the fixed 13-case real-BPE corpus
+		// (internal/compress/evalharness/corpus.go) by
+		// TestCompressionBudgetGate and pinned in
+		// compression_budget.json (target <= 0.48): measured
+		// 0.353 (1200 -> 424 tokens) on 2026-12-14. Re-measure
+		// and refresh compression_budget.json if the pipeline
+		// changes.
+		return 0.353, EstimateMeasured
 	case ModeContextImage:
 		// MEASURED on the fixed 13-case real-BPE corpus
 		// (internal/compress/evalharness/corpus.go) by

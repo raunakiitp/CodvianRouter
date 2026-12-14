@@ -27,7 +27,7 @@ func equalStrings(t *testing.T, got, want []string) {
 }
 
 func TestParseMode(t *testing.T) {
-	for _, in := range []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image"} {
+	for _, in := range []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image", "lean-context"} {
 		m, err := ParseMode(in)
 		if err != nil {
 			t.Fatalf("ParseMode(%q): %v", in, err)
@@ -71,6 +71,7 @@ func TestResolveModeTable(t *testing.T) {
 		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineRTK, EngineCaveman), true, true, nil},
 		{ModeCodexResponses, append(append([]string{}, lossless...), EngineRTK), true, true, nil},
 		{ModeContextImage, append(append([]string{}, lossless...), EngineContextImage), true, false, nil},
+		{ModeLeanContext, append(append([]string{}, lossless...), EngineLeanContext), true, true, nil},
 	}
 	for _, c := range cases {
 		p, err := ResolveMode(c.mode, 0, avail)
@@ -332,6 +333,7 @@ func TestEstimateAfterTokens(t *testing.T) {
 	}{
 		{ModeStandard, 6310}, {ModeAggressive, 5990}, {ModeUltra, 6899},
 		{ModeRTK, 6800}, {ModeStacked, 6770},
+		{ModeLeanContext, 3530},
 	} {
 		after, src = EstimateAfterTokens(tc.mode, 10000)
 		if after != tc.want || src != EstimateMeasured {
@@ -385,8 +387,8 @@ func TestDialCheapestFitting(t *testing.T) {
 	if res.EstimateSource != EstimateMeasured {
 		t.Errorf("needs-standard estimate source = %q, want measured", res.EstimateSource)
 	}
-	if res.StrongestAvailable != ModeStacked {
-		t.Errorf("StrongestAvailable = %q, want stacked", res.StrongestAvailable)
+	if res.StrongestAvailable != ModeLeanContext {
+		t.Errorf("StrongestAvailable = %q, want lean-context", res.StrongestAvailable)
 	}
 	// Nothing available fits: budget 2000, prompt 10000. With the
 	// full default availability every mode from lite up is live, so
@@ -399,18 +401,18 @@ func TestDialCheapestFitting(t *testing.T) {
 	limited.MessageAging = false
 	limited.SLMTier = false
 	limited.HeuristicPruning = false
-	res, err = PickCheapestFitting(10000, 4000, limited)
+	res, err = PickCheapestFitting(10000, 2000, limited)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.SelectedMode != ModeStacked || res.Fit {
-		t.Errorf("no-fit dial = %+v, want stacked/no-fit", res)
+	if res.SelectedMode != ModeLeanContext || res.Fit {
+		t.Errorf("no-fit dial = %+v, want lean-context/no-fit", res)
 	}
-	if res.EstimatedAfterTokens != 6770 {
-		t.Errorf("no-fit dial estimate = %d, want 6770", res.EstimatedAfterTokens)
+	if res.EstimatedAfterTokens != 3530 {
+		t.Errorf("no-fit dial estimate = %d, want 3530", res.EstimatedAfterTokens)
 	}
-	if res.StrongestAvailable != ModeStacked {
-		t.Errorf("StrongestAvailable = %q, want stacked", res.StrongestAvailable)
+	if res.StrongestAvailable != ModeLeanContext {
+		t.Errorf("StrongestAvailable = %q, want lean-context", res.StrongestAvailable)
 	}
 	skipped := map[Mode]bool{}
 	for _, s := range res.SkippedUnavailable {
@@ -440,7 +442,7 @@ func TestDialCheapestFitting(t *testing.T) {
 	// All-available build: the dial walks up EXACTLY as far as
 	// needed. 10000 tokens, budget 6100: lite 9020 no, standard
 	// 6310 no, aggressive 5990 yes -> aggressive.
-	all := EngineAvailability{Lossless: true, LossyDropTruncate: true, RTK: true, Caveman: true, SessionDedup: true, Headroom: true, MessageAging: true, Summarization: true, HeuristicPruning: true, SLMTier: true}
+	all := EngineAvailability{Lossless: true, LossyDropTruncate: true, RTK: true, Caveman: true, SessionDedup: true, Headroom: true, MessageAging: true, Summarization: true, HeuristicPruning: true, SLMTier: true, LeanContext: true}
 	res, err = PickCheapestFitting(10000, 6100, all)
 	if err != nil {
 		t.Fatal(err)
@@ -451,15 +453,16 @@ func TestDialCheapestFitting(t *testing.T) {
 	if len(res.SkippedUnavailable) != 0 {
 		t.Errorf("all-available dial skipped %v, want none", res.SkippedUnavailable)
 	}
-	// Same build, budget 4000: no measured mode's estimate fits
-	// (standard 6310, aggressive 5990, ultra 6899, stacked 6770) —
-	// the dial stops at the strongest available mode, honest miss.
-	res, err = PickCheapestFitting(10000, 4000, all)
+	// Same build, budget 2000: no measured mode's estimate fits
+	// (standard 6310, aggressive 5990, ultra 6899, stacked 6770,
+	// lean-context 3530) — the dial stops at the strongest available
+	// mode, honest miss.
+	res, err = PickCheapestFitting(10000, 2000, all)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.SelectedMode != ModeStacked || res.Fit {
-		t.Errorf("no-fit all-available dial = %+v, want stacked/no-fit", res)
+	if res.SelectedMode != ModeLeanContext || res.Fit {
+		t.Errorf("no-fit all-available dial = %+v, want lean-context/no-fit", res)
 	}
 }
 
@@ -564,7 +567,7 @@ func TestEscalateFrom(t *testing.T) {
 	// All-available build: escalation walks exactly one rung at a
 	// time. From lite, 10000 tokens, budget 6100: lite 9020 no ->
 	// standard 6310 no -> aggressive 5990 yes. Two escalations.
-	all := EngineAvailability{Lossless: true, LossyDropTruncate: true, RTK: true, Caveman: true, SessionDedup: true, Headroom: true, MessageAging: true, Summarization: true, HeuristicPruning: true, SLMTier: true}
+	all := EngineAvailability{Lossless: true, LossyDropTruncate: true, RTK: true, Caveman: true, SessionDedup: true, Headroom: true, MessageAging: true, Summarization: true, HeuristicPruning: true, SLMTier: true, LeanContext: true}
 	res, err = EscalateFrom(ModeLite, 10000, 6100, all)
 	if err != nil {
 		t.Fatal(err)
@@ -582,11 +585,11 @@ func TestEscalateFrom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.SelectedMode != ModeStacked || res.Fit {
+	if res.SelectedMode != ModeLeanContext || res.Fit {
 		t.Errorf("walk-to-top = %+v, want stacked/no-fit", res)
 	}
-	if len(res.Escalations) != 5 { // off->lite->standard->aggressive->ultra->stacked
-		t.Errorf("walk-to-top escalations = %d, want 5: %+v", len(res.Escalations), res.Escalations)
+	if len(res.Escalations) != 6 { // off->lite->standard->aggressive->ultra->stacked->lean-context
+		t.Errorf("walk-to-top escalations = %d, want 6: %+v", len(res.Escalations), res.Escalations)
 	}
 }
 
