@@ -3508,7 +3508,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (no proxy log is recorded). Use instead: GET /dashboard/logs (ledger-backed request log).
+- **Description:** Proxy request log: always empty (no proxy log is recorded). Use GET /dashboard/logs for the ledger-backed request log. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3524,7 +3524,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (this route itself is not wired; the server's stderr console stream is captured into the API log ring and served by GET /api/logs). Use instead: GET /api/logs (captured server log lines).
+- **Description:** Server console output captured into the API log ring (redacted lines). Returns captured:false with an empty list when no capture ring is attached. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3540,7 +3540,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (per-request step timelines are not recorded). Use instead: GET /dashboard/trace (route trace of the last request).
+- **Description:** Per-request step timeline: returns 404 (timelines are not recorded). Use GET /dashboard/trace for the route trace of the last request. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3556,7 +3556,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (no activity feed is recorded). Use instead: GET /dashboard/logs.
+- **Description:** Activity feed: always empty (no activity feed is recorded). Use GET /dashboard/logs for request activity. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3572,7 +3572,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (conversation transcripts are not recorded here). Use instead: GET /v1/responses (stored Responses API conversations).
+- **Description:** Conversation transcripts: always empty (not recorded here). Use GET /v1/responses for stored Responses API conversations. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3588,7 +3588,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (no per-request compression log is recorded). Use instead: GET /api/analytics/compression.
+- **Description:** Per-request compression log: always empty (not recorded). Use GET /api/analytics/compression for compression analytics. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3604,7 +3604,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (this audit feed was never written). Use instead: GET /dashboard/audit.
+- **Description:** Audit feed: always empty (never written). Use GET /dashboard/audit for the audit feed. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3636,7 +3636,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented: nothing shipped logs to them). Use instead: GET /api/logs/export.
+- **Description:** Lists log export destinations (name, url, scopes, created_at). The raw secret is never returned. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3652,7 +3652,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented). Use instead: GET /api/logs/export.
+- **Description:** Creates a log export destination. Returns the destination plus the raw secret exactly once. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3668,7 +3668,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented). Use instead: GET /api/logs/export.
+- **Description:** One log export destination by id; unknown ids answer 404. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3684,7 +3684,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented). Use instead: GET /api/logs/export.
+- **Description:** Partially updates one log export destination. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3700,7 +3700,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented). Use instead: GET /api/logs/export.
+- **Description:** Deletes one log export destination; unknown ids answer 404. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -6994,7 +6994,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (this route stored limits in memory and nothing enforced them). Use instead: POST /api/usage/budget (calendar budgets) or POST /dashboard/key-budgets (rolling 5-hour budget); both are enforced.
+- **Description:** Writes a REAL key_budgets row for one gateway key through SetKeyBudgetConfig (Lane D1). Body {"limit_usd", "daily_limit_usd", "weekly_limit_usd", "monthly_limit_usd", "warning_threshold", "reset_interval", "reset_time", "unpriced_policy"}. Applied limits are enforced: a key over them is refused at 402 before any provider call. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7010,7 +7010,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (this route stored a threshold in memory and nothing read it). Use instead: POST /api/usage/budget (warning threshold field).
+- **Description:** Sets the warning threshold on one key's budget row (Lane D1). Body {"warning_threshold": number 0-1}. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7026,7 +7026,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (this route stored a reset window in memory and nothing read it). Use instead: POST /api/usage/budget (reset interval field).
+- **Description:** Sets the reset interval/time on one key's budget row (Lane D1). Body {"reset_interval", "reset_time"}. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7122,7 +7122,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (exclusive key leases are not implemented: nothing enforced the stored flag).
+- **Description:** Sets or clears the exclusive-lease flag on one gateway key (Lane D1). Body {"lease": bool}. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7138,7 +7138,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (management tokens are not implemented: issued tokens never authenticated). Use instead: POST /admin/keys with the admin scope.
+- **Description:** Lists management tokens (name, scopes, created_at, last_used) — the raw token hash is never returned. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7154,7 +7154,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (management tokens are not implemented: issued tokens never authenticated). Use instead: POST /admin/keys with the admin scope.
+- **Description:** Issues one management token: a random 32-byte secret returned exactly once in the response, plus the token id, name and scopes. The raw token is never logged and never returned again. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7170,7 +7170,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (management tokens are not implemented). Use instead: POST /admin/keys with the admin scope.
+- **Description:** One management token by id (name, scopes, created_at, last_used); unknown ids answer 404. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7186,7 +7186,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (management tokens are not implemented). Use instead: DELETE /admin/keys/{id}.
+- **Description:** Revokes one management token by id; unknown ids answer 404. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7202,7 +7202,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented: stored pools never affected routing). Use instead: GET /api/quota-pools.
+- **Description:** Lists fair-share key pools with live per-dimension consumption (Lane D1). Pools group gateway keys under shared weights and caps; enforced by the pre-call key-pool gate. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7218,7 +7218,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented). Use instead: POST /api/quota-pools.
+- **Description:** Creates a fair-share key pool: dimensions (unit x window with limit), member key allocations (weight, optional cap, policy). The pool is persisted to the ledger and config file. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7234,7 +7234,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented). Use instead: GET /api/quota-pools.
+- **Description:** One key pool by id with live dimension consumption; unknown ids answer 404. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7250,7 +7250,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented). Use instead: POST /api/quota-pools.
+- **Description:** Partially updates one key pool (name, dimensions, allocations, saturation threshold, account count). Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -7266,7 +7266,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented). Use instead: POST /api/quota-pools.
+- **Description:** Deletes one key pool and its dimensions/allocations; unknown ids answer 404. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 

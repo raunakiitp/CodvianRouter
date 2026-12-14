@@ -1,0 +1,161 @@
+// Lane D1 management-tokens: e2e through the real Server + real ledger.
+// Proves token CRUD through the live handlers and the guard (auth + scope).
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/raunakiitp/codvian-router/internal/config"
+	"github.com/raunakiitp/codvian-router/internal/ledger"
+)
+
+// mtSetup builds a real Server with a real ledger and an admin-scoped key.
+type mtSetup struct {
+	cfg *config.Config
+	led *ledger.Ledger
+	raw string
+}
+
+func newMTSetup(t *testing.T) *mtSetup {
+	t.Helper()
+	cfg := config.DefaultConfig(t.TempDir())
+	key, raw, err := config.IssueKey("test", []string{"admin"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AddGatewayKey(key); err != nil {
+		t.Fatal(err)
+	}
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "mt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = led.Close() })
+	return &mtSetup{cfg: cfg, led: led, raw: raw}
+}
+
+func (s *mtSetup) server(t *testing.T) *Server {
+	t.Helper()
+	return newTestServer(t, &fakeEngine{}, WithConfig(s.cfg), WithLedger(s.led))
+}
+
+func mtCall(t *testing.T, srv *Server, method, path, body, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	return rec
+}
+
+func mtDecode(t *testing.T, rec *httptest.ResponseRecorder, v any) {
+	t.Helper()
+	if err := json.NewDecoder(rec.Body).Decode(v); err != nil {
+		t.Fatalf("decode: %v (body: %s)", err, rec.Body.String())
+	}
+}
+
+func TestD1ManagementTokenCRUD(t *testing.T) {
+	s := newMTSetup(t)
+	srv := s.server(t)
+
+	// Create a token.
+	rec := mtCall(t, srv, http.MethodPost, "/admin/management-tokens",
+		`{"name":"ops-token","scopes":["admin","chat"]}`, s.raw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+		Name  string `json:"name"`
+	}
+	mtDecode(t, rec, &created)
+	if created.ID == "" || created.Token == "" || created.Name != "ops-token" {
+		t.Fatalf("created = %+v, want id, token and name ops-token", created)
+	}
+	rawToken := created.Token
+
+	// List tokens.
+	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens", "", s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Tokens []struct {
+			ID   string   `json:"id"`
+			Name string   `json:"name"`
+			Scopes []string `json:"scopes"`
+		} `json:"tokens"`
+	}
+	mtDecode(t, rec, &list)
+	if len(list.Tokens) != 1 || list.Tokens[0].ID != created.ID {
+		t.Fatalf("list tokens = %+v, want one token %q", list.Tokens, created.ID)
+	}
+
+	// Get one token (raw token is NOT returned again).
+	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens/"+created.ID, "", s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Token string `json:"token"`
+	}
+	mtDecode(t, rec, &got)
+	if got.ID != created.ID || got.Name != "ops-token" {
+		t.Fatalf("got = %+v, want id %q name ops-token", got, created.ID)
+	}
+	if got.Token != "" {
+		t.Errorf("get should not return raw token, got %q", got.Token)
+	}
+
+	// Delete the token.
+	rec = mtCall(t, srv, http.MethodDelete, "/admin/management-tokens/"+created.ID, "", s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	// Confirm it's gone.
+	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens/"+created.ID, "", s.raw)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("get after delete status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	_ = rawToken
+}
+
+func TestD1ManagementTokenRequiresAdminScope(t *testing.T) {
+	s := newMTSetup(t)
+	srv := s.server(t)
+
+	// A chat-only key (no admin scope) must be refused 403.
+	chatKey, chatRaw, err := config.IssueKey("chat-user", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.cfg.AddGatewayKey(chatKey); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := mtCall(t, srv, http.MethodGet, "/admin/management-tokens", "", chatRaw)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("chat key on GET /admin/management-tokens: status = %d, want 403", rec.Code)
+	}
+	if !strings.Contains(strings.ToLower(rec.Body.String()), "scope") {
+		t.Errorf("403 body %q must name the missing scope", rec.Body.String())
+	}
+
+	// No key: 401.
+	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens", "", "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no key on GET /admin/management-tokens: status = %d, want 401", rec.Code)
+	}
+}

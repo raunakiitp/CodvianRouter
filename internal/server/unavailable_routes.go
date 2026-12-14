@@ -38,20 +38,6 @@ var unavailableRoutes = map[string]unavailableRoute{
 	"POST /admin/service/install": {Reason: "system service installation is not supported in this build", UseInst: "`codvian-router restart` starts a supervised background gateway"},
 	"POST /admin/plugin/load":     {Reason: "dynamic plugin loading is unsupported by design: plugins are compiled-in and enabled from config at startup (docs/plugins.md)"},
 
-	// Key extensions whose settings were never enforced.
-	"PATCH /admin/keys/{id}/budget":        {Reason: "this route stored limits in memory and nothing enforced them", UseInst: budgetUse},
-	"PATCH /admin/keys/{id}/budget-warn":   {Reason: "this route stored a threshold in memory and nothing read it", UseInst: "POST /api/usage/budget (warning threshold field)"},
-	"PATCH /admin/keys/{id}/budget-reset":  {Reason: "this route stored a reset window in memory and nothing read it", UseInst: "POST /api/usage/budget (reset interval field)"},
-	"POST /admin/keys/{id}/lease":          {Reason: "exclusive key leases are not implemented: nothing enforced the stored flag"},
-	"GET /admin/management-tokens":         {Reason: "management tokens are not implemented: issued tokens never authenticated", UseInst: "POST /admin/keys with the admin scope"},
-	"POST /admin/management-tokens":        {Reason: "management tokens are not implemented: issued tokens never authenticated", UseInst: "POST /admin/keys with the admin scope"},
-	"GET /admin/management-tokens/{id}":    {Reason: "management tokens are not implemented", UseInst: "POST /admin/keys with the admin scope"},
-	"DELETE /admin/management-tokens/{id}": {Reason: "management tokens are not implemented", UseInst: "DELETE /admin/keys/{id}"},
-	"GET /admin/key-pools":                 {Reason: "key fair-share pools are not implemented: stored pools never affected routing", UseInst: "GET /api/quota-pools"},
-	"POST /admin/key-pools":                {Reason: "key fair-share pools are not implemented", UseInst: "POST /api/quota-pools"},
-	"GET /admin/key-pools/{id}":            {Reason: "key fair-share pools are not implemented", UseInst: "GET /api/quota-pools"},
-	"PATCH /admin/key-pools/{id}":          {Reason: "key fair-share pools are not implemented", UseInst: "POST /api/quota-pools"},
-	"DELETE /admin/key-pools/{id}":         {Reason: "key fair-share pools are not implemented", UseInst: "POST /api/quota-pools"},
 	"GET /api/settings/ip-filter":          {Reason: "a global IP filter is not implemented: the stored lists filtered nothing", UseInst: "per-key ip_allowlist / ip_blocklist on the gateway key (enforced at auth)"},
 	"PATCH /api/settings/ip-filter":        {Reason: "a global IP filter is not implemented: the stored lists filtered nothing", UseInst: "per-key ip_allowlist / ip_blocklist on the gateway key (enforced at auth)"},
 
@@ -64,18 +50,6 @@ var unavailableRoutes = map[string]unavailableRoute{
 	"PATCH /api/settings/account-fallback": {Reason: "account fallback strategy selection is not implemented"},
 
 	// Log feeds nothing ever wrote to.
-	"GET /api/logs/proxy":                {Reason: "no proxy log is recorded", UseInst: "GET /dashboard/logs (ledger-backed request log)"},
-	"GET /api/logs/console":              {Reason: "no console feed is recorded here", UseInst: "GET /api/logs (captured server log lines)"},
-	"GET /api/logs/timeline/{id}":        {Reason: "per-request step timelines are not recorded", UseInst: "GET /dashboard/trace (route trace of the last request)"},
-	"GET /api/logs/activity":             {Reason: "no activity feed is recorded", UseInst: "GET /dashboard/logs"},
-	"GET /api/logs/conversations":        {Reason: "conversation transcripts are not recorded here", UseInst: "GET /v1/responses (stored Responses API conversations)"},
-	"GET /api/logs/compression":          {Reason: "no per-request compression log is recorded", UseInst: "GET /api/analytics/compression"},
-	"GET /api/logs/audit":                {Reason: "this audit feed was never written", UseInst: "GET /dashboard/audit"},
-	"GET /api/logs/destinations":         {Reason: "log export destinations are not implemented: nothing shipped logs to them", UseInst: "GET /api/logs/export"},
-	"POST /api/logs/destinations":        {Reason: "log export destinations are not implemented", UseInst: "GET /api/logs/export"},
-	"GET /api/logs/destinations/{id}":    {Reason: "log export destinations are not implemented", UseInst: "GET /api/logs/export"},
-	"PATCH /api/logs/destinations/{id}":  {Reason: "log export destinations are not implemented", UseInst: "GET /api/logs/export"},
-	"DELETE /api/logs/destinations/{id}": {Reason: "log export destinations are not implemented", UseInst: "GET /api/logs/export"},
 
 	// Settings stores that nothing in the router read.
 	"GET /api/features":                     {Reason: "these feature flags were not wired to the features they name", UseInst: "the config file (each feature's own setting)"},

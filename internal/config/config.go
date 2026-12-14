@@ -387,6 +387,11 @@ type Config struct {
 	// and this block, so the two never drift apart.
 	QuotaPools []QuotaPoolConfig `json:"quota_pools,omitempty"`
 
+	// KeyPools is the operator-configured fair-share key pools
+	// (Lane D1, see keypool.go): each pool groups gateway keys under a
+	// shared fair-share policy for exclusive key leasing.
+	KeyPools []KeyPoolConfig `json:"key_pools,omitempty"`
+
 	// QuotaSchedules is the operator-configured time-aware quota
 	// windows on the pools (M5.9, see quotaschedule.go): allow
 	// (whitelist) or block (blackout) windows, keep-free reserve
@@ -4016,6 +4021,26 @@ func (c *Config) Clone() *Config {
 				}
 			}
 			out.QuotaPools[i] = p
+		}
+	}
+	// Deep-copy the Lane D1 key pools: the dimension and allocation
+	// slices plus each allocation's cap pointer.
+	if c.KeyPools != nil {
+		out.KeyPools = make([]KeyPoolConfig, len(c.KeyPools))
+		for i, p := range c.KeyPools {
+			if p.Dimensions != nil {
+				p.Dimensions = append([]KeyPoolDimensionConfig(nil), p.Dimensions...)
+			}
+			if p.Allocations != nil {
+				p.Allocations = append([]KeyPoolAllocationConfig(nil), p.Allocations...)
+				for j := range p.Allocations {
+					if p.Allocations[j].CapValue != nil {
+						cap := *p.Allocations[j].CapValue
+						p.Allocations[j].CapValue = &cap
+					}
+				}
+			}
+			out.KeyPools[i] = p
 		}
 	}
 	// Deep-copy the M5.9 quota schedules: the days and reserves

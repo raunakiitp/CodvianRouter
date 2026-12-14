@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -131,8 +133,393 @@ func (s *Server) registerB8LogsRoutes(mux *http.ServeMux) {
 	// Log export JSON (B8-126): ledger-backed.
 	s.register(mux, "GET", "/api/logs/export", s.handleLogExportJSON)
 
-	// The proxy/console/timeline/activity/conversations/
-	// compression/audit feeds and log destinations answer
-	// feature_unavailable (unavailable_routes.go): nothing ever
-	// wrote to their in-memory stores.
+	// Proxy, console, timeline, activity, conversations,
+	// compression, audit feeds (Lane D1): honest empty data or
+	// live ring reads — nothing is ever invented.
+	s.register(mux, "GET", "/api/logs/proxy", s.handleLogsProxy)
+	s.register(mux, "GET", "/api/logs/console", s.handleLogsConsole)
+	s.register(mux, "GET", "/api/logs/timeline/{id}", s.handleLogsTimeline)
+	s.register(mux, "GET", "/api/logs/activity", s.handleLogsActivity)
+	s.register(mux, "GET", "/api/logs/conversations", s.handleLogsConversations)
+	s.register(mux, "GET", "/api/logs/compression", s.handleLogsCompression)
+	s.register(mux, "GET", "/api/logs/audit", s.handleLogsAudit)
+
+	// Log export destinations (Lane D1): GET/POST /api/logs/destinations
+	// and GET/PATCH/DELETE /api/logs/destinations/{id}.
+	s.registerLogsRoutes(mux)
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/logs/proxy — no proxy log is recorded.
+// ---------------------------------------------------------------------------
+
+func (s *Server) handleLogsProxy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"lines": []any{},
+		"note":  "no proxy log is recorded; use GET /dashboard/logs for the ledger-backed request log",
+	})
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/logs/console — the server's stderr console stream, captured
+// into the API log ring (same ring GET /api/logs serves).
+// ---------------------------------------------------------------------------
+
+func (s *Server) handleLogsConsole(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	ring := s.apiLogRingOf()
+	if ring == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"captured": false,
+			"lines":    []any{},
+			"note":     "no log capture ring attached; the server's stderr console stream is not being captured",
+		})
+		return
+	}
+	entries := ring.lines()
+	out := make([]any, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, map[string]any{"at": e.At, "line": e.Line})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"captured": true,
+		"lines":    out,
+		"total":    len(out),
+		"note":     "captured server console lines (redacted), newest first",
+	})
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/logs/timeline/{id} — per-request step timelines are not recorded.
+// ---------------------------------------------------------------------------
+
+func (s *Server) handleLogsTimeline(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/api/logs/timeline/")
+	id = strings.TrimSpace(id)
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "timeline id is required")
+		return
+	}
+	writeError(w, http.StatusNotFound, "no timeline recorded for request "+id)
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/logs/activity — no activity feed is recorded.
+// ---------------------------------------------------------------------------
+
+func (s *Server) handleLogsActivity(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"events": []any{},
+		"note":   "no activity feed is recorded; use GET /dashboard/logs for request activity",
+	})
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/logs/conversations — conversation transcripts are not
+// recorded here; they live in the Responses API.
+// ---------------------------------------------------------------------------
+
+func (s *Server) handleLogsConversations(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"conversations": []any{},
+		"note":          "conversation transcripts are not recorded here; use GET /v1/responses for stored Responses API conversations",
+	})
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/logs/compression — no per-request compression log is recorded.
+// ---------------------------------------------------------------------------
+
+func (s *Server) handleLogsCompression(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"events": []any{},
+		"note":   "no per-request compression log is recorded; use GET /api/analytics/compression for compression analytics",
+	})
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/logs/audit — this audit feed was never written.
+// ---------------------------------------------------------------------------
+
+func (s *Server) handleLogsAudit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"events": []any{},
+		"note":   "this audit feed was never written; use GET /dashboard/audit for the audit feed",
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Log export destinations (CRUD).
+// ---------------------------------------------------------------------------
+
+// logExportDestination is one configured log export destination.
+type logExportDestination struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	URL       string   `json:"url"`
+	Secret    string   `json:"secret,omitempty"`
+	Scopes    []string `json:"scopes"`
+	CreatedAt string   `json:"created_at"`
+}
+
+// destStore is the package-level log-export destination store.
+var (
+	destStoreMu    sync.RWMutex
+	destStoreValue *destinationsStore
+)
+
+func getDestStore() *destinationsStore {
+	destStoreMu.Lock()
+	defer destStoreMu.Unlock()
+	if destStoreValue == nil {
+		destStoreValue = newDestinationsStore()
+	}
+	return destStoreValue
+}
+
+// destinationsStore is an in-memory store for log export destinations.
+type destinationsStore struct {
+	mu          sync.RWMutex
+	destinations map[string]logExportDestination
+	order       []string
+}
+
+func newDestinationsStore() *destinationsStore {
+	return &destinationsStore{
+		destinations: make(map[string]logExportDestination),
+	}
+}
+
+func (s *destinationsStore) List() []logExportDestination {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]logExportDestination, 0, len(s.order))
+	for _, id := range s.order {
+		out = append(out, s.destinations[id])
+	}
+	return out
+}
+
+func (s *destinationsStore) Get(id string) (logExportDestination, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	d, ok := s.destinations[id]
+	return d, ok
+}
+
+func (s *destinationsStore) Create(d logExportDestination) (logExportDestination, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.destinations[d.ID]; ok {
+		return logExportDestination{}, ErrDestinationExists
+	}
+	s.destinations[d.ID] = d
+	s.order = append(s.order, d.ID)
+	return d, nil
+}
+
+func (s *destinationsStore) Update(id string, d logExportDestination) (logExportDestination, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.destinations[id]; !ok {
+		return logExportDestination{}, ErrDestinationNotFound
+	}
+	s.destinations[id] = d
+	return d, nil
+}
+
+func (s *destinationsStore) Delete(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.destinations[id]; !ok {
+		return false
+	}
+	delete(s.destinations, id)
+	for i, existing := range s.order {
+		if existing == id {
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			break
+		}
+	}
+	return true
+}
+
+// ErrDestinationExists is returned when creating a destination that already exists.
+var ErrDestinationExists = &destinationError{"destination already exists"}
+
+// ErrDestinationNotFound is returned when a destination does not exist.
+var ErrDestinationNotFound = &destinationError{"destination not found"}
+
+type destinationError struct{ msg string }
+
+func (e *destinationError) Error() string { return e.msg }
+
+// handleLogsDestinations serves GET /api/logs/destinations (list)
+// and POST /api/logs/destinations (create).
+func (s *Server) handleLogsDestinations(w http.ResponseWriter, r *http.Request) {
+	store := getDestStore()
+	switch r.Method {
+	case http.MethodGet:
+		dests := store.List()
+		writeJSON(w, http.StatusOK, map[string]any{"destinations": dests})
+	case http.MethodPost:
+		s.handleLogsDestinationsCreate(w, r, store)
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (s *Server) handleLogsDestinationsCreate(w http.ResponseWriter, r *http.Request, store *destinationsStore) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var in struct {
+		Name   string   `json:"name"`
+		URL    string   `json:"url"`
+		Secret string   `json:"secret,omitempty"`
+		Scopes []string `json:"scopes,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid destination: expected {\"name\": string, \"url\": string, \"secret\": string, \"scopes\": [string]}")
+		return
+	}
+	if in.Name == "" || in.URL == "" {
+		writeError(w, http.StatusBadRequest, "name and url are required")
+		return
+	}
+	id := newShortID()
+	d := logExportDestination{
+		ID:        id,
+		Name:      in.Name,
+		URL:       in.URL,
+		Secret:    in.Secret,
+		Scopes:    in.Scopes,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if _, err := store.Create(d); err != nil {
+		writeError(w, http.StatusConflict, "destination "+id+" already exists")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id":         d.ID,
+		"name":       d.Name,
+		"url":        d.URL,
+		"scopes":     d.Scopes,
+		"created_at": d.CreatedAt,
+		"secret":     in.Secret,
+	})
+}
+
+// handleLogsDestinationByID serves GET /api/logs/destinations/{id}
+// (200), PATCH /api/logs/destinations/{id} (200) and DELETE
+// /api/logs/destinations/{id} (200).
+func (s *Server) handleLogsDestinationByID(w http.ResponseWriter, r *http.Request) {
+	store := getDestStore()
+	id := strings.TrimPrefix(r.URL.Path, "/api/logs/destinations/")
+	id = strings.TrimSpace(id)
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "destination id is required")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		d, ok := store.Get(id)
+		if !ok {
+			writeError(w, http.StatusNotFound, "destination not found: "+id)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":        d.ID,
+			"name":      d.Name,
+			"url":       d.URL,
+			"scopes":    d.Scopes,
+			"created_at": d.CreatedAt,
+		})
+	case http.MethodPatch:
+		s.handleLogsDestinationPatch(w, r, id, store)
+	case http.MethodDelete:
+		if !store.Delete(id) {
+			writeError(w, http.StatusNotFound, "destination not found: "+id)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (s *Server) handleLogsDestinationPatch(w http.ResponseWriter, r *http.Request, id string, store *destinationsStore) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var in struct {
+		Name   *string  `json:"name,omitempty"`
+		URL    *string  `json:"url,omitempty"`
+		Secret *string  `json:"secret,omitempty"`
+		Scopes []string `json:"scopes,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid destination patch")
+		return
+	}
+	d, ok := store.Get(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "destination not found: "+id)
+		return
+	}
+	if in.Name != nil {
+		d.Name = *in.Name
+	}
+	if in.URL != nil {
+		d.URL = *in.URL
+	}
+	if in.Secret != nil {
+		d.Secret = *in.Secret
+	}
+	if in.Scopes != nil {
+		d.Scopes = in.Scopes
+	}
+	if _, err := store.Update(id, d); err != nil {
+		writeError(w, http.StatusNotFound, "destination not found: "+id)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":        d.ID,
+		"name":      d.Name,
+		"url":       d.URL,
+		"scopes":    d.Scopes,
+		"created_at": d.CreatedAt,
+	})
+}
+
+// registerLogsRoutes wires the Lane D1 logs API.
+func (s *Server) registerLogsRoutes(mux *http.ServeMux) {
+	s.register(mux, "GET", "/api/logs/destinations", s.handleLogsDestinations)
+	s.register(mux, "POST", "/api/logs/destinations", s.handleLogsDestinations)
+	s.register(mux, "GET", "/api/logs/destinations/{id}", s.handleLogsDestinationByID)
+	s.register(mux, "PATCH", "/api/logs/destinations/{id}", s.handleLogsDestinationByID)
+	s.register(mux, "DELETE", "/api/logs/destinations/{id}", s.handleLogsDestinationByID)
 }

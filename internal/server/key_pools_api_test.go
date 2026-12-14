@@ -1,0 +1,173 @@
+// Lane D1 key-pools: e2e through the real Server + real ledger.
+// Proves CRUD through the live handlers and the guard (auth + scope).
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/raunakiitp/codvian-router/internal/config"
+	"github.com/raunakiitp/codvian-router/internal/ledger"
+)
+
+// keyPoolSetup builds a real Server with a real ledger, a config,
+// and an admin-scoped gateway key.
+type keyPoolSetup struct {
+	cfg  *config.Config
+	led  *ledger.Ledger
+	raw  string
+	id   string
+}
+
+func newKeyPoolSetup(t *testing.T) *keyPoolSetup {
+	t.Helper()
+	cfg := config.DefaultConfig(t.TempDir())
+	key, raw, err := config.IssueKey("test", []string{"admin"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AddGatewayKey(key); err != nil {
+		t.Fatal(err)
+	}
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "keypool.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = led.Close() })
+	return &keyPoolSetup{cfg: cfg, led: led, raw: raw, id: key.ID}
+}
+
+func (s *keyPoolSetup) server(t *testing.T) *Server {
+	t.Helper()
+	srv := newTestServer(t, &fakeEngine{}, WithConfig(s.cfg), WithLedger(s.led))
+	return srv
+}
+
+func kpCall(t *testing.T, srv *Server, method, path, body, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	return rec
+}
+
+func kpDecode(t *testing.T, rec *httptest.ResponseRecorder, v any) {
+	t.Helper()
+	if err := json.NewDecoder(rec.Body).Decode(v); err != nil {
+		t.Fatalf("decode: %v (body: %s)", err, rec.Body.String())
+	}
+}
+
+func TestD1KeyPoolCRUD(t *testing.T) {
+	s := newKeyPoolSetup(t)
+	srv := s.server(t)
+
+	// Create a pool.
+	rec := kpCall(t, srv, http.MethodPost, "/admin/key-pools",
+		`{"id":"pool-alpha","name":"Alpha pool","saturation_threshold":0.7,"account_count":2,"dimensions":[{"unit":"requests","window":"5h","limit":1000}],"allocations":[{"key_id":"key-1","weight":50,"cap_value":500,"policy":"hard"}]}`, s.raw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	kpDecode(t, rec, &created)
+	if created.ID != "pool-alpha" {
+		t.Fatalf("created id = %q, want pool-alpha", created.ID)
+	}
+
+	// List pools.
+	rec = kpCall(t, srv, http.MethodGet, "/admin/key-pools", "", s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Pools []struct {
+			ID string `json:"id"`
+		} `json:"pools"`
+	}
+	kpDecode(t, rec, &list)
+	if len(list.Pools) != 1 || list.Pools[0].ID != "pool-alpha" {
+		t.Fatalf("list pools = %+v, want one pool named pool-alpha", list.Pools)
+	}
+
+	// Get one pool.
+	rec = kpCall(t, srv, http.MethodGet, "/admin/key-pools/pool-alpha", "", s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		ID                 string `json:"id"`
+		Name               string `json:"name"`
+		SaturationThreshold float64 `json:"saturation_threshold"`
+		Allocations        []struct {
+			KeyID  string  `json:"key_id"`
+			Weight float64 `json:"weight"`
+		} `json:"allocations"`
+	}
+	kpDecode(t, rec, &got)
+	if got.ID != "pool-alpha" || got.Name != "Alpha pool" {
+		t.Fatalf("got = %+v, want pool-alpha / Alpha pool", got)
+	}
+	if len(got.Allocations) != 1 || got.Allocations[0].KeyID != "key-1" {
+		t.Fatalf("allocations = %+v, want one allocation for key-1", got.Allocations)
+	}
+
+	// Patch the pool.
+	rec = kpCall(t, srv, http.MethodPatch, "/admin/key-pools/pool-alpha",
+		`{"name":"Alpha pool v2","saturation_threshold":0.8}`, s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	kpDecode(t, rec, &got)
+	if got.Name != "Alpha pool v2" || got.SaturationThreshold != 0.8 {
+		t.Fatalf("patched = %+v, want name Alpha pool v2, threshold 0.8", got)
+	}
+
+	// Delete the pool.
+	rec = kpCall(t, srv, http.MethodDelete, "/admin/key-pools/pool-alpha", "", s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	// Confirm it's gone.
+	rec = kpCall(t, srv, http.MethodGet, "/admin/key-pools/pool-alpha", "", s.raw)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("get after delete status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestD1KeyPoolRequiresAdminScope(t *testing.T) {
+	s := newKeyPoolSetup(t)
+	srv := s.server(t)
+
+	// A chat-only key (no admin scope) must be refused 403.
+	chatKey, chatRaw, err := config.IssueKey("chat-user", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.cfg.AddGatewayKey(chatKey); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := kpCall(t, srv, http.MethodGet, "/admin/key-pools", "", chatRaw)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("chat key on GET /admin/key-pools: status = %d, want 403", rec.Code)
+	}
+	if !strings.Contains(strings.ToLower(rec.Body.String()), "scope") {
+		t.Errorf("403 body %q must name the missing scope", rec.Body.String())
+	}
+
+	// No key: 401.
+	rec = kpCall(t, srv, http.MethodGet, "/admin/key-pools", "", "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no key on GET /admin/key-pools: status = %d, want 401", rec.Code)
+	}
+}

@@ -3662,7 +3662,7 @@
     "path": "/admin/keys/{id}/budget",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (this route stored limits in memory and nothing enforced them). Use instead: POST /api/usage/budget (calendar budgets) or POST /dashboard/key-budgets (rolling 5-hour budget); both are enforced.",
+    "description": "Writes a REAL key_budgets row for one gateway key through SetKeyBudgetConfig (Lane D1). Body {\"limit_usd\", \"daily_limit_usd\", \"weekly_limit_usd\", \"monthly_limit_usd\", \"warning_threshold\", \"reset_interval\", \"reset_time\", \"unpriced_policy\"}. Applied limits are enforced: a key over them is refused at 402 before any provider call. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3674,7 +3674,7 @@
     "path": "/admin/keys/{id}/budget-warn",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (this route stored a threshold in memory and nothing read it). Use instead: POST /api/usage/budget (warning threshold field).",
+    "description": "Sets the warning threshold on one key's budget row (Lane D1). Body {\"warning_threshold\": number 0-1}. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3686,7 +3686,7 @@
     "path": "/admin/keys/{id}/budget-reset",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (this route stored a reset window in memory and nothing read it). Use instead: POST /api/usage/budget (reset interval field).",
+    "description": "Sets the reset interval/time on one key's budget row (Lane D1). Body {\"reset_interval\", \"reset_time\"}. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3770,7 +3770,7 @@
     "path": "/admin/keys/{id}/lease",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (exclusive key leases are not implemented: nothing enforced the stored flag).",
+    "description": "Sets or clears the exclusive-lease flag on one gateway key (Lane D1). Body {\"lease\": bool}. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3782,7 +3782,7 @@
     "path": "/admin/management-tokens",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (management tokens are not implemented: issued tokens never authenticated). Use instead: POST /admin/keys with the admin scope.",
+    "description": "Lists management tokens (name, scopes, created_at, last_used) \u2014 the raw token hash is never returned. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3794,7 +3794,7 @@
     "path": "/admin/management-tokens",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (management tokens are not implemented: issued tokens never authenticated). Use instead: POST /admin/keys with the admin scope.",
+    "description": "Issues one management token: a random 32-byte secret returned exactly once in the response, plus the token id, name and scopes. The raw token is never logged and never returned again. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3806,7 +3806,7 @@
     "path": "/admin/management-tokens/{id}",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (management tokens are not implemented). Use instead: POST /admin/keys with the admin scope.",
+    "description": "One management token by id (name, scopes, created_at, last_used); unknown ids answer 404. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3818,7 +3818,7 @@
     "path": "/admin/management-tokens/{id}",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (management tokens are not implemented). Use instead: DELETE /admin/keys/{id}.",
+    "description": "Revokes one management token by id; unknown ids answer 404. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3830,7 +3830,7 @@
     "path": "/admin/key-pools",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented: stored pools never affected routing). Use instead: GET /api/quota-pools.",
+    "description": "Lists fair-share key pools with live per-dimension consumption (Lane D1). Pools group gateway keys under shared weights and caps; enforced by the pre-call key-pool gate. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3842,7 +3842,7 @@
     "path": "/admin/key-pools",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented). Use instead: POST /api/quota-pools.",
+    "description": "Creates a fair-share key pool: dimensions (unit x window with limit), member key allocations (weight, optional cap, policy). The pool is persisted to the ledger and config file. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3854,7 +3854,7 @@
     "path": "/admin/key-pools/{id}",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented). Use instead: GET /api/quota-pools.",
+    "description": "One key pool by id with live dimension consumption; unknown ids answer 404. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3866,7 +3866,7 @@
     "path": "/admin/key-pools/{id}",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented). Use instead: POST /api/quota-pools.",
+    "description": "Partially updates one key pool (name, dimensions, allocations, saturation threshold, account count). Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -3878,7 +3878,7 @@
     "path": "/admin/key-pools/{id}",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (key fair-share pools are not implemented). Use instead: POST /api/quota-pools.",
+    "description": "Deletes one key pool and its dimensions/allocations; unknown ids answer 404. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4082,7 +4082,7 @@
     "path": "/api/logs/proxy",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (no proxy log is recorded). Use instead: GET /dashboard/logs (ledger-backed request log).",
+    "description": "Proxy request log: always empty (no proxy log is recorded). Use GET /dashboard/logs for the ledger-backed request log. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4094,7 +4094,7 @@
     "path": "/api/logs/console",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (this route itself is not wired; the server's stderr console stream is captured into the API log ring and served by GET /api/logs). Use instead: GET /api/logs (captured server log lines).",
+    "description": "Server console output captured into the API log ring (redacted lines). Returns captured:false with an empty list when no capture ring is attached. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4106,7 +4106,7 @@
     "path": "/api/logs/timeline/{id}",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (per-request step timelines are not recorded). Use instead: GET /dashboard/trace (route trace of the last request).",
+    "description": "Per-request step timeline: returns 404 (timelines are not recorded). Use GET /dashboard/trace for the route trace of the last request. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4118,7 +4118,7 @@
     "path": "/api/logs/activity",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (no activity feed is recorded). Use instead: GET /dashboard/logs.",
+    "description": "Activity feed: always empty (no activity feed is recorded). Use GET /dashboard/logs for request activity. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4130,7 +4130,7 @@
     "path": "/api/logs/conversations",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (conversation transcripts are not recorded here). Use instead: GET /v1/responses (stored Responses API conversations).",
+    "description": "Conversation transcripts: always empty (not recorded here). Use GET /v1/responses for stored Responses API conversations. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4142,7 +4142,7 @@
     "path": "/api/logs/compression",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (no per-request compression log is recorded). Use instead: GET /api/analytics/compression.",
+    "description": "Per-request compression log: always empty (not recorded). Use GET /api/analytics/compression for compression analytics. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4154,7 +4154,7 @@
     "path": "/api/logs/audit",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (this audit feed was never written). Use instead: GET /dashboard/audit.",
+    "description": "Audit feed: always empty (never written). Use GET /dashboard/audit for the audit feed. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4178,7 +4178,7 @@
     "path": "/api/logs/destinations",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented: nothing shipped logs to them). Use instead: GET /api/logs/export.",
+    "description": "Lists log export destinations (name, url, scopes, created_at). The raw secret is never returned. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4190,7 +4190,7 @@
     "path": "/api/logs/destinations",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented). Use instead: GET /api/logs/export.",
+    "description": "Creates a log export destination. Returns the destination plus the raw secret exactly once. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4202,7 +4202,7 @@
     "path": "/api/logs/destinations/{id}",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented). Use instead: GET /api/logs/export.",
+    "description": "One log export destination by id; unknown ids answer 404. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4214,7 +4214,7 @@
     "path": "/api/logs/destinations/{id}",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented). Use instead: GET /api/logs/export.",
+    "description": "Partially updates one log export destination. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4226,7 +4226,7 @@
     "path": "/api/logs/destinations/{id}",
     "tier": "ALWAYS_PROTECTED",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (log export destinations are not implemented). Use instead: GET /api/logs/export.",
+    "description": "Deletes one log export destination; unknown ids answer 404. Management auth (admin scope) required.",
     "auth_exempt": false,
     "scopes": [
       "admin"

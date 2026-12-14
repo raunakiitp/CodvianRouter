@@ -1117,6 +1117,48 @@ CREATE TABLE IF NOT EXISTS quota_pool_allocations (
 CREATE INDEX IF NOT EXISTS idx_quota_pool_allocations_key
   ON quota_pool_allocations(key_id);
 
+-- key_pools: fair-share key pools for exclusive key leasing (Lane D1).
+-- A key pool groups gateway keys under a shared fair-share policy: each
+-- dimension (unit x window) has a global pool limit, each member key has
+-- a weight and an optional cap. Pools are administered through
+-- /admin/key-pools and enforced by the pre-call fair-share gate.
+CREATE TABLE IF NOT EXISTS key_pools (
+  id                   TEXT PRIMARY KEY,
+  name                 TEXT NOT NULL DEFAULT '',
+  saturation_threshold REAL NOT NULL DEFAULT 0.5,
+  account_count        INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS key_pool_dimensions (
+  pool_id     TEXT NOT NULL,
+  unit        TEXT NOT NULL,
+  window      TEXT NOT NULL,
+  limit_value REAL NOT NULL,
+  PRIMARY KEY (pool_id, unit, window)
+);
+CREATE TABLE IF NOT EXISTS key_pool_allocations (
+  pool_id   TEXT NOT NULL,
+  key_id    TEXT NOT NULL,
+  weight    REAL NOT NULL DEFAULT 0,
+  cap_value REAL,
+  cap_unit  TEXT,
+  policy    TEXT NOT NULL DEFAULT 'hard',
+  PRIMARY KEY (pool_id, key_id)
+);
+CREATE INDEX IF NOT EXISTS idx_key_pool_allocations_key
+  ON key_pool_allocations(key_id);
+
+-- management_tokens: named, revocable tokens for management access (Lane D1).
+-- Issued once; the raw secret is returned only at issue time. Tokens carry
+-- scopes and authenticate against the management tier.
+CREATE TABLE IF NOT EXISTS management_tokens (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL DEFAULT '',
+  token_hash TEXT NOT NULL,
+  scopes     TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  last_used  INTEGER NOT NULL DEFAULT 0
+);
+
 -- response_tree: the durable Responses conversation-tree index
 -- (CHECKLIST 237-238) — one row per served POST /v1/responses
 -- create, linking each response to its parent (previous_response_id).
