@@ -44,8 +44,11 @@ jobs:
         run: go test -count=1 ./internal/release/... > release-green-run.log 2>&1
 
       - name: Generate and validate a CycloneDX SBOM for the current tree
-        # scripts/release-sbom.sh runs `go run ./cmd/release-sbom`, the
-        # same generator the release pipeline uses when syft is absent.
+        # scripts/release-sbom.sh runs `go run ./cmd/release-sbom` — the
+        # dependency-free LOCAL fallback (its own header says so). The
+        # release pipeline itself installs syft and GoReleaser's SBOM
+        # step shells out to syft, so this sweep exercises the local
+        # fallback path, not the release pipeline's syft path.
         run: |
           go run ./cmd/release-sbom --version 0.0.0-dev --out /tmp/sbom.cyclonedx.json
           python3 -m json.tool /tmp/sbom.cyclonedx.json >/dev/null
