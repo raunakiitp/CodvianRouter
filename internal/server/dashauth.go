@@ -340,8 +340,10 @@ func (st *dashAuthStore) saveJWTStateLocked() error {
 	tmp := st.stateFile + ".tmp"
 	// Write through a handle we then Sync: on Windows, Sync on a
 	// read-only handle fails, so the sync must ride the writing
-	// handle. The caller learns of any durability failure — the
-	// revoke paths log it; nothing is silently dropped on disk.
+	// handle. saveJWTStateLocked returns the durability error to its
+	// caller; RevokeToken and RevokeOperatorTokens discard it with
+	// `_ =`, so a persistence failure is silently dropped on disk
+	// rather than logged.
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err

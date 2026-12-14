@@ -113,9 +113,11 @@ func (st *dashAuthStore) ListActiveSessions(now time.Time) []dashSessionRecord {
 // RevokeSessionByJTI revokes exactly one dashboard session by token
 // id. It reports false when no live session carries jti (the handler
 // answers 404) and never touches any other session. The revocation is
-// recorded and persisted exactly like a logout, so the revoked
-// session's next request fails auth and a restart does not resurrect
-// it.
+// The revocation is recorded in memory exactly like a logout, so the
+// revoked session's next request fails auth. The persist step
+// (saveJWTStateLocked) is invoked but its error is discarded with
+// `_ =`, so a durability failure is silently dropped and a restart
+// can resurrect the session.
 func (st *dashAuthStore) RevokeSessionByJTI(jti string, now time.Time) bool {
 	if jti == "" {
 		return false
