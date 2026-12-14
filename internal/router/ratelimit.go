@@ -203,6 +203,10 @@ func (e *Engine) learnRateLimitError(att Attempt, err error) {
 	var rlErr *provider.RateLimitError
 	if errors.As(err, &rlErr) && rlErr.Signals != nil {
 		e.learnRateLimit(att, rlErr.Signals)
+		// G11: the same response may state a subscription
+		// session-limit reset; recording it excludes the credential
+		// until the instant the upstream itself named.
+		e.recordSessionLimit(att, rlErr.Signals)
 	}
 }
 

@@ -55,6 +55,18 @@ type RateLimitSignals struct {
 	// or an HTTP date, normalized to a duration from ObservedAt).
 	RetryAfter *time.Duration
 
+	// SessionLimitResetAt is the reset instant from the subscription
+	// session-limit header family an OAuth coding credential's plan
+	// uses (anthropic-ratelimit-unified-reset). nil when the header
+	// is absent or unparseable; a reset instant is never invented.
+	SessionLimitResetAt *time.Time
+	// SessionLimitStatus and SessionLimitClaim carry the family's
+	// status and representative-claim headers verbatim (empty when
+	// absent). The claim value names which banked reset the provider
+	// itself considers claimable; it is never guessed.
+	SessionLimitStatus string
+	SessionLimitClaim  string
+
 	ObservedAt time.Time
 }
 
@@ -170,6 +182,18 @@ func ParseRateLimitHeaders(h http.Header, now time.Time) RateLimitSignals {
 			break
 		}
 	}
+	// Subscription session-limit family (OAuth coding plans): the
+	// reset instant, the status, and the provider's own
+	// representative-claim marker. Only values the upstream actually
+	// sends are recorded.
+	if reset := parseEpochReset(now, h.Get("anthropic-ratelimit-unified-reset"), h.Get("anthropic-ratelimit-unified-5h-reset")); reset != nil {
+		sig.SessionLimitResetAt = reset
+	}
+	sig.SessionLimitStatus = strings.TrimSpace(h.Get("anthropic-ratelimit-unified-status"))
+	if sig.SessionLimitStatus == "" {
+		sig.SessionLimitStatus = strings.TrimSpace(h.Get("anthropic-ratelimit-unified-overage-status"))
+	}
+	sig.SessionLimitClaim = strings.TrimSpace(h.Get("anthropic-ratelimit-unified-representative-claim"))
 	// Retry-After: integer seconds or an HTTP date.
 	if ra := h.Get("Retry-After"); strings.TrimSpace(ra) != "" {
 		if d, ok := parseRetryAfterDuration(ra, now); ok {
@@ -203,6 +227,44 @@ func parseLimitPair(limit1, remaining1, limit2, remaining2, limit3, remaining3 s
 		return l, r, true
 	}
 	return 0, 0, false
+}
+
+// parseEpochReset parses the subscription session-limit reset family:
+// its values are Unix epoch SECONDS (for example 1764554400), so a
+// numeric value is an absolute instant, never an offset from now. A
+// value that is not an epoch instant falls back to the shared reset
+// parser (RFC3339, duration, or seconds-from-now) so a provider that
+// switches form is still read correctly.
+func parseEpochReset(now time.Time, candidates ...string) *time.Time {
+	for _, raw := range candidates {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+			// 1e9 epoch seconds is 2001-09-09: any real instant in
+			// this header family is far above it, and a small number
+			// cannot be a session-reset instant expressed this way.
+			if secs >= 1e9 && secs < 1e13 {
+				t := time.Unix(secs, 0).UTC()
+				return &t
+			}
+		}
+		if t := parseReset(now, v); t != nil {
+			return t
+		}
+	}
+	return nil
+}
+
+// ParseResetHeader normalizes one raw reset header value to an
+// absolute time using the same accepted forms as the header parser
+// (RFC3339, a Go duration, plain seconds, an HTTP date). Exported so
+// callers that carry a single raw value (for example a wire error
+// that captured one header) normalize it exactly the same way. nil
+// when nothing parses.
+func ParseResetHeader(now time.Time, raw string) *time.Time {
+	return parseReset(now, raw)
 }
 
 // parseReset normalizes a reset header to an absolute time: an
