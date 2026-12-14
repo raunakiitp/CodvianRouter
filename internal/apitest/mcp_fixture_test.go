@@ -781,7 +781,7 @@ var mcpFilteredFixtureGroups = map[string][]string{
 		"error-call-heartbeat-max-5",
 		"error-call-filtered-tool-max-5",
 	},
-	// Deny-list of 2 (cache_stats, db_stats): 108 tools remain,
+	// Deny-list of 2 (cache_stats, db_stats): 120 tools remain,
 	// and the survivors shift up in Tools() order. This is the
 	// only group where tool_search and heartbeat survive the
 	// filter, so only here does the three-way pin run
@@ -979,18 +979,18 @@ func TestCheckMCPResponseWrongLengthFails(t *testing.T) {
 	if !ok {
 		t.Fatal("tools-list recorded response has no result.tools array")
 	}
-	// 111 tools: append a plausible extra tool; every pinned
+	// 123 tools: append a plausible extra tool; every pinned
 	// name still matches, so only the length pin can fail.
 	extra := append(append([]any{}, tools...), map[string]any{"name": "extra_tool", "description": "not a real tool", "inputSchema": map[string]any{"type": "object"}})
 	resp["result"].(map[string]any)["tools"] = extra
 	raw36, err := json.Marshal(resp)
 	if err != nil {
-		t.Fatalf("marshal 111-tool response: %v", err)
+		t.Fatalf("marshal 123-tool response: %v", err)
 	}
 	if err := CheckMCPResponse(raw36, f); err == nil {
-		t.Fatal("CheckMCPResponse accepted a tools/list response with 111 tools against a length pin of 110")
-	} else if !strings.Contains(err.Error(), "result.tools") || !strings.Contains(err.Error(), "111") {
-		t.Fatalf("wrong-length error should name result.tools and length 111, got: %v", err)
+		t.Fatal("CheckMCPResponse accepted a tools/list response with 123 tools against a length pin of 122")
+	} else if !strings.Contains(err.Error(), "result.tools") || !strings.Contains(err.Error(), "122") {
+		t.Fatalf("wrong-length error should name result.tools and length 123, got: %v", err)
 	}
 	// 23 tools: drop the tail; the pinned names still
 	// match, so again only the length pin can fail.
@@ -1033,7 +1033,7 @@ func TestCheckMCPResponseNonArrayLengthFails(t *testing.T) {
 	// result.tools.N.inputSchema): CheckMCPResponse runs JSONPaths
 	// before JSONLengths, so those pins would fail first on a
 	// non-array tools value and mask the branch under test. The
-	// length pin (json_lengths result.tools = 35) stays in place.
+	// length pin (json_lengths result.tools = 122) stays in place.
 	load := func(t *testing.T) MCPFixture {
 		t.Helper()
 		f := LoadMCPFixture(t, "tools-list")
@@ -1065,10 +1065,10 @@ func TestCheckMCPResponseNonArrayLengthFails(t *testing.T) {
 		return raw
 	}
 
-	// PASS branch: the genuine 35-tool array passes the length pin.
+	// PASS branch: the genuine 122-tool array passes the length pin.
 	if f := load(t); true {
 		if err := CheckMCPResponse(f.RecordedResponse, f); err != nil {
-			t.Fatalf("genuine 35-tool tools/list response should pass the length pin: %v", err)
+			t.Fatalf("genuine 122-tool tools/list response should pass the length pin: %v", err)
 		}
 	}
 
@@ -1087,9 +1087,9 @@ func TestCheckMCPResponseNonArrayLengthFails(t *testing.T) {
 			resp, _ := decodeTools(t, f)
 			resp["result"].(map[string]any)["tools"] = tc.value
 			if err := CheckMCPResponse(marshal(t, resp), f); err == nil {
-				t.Fatalf("CheckMCPResponse accepted a tools/list response whose result.tools is a %s against a length pin of 35", tc.name)
-			} else if !strings.Contains(err.Error(), "result.tools") || !strings.Contains(err.Error(), "want an array of length 110") {
-				t.Fatalf("non-array error should name result.tools and want an array of length 35, got: %v", err)
+				t.Fatalf("CheckMCPResponse accepted a tools/list response whose result.tools is a %s against a length pin of 122", tc.name)
+			} else if !strings.Contains(err.Error(), "result.tools") || !strings.Contains(err.Error(), "want an array of length 122") {
+				t.Fatalf("non-array error should name result.tools and want an array of length 122, got: %v", err)
 			} else if strings.Contains(err.Error(), "got array length") {
 				t.Fatalf("non-array error must say 'want an array', not the length-mismatch message, got: %v", err)
 			}
@@ -2167,8 +2167,8 @@ func mcpRecordSpecs() []mcpRecordSpec {
 					"result.tools.0.name": "router_status", "result.tools.0.inputSchema": nil,
 					"result.tools.1.name": "provider_list", "result.tools.1.inputSchema": nil,
 					"result.tools.2.name": "model_list", "result.tools.2.inputSchema": nil,
-					"result.tools.3.name": "best_combo_for_task", "result.tools.3.inputSchema": nil,
-					"result.tools.4.name": "budget_forecasting", "result.tools.4.inputSchema": nil},
+					"result.tools.3.name": "agent_skills_get", "result.tools.3.inputSchema": nil,
+					"result.tools.4.name": "agent_skills_list", "result.tools.4.inputSchema": nil},
 				JSONLengths: map[string]int{"result.tools": 5}},
 			notes:       "tools/list under a MaxTools cap of 5: the first 5 in Tools() order (builtins first, then alphabetical) — the cap keeps the head of the list, it never reorders. The json_lengths pin (result.tools = 5) fails if the cap lets a 6th tool through or drops one.",
 			filterGroup: "max-5",
@@ -2209,14 +2209,14 @@ func mcpRecordSpecs() []mcpRecordSpec {
 					"result.tools.0.name": "router_status", "result.tools.0.inputSchema": nil,
 					"result.tools.1.name": "provider_list", "result.tools.1.inputSchema": nil,
 					"result.tools.2.name": "model_list", "result.tools.2.inputSchema": nil,
-					"result.tools.3.name": "best_combo_for_task", "result.tools.3.inputSchema": nil,
-					"result.tools.4.name": "budget_forecasting", "result.tools.4.inputSchema": nil,
-					"result.tools.5.name": "cache_flush", "result.tools.5.inputSchema": nil,
-					"result.tools.6.name": "capability_discovery", "result.tools.6.inputSchema": nil,
-					"result.tools.7.name": "ccr_expand", "result.tools.7.inputSchema": nil,
-					"result.tools.12.name": "ccr_status", "result.tools.12.inputSchema": nil,
-					"result.tools.13.name": "check_quota", "result.tools.13.inputSchema": nil,
-					"result.tools.83.name": "tool_search", "result.tools.83.inputSchema": nil},
+					"result.tools.3.name": "agent_skills_get", "result.tools.3.inputSchema": nil,
+					"result.tools.4.name": "agent_skills_list", "result.tools.4.inputSchema": nil,
+					"result.tools.5.name": "agent_skills_register", "result.tools.5.inputSchema": nil,
+					"result.tools.6.name": "best_combo_for_task", "result.tools.6.inputSchema": nil,
+					"result.tools.7.name": "budget_forecasting", "result.tools.7.inputSchema": nil,
+					"result.tools.12.name": "ccr_list", "result.tools.12.inputSchema": nil,
+					"result.tools.13.name": "ccr_prune", "result.tools.13.inputSchema": nil,
+					"result.tools.95.name": "tool_search", "result.tools.95.inputSchema": nil},
 				JSONLengths: map[string]int{"result.tools": 120}},
 			notes:       "tools/list with cache_stats and db_stats denied: 120 of the 122 tools remain and the survivors shift up in Tools() order. The denied tools leave no gap. The json_lengths pin (result.tools = 120) fails if a denied tool leaks back in or a survivor goes missing.",
 			filterGroup: "deny-2",
@@ -2226,8 +2226,8 @@ func mcpRecordSpecs() []mcpRecordSpec {
 			method:  "tools/call",
 			request: `{"jsonrpc":"2.0","id":114,"method":"tools/call","params":{"name":"tool_search","arguments":{"query":""}}}`,
 			assert: MCPAssert{ID: float64(114), RequiredFields: []string{"result.content", "result.structuredContent.tools"},
-				JSONPaths: map[string]any{"jsonrpc": "2.0", "result.structuredContent.query": "", "result.structuredContent.count": float64(108), "result.structuredContent.tools.0.name": "router_status", "result.structuredContent.tools.83.name": "tool_search"}},
-			notes:       "tool_search with an empty query under the deny-2 filter: count 108 — the search agrees with the filtered tools/list. tool_search itself survives this filter, so the three-way pin runs in this group only.",
+				JSONPaths: map[string]any{"jsonrpc": "2.0", "result.structuredContent.query": "", "result.structuredContent.count": float64(120), "result.structuredContent.tools.0.name": "router_status", "result.structuredContent.tools.95.name": "tool_search"}},
+			notes:       "tool_search with an empty query under the deny-2 filter: count 120 — the search agrees with the filtered tools/list. tool_search itself survives this filter, so the three-way pin runs in this group only.",
 			filterGroup: "deny-2",
 		},
 		{
@@ -2235,8 +2235,8 @@ func mcpRecordSpecs() []mcpRecordSpec {
 			method:  "tools/call",
 			request: `{"jsonrpc":"2.0","id":115,"method":"tools/call","params":{"name":"heartbeat","arguments":{}}}`,
 			assert: MCPAssert{ID: float64(115), RequiredFields: []string{"result.content", "result.structuredContent.tool_count"},
-				JSONPaths: map[string]any{"jsonrpc": "2.0", "result.structuredContent.uptime_seconds": float64(-1), "result.structuredContent.tool_count": float64(108), "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.audit_log": "disabled"}},
-			notes:       "heartbeat under the deny-2 filter: tool_count 108 — the liveness snapshot agrees with the filtered tools/list.",
+				JSONPaths: map[string]any{"jsonrpc": "2.0", "result.structuredContent.uptime_seconds": float64(-1), "result.structuredContent.tool_count": float64(120), "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.audit_log": "disabled"}},
+			notes:       "heartbeat under the deny-2 filter: tool_count 120 — the liveness snapshot agrees with the filtered tools/list.",
 			filterGroup: "deny-2",
 		},
 		{

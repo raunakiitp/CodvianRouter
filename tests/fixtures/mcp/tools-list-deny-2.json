@@ -40,6 +40,61 @@
           }
         },
         {
+          "name": "agent_skills_get",
+          "description": "One registered agent skill by name, with its full live entry.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "agent_skills_list",
+          "description": "Every registered agent skill from the live skill index: name, description, hooks, enabled flag, and adapter target.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "agent_skills_register",
+          "description": "Register or replace an agent skill in the persisted skill index. A real mutation: the index is written to disk.",
+          "inputSchema": {
+            "properties": {
+              "adapter_for": {
+                "description": "Provider id this skill adapts, if any",
+                "type": "string"
+              },
+              "description": {
+                "description": "Human-readable skill description",
+                "type": "string"
+              },
+              "hooks": {
+                "description": "Hook points the skill serves",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
           "name": "best_combo_for_task",
           "description": "Recommend a combo for a task, ranked on measured ledger metrics (success rate, cost per request, mean latency) and the task's strategy preference (coding tasks prefer code, fast tasks fastest, cheap tasks cheapest). A combo with no history ranks on strategy match alone and is reported as metrics-unknown. A cost/latency constraint a combo cannot be checked against (unknown price, no latency) does not exclude it — the result reports the constraint as not applied for that combo.",
           "inputSchema": {
@@ -197,6 +252,30 @@
         {
           "name": "compression_analytics",
           "description": "Live compression analytics: layers, original/compressed token counts, savings percentage, inflation rate, and bypass count. No provider call is made.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "compression_configure",
+          "description": "Read the live compression configuration from the server: whether a tier is configured, its name, and the lossless/lossy capability set.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "compression_status",
+          "description": "Live compression analytics from the real marker store: layers, original/compressed tokens, savings percentage, bypass count.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "compression_tiers",
+          "description": "Available compression tiers: built-in lossless and lossy, plus the operator-configured tier when one is wired.",
           "inputSchema": {
             "properties": {},
             "type": "object"
@@ -841,6 +920,30 @@
           }
         },
         {
+          "name": "radar_alerts",
+          "description": "Live alerts derived from router state: enabled providers with no models, unhealthy DB files, absent cache layers. Honest empty state when nothing is amiss.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "radar_metrics",
+          "description": "Live radar metrics: provider totals, cache layer stats, auto-router state, measured at call time.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "radar_status",
+          "description": "Live observability snapshot: provider counts, auto-router state, DB health per file, cache layer presence/counts, all read at call time.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
           "name": "repo_file_read",
           "description": "Read one file from a remote repository through the code-hosting API: metadata plus decoded content. Works unauthenticated on public repositories (rate-limited); set REPO_TOKEN for private ones.",
           "inputSchema": {
@@ -1152,6 +1255,46 @@
             },
             "required": [
               "model"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "skills_get",
+          "description": "One skill by name from the live index.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "skills_list",
+          "description": "Every known skill from the live skill index: name, description, enabled flag.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "skills_run",
+          "description": "Resolve one skill to its live registration: enabled state, adapter target, and whether executing it would call a provider. Decision only — no provider call, no quota consumed.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
             ],
             "type": "object"
           }
@@ -1592,27 +1735,27 @@
       "result.tools.1.inputSchema": null,
       "result.tools.1.name": "provider_list",
       "result.tools.12.inputSchema": null,
-      "result.tools.12.name": "ccr_status",
+      "result.tools.12.name": "ccr_list",
       "result.tools.13.inputSchema": null,
-      "result.tools.13.name": "check_quota",
+      "result.tools.13.name": "ccr_prune",
       "result.tools.2.inputSchema": null,
       "result.tools.2.name": "model_list",
       "result.tools.3.inputSchema": null,
-      "result.tools.3.name": "best_combo_for_task",
+      "result.tools.3.name": "agent_skills_get",
       "result.tools.4.inputSchema": null,
-      "result.tools.4.name": "budget_forecasting",
+      "result.tools.4.name": "agent_skills_list",
       "result.tools.5.inputSchema": null,
-      "result.tools.5.name": "cache_flush",
+      "result.tools.5.name": "agent_skills_register",
       "result.tools.6.inputSchema": null,
-      "result.tools.6.name": "capability_discovery",
+      "result.tools.6.name": "best_combo_for_task",
       "result.tools.7.inputSchema": null,
-      "result.tools.7.name": "ccr_expand",
-      "result.tools.83.inputSchema": null,
-      "result.tools.83.name": "tool_search"
+      "result.tools.7.name": "budget_forecasting",
+      "result.tools.95.inputSchema": null,
+      "result.tools.95.name": "tool_search"
     },
     "json_lengths": {
-      "result.tools": 108
+      "result.tools": 120
     }
   },
-  "notes": "tools/list with cache_stats and db_stats denied: 108 of the 110 tools remain and the survivors shift up in Tools() order — capability_discovery moves to index 6 (was 8), ccr_expand opens the ccr block at 7, ccr_status lands at 12, check_quota at 13, tool_search is at 83 (was 32), web_search last at 107. The denied tools leave no gap. The json_lengths pin (result.tools = 108) fails if a denied tool leaks back in or a survivor goes missing."
+  "notes": "tools/list with cache_stats and db_stats denied: 120 of the 122 tools remain and the survivors shift up in Tools() order. The denied tools leave no gap. The json_lengths pin (result.tools = 120) fails if a denied tool leaks back in or a survivor goes missing."
 }
