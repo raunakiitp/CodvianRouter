@@ -13,7 +13,9 @@ import (
 
 // TestAntigravityIntake proves the server-edge intake: an
 // Antigravity-format request is translated to canonical OpenAI at the
-// edge and served through the same chat path as an OpenAI client.
+// edge and served through the same chat path as an OpenAI client. The
+// response is translated back into Antigravity shape before being sent
+// to the client.
 func TestAntigravityIntake(t *testing.T) {
 	srv := newTestServer(t, &fakeEngine{chatResp: provider.ChatResponse{Content: "antigravity answer", Model: "gemini-3.1-pro-low"}})
 
@@ -33,16 +35,26 @@ func TestAntigravityIntake(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	var got wire.ChatCompletionResponse
+	// Response is in Antigravity envelope shape: {"response": {...Gemini...}}.
+	var got translate.AntigravityResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(got.Choices) == 0 {
-		t.Fatalf("no choices: %+v", got)
+	if got.Response == nil {
+		t.Fatalf("no response envelope: %+v", got)
+	}
+	if len(got.Response.Candidates) == 0 {
+		t.Fatalf("no candidates: %+v", got.Response)
+	}
+	cand := got.Response.Candidates[0]
+	if cand.Content == nil || len(cand.Content.Parts) == 0 {
+		t.Fatalf("no content parts: %+v", cand)
 	}
 	var content string
-	if err := json.Unmarshal(got.Choices[0].Message.Content, &content); err != nil {
-		t.Fatalf("unmarshal content: %v", err)
+	for _, p := range cand.Content.Parts {
+		if p.Text != "" {
+			content = p.Text
+		}
 	}
 	if !strings.Contains(content, "antigravity answer") {
 		t.Errorf("content = %q, want the fake engine's reply", content)
