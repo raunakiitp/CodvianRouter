@@ -44,6 +44,21 @@ func NewProxyPoolHealth(notify PoolNotifier) *ProxyPoolHealth {
 	}
 }
 
+// WireProxyPoolHealth builds a tracker whose notifier is the server
+// dispatcher's Notify, so real pool transitions are observed as webhooks.
+// A nil dispatcher disables emission.
+func WireProxyPoolHealth(d *Dispatcher) *ProxyPoolHealth {
+	var notify PoolNotifier
+	if d != nil {
+		notify = d.Notify
+	}
+	return NewProxyPoolHealth(notify)
+}
+
+// ProductionPoolHealth is set by the production call site (runMCP / runServe)
+// so the guard test can assert the construction is present.
+var ProductionPoolHealth *ProxyPoolHealth
+
 // SetAside takes a pool out of rotation and emits proxy.set_aside on the
 // real transition into set-aside. A pool already set aside (or
 // exhausted) does not re-fire. Returns true if the event was emitted.
@@ -93,6 +108,28 @@ func (p *ProxyPoolHealth) Restore(poolID string) PoolState {
 	delete(p.reasons, poolID)
 	delete(p.remaining, poolID)
 	return prev
+}
+
+// Recovered marks a pool as healthy again and emits proxy.set_aside with
+// reason "recovered" if the pool was previously degraded (set aside or
+// exhausted). A pool that was never degraded is a no-op. This is the
+// webhook for a pool transitioning back up.
+func (p *ProxyPoolHealth) Recovered(poolID string) bool {
+	if poolID == "" {
+		return false
+	}
+	prev := p.states[poolID]
+	if prev != PoolStateSetAside && prev != PoolStateExhausted {
+		return false
+	}
+	delete(p.states, poolID)
+	delete(p.reasons, poolID)
+	delete(p.remaining, poolID)
+	if p.notify != nil {
+		p.notify(ProxySetAsideEvent, map[string]any{"pool_id": poolID, "reason": "recovered"})
+		return true
+	}
+	return false
 }
 
 // State reports a pool's current state (empty if unknown).

@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -46,6 +47,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/mcp"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/strategy"
+	"github.com/raunakiitp/codvian-router/internal/webhooks"
 	_ "modernc.org/sqlite"
 )
 
@@ -2451,6 +2453,19 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 	}
 	srv.WithVaultIndex(mcp.NewVaultIndex(os.Getenv("CODVIAN_VAULT_ROOT")))
 	srv.WithProxyPool(mcp.NewProxyPool(os.Getenv("CODVIAN_PROXY_ENDPOINTS")))
+	// G31 proxy-pool webhooks: build the dispatcher from the same config
+	// the HTTP server uses, then wire ProxyPoolHealth to it so real pool
+	// transitions (down / up) deliver webhooks to subscribed endpoints.
+	if len(cfg.Webhooks) > 0 {
+		endpoints := make([]webhooks.Endpoint, 0, len(cfg.Webhooks))
+		for _, w := range cfg.Webhooks {
+			endpoints = append(endpoints, webhooks.Endpoint{ID: w.ID, URL: w.URL, Events: w.Events, Secret: w.Secret, Kind: w.Kind, Metadata: w.Metadata})
+		}
+		d := webhooks.New(endpoints, nil, log.New(os.Stderr, "codvian-router: ", log.LstdFlags))
+		ph := webhooks.WireProxyPoolHealth(d)
+		srv.WithProxyPoolHealth(ph)
+		webhooks.ProductionPoolHealth = ph
+	}
 	// M9.1: audit every stdio tool call to <data-dir>/mcp/audit.jsonl
 	// (inputs SHA-256-hashed, outputs truncated — see internal/mcp).
 	// A log that cannot be opened warns on stderr and the server

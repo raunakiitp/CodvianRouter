@@ -167,6 +167,27 @@ func toolProxyCheck(s *Server, args map[string]any) (map[string]any, string) {
 			healthy++
 		}
 	}
+	// Observe real pool transitions and deliver webhooks on them.
+	// All unhealthy -> exhausted. Some unhealthy -> set aside.
+	// All healthy -> recovered (emits only if the pool was degraded).
+	switch {
+	case len(states) == 0:
+		if s.proxyPoolHealth != nil {
+			s.proxyPoolHealth.MarkExhausted("default", 0)
+		}
+	case healthy == len(states):
+		if s.proxyPoolHealth != nil {
+			s.proxyPoolHealth.Recovered("default")
+		}
+	case healthy == 0:
+		if s.proxyPoolHealth != nil {
+			s.proxyPoolHealth.MarkExhausted("default", 0)
+		}
+	default:
+		if s.proxyPoolHealth != nil {
+			s.proxyPoolHealth.SetAside("default", "health-check-failed")
+		}
+	}
 	return toolResult(map[string]any{"count": len(states), "healthy": healthy, "proxies": states}), ""
 }
 
