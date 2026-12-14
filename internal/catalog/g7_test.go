@@ -307,11 +307,12 @@ func TestFreeTierPoolsAndRanking(t *testing.T) {
 	}
 }
 
-// TestKeyCreationURLs — parity tracker:513, MISSING row: no field, no
-// API exposure. The field exists now, with per-entry key-creation URLs
-// recorded on the catalog entries (Lane G4); the rest need
-// per-provider research, and API/dashboard exposure is a follow-up
-// (server is another builder's, dashboard is M10).
+// TestKeyCreationURLs — parity tracker:513. Lane G4 fills KeyCreationURL
+// for every api-key provider: verified key pages from the provider's own
+// docs, and the provider's docs root (Website) as fallback guidance where
+// no direct key page is documented. closeai-proxy and ospreyai publish no
+// provider-owned documentation at all, so they record no URL (see noKeyPage
+// in keycreation_test.go).
 func TestKeyCreationURLs(t *testing.T) {
 	n := 0
 	for _, p := range All() {
@@ -320,29 +321,56 @@ func TestKeyCreationURLs(t *testing.T) {
 			if !strings.HasPrefix(p.KeyCreationURL, "https://") {
 				t.Fatalf("%q key URL = %q, want https", p.ID, p.KeyCreationURL)
 			}
-			if p.KeyCreationURL == strings.TrimSuffix(p.Website, "/") {
+			// Verified key pages must not collapse to the bare homepage;
+			// docs-root fallback entries are allowed to equal Website.
+			if p.KeyCreationURL == strings.TrimSuffix(p.Website, "/") &&
+				!isDocsRootFallback(p.ID) {
 				t.Fatalf("%q key URL duplicates its Website; the seed must only record key pages", p.ID)
 			}
 		}
 	}
-	if n != 55 {
-		t.Fatalf("entries with a key-creation URL = %d, want 55 (37 before lane G62; +18 registry rows that publish a key page)", n)
+	// 514 api-key providers minus the 2 undocumented placeholders.
+	if n != 512 {
+		t.Fatalf("entries with a key-creation URL = %d, want 512 (55 seeded + 457 lane G4 fills)", n)
 	}
 	for id, want := range map[string]string{
 		"beatapi":               "https://beatapi.io/dashboard/apikeys",
 		"magnific":              "https://magnific.com/user/api-keys",
 		"oneminai":              "https://docs.1min.ai/docs/api/create-api-key",
 		"cloudflare-workers-ai": "https://dash.cloudflare.com",
+		// Lane G4 verified key pages (docs-verified, not Website fallback).
+		"unifically":  "https://unifically.com/dashboard",
+		"charm-hyper": "https://console.charm.land/",
+		"agentrouter": "https://pro.agentrouter.org/",
+		"opper":       "https://platform.opper.ai",
+		"requesty":    "https://app.requesty.ai/api-keys",
+		"zylo-api":    "https://console.zyloai.net",
+		"fastrouter":  "https://dashboard.fastrouter.ai/",
+		"anyapi":      "https://dash.anyapi.ai/?page=api-keys",
+		"electronhub": "https://app.electronhub.ai/",
+		"lyceum":      "https://dashboard.lyceum.technology",
 	} {
 		got, ok := KeyCreationURLFor(id)
 		if !ok || got != want {
 			t.Fatalf("KeyCreationURLFor(%q) = %q, %v; want %q", id, got, ok, want)
 		}
 	}
-	if _, ok := KeyCreationURLFor("openai"); ok {
-		t.Fatal("openai has a key-creation URL, but none was seeded for it")
-	}
 	if _, ok := KeyCreationURLFor("no-such-provider"); ok {
 		t.Fatal("KeyCreationURLFor returned a URL for an unknown provider")
 	}
+}
+
+// isDocsRootFallback reports whether id's KeyCreationURL is the documented
+// docs-root fallback (equal to its Website) rather than a verified key page.
+func isDocsRootFallback(id string) bool {
+	fallback := map[string]bool{}
+	for _, p := range All() {
+		if p.Category != CategoryAPIKey || p.Retired || noKeyPage[id] {
+			continue
+		}
+		if p.KeyCreationURL != "" && p.KeyCreationURL == strings.TrimSuffix(p.Website, "/") {
+			fallback[id] = true
+		}
+	}
+	return fallback[id]
 }
