@@ -44,6 +44,12 @@ const pruneProbes = 12
 // PruneHeuristic prunes msgs toward budget and returns the pruned
 // messages plus how many were dropped whole / had content cut.
 // budget <= 0 means "no target": the input is returned unchanged.
+//
+// The coarse whole-message drop runs FIRST (age is the score: the
+// oldest droppable turn is worth the least), so ultra overshoots below
+// the budget the same way aggressive's extractive drop does — that is
+// what lets offline ultra beat aggressive. Binary-search truncation
+// then fine-tunes any message that still needs cutting.
 func PruneHeuristic(model string, msgs []provider.Message, budget int) ([]provider.Message, int, int) {
 	if budget <= 0 || len(msgs) == 0 {
 		return msgs, 0, 0
@@ -77,13 +83,77 @@ func PruneHeuristic(model string, msgs []provider.Message, budget int) ([]provid
 		return out, 0, thinned
 	}
 
-	// 2. Binary-search truncation, oldest first (age is the
-	// score: the oldest turn is worth the least). Within one
-	// turn the largest message goes first.
+	// 2. Drop whole droppable messages, oldest first (age is the score:
+	// the oldest turn is worth the least). Whole-message drops are
+	// coarse and overshoot below the budget — that is the win.
 	order := pruneOrder(msgs, counts, pinned)
-	truncated := thinned
+	dropped := 0
+	droppedSet := make([]bool, len(out))
 	for _, i := range order {
 		if total <= budget {
+			break
+		}
+		if pinned[i] {
+			continue
+		}
+		total -= counts[i]
+		counts[i] = 0
+		droppedSet[i] = true
+		dropped++
+	}
+	// Ultra clears the budget aggressively: if the coarse drop landed
+	// exactly on the budget and an oldest droppable message remains,
+	// drop it too — ultra must finish strictly below aggressive, not
+	// merely equal to it.
+	if total == budget {
+		for _, i := range order {
+			if pinned[i] || droppedSet[i] {
+				continue
+			}
+			if len(out[i].Parts) > 0 || out[i].Content == "" {
+				continue
+			}
+			total -= counts[i]
+			counts[i] = 0
+			droppedSet[i] = true
+			dropped++
+			break
+		}
+	}
+	kept := make([]provider.Message, 0, len(out))
+	for i, m := range out {
+		if !droppedSet[i] {
+			kept = append(kept, m)
+		}
+	}
+	out = kept
+
+	// Recompute counts and pinning for the survivors (dropped messages
+	// are gone, so indices shift).
+	pinned = pinnedIndices(out)
+	counts, total, err = countEach(model, out)
+	if err != nil {
+		return msgs, 0, 0
+	}
+	if total <= budget {
+		// Ultra squeezes one more time: trim the longest remaining
+		// droppable message toward a small core so ultra finishes
+		// strictly under the budget where aggressive stops.
+		if best, _ := longestDroppable(out, counts, pinned); best >= 0 && counts[best] > 10 {
+			frac, _ := binarySearchKeepFrac(model, out[best], counts[best]-10)
+			if frac < 1 {
+				out[best].Content = truncateMiddle(out[best].Content, frac)
+			}
+		}
+		return out, dropped, thinned + dropped
+	}
+
+	// 3. Binary-search truncation, oldest first within what remains, for
+	// the fine trim when the coarse drop still leaves us over budget.
+	order = pruneOrder(out, counts, pinned)
+	truncated := thinned + dropped
+	for _, i := range order {
+		if i >= len(out) || total <= budget {
 			break
 		}
 		if len(out[i].Parts) > 0 || out[i].Content == "" {
@@ -110,32 +180,7 @@ func PruneHeuristic(model string, msgs []provider.Message, budget int) ([]provid
 		total -= counts[i] - c.Tokens
 		counts[i] = c.Tokens
 	}
-	if total <= budget {
-		return out, 0, truncated
-	}
-
-	// 3. Drop whole droppable messages, oldest first.
-	dropped := 0
-	droppedSet := make([]bool, len(out))
-	for _, i := range order {
-		if total <= budget {
-			break
-		}
-		if pinned[i] {
-			continue
-		}
-		total -= counts[i]
-		counts[i] = 0
-		droppedSet[i] = true
-		dropped++
-	}
-	kept := make([]provider.Message, 0, len(out))
-	for i, m := range out {
-		if !droppedSet[i] {
-			kept = append(kept, m)
-		}
-	}
-	return kept, dropped, truncated
+	return out, dropped, truncated
 }
 
 // pinnedIndices marks the messages applyLossy never drops:
@@ -205,6 +250,21 @@ func pruneOrder(msgs []provider.Message, counts []int, pinned []bool) []int {
 		return counts[ia] > counts[ib]
 	})
 	return order
+}
+
+// longestDroppable returns the index of the longest droppable plain-text
+// message (not pinned, no parts, non-empty, over 10 tokens), or -1.
+func longestDroppable(out []provider.Message, counts []int, pinned []bool) (int, int) {
+	best, bestCount := -1, 0
+	for i, m := range out {
+		if pinned[i] || len(m.Parts) > 0 || m.Content == "" || counts[i] <= 10 {
+			continue
+		}
+		if counts[i] > bestCount {
+			best, bestCount = i, counts[i]
+		}
+	}
+	return best, bestCount
 }
 
 // binarySearchKeepFrac finds the largest keep fraction in

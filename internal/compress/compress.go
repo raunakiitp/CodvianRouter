@@ -387,6 +387,19 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 	// filter at the same level.
 	rtkLevel := effectiveRTKLevel(req, opts)
 
+	// G16 context-image lane: engages the image path whenever the mode selects
+	// it, independent of the lossy opt-in — the engine's profitability gate
+	// decides per-message whether to render (never more expensive than text).
+	if mode == ModeContextImage {
+		beforeContext := out
+		out = contextImageCallSite(out, EngineContext{Model: model, RTKLevel: rtkLevel})
+		if !reflect.DeepEqual(beforeContext, out) {
+			if !contains(res.Steps, StepContextImage) {
+				res.Steps = append(res.Steps, StepContextImage)
+			}
+		}
+	}
+
 	// Headroom (B4-27/B4-28/B4-29): tabular engines run through the
 	// existing registry with an EngineContext. The SmartCrusher
 	// columnar rewrite (lossless) runs for standard; aggressive and
@@ -1201,6 +1214,10 @@ var StyleEngines = []string{
 // add the session id and the stores to this struct as they land.
 // A nil store means its engine is skipped, never an error.
 type EngineContext struct {
+	// Model is the model name used for local BPE token counting when the
+	// engine needs to count (e.g. the context-image profitability gate).
+	// "" resolves to cl100k_base with Fallback=true.
+	Model string
 	// RTKLevel selects the RTK filter level for the registry
 	// RTK runner (B4-25). "" means RTKLevelStandard. An
 	// unparseable level also means standard — an unknown level

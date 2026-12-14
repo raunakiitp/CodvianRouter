@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/tokencount"
 )
 
 // Engine ids, registered in DefaultRegistry. Exactly these strings.
@@ -104,35 +105,98 @@ func sha16(s string) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// runContextImage runs the context-image engine. A message block whose
-// (role, content) snapshot was already seen earlier in this request is
-// replaced by its reference marker; the first occurrence is kept. User
-// messages are never deduped (a repeated user turn may be intentional,
-// the same rule as dedupeSystem). Part-carrying messages are left alone.
-// Lossless: every removed block's bytes survive in its first occurrence.
-func runContextImage(in []provider.Message, _ EngineContext) []provider.Message {
+// contextImageRenderCfg is the deterministic render config used by the
+// context-image engine: compact 80-char lines, no timestamps in the PNG, so the
+// same text always produces byte-identical image bytes.
+var contextImageRenderCfg = RenderConfig{
+	MaxCharsPerLine: 80,
+	LineHeightPx:    fontCellH,
+	PadPx:           4,
+}
+
+// readPath extracts a file-path hint from a Read-tool result message. A Read
+// result is a tool message (role "tool"); the path is m.Name when set, else the
+// first whitespace-delimited token of the content when it looks like a path
+// (contains '/' or '.'). Empty when not a Read or no path can be determined.
+func readPath(m provider.Message) string {
+	if m.Role != "tool" {
+		return ""
+	}
+	if m.Name != "" {
+		return m.Name
+	}
+	for _, tok := range strings.Fields(m.Content) {
+		if strings.ContainsAny(tok, "/.") {
+			return tok
+		}
+	}
+	return ""
+}
+
+// runContextImage runs the context-image engine. Each eligible message block is
+// either kept as text, rendered as a PNG image (when the profitability gate
+// shows the estimated image token cost is below the real tokencount BPE text
+// cost), or — for a stale re-read of an already-rendered path — collapsed to a
+// reference marker so the same file is not transmitted twice. User messages are
+// never touched; part-carrying messages are left alone; already-marked
+// messages are left alone (idempotent).
+func runContextImage(in []provider.Message, ctx EngineContext) []provider.Message {
 	out := make([]provider.Message, len(in))
 	copy(out, in)
-	seen := map[string]bool{}
-	changed := false
+	seenPath := map[string]bool{}
+	seenContent := map[string]bool{}
 	for i, m := range out {
 		if m.Role == "user" || len(m.Parts) > 0 || m.Content == "" {
 			continue
 		}
-		if _, ok := parseContextImageRef(m.Content); ok {
+		if _, isMarker := parseContextImageRef(m.Content); isMarker {
 			continue
 		}
 		sha := dedupContentSHA(m.Role, m.Content)
-		if seen[sha] {
+		if seenContent[sha] {
 			out[i].Content = contextImageRefMarker(sha)
-			changed = true
 			continue
 		}
-		seen[sha] = true
+		seenContent[sha] = true
+		// Path-aware stale-Read collapse: a tool message that re-reads a path
+		// already rendered in this request collapses to a reference marker
+		// instead of being re-rendered / re-transmitted.
+		if path := readPath(m); path != "" {
+			if seenPath[path] {
+				out[i].Content = contextImageRefMarker(sha)
+				continue
+			}
+			seenPath[path] = true
+		}
+		// Profitability gate: render as PNG only when it measurably wins
+		// against the real BPE text cost.
+		textTokens, err := textTokenCount(ctx.Model, m.Content)
+		if err != nil {
+			continue
+		}
+		w, h := contextImagePartSize(m.Content, contextImageRenderCfg)
+		if renderPNGProfitable(textTokens, w, h) {
+			if rendered, ok := renderPNGMessage(m, m.Content, contextImageRenderCfg); ok {
+				out[i] = rendered
+			}
+		}
 	}
-	_ = changed
 	return out
 }
+
+// textTokenCount returns the local BPE token count of text under model.
+func textTokenCount(model, text string) (int, error) {
+	c, err := tokencount.CountPrompt(model, []provider.Message{{Role: "user", Content: text}})
+	if err != nil {
+		return 0, err
+	}
+	return c.Tokens, nil
+}
+
+// contextImageCallSite is the call-site seam used by ApplyWithOptions to invoke
+// the context-image engine. Tests may replace it to neutralise the call site
+// (see the bite-proof test), then restore it. It defaults to runContextImage.
+var contextImageCallSite = runContextImage
 
 // runReadLifecycle runs the read-lifecycle engine. Within each plain-text
 // message, runs of consecutive identical lines are collapsed to a single
