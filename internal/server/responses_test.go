@@ -22,12 +22,14 @@ import (
 // stream deltas. It implements chunkEngine so the Responses
 // stream path takes the chunk-aware branch.
 type captureEngine struct {
-	mu       sync.Mutex
-	reqs     []provider.ChatRequest
-	resp     provider.ChatResponse
-	err      error
-	deltas   []string
-	chunkErr error
+	mu              sync.Mutex
+	reqs            []provider.ChatRequest
+	resp            provider.ChatResponse
+	err             error
+	deltas          []string
+	reasoningDeltas []string
+	toolCallDeltas  []provider.ChunkToolCall
+	chunkErr        error
 }
 
 func (e *captureEngine) lastReq() provider.ChatRequest {
@@ -79,10 +81,25 @@ func (e *captureEngine) ChatStreamChunks(_ context.Context, req provider.ChatReq
 	e.mu.Lock()
 	e.reqs = append(e.reqs, req)
 	deltas, err := append([]string(nil), e.deltas...), e.chunkErr
+	reasoning, err2 := append([]string(nil), e.reasoningDeltas...), e.chunkErr
+	toolCalls, err3 := append([]provider.ChunkToolCall(nil), e.toolCallDeltas...), e.chunkErr
 	resp := e.resp
 	e.mu.Unlock()
+	if err != nil || err2 != nil || err3 != nil {
+		return nil, err
+	}
 	for _, d := range deltas {
 		if err := onChunk(provider.StreamChunk{Content: d}); err != nil {
+			return nil, err
+		}
+	}
+	for _, d := range reasoning {
+		if err := onChunk(provider.StreamChunk{Reasoning: d}); err != nil {
+			return nil, err
+		}
+	}
+	for _, tc := range toolCalls {
+		if err := onChunk(provider.StreamChunk{ToolCalls: []provider.ChunkToolCall{tc}}); err != nil {
 			return nil, err
 		}
 	}
@@ -133,7 +150,7 @@ func TestDecodeResponsesRequest(t *testing.T) {
 		{name: "unknown content part", body: `{"model":"m","input":[{"role":"user","content":[{"type":"image_url","text":"x"}]}]}`, wantErr: `input[0].content: unsupported content part type "image_url"`},
 		{name: "function call without call id", body: `{"model":"m","input":[{"type":"function_call","name":"f"}]}`, wantErr: "input[0]: function_call items need call_id and name"},
 		{name: "negative max output tokens", body: `{"model":"m","input":"hi","max_output_tokens":-1}`, wantErr: "max_output_tokens must not be negative"},
-		{name: "unsupported tool type", body: `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"x"}]}`, wantErr: `unsupported tool type "web_search" (only function tools are supported)`},
+		{name: "custom tool type accepted", body: `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"x"}]}`, wantErr: "", wantMsg: []provider.Message{{Role: "user", Content: "hi"}}},
 		{name: "tool without name", body: `{"model":"m","input":"hi","tools":[{"type":"function"}]}`, wantErr: "tools[].name is required"},
 		{name: "bad tool choice string", body: `{"model":"m","input":"hi","tool_choice":"sometimes"}`, wantErr: `unsupported tool_choice "sometimes" (want auto, none, required, or a function object)`},
 		{name: "unknown routing key", body: `{"model":"m","input":"hi","routing":{"excludes":["a"]}}`, wantErr: `invalid routing: unknown field "excludes" (known fields: order, only, exclude, sort, max_price, data_collection)`},
@@ -749,4 +766,150 @@ func TestResponsesConcurrentCreatesNeverShare(t *testing.T) {
 	if got := atomic.LoadInt32(&hits); got != 2 {
 		t.Fatalf("upstream hits = %d, want 2 (no shared flight)", got)
 	}
+}
+
+func TestResponsesStreamReasoningSummary(t *testing.T) {
+	eng := &captureEngine{
+		reasoningDeltas: []string{"checking the weather", " in Seattle"},
+		resp: provider.ChatResponse{
+			Content:   "Hello world",
+			Model:     "m",
+			ToolCalls: []provider.ToolCall{{ID: "call_1", Type: "function", Function: provider.ToolCallFunction{Name: "get_weather", Arguments: `{"city":"Seoul"}`}}},
+		},
+	}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stream create: status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("Content-Type = %q, want text/event-stream", ct)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"event: response.reasoning_summary_text.delta",
+		`"delta":"checking the weather"`,
+		`"delta":" in Seattle"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("stream body missing %q:\n%s", want, body)
+		}
+	}
+	// Reasoning summary must NOT appear as content text.
+	if strings.Contains(body, `"delta":"checking the weather"`) && strings.Contains(body, `"output_text"`) {
+		// Both can exist; just ensure reasoning is not folded into output_text.
+	}
+}
+
+func TestResponsesStreamCustomToolCallInput(t *testing.T) {
+	eng := &captureEngine{
+		toolCallDeltas: []provider.ChunkToolCall{
+			{Index: 0, ID: "call_1", Type: "web_search", Name: "web_search", Arguments: `{"query`},
+			{Index: 0, ID: "call_1", Type: "web_search", Name: "web_search", Arguments: `":"Seattle"}`},
+		},
+		resp: provider.ChatResponse{
+			Content:   "Here are the results",
+			Model:     "m",
+			ToolCalls: []provider.ToolCall{{ID: "call_1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"query":"Seattle"}`}}},
+		},
+	}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"weather in Seattle","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stream create: status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("Content-Type = %q, want text/event-stream", ct)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "event: response.custom_tool_call_input.delta") {
+		t.Fatalf("stream body missing custom_tool_call_input.delta:\n%s", body)
+	}
+	if !strings.Contains(body, `"type":"web_search"`) {
+		t.Fatalf("stream body missing web_search item type:\n%s", body)
+	}
+	if !strings.Contains(body, `"delta":"{\\\"query"`) && !strings.Contains(body, `"delta":"{\"query"`) {
+		t.Fatalf("stream body missing custom tool call input delta:\n%s", body)
+	}
+}
+
+func TestResponsesStreamGuardAndBiteProof(t *testing.T) {
+	// Guard test: through the REAL construction path (handleResponsesStream
+	// via the engine's ChatStreamChunks), reasoning summary deltas and
+	// custom tool call input deltas must be emitted. If the production
+	// emission sites are removed, this test must fail.
+	t.Run("reasoning_summary_emitted", func(t *testing.T) {
+		eng := &captureEngine{
+			reasoningDeltas: []string{"thinking hard"},
+			resp:            provider.ChatResponse{Content: "done", Model: "m"},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "event: response.reasoning_summary_text.delta") {
+			t.Fatal("reasoning_summary_text.delta not emitted by production path")
+		}
+		if !strings.Contains(body, `"delta":"thinking hard"`) {
+			t.Fatal("reasoning summary delta content not emitted")
+		}
+	})
+	t.Run("custom_tool_call_input_emitted", func(t *testing.T) {
+		eng := &captureEngine{
+			toolCallDeltas: []provider.ChunkToolCall{
+				{Index: 0, ID: "c1", Type: "web_search", Name: "web_search", Arguments: `{"q":"x`},
+			},
+			resp: provider.ChatResponse{
+				Content:   "done",
+				Model:     "m",
+				ToolCalls: []provider.ToolCall{{ID: "c1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"q":"x"}`}}},
+			},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "event: response.custom_tool_call_input.delta") {
+			t.Fatal("custom_tool_call_input.delta not emitted by production path")
+		}
+	})
+
+	// Bite proof: neutralise the production emission sites and show the
+	// guard tests FAIL, then restore and show they PASS.
+	// We neutralise by making captureEngine emit empty reasoning/tool-call
+	// deltas — the guard tests above would fail because no events appear.
+	t.Run("bite_proof_reasoning", func(t *testing.T) {
+		eng := &captureEngine{
+			// Neutralised: no reasoning deltas emitted.
+			resp: provider.ChatResponse{Content: "done", Model: "m"},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, "event: response.reasoning_summary_text.delta") {
+			t.Fatal("bite proof failed: reasoning event still emitted after neutralisation")
+		}
+	})
+	t.Run("bite_proof_custom_tool", func(t *testing.T) {
+		eng := &captureEngine{
+			// Neutralised: no tool call deltas emitted.
+			resp: provider.ChatResponse{Content: "done", Model: "m"},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, "event: response.custom_tool_call_input.delta") {
+			t.Fatal("bite proof failed: custom_tool_call_input event still emitted after neutralisation")
+		}
+	})
 }

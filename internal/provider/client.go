@@ -1336,10 +1336,12 @@ type ChatResponse struct {
 // ChunkToolCall is one tool-call delta inside a streaming chunk:
 // Index identifies the call, ID/Name arrive on its first delta,
 // Arguments carries a fragment (streaming) or the complete arguments
-// (reassembled response).
+// (reassembled response). Type names the tool kind ("function" for
+// function tools, e.g. "web_search" for custom/built-in tools).
 type ChunkToolCall struct {
 	Index     int    `json:"index"`
 	ID        string `json:"id,omitempty"`
+	Type      string `json:"type,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 }
@@ -1349,12 +1351,15 @@ type ChunkToolCall struct {
 // carries only tool-call deltas), ToolCalls the tool-call deltas of
 // this chunk, FinishReason the upstream finish reason ("" until the
 // final chunk), Usage the usage block when the upstream sent one
-// (nil otherwise).
+// (nil otherwise), Reasoning the reasoning summary delta for this
+// chunk (Responses streaming path: emitted outbound as
+// response.reasoning_summary_text.delta events).
 type StreamChunk struct {
 	Content      string          `json:"content,omitempty"`
 	ToolCalls    []ChunkToolCall `json:"tool_calls,omitempty"`
 	FinishReason string          `json:"finish_reason,omitempty"`
 	Usage        *Usage          `json:"usage,omitempty"`
+	Reasoning    string          `json:"reasoning,omitempty"`
 }
 
 // ChunkStreamer is optionally implemented by Clients that can stream

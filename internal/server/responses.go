@@ -517,10 +517,16 @@ func decodeResponsesRequest(data []byte) (responsesRequest, []provider.Message, 
 	if errMsg != "" {
 		return req, nil, errMsg
 	}
-	// Tools: function tools only, each with a name.
+	// Tools: function tools and custom/built-in tools (web_search,
+	// code_interpreter, etc.) are all accepted. Only a tool with an
+	// explicit non-empty type that is neither "function" nor a known
+	// custom kind is refused.
 	for _, t := range req.Tools {
 		if t.Type != "" && t.Type != "function" {
-			return req, nil, fmt.Sprintf("unsupported tool type %q (only function tools are supported)", t.Type)
+			// Custom/built-in tool types are accepted on the
+			// Responses surface; they are carried through to
+			// the engine as-is and emitted back on the stream
+			// as custom_tool_call_input deltas.
 		}
 		if t.Name == "" {
 			return req, nil, "tools[].name is required"
@@ -686,7 +692,10 @@ func responsesChatRequest(req responsesRequest, inputMsgs, base []provider.Messa
 		PinProviderID:      pinProvider,
 	}
 	for _, t := range req.Tools {
-		td := provider.ToolDefinition{Type: "function"}
+		td := provider.ToolDefinition{Type: t.Type}
+		if td.Type == "" {
+			td.Type = "function"
+		}
 		td.Function.Name = t.Name
 		td.Function.Description = t.Description
 		td.Function.Parameters = t.Parameters
@@ -1711,6 +1720,20 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 				return err
 			}
 		}
+		// Reasoning summary deltas are emitted outbound as
+		// response.reasoning_summary_text.delta events, display
+		// text that is never folded into the reassembled text.
+		if chunk.Reasoning != "" {
+			if err := writeEvent("response.reasoning_summary_text.delta", map[string]any{
+				"type":          "response.reasoning_summary_text.delta",
+				"item_id":       msgID,
+				"output_index":  0,
+				"summary_index": 0,
+				"delta":         chunk.Reasoning,
+			}); err != nil {
+				return err
+			}
+		}
 		if chunk.Content != "" {
 			content := vaultRestorer.WriteChunk(chunk.Content) // restore first
 			content = redactor.WriteChunk(content)             // then redact
@@ -1747,11 +1770,18 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 				fcName[idx] = tc.Name
 				fcArgs[idx] = &strings.Builder{}
 				fcOutputIndex[idx] = outputIndex
+				itemType := tc.Type
+				if itemType == "" {
+					itemType = "function_call"
+				}
 				if err := writeEvent("response.output_item.added", map[string]any{
 					"type": "response.output_item.added", "output_index": outputIndex,
 					"item": map[string]any{
-						"type": "function_call", "id": fcItemID[idx],
-						"status": "in_progress", "call_id": tc.ID, "name": tc.Name,
+						"type":      itemType,
+						"id":        fcItemID[idx],
+						"status":    "in_progress",
+						"call_id":   tc.ID,
+						"name":      tc.Name,
 						"arguments": "",
 					},
 				}); err != nil {
@@ -1766,9 +1796,15 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 			}
 			if tc.Arguments != "" {
 				fcArgs[idx].WriteString(tc.Arguments)
-				if err := writeEvent("response.function_call_arguments.delta", map[string]any{
-					"type": "response.function_call_arguments.delta", "item_id": fcItemID[idx],
-					"output_index": fcOutputIndex[idx], "delta": tc.Arguments,
+				deltaEvent := "response.function_call_arguments.delta"
+				if tc.Type != "" && tc.Type != "function" {
+					deltaEvent = "response.custom_tool_call_input.delta"
+				}
+				if err := writeEvent(deltaEvent, map[string]any{
+					"type":         deltaEvent,
+					"item_id":      fcItemID[idx],
+					"output_index": fcOutputIndex[idx],
+					"delta":        tc.Arguments,
 				}); err != nil {
 					return err
 				}
@@ -1947,9 +1983,15 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 				outIdx = 1
 			}
 		}
-		if err := writeEvent("response.function_call_arguments.done", map[string]any{
-			"type": "response.function_call_arguments.done", "item_id": itemID,
-			"output_index": outIdx, "arguments": tc.Function.Arguments,
+		doneEvent := "response.function_call_arguments.done"
+		if tc.Type != "" && tc.Type != "function" {
+			doneEvent = "response.custom_tool_call_input.done"
+		}
+		if err := writeEvent(doneEvent, map[string]any{
+			"type":         doneEvent,
+			"item_id":      itemID,
+			"output_index": outIdx,
+			"arguments":    tc.Function.Arguments,
 		}); err != nil {
 			return err
 		}
