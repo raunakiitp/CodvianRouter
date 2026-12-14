@@ -60,6 +60,10 @@ func (s *Server) applyCompression(req *provider.ChatRequest) {
 		losslessModels = s.cfg.Compression.LosslessModels
 	}
 	var opts compress.ApplyOptions
+	// G15: the operator-configured SLM/LLM refine tier rides on the
+	// same options the engine path uses, so the ultra mode refines on
+	// the HTTP path too. Nil = inactive (heuristic-only ultra).
+	opts.Tier = s.compressionTier
 	if pf, ok := s.engine.(prefixFreezeEngine); ok {
 		if req.Compressed == nil {
 			pf.ObservePrefix(req.Messages)
@@ -68,6 +72,7 @@ func (s *Server) applyCompression(req *provider.ChatRequest) {
 			IsCachingProvider: pf.AnyCachingProvider(),
 			HasCacheControl:   false,
 			FrozenPrefix:      pf.PrefixFreezeChecker(),
+			Tier:              s.compressionTier,
 		}
 	}
 	// A7.1: hand the engine's headroom worker pool into ApplyWithOptions so
