@@ -167,25 +167,6 @@ func FormatInfoOf(name Format) (*FormatInfo, bool) { return defaultRegistry.Form
 // PairForOf returns the default registry's pair for From -> To.
 func PairForOf(from, to Format) (*Pair, bool) { return defaultRegistry.PairFor(from, to) }
 
-// NeedsTranslation reports whether a From -> To translation exists:
-// both formats must be registered and supported, distinct, and a
-// request+response pair must be registered for the direction.
-func NeedsTranslation(from, to Format) bool {
-	if from == to {
-		return false
-	}
-	fi, ok := FormatInfoOf(from)
-	if !ok || !fi.Supported {
-		return false
-	}
-	ti, ok := FormatInfoOf(to)
-	if !ok || !ti.Supported {
-		return false
-	}
-	_, ok = PairForOf(from, to)
-	return ok
-}
-
 // ---------------------------------------------------------------------------
 // Registration of the A6.1 pair set.
 //

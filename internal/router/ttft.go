@@ -98,3 +98,41 @@ func (e *Engine) PredictiveTTFT(providerID string) (avgMs float64, samples int) 
 	avg, n := e.ttftAvg(providerID)
 	return float64(avg.Microseconds()) / 1000, n
 }
+
+// RecordTTFT records one stream's time-to-first-byte for a provider
+// through the engine's live path (the same path runStream's onCommit
+// uses). Exported so the observability dashboard feed and call-site
+// guard tests can drive real samples through the recording path.
+func (e *Engine) RecordTTFT(providerID string, d time.Duration) {
+	e.recordTTFT(providerID, d)
+}
+
+// TTFTStat is one provider's mean TTFT and sample count, as tracked
+// by the predictive TTFT breaker. Every value comes from live
+// recorded samples — never an estimate.
+type TTFTStat struct {
+	ProviderID string  `json:"provider_id"`
+	AvgMs      float64 `json:"avg_ms"`
+	Samples    int     `json:"samples"`
+}
+
+// AllTTFTStats returns every provider's mean TTFT and sample count,
+// for the observability dashboard feed. Providers with no recorded
+// samples do not appear.
+func (e *Engine) AllTTFTStats() []TTFTStat {
+	e.ttftMu.Lock()
+	defer e.ttftMu.Unlock()
+	out := make([]TTFTStat, 0, len(e.ttft))
+	for providerID, st := range e.ttft {
+		avg, n := st.avg()
+		if n == 0 {
+			continue
+		}
+		out = append(out, TTFTStat{
+			ProviderID: providerID,
+			AvgMs:      float64(avg.Microseconds()) / 1000,
+			Samples:    n,
+		})
+	}
+	return out
+}

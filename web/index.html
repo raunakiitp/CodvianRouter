@@ -776,6 +776,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13V7a2 2 0 00-2-2H7l-4 7 4 7h11a2 2 0 002-2v-3"/><path d="M16 10h.01M16 14h.01"/></svg>
         Price book
       </button>
+      <button class="nav-item" data-view="observability">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5M12 2v22"/></svg>
+        Observability
+      </button>
       <a class="nav-item" href="/dashboard/tryit">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-14 9V3z"/></svg>
         API Try-It
@@ -5034,6 +5038,48 @@ resp = client.chat.completions.create(
         </div>
       </section>
 
+      <!-- Lane B21: Observability. Live engine accessors and provider
+         cache stats from GET /dashboard/observability (auth-exempt).
+         Counters, timers and booleans only — no keys, no secrets. -->
+      <section class="view" id="view-observability">
+        <div class="page-head">
+          <div>
+            <h1>Observability</h1>
+            <p>Live engine accessors and provider cache stats — every value read live from the running router at request time, never estimated.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="obsRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Engine accessors</h3><div class="right"><span class="sub" id="obsMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Accessor</th><th class="num">Value</th><th>Meaning</th></tr></thead>
+              <tbody id="obsBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="obsEmpty" style="display:none; color:var(--text-2)">No observability data available — the feed did not answer.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>How to read it</h3></div>
+          <div class="card-body" style="font-size:13.5px; color:var(--text-2)">
+            <p style="margin:0 0 6px"><b>Predictive TTFT</b> — per-provider mean time-to-first-byte (ms) and sample count behind the predictive breaker. Empty when no streams have committed yet.</p>
+            <p style="margin:0 0 6px"><b>Last relay status</b> — the most recent context-relay request's snapshot (attempts, provider/model, handoff state). Absent when no relay has run.</p>
+            <p style="margin:0 0 6px"><b>Compression pool submitted</b> — headroom compression jobs accepted since startup. Zero means the pool is unused on this path.</p>
+            <p style="margin:0 0 6px"><b>Ledger record attempts</b> — ledger RecordAttempt calls since startup. Proof the ledger path is exercised.</p>
+            <p style="margin:0 0 6px"><b>Entra token cache</b> — mints, hits and live credential slots for the Entra ID client-credentials cache.</p>
+            <p style="margin:0 0 6px"><b>Vertex mint cooldown</b> — how many service-account keys are inside token-mint cooldown right now.</p>
+            <p style="margin:0"><b>Session limits installed</b> — whether the subscription session-limit tracker is wired on this engine. false means both recording and credential filtering are no-ops.</p>
+          </div>
+        </div>
+      </section>
+
       <!-- A9.4 item 8: Compression analytics. The savings roll-up is a real
            view of its own (the Overview carries only a summary line), read
            live from GET /api/analytics/compression — the window's totals and
@@ -6245,6 +6291,7 @@ function go(view){
     if(view === "tools"){ loadTools(); }
 
     if(view === "prices"){ loadPrices(); }
+    if(view === "observability"){ loadObservability(); }
     /* A9.4 item 8: compression savings, its own view (not an Overview
        summary line), read live from GET /api/analytics/compression. */
     if(view === "compression"){ loadCompressionAnalytics(false); }
@@ -17632,6 +17679,65 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
       if(empty){ empty.style.display = "block"; empty.textContent = "Could not load the price book — the feed did not answer."; }
     });
   }
+
+  /* ---------- 12. Observability ---------- */
+  function escObs(x){ return String(x==null?"":x).replace(/[&<>"]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+  function loadObservability(){
+    fetch("/dashboard/observability").then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(function(d){
+      var body = $("#obsBody"); var empty = $("#obsEmpty"); var meta = $("#obsMeta");
+      if(body) body.innerHTML = "";
+      var rows = 0;
+      function row(acc, val, meaning){
+        rows++;
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td class="mono" style="font-size:12.5px">' + escObs(acc) + '</td>' +
+          '<td class="num mono" style="font-size:12.5px">' + escObs(val) + '</td>' +
+          '<td style="color:var(--text-2); font-size:12.5px">' + escObs(meaning) + '</td>';
+        body.appendChild(tr);
+      }
+      if(d && Array.isArray(d.predictive_ttft)){
+        d.predictive_ttft.forEach(function(t){
+          row("Predictive TTFT · " + escObs(t && t.provider_id ? t.provider_id : "?"),
+              (t && t.avg_ms != null ? Number(t.avg_ms).toFixed(1) : "—") + " ms · " + (t && t.samples != null ? t.samples : 0) + " sample" + (t && t.samples === 1 ? "" : "s"),
+              "Mean time-to-first-byte and sample count for the predictive breaker.");
+        });
+      }
+      if(d && d.last_relay_status){
+        var s = d.last_relay_status;
+        row("Last relay status",
+            (s && s.attempts != null ? s.attempts : 0) + " attempt" + (s && s.attempts === 1 ? "" : "s") +
+            " · " + escObs(s && s.from_provider ? s.from_provider : "—") + "/" + escObs(s && s.from_model ? s.from_model : "—") +
+            (s && s.handoff_active ? " · handoff active" : "") +
+            (s && s.degrade_reason ? " · " + escObs(s.degrade_reason) : ""),
+            "Most recent context-relay request snapshot.");
+      } else {
+        row("Last relay status", "—", "No context-relay request has run yet.");
+      }
+      row("Compression pool submitted", d && d.compression_pool_submitted != null ? d.compression_pool_submitted : 0,
+          "Headroom compression jobs accepted since startup.");
+      row("Ledger record attempts", d && d.ledger_record_attempts != null ? d.ledger_record_attempts : 0,
+          "Ledger RecordAttempt calls since startup.");
+      if(d && d.entra_token_cache_stats){
+        var c = d.entra_token_cache_stats;
+        row("Entra token cache",
+            (c && c.mints != null ? c.mints : 0) + " mints · " + (c && c.hits != null ? c.hits : 0) + " hits · " + (c && c.keys != null ? c.keys : 0) + " keys",
+            "Shared Entra ID minted-token cache totals since startup.");
+      }
+      row("Vertex mint cooling down", d && d.vertex_mint_cooling_down != null ? d.vertex_mint_cooling_down : 0,
+          "Service-account keys inside token-mint cooldown right now.");
+      row("Session limits installed", d && d.session_limits_installed ? "yes" : "no",
+          "Whether the subscription session-limit tracker is wired on this engine.");
+      if(empty) empty.style.display = rows ? "none" : "block";
+      if(meta) meta.textContent = rows ? (rows + " accessor" + (rows === 1 ? "" : "s") + " live") : "No data";
+    }).catch(function(){
+      var body = $("#obsBody"); if(body) body.innerHTML = "";
+      var empty = $("#obsEmpty"); if(empty){ empty.style.display = "block"; empty.textContent = "Could not load observability — the feed did not answer."; }
+      var meta = $("#obsMeta"); if(meta) meta.textContent = "Feed did not answer";
+    });
+  }
+  var obsRefreshBtn = $("#obsRefreshBtn");
+  if(obsRefreshBtn){ obsRefreshBtn.addEventListener("click", loadObservability); }
 
   /* ---------- 11. Per-model latency ---------- */
   function loadModelLatency(){

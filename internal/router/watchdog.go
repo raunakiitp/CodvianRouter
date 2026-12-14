@@ -55,12 +55,6 @@ func (e *throughputStalledError) Error() string {
 	return fmt.Sprintf("router: stream stalled (throughput %.2f B/s over %v, floor %d B/s)", e.rate, e.window, watchdogMinBytesPerSec)
 }
 
-// IsThroughputStalled reports whether err is a watchdog abort.
-func IsThroughputStalled(err error) bool {
-	_, ok := err.(*throughputStalledError)
-	return ok
-}
-
 // watchdogBytes is the live byte count of one stream event: text
 // deltas plus tool-call payload. Empty events count 0.
 func watchdogBytes(ev StreamEvent) int {
