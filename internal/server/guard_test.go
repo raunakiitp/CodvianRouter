@@ -1124,7 +1124,7 @@ func TestExemptRoutesAreReadOnlyGet(t *testing.T) {
 	// public by spec: a discovery document clients must fetch
 	// before they can present a credential — and GET
 	if exempt != 80 {
-		t.Errorf("exempt route count = %d, want 70 (health, openapi.json, static dashboard, read-only feeds, public catalog, pricing, agent card, G36 operator-session feed, G32 telegram webhook, G35 dashboard feed views)", exempt)
+		t.Errorf("exempt route count = %d, want 80 (health, openapi.json, static dashboard, read-only feeds, public catalog, pricing, agent card, G36 operator-session feed, G32 telegram webhook, G35 dashboard feed views)", exempt)
 	}
 }
 
@@ -1173,5 +1173,34 @@ func TestGuardTableScopesComplete(t *testing.T) {
 		if len(r.Scopes) == 0 {
 			t.Errorf("guarded route %s names no scope — every guarded route must declare one", key)
 		}
+	}
+
+}
+
+// TestCCRExpandRouteDeclaresAdminScope pins the guard-table decision
+// for POST /api/ccr/expand: it returns stored message content, so it
+// is a MANAGEMENT route that must name the admin scope — it is not
+// one of the deliberately exempt read-only feeds (those carry no
+// message content), and it is not scope-free like self-introspection
+// or /metrics.
+func TestCCRExpandRouteDeclaresAdminScope(t *testing.T) {
+	var found bool
+	for _, r := range RouteTable() {
+		if r.Method != http.MethodPost || r.Path != "/api/ccr/expand" {
+			continue
+		}
+		found = true
+		if r.Tier != TierManagement {
+			t.Errorf("POST /api/ccr/expand tier = %s, want %s", r.Tier, TierManagement)
+		}
+		if r.AuthExempt {
+			t.Error("POST /api/ccr/expand is auth-exempt — it returns stored message content and must stay guarded")
+		}
+		if len(r.Scopes) != 1 || r.Scopes[0] != "admin" {
+			t.Errorf("POST /api/ccr/expand scopes = %v, want [admin]", r.Scopes)
+		}
+	}
+	if !found {
+		t.Fatal("POST /api/ccr/expand is not in the guard route table")
 	}
 }

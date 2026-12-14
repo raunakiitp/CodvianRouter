@@ -2068,9 +2068,11 @@ const ROUTES = [
     "path": "/api/ccr/expand",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "CCR expansion: replaces [ccr:ref sha=\u2026] markers in the posted messages with their stored content from the live CCR store. Inspection only \u2014 the send path keeps markers and the endpoint never fabricates content; an unknown marker is returned as-is. Requires a configured CCR data dir. Management auth required.",
+    "description": "CCR expansion: replaces [ccr:ref sha=\u2026] markers in the posted messages with their stored content from the live CCR store. Inspection only \u2014 the send path keeps markers and the endpoint never fabricates content; an unknown marker is returned as-is. Requires a configured CCR data dir. Management auth (admin scope) required \u2014 it returns stored message content, so it is never auth-exempt.",
     "auth_exempt": false,
-    "scopes": [],
+    "scopes": [
+      "admin"
+    ],
     "bootstrap": false
   },
   {

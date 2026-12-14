@@ -180,6 +180,64 @@ func TestCCRExpandEndpoint(t *testing.T) {
 	}
 }
 
+// TestCCRExpandScopeEnforcement proves the admin scope on POST
+// /api/ccr/expand is enforced, not just declared: unauthenticated
+// gets 401, a key without the admin scope gets 403 naming the
+// required scope, and an admin-scoped key expands successfully.
+// A scope refusal must never be masked by anything else — that is
+// why the bite proof below captures the exit code directly.
+func TestCCRExpandScopeEnforcement(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.DefaultConfig(dir)
+	_, adminRaw := issueScopedKey(t, cfg, "ccr-enforce-admin", []string{"chat", "models", "admin"})
+	_, chatRaw := issueScopedKey(t, cfg, "ccr-enforce-chat", []string{"chat", "models"})
+	srv := newTestServer(t, &fakeEngine{}, WithConfig(cfg))
+	store := srv.getCCRStore()
+	if store == nil {
+		t.Fatalf("ccr store not opened; DataDir = %q", dir)
+	}
+	content := `{"id":43,"status":"shipped","total":24.5}`
+	sum := sha256.Sum256([]byte(content))
+	sha := hex.EncodeToString(sum[:])
+	if err := store.Put(sha, content); err != nil {
+		t.Fatalf("store.Put: %v", err)
+	}
+	marker := compress.CCRRefMarker(sha)
+	body, err := json.Marshal(map[string]any{
+		"messages": []provider.Message{{Role: "assistant", Content: marker}},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	// No key at all: 401 before scope ever runs.
+	rec := doReq(t, srv, http.MethodPost, "/api/ccr/expand", string(body), "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no key status = %d, want 401 (body %q)", rec.Code, rec.Body.String())
+	}
+	// Authenticated but scope-less: 403 naming the admin scope.
+	rec = doReq(t, srv, http.MethodPost, "/api/ccr/expand", string(body), chatRaw)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("chat-only key status = %d, want 403 (body %q)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "lacks required scope admin") {
+		t.Errorf("scope refusal body %q does not name the required scope", rec.Body.String())
+	}
+	// Admin-scoped key: expansion succeeds.
+	rec = doReq(t, srv, http.MethodPost, "/api/ccr/expand", string(body), adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin key status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Messages []provider.Message `json:"messages"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(resp.Messages) != 1 || resp.Messages[0].Content != content {
+		t.Fatalf("expanded content = %+v, want %q", resp.Messages, content)
+	}
+}
+
 func TestDashboard(t *testing.T) {
 	srv := newTestServer(t, &fakeEngine{})
 	// No gateway key: the dashboard is static UI, served without auth.

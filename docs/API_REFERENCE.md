@@ -10,7 +10,7 @@ python3 scripts/gen-api-docs.py
 
 Coverage: **436 routes** (221 GET, 154 POST, 28 DELETE, 27 PATCH, 6 PUT) —
 12 `LOCAL_ONLY`, 85 `ALWAYS_PROTECTED`,
-339 `MANAGEMENT`; 80 auth-exempt, 342 scope-gated, 14 key-only (gateway key, no scope).
+339 `MANAGEMENT`; 80 auth-exempt, 343 scope-gated, 13 key-only (gateway key, no scope).
 Enforced by `TestAPIReferenceCoversEveryRoute`
 (`internal/server/api_reference_test.go`): the test reads the guard
 table and this doc and FAILS if any route is missing. That test is
@@ -2737,10 +2737,10 @@ its key field; the key is kept only in page memory, never stored.
 ### `POST /api/ccr/expand`
 
 - **Tier:** `MANAGEMENT`
-- **Scope(s):** any authenticated key (no scope listed)
+- **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** CCR expansion: replaces [ccr:ref sha=…] markers in the posted messages with their stored content from the live CCR store. Inspection only — the send path keeps markers and the endpoint never fabricates content; an unknown marker is returned as-is. Requires a configured CCR data dir. Management auth required.
+- **Description:** CCR expansion: replaces [ccr:ref sha=…] markers in the posted messages with their stored content from the live CCR store. Inspection only — the send path keeps markers and the endpoint never fabricates content; an unknown marker is returned as-is. Requires a configured CCR data dir. Management auth (admin scope) required — it returns stored message content, so it is never auth-exempt.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
