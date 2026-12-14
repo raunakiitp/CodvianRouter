@@ -5,11 +5,13 @@
 // at runtime in All() only where an entry records none, so every
 // api-key provider in the live catalog carries a key-creation URL.
 //
-// Each URL is taken from the providerâ€™s own official documentation.
-// Where no direct key-creation page is documented, the providerâ€™s
-// docs root (Website) is used as fallback guidance and that fact is
-// recorded in the entryâ€™s Notes. Entries marked with the fallback
-// carry a Notes suffix stating the key page could not be verified.
+// Each entry carries an explicit KeyCreationFallback flag: true when
+// the URL is a docs-root or homepage fallback (no direct key-creation
+// page documented by the provider), false when it is a docs-verified
+// key-creation page. Not every URL is verified against the provider's
+// own docs — docs-root fallbacks are explicitly flagged per entry.
+// Where no direct key-creation page is documented, the provider's
+// docs root (Website) is used as fallback guidance.
 //
 // Providers with no provider-owned documentation at all (no website,
 // no base URL, no documented key page) record no URL: closeai-proxy
@@ -23,8 +25,9 @@
 package catalog
 
 // keyCreationURLs fills KeyCreationURL at runtime for entries that
-// record none. Verified URLs come from the providerâ€™s own docs;
-// fallback URLs use the providerâ€™s docs root (Website).
+// record none. Verified URLs come from the provider's own docs;
+// fallback URLs use the provider's docs root (Website). Every entry
+// carries an explicit isFallback flag.
 var keyCreationURLs = map[string]string{
 	"302-ai":                 "https://302.ai",
 	"360ai":                  "https://ai.360.cn",

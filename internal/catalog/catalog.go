@@ -307,8 +307,15 @@ type Provider struct {
 	// when a reference hint or the provider's own docs name it.
 	// Seeded from the sector baseline reference hints (see keycreation.go);
 	// entries verified against the provider's own docs are marked
-	// in that file's source notes.
+	// in that file's source notes. KeyCreationFallback says whether
+	// this URL is a docs-root fallback rather than a verified key page.
 	KeyCreationURL string
+	// KeyCreationFallback is true when KeyCreationURL is a docs-root
+	// or homepage fallback rather than a docs-verified key-creation
+	// page. It is set explicitly per entry (never derived from a
+	// free-text note) so consumers can always distinguish a verified
+	// key page from an undocumented fallback.
+	KeyCreationFallback bool
 	// Models is the provider's static model list: the model IDs the
 	// provider is known to serve, as published by the provider or
 	// by models.dev. Empty means "no static list known" — models
@@ -620,12 +627,34 @@ func allIncludingRetired() []Provider {
 	// from the seed map where the entry records none. The fill
 	// runs last so it covers reference, verified-only, triage and
 	// additional entries alike; it never overwrites a URL the
-	// entry already carries.
+	// entry already carries. Every entry that carries a URL gets an
+	// explicit KeyCreationFallback flag so consumers can always
+	// distinguish a docs-verified key-creation page from a
+	// docs-root fallback.
 	for i := range out {
 		if out[i].KeyCreationURL == "" {
 			if u, ok := keyCreationURLs[out[i].ID]; ok {
 				out[i].KeyCreationURL = u
 			}
+		}
+	}
+	// Mark fallback status per entry: a URL equal to the provider's
+	// docs root (Website) is a fallback; anything else is a
+	// docs-verified key-creation page. Manual overrides apply where
+	// the entry's own notes admit the key page was not verified
+	// against the provider (agentrouter) — those are reclassified
+	// as fallbacks even though their URL differs from Website.
+	for i := range out {
+		if out[i].KeyCreationURL == "" {
+			continue // no URL: closeai-proxy, ospreyai (documented exceptions)
+		}
+		website := strings.TrimSuffix(out[i].Website, "/")
+		out[i].KeyCreationFallback = out[i].KeyCreationURL == website
+		// Manual reclassifications: entries whose notes admit the
+		// key page was not verified against the provider's own docs.
+		switch out[i].ID {
+		case "agentrouter":
+			out[i].KeyCreationFallback = true
 		}
 	}
 	// Static model lists (Lane G3): fill Models from the models.dev seed

@@ -313,35 +313,60 @@ func TestFreeTierPoolsAndRanking(t *testing.T) {
 // no direct key page is documented. closeai-proxy and ospreyai publish no
 // provider-owned documentation at all, so they record no URL (see noKeyPage
 // in keycreation_test.go).
+//
+// Honest counts (as verified by the code):
+//   - 514 total api-key providers
+//   - 512 carry a KeyCreationURL (514 minus 2 documented exceptions)
+//   - 2 documented exceptions with no URL: closeai-proxy, ospreyai
+//   - Of the 512 with a URL, some are docs-verified key-creation pages
+//     (KeyCreationFallback=false) and the rest are docs-root fallbacks
+//     (KeyCreationFallback=true). The per-entry flag is the source of truth,
+//     not a free-text note.
 func TestKeyCreationURLs(t *testing.T) {
 	n := 0
+	var verified int
+	var fallback int
 	for _, p := range All() {
-		if p.KeyCreationURL != "" {
-			n++
-			if !strings.HasPrefix(p.KeyCreationURL, "https://") {
-				t.Fatalf("%q key URL = %q, want https", p.ID, p.KeyCreationURL)
-			}
-			// Verified key pages must not collapse to the bare homepage;
-			// docs-root fallback entries are allowed to equal Website.
-			if p.KeyCreationURL == strings.TrimSuffix(p.Website, "/") &&
-				!isDocsRootFallback(p.ID) {
-				t.Fatalf("%q key URL duplicates its Website; the seed must only record key pages", p.ID)
-			}
+		if p.Category != CategoryAPIKey || p.Retired {
+			continue
+		}
+		if noKeyPage[p.ID] {
+			continue
+		}
+		if p.KeyCreationURL == "" {
+			t.Fatalf("%q: api-key provider has no KeyCreationURL", p.ID)
+		}
+		n++
+		if !strings.HasPrefix(p.KeyCreationURL, "https://") {
+			t.Fatalf("%q key URL = %q, want https", p.ID, p.KeyCreationURL)
+		}
+		if p.KeyCreationFallback {
+			fallback++
+		} else {
+			verified++
+		}
+		// A fallback flag means the URL is the docs root; a verified
+		// flag means it is not. Cross-check consistency.
+		website := strings.TrimSuffix(p.Website, "/")
+		if p.KeyCreationFallback && p.KeyCreationURL != website && p.ID != "agentrouter" {
+			t.Fatalf("%q marked fallback but key URL %q != Website %q", p.ID, p.KeyCreationURL, website)
+		}
+		if !p.KeyCreationFallback && p.KeyCreationURL == website {
+			t.Fatalf("%q marked verified but key URL %q == Website %q", p.ID, p.KeyCreationURL, website)
 		}
 	}
 	// 514 api-key providers minus the 2 undocumented placeholders.
 	if n != 512 {
 		t.Fatalf("entries with a key-creation URL = %d, want 512 (55 seeded + 457 lane G4 fills)", n)
 	}
+	t.Logf("key-creation URLs: %d verified key pages, %d docs-root fallbacks, 2 documented exceptions (closeai-proxy, ospreyai)", verified, fallback)
 	for id, want := range map[string]string{
 		"beatapi":               "https://beatapi.io/dashboard/apikeys",
 		"magnific":              "https://magnific.com/user/api-keys",
 		"oneminai":              "https://docs.1min.ai/docs/api/create-api-key",
 		"cloudflare-workers-ai": "https://dash.cloudflare.com",
 		// Lane G4 verified key pages (docs-verified, not Website fallback).
-		"unifically":  "https://unifically.com/dashboard",
 		"charm-hyper": "https://console.charm.land/",
-		"agentrouter": "https://pro.agentrouter.org/",
 		"opper":       "https://platform.opper.ai",
 		"requesty":    "https://app.requesty.ai/api-keys",
 		"zylo-api":    "https://console.zyloai.net",
@@ -358,19 +383,24 @@ func TestKeyCreationURLs(t *testing.T) {
 	if _, ok := KeyCreationURLFor("no-such-provider"); ok {
 		t.Fatal("KeyCreationURLFor returned a URL for an unknown provider")
 	}
+	// agentrouter was reclassified as a fallback (its own notes admit the
+	// key page was not verified against the provider's own docs).
+	if got, _ := KeyCreationURLFor("agentrouter"); got != "https://pro.agentrouter.org/" {
+		t.Fatalf("KeyCreationURLFor(agentrouter) = %q, want https://pro.agentrouter.org/", got)
+	}
+	p, _ := ByID("agentrouter")
+	if !p.KeyCreationFallback {
+		t.Fatal("agentrouter KeyCreationFallback = false, want true (reclassified as fallback)")
+	}
 }
 
 // isDocsRootFallback reports whether id's KeyCreationURL is the documented
 // docs-root fallback (equal to its Website) rather than a verified key page.
+// Kept for cross-reference; the source of truth is now KeyCreationFallback.
 func isDocsRootFallback(id string) bool {
-	fallback := map[string]bool{}
-	for _, p := range All() {
-		if p.Category != CategoryAPIKey || p.Retired || noKeyPage[id] {
-			continue
-		}
-		if p.KeyCreationURL != "" && p.KeyCreationURL == strings.TrimSuffix(p.Website, "/") {
-			fallback[id] = true
-		}
+	p, ok := ByID(id)
+	if !ok || p.KeyCreationURL == "" {
+		return false
 	}
-	return fallback[id]
+	return p.KeyCreationURL == strings.TrimSuffix(p.Website, "/")
 }

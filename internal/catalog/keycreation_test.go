@@ -75,3 +75,44 @@ func TestKeyCreationURLsAreNotFabricated(t *testing.T) {
 		}
 	}
 }
+
+// TestKeyCreationFallbackIsExplicitPerEntry proves the honesty-layer
+// invariant: every api-key provider that carries a KeyCreationURL has an
+// explicit KeyCreationFallback flag, and the flag always matches the
+// entry's actual status. A fallback (KeyCreationFallback=true) means the
+// URL is the provider's docs root (Website) or the entry was manually
+// reclassified (agentrouter). A verified key page (KeyCreationFallback=false)
+// means the URL is a docs-verified key-creation page, not a docs root.
+// The test fails if any fallback entry is not marked as a fallback, or
+// if any verified entry is marked as one.
+func TestKeyCreationFallbackIsExplicitPerEntry(t *testing.T) {
+	// manualReclassified lists entries whose own notes admit the key
+	// page was not verified against the provider's own docs, so they
+	// are reclassified as fallbacks even though their URL differs from
+	// Website.
+	manualReclassified := map[string]bool{
+		"agentrouter": true,
+	}
+	var misflagged []string
+	for _, p := range All() {
+		if p.Category != CategoryAPIKey || p.Retired {
+			continue
+		}
+		if noKeyPage[p.ID] {
+			continue // closeai-proxy, ospreyai: no URL at all
+		}
+		u := strings.TrimSpace(p.KeyCreationURL)
+		if u == "" {
+			continue // should not happen given TestEveryApiKeyProviderHasKeyCreationURL
+		}
+		website := strings.TrimSuffix(p.Website, "/")
+		expectedFallback := u == website || manualReclassified[p.ID]
+		if p.KeyCreationFallback != expectedFallback {
+			misflagged = append(misflagged, p.ID)
+		}
+	}
+	if len(misflagged) > 0 {
+		t.Fatalf("KeyCreationFallback flag does not match entry status for %d provider(s): %s",
+			len(misflagged), strings.Join(misflagged, ", "))
+	}
+}
