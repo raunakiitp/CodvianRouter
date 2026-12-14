@@ -528,11 +528,14 @@ func Prepare(req *ChatRequest, provider string) {
 }
 
 func normalizeProvider(p string) string {
-	// Lower-case and trim; provider names are matched exactly otherwise.
+	// Lower-case and trim ASCII whitespace (space, tab, newline, CR);
+	// provider names are matched exactly otherwise. Stripping '\r' keeps
+	// this in lockstep with the strategy mirror (which also strips '\r');
+	// a provider name containing '\r' is pathological either way.
 	out := make([]byte, 0, len(p))
 	for i := 0; i < len(p); i++ {
 		c := p[i]
-		if c == ' ' || c == '\t' || c == '\n' {
+		if c == ' ' || c == '	' || c == '\n' || c == '\r' {
 			continue
 		}
 		if c >= 'A' && c <= 'Z' {

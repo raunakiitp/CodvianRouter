@@ -31,7 +31,8 @@ package strategy
 
 import (
 	"fmt"
-	"math"
+
+	"github.com/raunakiitp/codvian-router/internal/drr"
 )
 
 // QuotaShareMember is one pool member as the caller knows it.
@@ -83,19 +84,6 @@ type QuotaShareState struct {
 // NewQuotaShareState returns an empty DRR state.
 func NewQuotaShareState() *QuotaShareState {
 	return &QuotaShareState{deficits: make(map[string]float64)}
-}
-
-// normalizeShare mirrors normalizeWeight: explicit 0 stays 0 (the
-// operator can disable a member); anything missing, non-finite
-// or <= 0 defaults to 1.
-func normalizeShare(share float64) float64 {
-	if share == 0 {
-		return 0
-	}
-	if share > 0 && !math.IsNaN(share) && !math.IsInf(share, 0) {
-		return share
-	}
-	return 1
 }
 
 // QuotaShareResult is one selection: the winner, the full ordered
@@ -188,41 +176,25 @@ func SelectQuotaShare(members []QuotaShareMember, state *QuotaShareState) (Quota
 // so leftover fractional credit carries into the next round.
 // It returns a NEW slice with the winner first and the rest in
 // input order — the same shape as the reference applyDrr.
+//
+// The DRR algorithm itself is the single canonical implementation
+// in internal/drr (drr.Round); this package adapts its member slice
+// to/from drr's id-based form. state.deficits is the pool's drr.State.
 func applyDRR(members []QuotaShareMember, state *QuotaShareState) []QuotaShareMember {
 	if len(members) <= 1 {
 		return append([]QuotaShareMember(nil), members...)
 	}
-	shares := make([]float64, len(members))
-	total := 0.0
+	ids := make([]string, len(members))
+	rawShares := make([]float64, len(members))
 	for i, m := range members {
-		shares[i] = normalizeShare(m.Share)
-		total += shares[i]
+		ids[i] = m.ID
+		rawShares[i] = m.Share // drr.Round normalizes internally
 	}
-	unweighted := total <= 0
-	denom := total
-	if unweighted {
-		denom = float64(len(members))
-	}
-	for i, m := range members {
-		quantum := 1.0 / denom
-		if !unweighted {
-			quantum = shares[i] / denom
-		}
-		state.deficits[m.ID] += quantum
-	}
-	winner := 0
-	for i := 1; i < len(members); i++ {
-		if state.deficits[members[i].ID] > state.deficits[members[winner].ID] {
-			winner = i
-		}
-	}
-	state.deficits[members[winner].ID] -= 1
+	order := drr.Round(ids, rawShares, drr.State(state.deficits))
 	out := make([]QuotaShareMember, 0, len(members))
-	out = append(out, members[winner])
-	for i, m := range members {
-		if i != winner {
-			out = append(out, m)
-		}
+	out = append(out, members[order[0]])
+	for _, i := range order[1:] {
+		out = append(out, members[i])
 	}
 	return out
 }

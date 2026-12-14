@@ -39,6 +39,7 @@ import (
 
 	"github.com/raunakiitp/codvian-router/internal/autorouter"
 	"github.com/raunakiitp/codvian-router/internal/capability"
+	"github.com/raunakiitp/codvian-router/internal/chainweights"
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/mcptools"
 	"github.com/raunakiitp/codvian-router/internal/plugins"
@@ -2627,30 +2628,12 @@ func (c *Config) Validate() error {
 		// all-zero weights is rejected — a draw over all-zero
 		// weights is meaningless (omit the chain, or give a
 		// target a positive weight; a single zero among
-		// positives is fine — it excludes that target from
-		// the draw). Unknown chain keys are allowed: chains
-		// are operator-defined. A missing map, a missing
-		// chain entry, or an empty inner map all mean weight
-		// 1 for every target. Same rules as
-		// strategy.ValidateWeights, spelled out here (with
-		// config: field names) because config must not import
-		// internal/strategy.
-		for chain, targets := range rc.ChainWeights {
-			if chain == "" {
-				return errors.New("config: routing.chain_weights has an empty chain key")
-			}
-			allZero := true
-			for target, w := range targets {
-				if math.IsNaN(w) || math.IsInf(w, 0) || w < 0 {
-					return fmt.Errorf("config: routing.chain_weights[%q][%q] must be finite and >= 0 (got %v)", chain, target, w)
-				}
-				if w > 0 {
-					allZero = false
-				}
-			}
-			if len(targets) > 0 && allZero {
-				return fmt.Errorf("config: routing.chain_weights[%q] has all-zero weights: a draw over all-zero weights is meaningless (omit the chain or give a target a positive weight)", chain)
-			}
+		// Same rules as chainweights.ValidateWeights, applied here
+		// because config must not import internal/strategy (strategy
+		// imports router, router imports config). Both call sites
+		// share the one implementation in internal/chainweights.
+		if err := chainweights.ValidateWeights(rc.ChainWeights); err != nil {
+			return err
 		}
 	}
 	// External guardrails (CHECKLIST 185) and per-type toggles
