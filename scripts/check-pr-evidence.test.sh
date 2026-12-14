@@ -107,6 +107,32 @@ bcase "prose-only body is not evidence"              1 body_has_evidence 'It wor
 bcase "Fixes #12 links an issue"                     0 body_links_issue 'Fixes #12'
 bcase "a fix with no issue number does not link an issue" 1 body_links_issue 'This is a fix, no number here.'
 
+echo "== PR body end-to-end: gate fails without evidence, passes with it =="
+# pverdict <desc> <want_rc> <needle> <body> — mirrors the live path:
+# body_has_evidence() then verdict(linked=yes, production=yes, docs_only=no).
+pverdict() {
+  local desc="$1" want="$2" needle="$3" body="$4" ev out rc=0
+  if call_fn body_has_evidence "$body" >/dev/null 2>&1; then ev=yes; else ev=no; fi
+  out="$(call_fn verdict yes yes no "$ev" 2>&1)" || rc=$?
+  if [ "$rc" -eq "$want" ] && echo "$out" | grep -qi -- "$needle"; then
+    ok "$desc"
+  else
+    bad "$desc (want exit $want + /$needle/, got exit $rc; output: $out)"
+  fi
+  return 0
+}
+
+# Same fix body, once without evidence (FAILS) and once with evidence (PASSES).
+pverdict "production fix body without evidence FAILS" \
+  1 "FAIL: no failing-then-passing test" \
+  $'Fixes #42\n\nIt worked locally without a test.\n'
+pverdict "production fix body with failing-then-passing test PASSES" \
+  0 "PASS" \
+  $'Fixes #42\n\nFailing-then-passing test: TestRouterFailover\n\nAdded TestRouterFailover in internal/router/router_test.go; it failed on main and passes with this fix.\n'
+pverdict "production fix body with documented live test PASSES" \
+  0 "PASS" \
+  $'Fixes #42\n\nDocumented live test:\n```\n$ go test -count=1 -run TestRouterFailover ./internal/router/\n--- PASS: TestRouterFailover (0.02s)\nok   codvian-router/internal/router	0.025s\n```\n'
+
 cclass() { # <desc> <want> <path>
   local desc="$1" want="$2" got rc=0
   got="$(call_fn classify "$3" 2>&1)" || rc=$?

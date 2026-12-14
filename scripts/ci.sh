@@ -80,8 +80,9 @@ run_step "scripts/check-naming.py (whole-tree naming gate)" gate_naming
 run_step "scripts/check-commit-authors.sh (commit authorship gate)" bash scripts/check-commit-authors.sh
 
 # G44: unit-test the pr-evidence gate's fixture + decision logic on every
-# push. The PR-level enforcement is the pr-evidence job in
-# .github/workflows/ci.yml.
+# push; the PR-level enforcement job (pr-evidence) in
+# .github/workflows/ci.yml blocks the merge when a production change for a
+# linked issue records no fix validation.
 run_step "scripts/check-pr-evidence.test.sh (pr-evidence unit test)" bash scripts/check-pr-evidence.test.sh
 
 # --- otel build tag (AUD-TEST-002): the tagged sources only compile with
