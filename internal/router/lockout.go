@@ -93,6 +93,92 @@ func FamilyOf(model string) string {
 	return m
 }
 
+// providerFamilyScope is one row of the per-provider family scope
+// table. It overrides the global name-suffix heuristic (FamilyOf)
+// for every model of one provider: the provider's own documentation
+// names a single family scope all its models share, so a
+// quota-family failure on any model locks all of them instead of
+// the heuristic's per-model buckets.
+// source cites where the scope was recorded — the catalog's
+// verified-from-docs entry for the provider plus the provider's own
+// documentation URL — so every row is traceable to real metadata,
+// never a guess.
+type providerFamilyScope struct {
+	providerID string
+	family     string
+	source     string
+}
+
+// providerFamilyScopes is the per-provider family scope table. Rows
+// are real provider metadata from internal/catalog (each verified
+// against the provider's own docs), not guesses: the provider id,
+// the single family scope all its models share, and the source of
+// that fact. The global heuristic strips model-name suffixes
+// ("-latest", "-preview", dated variants ...) and deliberately
+// never widens a lock (anything else is its own family). The table
+// widens it where the provider documents one shared family: a
+// quota-family failure on any model of these providers locks every
+// model of the provider.
+var providerFamilyScopes = []providerFamilyScope{
+	{
+		providerID: "yi",
+		family:     "yi",
+		// internal/catalog/verified.go entry "yi"
+		// (VerificationDocs, verified 2026-11-27 against 01.AI's
+		// own platform docs): "OpenAI-compatible chat for the Yi
+		// family; two documented bases (api.01.ai and the
+		// Lingyiwanwu platform)."
+		// https://platform.01.ai/docs
+		source: "internal/catalog/verified.go entry \"yi\" (verified from provider docs): \"OpenAI-compatible chat for the Yi family\" — https://platform.01.ai/docs",
+	},
+	{
+		providerID: "bigmodel",
+		family:     "glm",
+		// internal/catalog/verified.go entry "bigmodel"
+		// (VerificationDocs, verified 2026-11-27 against Zhipu's
+		// own BigModel docs): "General API base
+		// https://open.bigmodel.cn/api/paas/v4 hosting the GLM
+		// family".
+		// https://docs.bigmodel.cn/cn/guide/develop/http/introduction
+		source: "internal/catalog/verified.go entry \"bigmodel\" (verified from provider docs): \"...hosting the GLM family\" — https://docs.bigmodel.cn/cn/guide/develop/http/introduction",
+	},
+	{
+		providerID: "qwen-cloud",
+		family:     "qwen",
+		// internal/catalog/verified.go entry "qwen-cloud"
+		// (VerificationDocs, verified 2026-11-27 against Alibaba's
+		// own Model Studio docs): "OpenAI-compatible chat/embeddings
+		// for the Qwen family at
+		// dashscope.aliyuncs.com/compatible-mode/v1 (Beijing)".
+		// https://help.aliyun.com/en/model-studio/base-url
+		source: "internal/catalog/verified.go entry \"qwen-cloud\" (verified from provider docs): \"OpenAI-compatible chat/embeddings for the Qwen family\" — https://help.aliyun.com/en/model-studio/base-url",
+	},
+	{
+		providerID: "maritalk",
+		family:     "sabia",
+		// internal/catalog/verified.go entry "maritalk"
+		// (VerificationDocs, verified 2026-11-27 against Maritaca's
+		// own OpenAI-compat docs): "OpenAI-compatible client base
+		// https://chat.maritaca.ai/api for the Sabia family".
+		// https://docs.maritaca.ai/en/api/openai-compatibility
+		source: "internal/catalog/verified.go entry \"maritalk\" (verified from provider docs): \"...for the Sabia family\" — https://docs.maritaca.ai/en/api/openai-compatibility",
+	},
+}
+
+// familyScope reports the quota family scope for one model of one
+// provider: the per-provider table wins when the provider is listed
+// (the provider's own docs name a single shared family), otherwise
+// the global name-suffix heuristic FamilyOf(model) applies — the
+// conservative rule that never widens a lock on a guess.
+func familyScope(providerID, model string) string {
+	for _, e := range providerFamilyScopes {
+		if e.providerID == providerID {
+			return e.family
+		}
+	}
+	return FamilyOf(model)
+}
+
 // allDigits reports whether s is a non-empty run of ASCII digits.
 func allDigits(s string) bool {
 	if s == "" {
@@ -222,7 +308,7 @@ func (m *ModelLockout) Record(providerID, keyID, model string, status int) (bool
 	// are the same dead pool, and the engine consults the family
 	// lock before dialing any of them.
 	if m.famCodes[status] {
-		fk := quotaFamilyKey{providerID, keyID, FamilyOf(model)}
+		fk := quotaFamilyKey{providerID, keyID, familyScope(providerID, model)}
 		fe := m.families[fk]
 		if fe == nil {
 			fe = &lockoutEntry{}
@@ -263,7 +349,7 @@ func (m *ModelLockout) Clear(providerID, keyID, model string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.entries, lockoutKey{providerID, keyID, model})
-	delete(m.families, quotaFamilyKey{providerID, keyID, FamilyOf(model)})
+	delete(m.families, quotaFamilyKey{providerID, keyID, familyScope(providerID, model)})
 }
 
 // ReEnable removes every lock on one model manually: the triple lock
@@ -277,7 +363,7 @@ func (m *ModelLockout) ReEnable(providerID, keyID, model string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	_, hadTriple := m.entries[lockoutKey{providerID, keyID, model}]
-	fk := quotaFamilyKey{providerID, keyID, FamilyOf(model)}
+	fk := quotaFamilyKey{providerID, keyID, familyScope(providerID, model)}
 	_, hadFamily := m.families[fk]
 	delete(m.entries, lockoutKey{providerID, keyID, model})
 	delete(m.families, fk)
@@ -303,9 +389,10 @@ func (m *ModelLockout) Locked(providerID, keyID, model string) (time.Time, bool)
 			until, locked = e.until, true
 		}
 	}
-	if fe := m.families[quotaFamilyKey{providerID, keyID, FamilyOf(model)}]; fe != nil && !fe.until.IsZero() {
+	fam := quotaFamilyKey{providerID, keyID, familyScope(providerID, model)}
+	if fe := m.families[fam]; fe != nil && !fe.until.IsZero() {
 		if now.After(fe.until) {
-			delete(m.families, quotaFamilyKey{providerID, keyID, FamilyOf(model)})
+			delete(m.families, fam)
 		} else if !locked || fe.until.After(until) {
 			until, locked = fe.until, true
 		}
