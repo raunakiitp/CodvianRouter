@@ -46,13 +46,14 @@
 // expected cost per solved task (see code.go) instead of the
 // generic ranker — a different objective, not a tweak.
 //
-// "auto/rules" and "auto/score" are the two explicit 16-factor
-// entry points (PARITY rows "Router strategy rules" / "Router
-// strategy score"). They resolve through the flat-variant path in
+// "auto/rules" and "auto/score" are the two explicit G10 entry
+// points (PARITY rows "Router strategy rules" / "Router strategy
+// score"). They resolve through the flat-variant path in
 // autovariants.go, not the tier table below: "auto/rules" is the
-// rule-based default — the balanced strategy ranked by the same
-// 16-factor scorer (Score16 under DefaultWeights16) plain auto
-// uses; "auto/score" is the explicit scored ranking, whose
+// rule-based default — the cost-saver rule, cheapest priced model in
+// the full pool wins (the ranker and scorer are ignored), so it can
+// route to a different model than plain auto on the same input;
+// "auto/score" is the explicit 16-factor scored ranking, whose
 // decision note states the winning model's 16-factor score and its
 // top contributing factor (see ScoreReporter).
 //
