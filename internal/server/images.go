@@ -71,6 +71,7 @@ import (
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/router"
+	"github.com/raunakiitp/codvian-router/internal/translate"
 )
 
 // imagesEngine is the optional engine capability these handlers
@@ -177,6 +178,7 @@ func (s *Server) handleImages(w http.ResponseWriter, r *http.Request, op provide
 			Model  string `json:"model"`
 			Prompt string `json:"prompt"`
 			Stream *bool  `json:"stream"`
+			Size   string `json:"size"`
 		}
 		if err := json.Unmarshal(body, &decoded); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
@@ -193,6 +195,30 @@ func (s *Server) handleImages(w http.ResponseWriter, r *http.Request, op provide
 		if decoded.Stream != nil && *decoded.Stream {
 			writeError(w, http.StatusBadRequest, "images generations streaming (stream:true) is not supported by this gateway")
 			return
+		}
+		// Translate the requested size into the canonical OpenAI size the
+		// upstream request carries: an aspect ratio ("16:9") is mapped
+		// through OpenAISizeForAspectRatio; a literal size must be a
+		// known OpenAI size (AspectRatioForOpenAISize) or at least a
+		// well-formed WxH (ParseOpenAISize). Anything else is refused
+		// here, before any provider is dialled. The body is only
+		// re-encoded when the size actually changed, so a request that
+		// already carries a canonical size travels verbatim.
+		if decoded.Size != "" {
+			size := resolvedImageSize(decoded.Size)
+			if size == "" {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("images generations request size %q is not a recognised OpenAI size or aspect ratio", decoded.Size))
+				return
+			}
+			if size != decoded.Size {
+				decoded.Size = size
+				reencoded, err := json.Marshal(decoded)
+				if err != nil {
+					writeServerError(w, http.StatusInternalServerError, "images generations request could not be re-encoded: "+err.Error())
+					return
+				}
+				body = reencoded
+			}
 		}
 		model, prompt = decoded.Model, decoded.Prompt
 	case provider.ImageEdits:
@@ -381,6 +407,11 @@ func (s *Server) handleImages(w http.ResponseWriter, r *http.Request, op provide
 		s.handleImagesEngineError(w, err)
 		return
 	}
+
+	// Map the upstream size back to the aspect ratio the client
+	// asked for ("1792x1024" -> "16:9") via AspectRatioForOpenAISize;
+	// an unknown or missing size passes through verbatim.
+	resp.Body = translateBackImageSize(resp.Body)
 
 	// Plugin post-response hooks: fail-open, on the delivered
 	// response only. The response is synthesised into the chat
@@ -579,4 +610,58 @@ func rewriteJSONModel(body []byte, model string) ([]byte, error) {
 	}
 	decoded["model"] = encoded
 	return json.Marshal(decoded)
+}
+
+// resolvedImageSize translates one client-requested image size into
+// the canonical OpenAI "WxH" size the upstream request carries. An
+// aspect ratio ("16:9") maps to its canonical size via
+// OpenAISizeForAspectRatio; a literal size must be a known OpenAI
+// size (AspectRatioForOpenAISize) or at least a well-formed WxH
+// (ParseOpenAISize). Anything else is unresolvable and the caller
+// refuses the request before dialling any provider.
+func resolvedImageSize(requested string) string {
+	if mapped, ok := translate.OpenAISizeForAspectRatio(requested); ok {
+		return mapped
+	}
+	if _, ok := translate.AspectRatioForOpenAISize(requested); ok {
+		return requested
+	}
+	if _, _, ok := translate.ParseOpenAISize(requested); ok {
+		return requested
+	}
+	return ""
+}
+
+// translateBackImageSize maps a recognised "size" field in an images
+// response back to its aspect ratio ("1792x1024" -> "16:9") via
+// AspectRatioForOpenAISize, so the client sees the ratio it asked
+// for. Unknown, missing or unencodable sizes pass through untouched:
+// the body is only rebuilt when a size is actually recognised.
+func translateBackImageSize(body json.RawMessage) json.RawMessage {
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return body
+	}
+	raw, ok := decoded["size"]
+	if !ok || len(raw) == 0 {
+		return body
+	}
+	var size string
+	if err := json.Unmarshal(raw, &size); err != nil {
+		return body
+	}
+	ratio, ok := translate.AspectRatioForOpenAISize(size)
+	if !ok {
+		return body
+	}
+	encoded, err := json.Marshal(ratio)
+	if err != nil {
+		return body
+	}
+	decoded["size"] = encoded
+	out, err := json.Marshal(decoded)
+	if err != nil {
+		return body
+	}
+	return json.RawMessage(out)
 }

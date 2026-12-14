@@ -328,6 +328,86 @@ func TestImagesPluginModelRewriteSyncsGenerations(t *testing.T) {
 	}
 }
 
+// Size round-trip e2e: the client asks for an aspect ratio, the
+// engine receives the canonical OpenAI size, and the response's
+// size maps back to the ratio the client asked for.
+func TestImagesSizeRoundTrip(t *testing.T) {
+	eng := &imageFakeEngine{fakeEngine: &fakeEngine{}, imageResp: &provider.ImageResponse{
+		StatusCode: 200,
+		Body:       json.RawMessage(`{"created":1794000000,"data":[{"b64_json":"AAAABBBB"}],"model":"mock-model","size":"1792x1024","usage":{"input_tokens":10,"output_tokens":15,"total_tokens":25}}`),
+		Model:      "mock-model",
+		Usage:      provider.Usage{PromptTokens: 10, CompletionTokens: 15, TotalTokens: 25},
+	}}
+	srv := newTestServer(t, eng)
+	body := `{"model":"mock-model","prompt":"A red sailboat","size":"16:9"}`
+	rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations", []byte(body), "application/json", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	// The request carried the mapped size upstream.
+	if !strings.Contains(string(eng.lastReq.Body), `"size":"1792x1024"`) {
+		t.Errorf("engine body = %s, want it to carry the mapped size 1792x1024", eng.lastReq.Body)
+	}
+	if strings.Contains(string(eng.lastReq.Body), `"size":"16:9"`) {
+		t.Error("engine body still carries the client ratio: the size mapping call was not applied")
+	}
+	// The response mapped the size back to the requested ratio,
+	// everything else verbatim.
+	if !strings.Contains(rec.Body.String(), `"size":"16:9"`) {
+		t.Errorf("client body = %s, want the size mapped back to 16:9", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"b64_json":"AAAABBBB"`) {
+		t.Errorf("client body = %s, want the response verbatim apart from the mapped size", rec.Body.String())
+	}
+	if eng.lastReq.Model != "mock-model" || eng.lastReq.PromptText != "A red sailboat" {
+		t.Errorf("engine request = %+v, want generations/mock-model with the prompt", eng.lastReq)
+	}
+}
+
+// Call-site guard: the aspect-ratio -> size mapping really happens
+// at the generations call site. If the OpenAISizeForAspectRatio call
+// is removed from resolvedImageSize, the engine receives "16:9"
+// instead of "1792x1024" and this test fails; restoring the call
+// makes it pass again (that fail/restore cycle is the bite proof).
+func TestImagesSizeMappingCallSite(t *testing.T) {
+	eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv := newTestServer(t, eng)
+
+	rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations",
+		[]byte(`{"model":"mock-model","prompt":"x","size":"16:9"}`), "application/json", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(string(eng.lastReq.Body), `"size":"1792x1024"`) {
+		t.Errorf("engine body = %s, want the mapped size 1792x1024 at the call site", eng.lastReq.Body)
+	}
+	if strings.Contains(string(eng.lastReq.Body), `"size":"16:9"`) {
+		t.Error("engine body still carries the client ratio: the size mapping call was not applied")
+	}
+	// A literal known size passes through unchanged.
+	eng = &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv = newTestServer(t, eng)
+	rec = doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations",
+		[]byte(`{"model":"mock-model","prompt":"x","size":"1024x1024"}`), "application/json", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(string(eng.lastReq.Body), `"size":"1024x1024"`) {
+		t.Errorf("engine body = %s, want the known size passed through", eng.lastReq.Body)
+	}
+	// A malformed size is refused before dialling: zero engine calls.
+	eng = &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv = newTestServer(t, eng)
+	rec = doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations",
+		[]byte(`{"model":"mock-model","prompt":"x","size":"bogus"}`), "application/json", "test-key-123")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if eng.imageCalls != 0 {
+		t.Errorf("engine calls = %d, want 0 (malformed size refused before dialling)", eng.imageCalls)
+	}
+}
+
 // sniffMultipartFields: model/prompt come out of the raw stream;
 // file parts are skipped, not loaded as fields.
 func TestSniffMultipartFields(t *testing.T) {
