@@ -38,7 +38,7 @@ WORKERS_LIGHT="${MUTATION_WORKERS:-2}"
 DENSITY="${MUTATION_DENSITY_FILE:-config/quality/mutation-density.json}"
 PACKAGES=(./internal/router ./internal/strategy ./internal/compress/evalharness)
 python3 - "$PER_MUTANTS" "$PER_FILES" "$BUDGET_FLOOR" "$WORKERS_LIGHT" "$DENSITY" "$PLAN_OUT" "$GH_OUT" "${PACKAGES[@]}" <<'PY'
-import json, os, sys
+import json, re, os, sys
 
 per_mutants = int(sys.argv[1]); per_files = int(sys.argv[2]); budget_floor = int(sys.argv[3])
 workers_light = int(sys.argv[4]); density_path = sys.argv[5]; plan_out = sys.argv[6]; gh_out = sys.argv[7]
@@ -117,14 +117,27 @@ for pkg in packages:
         # (4 workers): the slow buckets are the ones that got killed
         # mid-measurement, and finishing sooner is what keeps them
         # inside the window where the hosted fleet stays healthy.
-        workers = workers_light if mutants < per_mutants else 4
+        # The SAME worker count for every bucket: the baseline was
+        # measured with the same setting, and the killed -> timed-out
+        # losses in run 49263876937 were concentrated in the only
+        # bucket that ran on four workers (19 of 21 in router.go) -
+        # four workers on a two-core hosted runner starve the tests
+        # and push mutants into the 60 s timeout. One worker per core
+        # is the condition the baseline measured under.
+        workers = workers_light
         budget = budget_for(mutants, workers)
         name = pkg.strip("./").replace("/", "-") + "-" + str(i)
         include.append({
             "name": name,
             "package": pkg,
             "bucket": ",".join(sorted(bucket)),
-            "exclude": "|".join(others),
+            # The exclude patterns are ANCHORED: an unanchored
+            # basename also matches every file whose name contains it
+            # ("affinity.go" also excluded "cache_affinity.go"), so a
+            # bucket silently dropped those mutants from the
+            # measurement - 28 mutants of strategy/cache_affinity.go
+            # were never measured in run 49263876937.
+            "exclude": "|".join("(?:^|/)" + re.escape(f) + "$" for f in others),
             "mutants": mutants,
             "workers": workers,
             "budget": budget,
