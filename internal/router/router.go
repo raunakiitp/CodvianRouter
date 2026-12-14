@@ -1433,6 +1433,12 @@ type Engine struct {
 	// limit is never tried. Nil when not wired.
 	sessionLimits sessionLimitSource
 
+	// banked holds the session-limit resets observed but not yet
+	// redeemed (A10): the old window's unused remainder is claimed in
+	// the ledger once the reset has passed, so a banked reset is
+	// actually redeemed instead of dropped. Guarded by its own mutex.
+	banked bankedResetState
+
 	// tokMu guards the local-token-count reconciliation counters
 	// (see TokenCountStats): compared/diverged attempts, counting
 	// failures, and the most recent material divergence.
@@ -5836,6 +5842,11 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 		}
 		chain = kept
 	}
+	// A10 — banked-reset redemption. A subscription session limit that
+	// has reset leaves an old window behind, and its unused remainder
+	// is banked: the claim is recorded in the ledger here, before the
+	// dial, so a banked reset is actually redeemed instead of dropped.
+	e.redeemBankedResets(ctx, req, chain, time.Now())
 
 	// Hedging vs explicit order (CHECKLIST 191): when the chain
 	// order is EXPLICIT — a per-request contract order, a

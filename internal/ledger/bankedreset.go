@@ -66,3 +66,41 @@ func (l *Ledger) ClaimBankedReset(ctx context.Context, providerID, keyID string,
 	}
 	return claimed, true, nil
 }
+
+// BankedResetClaim reads the banked-reset claim recorded for one
+// (provider, key) pair: the amount that was claimed, and whether a row
+// exists at all. The read is keyed exactly like the write, so no other
+// provider or key can read another cred's claim.
+func (l *Ledger) BankedResetClaim(ctx context.Context, providerID, keyID string) (claimed float64, found bool, err error) {
+	var remaining sql.NullFloat64
+	err = l.rdb.QueryRowContext(ctx,
+		`SELECT remaining FROM learned_rate_limits
+		WHERE provider_id = ? AND provider_key_id = ? AND kind = ?`,
+		providerID, keyID, KindBankedReset).Scan(&remaining)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("ledger: read banked reset: %w", err)
+	}
+	if !remaining.Valid {
+		return 0, false, nil
+	}
+	return remaining.Float64, true, nil
+}
+
+// RollingWindowBudget reports one key's rolling 5-hour budget window
+// at the given instant: the window's cap and the priced spend inside
+// it.
+//
+// It is the window the banked-reset redemption reads: the remainder of
+// the window that ended at the provider's session-limit reset is what
+// the new window inherits. A key with no budget row reports a zero
+// cap — there is nothing to bank.
+func (l *Ledger) RollingWindowBudget(ctx context.Context, keyID string, at time.Time) (limitUSD, spentUSD float64, err error) {
+	st, err := l.KeyBudgetStatus(ctx, keyID, at)
+	if err != nil {
+		return 0, 0, fmt.Errorf("ledger: rolling window budget: %w", err)
+	}
+	return st.LimitUSD, st.SpentUSD, nil
+}

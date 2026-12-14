@@ -207,6 +207,9 @@ func (e *Engine) learnRateLimitError(att Attempt, err error) {
 		// session-limit reset; recording it excludes the credential
 		// until the instant the upstream itself named.
 		e.recordSessionLimit(att, rlErr.Signals)
+		// A10: the same reset banks the old window's unused
+		// remainder, so it can be redeemed once the reset passes.
+		e.recordBankedReset(att, rlErr.Signals)
 	}
 }
 

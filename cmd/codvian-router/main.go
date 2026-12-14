@@ -1485,6 +1485,11 @@ func (s *configProviderStore) Save(cfgs []provider.ProviderConfig) error {
 // request.
 type ledgerAdapter struct {
 	w *ledger.AsyncWriter
+	// l is the ledger behind the async writer. The banked-reset claim
+	// rides it directly: a session-limit reset is rare (one per
+	// reset), and the claim must be durable when the request
+	// returns — the batch writer would delay it.
+	l *ledger.Ledger
 }
 
 // RecordAttemptForKey records one attempt against the gateway key
@@ -1672,6 +1677,32 @@ func (a *ledgerAdapter) RecordShared(providerName, model string, ok bool, latenc
 		return
 	}
 	a.w.RecordShared(providerName, model, ok, latencyMs)
+}
+
+// ClaimBankedReset records the durable banked-reset claim when a
+// subscription session limit resets (router.bankedResetClaimer): the
+// unused remainder of the old window is banked, so a banked reset is
+// actually redeemed.
+//
+// The write is synchronous on purpose: a session-limit reset is rare,
+// and the claim must be durable when the request returns — the batch
+// writer would delay it. A ledger without one records nothing (the
+// path stays closed, never faked).
+func (a *ledgerAdapter) ClaimBankedReset(ctx context.Context, providerID, keyID string, limitUSD, unusedRemainderUSD float64, resetAt time.Time) (claimed float64, recorded bool, err error) {
+	if a == nil || a.l == nil {
+		return 0, false, nil
+	}
+	return a.l.ClaimBankedReset(ctx, providerID, keyID, limitUSD, unusedRemainderUSD, resetAt)
+}
+
+// RollingWindowBudget reads the gateway key's rolling 5-hour budget
+// window (router.bankedResetClaimer): the cap and the spend inside
+// the window, so the banked remainder is the window's unused part.
+func (a *ledgerAdapter) RollingWindowBudget(ctx context.Context, keyID string, at time.Time) (limitUSD, spentUSD float64, err error) {
+	if a == nil || a.l == nil {
+		return 0, 0, nil
+	}
+	return a.l.RollingWindowBudget(ctx, keyID, at)
 }
 
 // stack is the fully wired router: config, vault, ledger, registry,
@@ -5060,7 +5091,7 @@ func openStack(opts options) (*stack, error) {
 		return float64(promptTokens)*in/1e6 + float64(completionTokens)*out/1e6
 	}
 	asyncLed := ledger.NewAsyncWriter(led, ledgerPrices, ledger.AsyncWriterConfig{})
-	engine = router.NewEngine(clients, &ledgerAdapter{w: asyncLed}, engCfg)
+	engine = router.NewEngine(clients, &ledgerAdapter{w: asyncLed, l: led}, engCfg)
 	// G11: install the subscription session-limit tracker on the
 	// engine that actually serves. A plan-limit response from an OAuth
 	// coding credential then records the reset the upstream named, the
