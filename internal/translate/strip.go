@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
+	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/wire"
 )
 
@@ -260,13 +262,18 @@ func clampReasoningEffort(effort, cap string) string {
 	return effort
 }
 
-// maxOutputByModel is the router-declared maximum output tokens per model.
-// MaxOutputLookup consults it, which makes the StripCanonical max_tokens
-// clamp live on the production stripping path (translateRequest -> StripCanonical);
+// modelMaxima holds the router-declared maximum output tokens per
+// named model: the declared ceilings the old hardcoded map carried,
+// keyed by model ID. Values are router-declared maxima for the models
+// they name (documented wire defaults / documented maxima); nothing
+// here is invented for a model the router does not name.
 //
-// a model with no entry has no looked-up maximum, so limits are never
-// invented for it (limits are never invented is the clamp contract).
-var maxOutputByModel = map[string]int{
+// The clamp itself is now catalog-driven: maxOutputForModel reports
+// a looked-up maximum only for models catalog.All() lists as served
+// by some provider (their static model lists). Models unknown to the
+// catalog — and models no catalogued provider serves — are never
+// clamped: limits are never invented for an unknown model.
+var modelMaxima = map[string]int{
 	"claude-3-opus":     4096,
 	"claude-3-sonnet":   4096,
 	"claude-3-haiku":    4096,
@@ -289,8 +296,39 @@ var maxOutputByModel = map[string]int{
 	"o1":                32768,
 }
 
+// knownModels is the lazily built set of model IDs the catalog lists
+// under some provider's static models. It is the catalog-driven
+// eligibility gate for the max-output clamp.
+var knownModels struct {
+	once sync.Once
+	set  map[string]bool
+}
+
+// knownModelSet builds the catalog model set once: every model ID in
+// every catalogued provider's static model list (catalog.All()).
+func knownModelSet() map[string]bool {
+	knownModels.once.Do(func() {
+		set := make(map[string]bool)
+		for _, p := range catalog.All() {
+			for _, m := range p.Models {
+				set[m] = true
+			}
+		}
+		knownModels.set = set
+	})
+	return knownModels.set
+}
+
+// maxOutputForModel is the catalog-driven max-output lookup. It
+// reports a looked-up maximum only for models the catalog lists as
+// served by some provider; everything else returns ok = false and
+// StripCanonical leaves max_tokens untouched (limits are never
+// invented).
 func maxOutputForModel(model string) (int, bool) {
-	max, ok := maxOutputByModel[model]
+	if !knownModelSet()[model] {
+		return 0, false
+	}
+	max, ok := modelMaxima[model]
 	return max, ok
 }
 
