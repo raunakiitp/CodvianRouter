@@ -56,6 +56,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/raunakiitp/codvian-router/internal/translate"
 	"io"
 	"net/http"
 	"strconv"
@@ -1093,13 +1094,15 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "response not found: "+req.PreviousResponseID)
 			return
 		}
-		if err := json.Unmarshal(rec.TranscriptJSON, &base); err != nil {
+		restored, rErr := translate.RestoreToolHistory(s.responses, req.PreviousResponseID, s.callerKeyID(r))
+		if rErr != nil {
 			// A stored transcript that cannot decode is a
 			// server-side corruption, never the client's fault
 			// to work around: fail honestly, 500.
 			writeServerError(w, http.StatusInternalServerError, "stored response transcript is unreadable")
 			return
 		}
+		base = providerMessagesFromWire(restored)
 		pin = rec.ProviderID
 	}
 
