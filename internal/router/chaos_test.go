@@ -123,25 +123,45 @@ func TestChaosSingleProviderOutage(t *testing.T) {
 // TestChaosHedgeCutsP99 is the M4 exit gate, part 2: a 500 ms slow
 // first provider with a fast second — hedging at 150 ms must cut
 // p99 by >= 50% versus no hedge.
+//
+// The whole gate runs on the engine's clock seam (see clock.go): the
+// hedge timer and the slow provider's release are fake-clock timers,
+// so the run costs no wall time and the measured latencies are exact
+// (500 ms unhedged, 150 ms hedged). A wall-clock version of this gate
+// spent 12 s of suite time and drifted with the load on the machine,
+// which is what pushed mutants over the mutation gate's 60 s timeout.
 func TestChaosHedgeCutsP99(t *testing.T) {
 	ctx := context.Background()
 	const n = 20
-	slowFn := func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
-		select {
-		case <-time.After(500 * time.Millisecond):
-			return &provider.ChatResponse{Content: "slow"}, nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
+	const slowDelay = 500 * time.Millisecond
 	run := func(hedge time.Duration) []time.Duration {
+		clk, waits, seam := newFakeClockSeam()
+		var release chan struct{}
+		slowFn := func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+			select {
+			case <-release:
+				return &provider.ChatResponse{Content: "slow"}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 		eng := NewEngine(map[string]provider.Client{
 			"slow": &fakeClient{chatFn: slowFn},
 			"fast": okClient("fast"),
 		}, nil, Config{HedgeDelay: hedge})
+		eng.clock = seam
+		driveFakeClock(t, clk)
 		var lat []time.Duration
 		for i := 0; i < n; i++ {
-			start := time.Now()
+			release = make(chan struct{})
+			if hedge <= 0 {
+				// No hedge: the slow provider is the only answer, so
+				// the test releases it after the slow delay. The
+				// timer is armed before the request, so the release
+				// deadline is known before the engine arms anything.
+				clk.afterFunc(slowDelay, func() { close(release) })
+			}
+			start := clk.now()
 			resp, _, err := eng.ChatWithChain(ctx, chainFor("slow", "fast"), coolReq("m"))
 			if err != nil {
 				t.Fatalf("hedge run (delay %v) req %d: %v", hedge, i, err)
@@ -149,7 +169,20 @@ func TestChaosHedgeCutsP99(t *testing.T) {
 			if resp.Content != "fast" && hedge > 0 {
 				t.Fatalf("hedged req %d served by %q, want the fast hedge winner", i, resp.Content)
 			}
-			lat = append(lat, time.Since(start))
+			lat = append(lat, clk.now().Sub(start))
+		}
+		if hedge > 0 {
+			// The hedge fired exactly at the configured delay, once
+			// per request.
+			got := waits.all()
+			if len(got) != n {
+				t.Fatalf("engine waits = %d, want one hedge timer per request (%d)", len(got), n)
+			}
+			for i, d := range got {
+				if d != hedge {
+					t.Fatalf("engine wait %d = %v, want the %v hedge delay", i, d, hedge)
+				}
+			}
 		}
 		return lat
 	}
