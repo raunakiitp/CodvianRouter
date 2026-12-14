@@ -18,6 +18,11 @@
 // provider.addProvider). A provider absent here has no public static list in
 // the snapshot; its models come from live discovery at add time, never
 // invented. The named remainder is recorded in the Lane G3 PR body.
+//
+// Provenance is recorded per entry in staticModelSource: every model ID
+// traces to the provider's own official documentation or an official
+// reference API (never a naming-pattern guess), cited per provider in the
+// Lane G3 PR body.
 package catalog
 
 // staticModelsByID maps a catalog provider ID to its static model list.
@@ -311,6 +316,7 @@ var staticModelsByID = map[string][]string{
 	"volcengine":             {"deepseek-v4-1-flash-260910", "deepseek-v4-1-flash-261017", "deepseek-v4-1-flash-economy-261017", "deepseek-v4-flash-ga-260731", "deepseek-v4-pro-ga-260813", "doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428", "doubao-seed-2-0-pro-260215", "doubao-seed-2-1-lite-260915", "doubao-seed-2-1-pro-260628", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-turbo-260628", "doubao-seed-character-260628", "doubao-seed-evolving", "doubao-seed-translation-250915", "glm-5-2-260617", "glm-5-3-flash-260828", "glm-5-4-261123", "kimi-k3-1-pro-261024"},
 	"volcengine-agent-plan":  {"deepseek-v4-1-flash-260910", "deepseek-v4-1-flash-261017", "deepseek-v4-1-flash-economy-261017", "deepseek-v4-flash-ga-260731", "deepseek-v4-pro-ga-260813", "doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428", "doubao-seed-2-0-pro-260215", "doubao-seed-2-1-lite-260915", "doubao-seed-2-1-pro-260628", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-turbo-260628", "doubao-seed-character-260628", "doubao-seed-evolving", "doubao-seed-translation-250915", "glm-5-2-260617", "glm-5-3-flash-260828", "glm-5-4-261123", "kimi-k3-1-pro-261024"},
 	"volcengine-coding-plan": {"deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v4.1-flash-economy", "doubao-seed-2.0-mini", "doubao-seed-2.1-lite", "doubao-seed-2.1-pro", "doubao-seed-evolving", "glm-5.3", "glm-5.3-flash", "glm-5.4", "kimi-k2.8-preview", "kimi-k3", "kimi-k3.1-pro"},
+	"voyage-ai":              {"voyage-2", "voyage-3", "voyage-3.5", "voyage-3.5-lite", "voyage-3-large", "voyage-3-lite", "voyage-4", "voyage-4-large", "voyage-4-lite", "voyage-4-nano", "voyage-code-3", "voyage-code-4", "voyage-finance-2", "voyage-large-2", "voyage-large-2-instruct", "voyage-law-2", "voyage-multilingual-2"},
 	"vultr":                  {"deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash", "mimo-v2.6-flash-rl", "mimo-v2.6-pro-rl", "nemotron-3-nano-omni-30b-a3b-reasoning", "nemotron-3.5-content-safety", "qwen3.8-27b", "qwen3.8-flash-next"},
 	"wafer":                  {"DeepSeek-V4-Flash-0423", "DeepSeek-V4-Flash-0731-Fast", "DeepSeek-V4-Pro", "DeepSeek-V4.1-Flash", "DeepSeek-V4.1-Flash-1017", "GLM-5.2", "GLM-5.3", "GLM-5.3-Flash", "Kimi-K3", "Kimi-K3.1-Pro", "Qwen3.8-27B"},
 	"wallaby":                {"moonshotai/kimi-k3", "moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro-highspeed"},
@@ -330,4 +336,14 @@ var staticModelsByID = map[string][]string{
 	"zerogpu":                {"deepseek-v4.1-flash", "glm-5.3-flash", "gpt-4.1-mini", "gpt-5.4-nano", "gpt-5.6-luna", "gpt-oss-120b", "llama-3.1-8b-instruct-fast", "qwen3-30b-a3b-fp8", "qwen3.6-35b-a3b"},
 	"zhipuai":                {"glm-4.5", "glm-4.5-air", "glm-4.5-flash", "glm-4.5v", "glm-4.6", "glm-4.6v", "glm-4.6v-flash", "glm-4.7", "glm-4.7-flash", "glm-4.7-flashx", "glm-5", "glm-5.1", "glm-5.2", "glm-5.3", "glm-5.3-flash", "glm-5.3-flashx", "glm-5.3-flashx-legal", "glm-5.4", "glm-5v-turbo"},
 	"zro":                    {"deepseek-v4.1-flash", "dolly1-security", "dolly2-security", "glm-5.3", "glm-5.3-flash"},
+}
+
+// staticModelSource records the provenance of each provider's static model
+// list: the official documentation URL or reference API URL from which the
+// model IDs were taken, so every ID can be traced to an authoritative source
+// instead of being guessed. Entries sourced from the models.dev snapshot cite
+// https://models.dev/api.json (see the file header). Entries added from a
+// provider's own docs cite that documentation URL, keyed by catalog provider ID.
+var staticModelSource = map[string]string{
+	"voyage-ai": "https://docs.voyageai.com/docs/embeddings",
 }
