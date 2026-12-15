@@ -93,3 +93,20 @@ func TestOpenStackCallsBuildQuotaFetchers(t *testing.T) {
 		t.Fatal("openStack no longer calls buildQuotaFetchers: the live quota fetchers would never reach the quota service")
 	}
 }
+
+// TestBuildQuotaFetchersKeyLessProviders: a provider whose usage
+// endpoint needs no credential is built with a nil key, and a disabled
+// provider gets no fetcher at all.
+func TestBuildQuotaFetchersKeyLessProviders(t *testing.T) {
+	providers := []*provider.Provider{
+		{ID: "xkiro", BaseURL: "https://api.xkiro.com/v1", Enabled: true},
+		{ID: "disabled-provider", BaseURL: "https://api.example.test/v1", Enabled: false},
+	}
+	fetchers := buildQuotaFetchers(providers, nil)
+	if _, ok := fetchers["xkiro"]; !ok {
+		t.Fatalf("buildQuotaFetchers with nil keyFor built no fetcher for xkiro")
+	}
+	if _, ok := fetchers["disabled-provider"]; ok {
+		t.Errorf("buildQuotaFetchers built a fetcher for a disabled provider")
+	}
+}

@@ -28,6 +28,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
+	"github.com/raunakiitp/codvian-router/internal/provider"
 )
 
 // g35ViewNames are the fourteen views in nav order (ten G35 + four D9).
@@ -620,21 +621,21 @@ func TestG35RadarView(t *testing.T) {
 	seed := func(ok bool, completion int) {
 		t.Helper()
 		if _, err := led.RecordUsage(context.Background(), ledger.Usage{
-			GatewayKeyID:    "d9-k1",
-			Provider:        "d9-prov",
-			Model:           "d9-model",
-			PromptTokens:    10,
+			GatewayKeyID:     "d9-k1",
+			Provider:         "d9-prov",
+			Model:            "d9-model",
+			PromptTokens:     10,
 			CompletionTokens: completion,
-			TotalTokens:     10 + completion,
-			SplitKnown:      true,
-			OK:              ok,
+			TotalTokens:      10 + completion,
+			SplitKnown:       true,
+			OK:               ok,
 		}, prices); err != nil {
 			t.Fatalf("RecordUsage: %v", err)
 		}
 	}
-	seed(true, 1000)          // this hour: 1 OK, 1k tokens
-	seed(false, 500)          // same hour: 1 error
-	seed(true, 2000)          // next hour: 1 OK, 2k tokens
+	seed(true, 1000) // this hour: 1 OK, 1k tokens
+	seed(false, 500) // same hour: 1 error
+	seed(true, 2000) // next hour: 1 OK, 2k tokens
 
 	feed := g35GetFeed(t, srv, "/dashboard/radar")
 	if feed["has_events"] != true {
@@ -782,5 +783,90 @@ func TestG35ViewsNoCrossViewPlaceholder(t *testing.T) {
 	}
 	if got := strings.Count(body, `id="view-`); got < 52 {
 		t.Errorf("served dashboard has %d view sections, want at least 52 (38 pre-G35 + 10 G35 + 4 D9)", got)
+	}
+}
+
+// g35FakeProviderLister feeds DashboardProviders() from a fixed slice,
+// so the dashboard's provider-fed paths can be tested without a full
+// provider registry.
+type g35FakeProviderLister []provider.DashboardProvider
+
+func (l g35FakeProviderLister) DashboardProviders() []provider.DashboardProvider {
+	return l
+}
+
+// TestG35MediaProvidersViewLiveState: with a provider registry wired,
+// the catalog's media-category providers read connected=true from the
+// live registry state instead of the honest false default.
+func TestG35MediaProvidersViewLiveState(t *testing.T) {
+	lister := g35FakeProviderLister{
+		{ID: "deepgram", Name: "Deepgram", Verification: "verified", Enabled: true},
+		{ID: "perplexity-search", Name: "Perplexity Search", Verification: "verified", Enabled: true},
+		// Same display name, different id: the catalog row matches on
+		// name, not id — the live[name] arm of the join.
+		{ID: "d9-alias", Name: "Perplexity Search", Verification: "verified", Enabled: true},
+	}
+	srv := newTestServer(t, &fakeEngine{}, WithDashboardProviders(lister))
+	feed := g35GetFeed(t, srv, "/dashboard/media-providers")
+	providers, ok := feed["providers"].([]any)
+	if !ok {
+		t.Fatal("providers missing from media-providers feed")
+	}
+	byID := map[string]map[string]any{}
+	for _, p := range providers {
+		m, _ := p.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	for _, id := range []string{"deepgram", "perplexity-search"} {
+		m, ok := byID[id]
+		if !ok {
+			t.Errorf("media-providers feed missing catalog provider %q", id)
+			continue
+		}
+		if m["connected"] != true {
+			t.Errorf("media-providers %s connected = %v, want true (registry wired)", id, m["connected"])
+		}
+	}
+	if got := g35Count(t, feed, "total"); got != float64(len(providers)) {
+		t.Errorf("total = %v, want %d", got, len(providers))
+	}
+}
+
+// TestG35DashboardViewsMethodNotAllowed: every D9 view answers 405 to
+// non-GET methods — the method guard on each new surface is exercised.
+func TestG35DashboardViewsMethodNotAllowed(t *testing.T) {
+	srv := newTestServer(t, &fakeEngine{})
+	for _, view := range []string{"/dashboard/radar", "/dashboard/traffic-inspector", "/dashboard/agent-skills", "/dashboard/media-providers"} {
+		rec := doReq(t, srv, http.MethodPost, view, "{}", "test-key-123")
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s = %d, want 405", view, rec.Code)
+		}
+	}
+}
+
+// TestG35TrafficInspectorMalformedLine: a capture-ring line whose
+// status or latency is not numeric must not crash the inspector — the
+// parse falls back to zero and the line is still exported.
+func TestG35TrafficInspectorMalformedLine(t *testing.T) {
+	ring := NewAPILogRing(100)
+	ring.append("ts=2026-01-01T00:00:00Z method=GET path=/nope status=not-a-number latency_ms=not-a-number request_id=req-1")
+	srv := newTestServer(t, &fakeEngine{}, WithAPILogCapture(ring))
+	feed := g35GetFeed(t, srv, "/dashboard/traffic-inspector")
+	if feed["available"] != true {
+		t.Errorf("available = %v, want true", feed["available"])
+	}
+	lines, _ := feed["lines"].([]any)
+	if len(lines) != 1 {
+		t.Fatalf("lines = %d, want 1", len(lines))
+	}
+	m, _ := lines[0].(map[string]any)
+	if p, _ := m["path"].(string); p != "/nope" {
+		t.Errorf("path = %q, want /nope", p)
+	}
+	if st, ok := m["status"].(float64); !ok || st != 0 {
+		t.Errorf("status = %v (unparseable status must read 0), want 0", m["status"])
+	}
+	if lt, ok := m["latency_ms"].(float64); !ok || lt != 0 {
+		t.Errorf("latency_ms = %v (unparseable latency must read 0), want 0", m["latency_ms"])
 	}
 }
