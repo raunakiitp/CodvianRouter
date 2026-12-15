@@ -193,7 +193,7 @@ flowchart LR
     B --> R[Routing engine]
     R --> P1[Provider A]
     R --> P2[Provider B]
-    R --> P3[Provider C / 607 catalog entries]
+    R --> P3[Provider C / 648 catalog entries]
     B --> L[(Local SQLite ledger)]
     B --> D[Local dashboard]
     B --> M[MCP / A2A for agents]
@@ -262,13 +262,13 @@ Routing behaviour is pinned by tests across `internal/router`,
 
 The catalog is data, and it is explicit about what each entry can do:
 
-| Metric | Count (audit 2026-11-21; A1 base-URL batches 1-17, 2026-11-27) |
+| Metric | Count (re-measured from `internal/catalog.All()` at this commit; 7 retired) |
 |---|---|
-| Active catalog entries | **607** (7 retired — the retired inference service by owner decision plus the Item-6 anyscale/kluster shutdown retirements, 2026-11-27) |
-| With a base URL the router can call | **487** (473 routable + 14 template-only) |
-| Metadata-only (no base URL) | **120** |
-| Docs-verified | 177 (catalog.All() entries with Verification==VerificationDocs, per internal/catalog/verified.go; standalone verifiedProviders list = 150) |
-| By category | api-key 473 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
+| Active catalog entries | **648** (7 retired — the retired inference service by owner decision plus the Item-6 anyscale/kluster shutdown retirements, 2026-11-27) |
+| With a base URL the router can call | **567** (553 routable + 14 template-only) |
+| Metadata-only (no base URL) | **81** |
+| Docs-verified | **213** (catalog.All() entries with Verification==VerificationDocs, per internal/catalog/CountByVerification) |
+| By category | api-key 514 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
 
 The ten no-auth entries carry their connection mechanisms in
 `internal/noauth` — keyless endpoints with the provider's own
@@ -957,7 +957,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **74 packages with tests** (of **76** packages), **6,409 test functions** (6409 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **74 packages with tests** (of **76** packages), **6,410 test functions** (6410 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
