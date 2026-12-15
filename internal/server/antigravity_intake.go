@@ -159,9 +159,17 @@ func (s *Server) handleAntigravityIntakeStream(w http.ResponseWriter, r *http.Re
 	// handleChatStream writes OpenAI SSE to us, and we translate each
 	// event to Antigravity SSE and forward to the real writer with
 	// per-event flush.
+	// Honest degradation: a non-Flusher ResponseWriter (e.g. an
+	// httptest recorder) must not take the handler down with a
+	// failed type assertion. Per-event flush is a best-effort
+	// optimisation; without it events still arrive, just buffered.
+	var flusher http.Flusher
+	if f, ok := w.(http.Flusher); ok {
+		flusher = f
+	}
 	aw := &antigravityStreamWriter{
 		ResponseWriter: w,
-		flusher:        w.(http.Flusher),
+		flusher:        flusher,
 		emitted:        false,
 	}
 	s.handleChatCompletions(aw, inner)
