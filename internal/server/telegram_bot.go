@@ -291,6 +291,11 @@ func (s *Server) loadSessionsLocked() {
 		snap.Turns = map[int64][]telegramTurn{}
 	}
 	s.telegramTurns = snap.Turns
+	// The snapshot's sequence counter is part of the loaded state: a
+	// restarted process continues that counter instead of restarting
+	// it at 1, so a later snapshot is never confused with an earlier
+	// one.
+	s.telegramSessionsSeq = snap.Seq
 }
 
 // telegramSessionSnapshot is the on-disk shape of committed sessions:
@@ -319,7 +324,12 @@ func (s *Server) telegramCommitTurn(chatID int64, userText, reply string) {
 		turns = append([]telegramTurn(nil), turns[over:]...)
 	}
 	s.telegramTurns[chatID] = turns
-	_ = s.saveSessionsLocked()
+	// A failed durable save is reported, never swallowed: the turn is
+	// committed in memory, but the operator has to see that the
+	// session file could not be written.
+	if err := s.saveSessionsLocked(); err != nil {
+		s.logger.Printf("telegram: could not persist sessions to %s: %v", s.telegramSessionsPath, err)
+	}
 }
 
 // saveSessionsLocked writes the current session map atomically to the

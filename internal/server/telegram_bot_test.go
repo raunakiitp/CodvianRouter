@@ -19,11 +19,13 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -592,5 +594,127 @@ func TestTelegramSessionRestart(t *testing.T) {
 	// The reply was delivered to the same chat.
 	if chatIDs, texts := spy.deliveries(); len(chatIDs) != 2 || len(texts) != 2 || chatIDs[1] != 4242 || texts[1] != "hello back" {
 		t.Fatalf("restart deliveries = %v / %q, want two deliveries to chat 4242", chatIDs, texts)
+	}
+}
+
+// ---- Save-failure logging (correction round) ----
+//
+// A session that cannot be persisted must be reported, not swallowed:
+// the turn is committed in memory, but the operator has to see that
+// the durable copy failed. The test drives the PRODUCTION Telegram
+// path (webhook → chat path → delivery → commit) with a session path
+// that cannot be written, and asserts the failure reaches the log.
+//
+// Bite proof: neuter the error handling in telegramCommitTurn (the
+// `_ = s.saveSessionsLocked()` swallow) → this test FAILS; restore it
+// → this test PASSES.
+func TestTelegramSessionSaveFailureLogged(t *testing.T) {
+	spy := &telegramBotAPISpy{}
+	botAPI := spy.server(t)
+	defer botAPI.Close()
+
+	// A regular file where the sessions directory should be: the
+	// atomic save cannot create its directory, so the write fails
+	// for a reason no test seam controls.
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocked")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
+		t.Fatalf("writing blocker file: %v", err)
+	}
+	sessionsPath := filepath.Join(blocker, "telegram-sessions.json")
+
+	var logBuf bytes.Buffer
+	eng := &telegramCaptureEngine{fakeEngine: fakeEngine{chatResp: provider.ChatResponse{Content: "hello back"}}}
+	srv := newTestServer(t, eng,
+		WithConfig(telegramBotTestConfig(t, botAPI.URL, true)),
+		WithStaticKeys("test-key-123"),
+		WithTelegramSessionsPath(sessionsPath),
+		WithLogger(log.New(&logBuf, "", 0)),
+	)
+
+	rec := postTelegramUpdate(t, srv, "g32-webhook-secret", telegramTextUpdate(200, 4242, "hello"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update: status %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var ack struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("response is not JSON: %v (body %s)", err, rec.Body.String())
+	}
+	if ack.Status != "replied" {
+		t.Fatalf("status = %q, want \"replied\" (body %s)", ack.Status, rec.Body.String())
+	}
+
+	// The durable save failed — the failure must be LOGGED, never
+	// swallowed by the caller.
+	logged := logBuf.String()
+	if !strings.Contains(logged, "could not persist sessions") {
+		t.Errorf("session save failure was not logged (log: %q)", logged)
+	}
+	// The line names the session file it could not write (the path's
+	// own directory may be redacted by the log redactor).
+	if !strings.Contains(logged, "telegram-sessions.json") {
+		t.Errorf("logged save failure does not name the session file (log: %q)", logged)
+	}
+}
+
+// ---- Sequence counter restored on load (correction round) ----
+//
+// The persisted snapshot carries a sequence counter. A restarted
+// process must continue that counter, not restart it at 1 — otherwise
+// a later snapshot is indistinguishable from an earlier one.
+//
+// Bite proof: remove the counter restore from loadSessionsLocked →
+// this test FAILS; restore it → this test PASSES.
+func TestTelegramSessionSeqRestoredOnLoad(t *testing.T) {
+	spy := &telegramBotAPISpy{}
+	botAPI := spy.server(t)
+	defer botAPI.Close()
+
+	// A snapshot written by a previous process: it carries the
+	// counter that process reached.
+	dir := t.TempDir()
+	sessionsPath := filepath.Join(dir, "telegram-sessions.json")
+	seed := `{"turns":{"4242":[{"role":"user","content":"hello"},{"role":"assistant","content":"hello back"}]},"seq":41}`
+	if err := os.WriteFile(sessionsPath, []byte(seed), 0o600); err != nil {
+		t.Fatalf("writing the seed session file: %v", err)
+	}
+
+	eng := &telegramCaptureEngine{fakeEngine: fakeEngine{chatResp: provider.ChatResponse{Content: "hello back"}}}
+	srv := newTestServer(t, eng,
+		WithConfig(telegramBotTestConfig(t, botAPI.URL, true)),
+		WithStaticKeys("test-key-123"),
+		WithTelegramSessionsPath(sessionsPath),
+	)
+
+	// One committed turn through the production path: the snapshot is
+	// rewritten, so the counter it carries is the loaded one + 1.
+	rec := postTelegramUpdate(t, srv, "g32-webhook-secret", telegramTextUpdate(300, 4242, "and then?"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update: status %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var ack struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("response is not JSON: %v (body %s)", err, rec.Body.String())
+	}
+	if ack.Status != "replied" {
+		t.Fatalf("status = %q, want \"replied\" (body %s)", ack.Status, rec.Body.String())
+	}
+
+	b, err := os.ReadFile(sessionsPath)
+	if err != nil {
+		t.Fatalf("reading the rewritten session file: %v", err)
+	}
+	var snap struct {
+		Seq uint64 `json:"seq"`
+	}
+	if err := json.Unmarshal(b, &snap); err != nil {
+		t.Fatalf("decoding the rewritten session file: %v (body %s)", err, b)
+	}
+	if snap.Seq != 42 {
+		t.Fatalf("session seq = %d, want 42 (the loaded counter 41 must continue, not restart at 1)", snap.Seq)
 	}
 }
