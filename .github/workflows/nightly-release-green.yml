@@ -49,15 +49,41 @@ jobs:
         # release pipeline itself installs syft and GoReleaser's SBOM
         # step shells out to syft, so this sweep exercises the local
         # fallback path, not the release pipeline's syft path.
+        # The SBOM is validated as CycloneDX 1.6 shape — required fields
+        # bomFormat, specVersion, version, components — not merely as
+        # well-formed JSON: {"foo":1} is valid JSON and is not an SBOM.
         run: |
           go run ./cmd/release-sbom --version 0.0.0-dev --out /tmp/sbom.cyclonedx.json
-          python3 -m json.tool /tmp/sbom.cyclonedx.json >/dev/null
-          echo "SBOM generated and valid JSON"
+          python3 - <<'EOF'
+          import json, sys
+          with open("/tmp/sbom.cyclonedx.json") as f:
+              sbom = json.load(f)
+          for field in ("bomFormat", "specVersion", "version", "components"):
+              if field not in sbom:
+                  print(f"FAIL: SBOM is valid JSON but missing required field {field}", file=sys.stderr)
+                  sys.exit(1)
+          if sbom["bomFormat"] != "CycloneDX":
+              print(f"FAIL: SBOM bomFormat is {sbom['bomFormat']!r}, want CycloneDX", file=sys.stderr)
+              sys.exit(1)
+          if not sbom["specVersion"]:
+              print("FAIL: SBOM specVersion is empty", file=sys.stderr)
+              sys.exit(1)
+          if not isinstance(sbom["components"], list):
+              print("FAIL: SBOM components is not a list", file=sys.stderr)
+              sys.exit(1)
+          print("SBOM generated and valid CycloneDX shape (bomFormat, specVersion, version, components)")
+          EOF
 
       - name: Validate every workflow action pin resolves to a real commit
         # scripts/verify-action-pins.sh checks every `uses:` pin in
         # .github/workflows is a full 40-char SHA that resolves via the
         # GitHub API — a green sweep means no drifted or unpinned actions.
+        env:
+          # gh reads GH_TOKEN; supplying the run token makes
+          # verify-action-pins.sh resolve every pin against the GitHub API
+          # (its documented full check) instead of skipping. Without it a
+          # fabricated 40-hex SHA is SKIPPED and passes (bite-proven).
+          GH_TOKEN: ${{ github.token }}
         run: bash scripts/verify-action-pins.sh
 
       - name: Build the router binary (release build path)
