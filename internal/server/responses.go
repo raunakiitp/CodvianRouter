@@ -1668,6 +1668,16 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 	fcOutputIndex := map[int]int{}
 	outputIndex := 0 // message item is 0; function calls follow
 	itemAdded := false
+	// Reasoning item lifecycle: opened with response.output_item.added
+	// (type "reasoning") on the first reasoning summary delta, one
+	// response.reasoning_summary_text.delta per fragment, then
+	// response.reasoning_summary_text.done + response.output_item.done
+	// when the stream ends. Reasoning is never folded into full text.
+	var (
+		reasoningAdded  bool
+		reasoningItemID string
+		reasoningIdx    int
+	)
 	decisionSet := false
 
 	// Stream redaction (B3-26 / :798): the Responses stream
@@ -1723,11 +1733,34 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		// Reasoning summary deltas are emitted outbound as
 		// response.reasoning_summary_text.delta events, display
 		// text that is never folded into the reassembled text.
+		// The reasoning output item's lifecycle:
+		// response.output_item.added (type "reasoning") on the first
+		// delta, one response.reasoning_summary_text.delta per
+		// fragment, response.reasoning_summary_text.done and
+		// response.output_item.done when the stream ends.
 		if chunk.Reasoning != "" {
+			if !reasoningAdded {
+				reasoningAdded = true
+				outputIndex++
+				reasoningIdx = outputIndex
+				reasoningItemID = newFunctionCallID()
+				if err := writeEvent("response.output_item.added", map[string]any{
+					"type":         "response.output_item.added",
+					"output_index": reasoningIdx,
+					"item": map[string]any{
+						"type":    "reasoning",
+						"id":      reasoningItemID,
+						"status":  "in_progress",
+						"summary": []any{},
+					},
+				}); err != nil {
+					return err
+				}
+			}
 			if err := writeEvent("response.reasoning_summary_text.delta", map[string]any{
 				"type":          "response.reasoning_summary_text.delta",
-				"item_id":       msgID,
-				"output_index":  0,
+				"item_id":       reasoningItemID,
+				"output_index":  reasoningIdx,
 				"summary_index": 0,
 				"delta":         chunk.Reasoning,
 			}); err != nil {
@@ -1946,6 +1979,28 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		}
 		full.WriteString(tail)
 		sent.WriteString(tail)
+	}
+	// Close the reasoning output item: summary done, then item done.
+	if reasoningAdded {
+		if err := writeEvent("response.reasoning_summary_text.done", map[string]any{
+			"type":          "response.reasoning_summary_text.done",
+			"item_id":       reasoningItemID,
+			"output_index":  reasoningIdx,
+			"summary_index": 0,
+		}); err != nil {
+			return err
+		}
+		if err := writeEvent("response.output_item.done", map[string]any{
+			"type":         "response.output_item.done",
+			"output_index": reasoningIdx,
+			"item": map[string]any{
+				"type":   "reasoning",
+				"id":     reasoningItemID,
+				"status": "completed",
+			},
+		}); err != nil {
+			return err
+		}
 	}
 	if err := writeEvent("response.output_text.done", map[string]any{
 		"type": "response.output_text.done", "item_id": msgID,

@@ -3,8 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -878,38 +882,145 @@ func TestResponsesStreamGuardAndBiteProof(t *testing.T) {
 		}
 	})
 
-	// Bite proof: neutralise the production emission sites and show the
-	// guard tests FAIL, then restore and show they PASS.
-	// We neutralise by making captureEngine emit empty reasoning/tool-call
-	// deltas — the guard tests above would fail because no events appear.
+	// Bite proof: neutralise the production emission/population sites and
+	// show the guard tests FAIL without them, then PASS once restored.
+	// Each bite edits the real production source (responses.go), runs the
+	// focused guard test through go test (real exit code), restores the
+	// source, and re-runs (real exit code). No test seam is neutralised —
+	// only production population code is.
 	t.Run("bite_proof_reasoning", func(t *testing.T) {
-		eng := &captureEngine{
-			// Neutralised: no reasoning deltas emitted.
-			resp: provider.ChatResponse{Content: "done", Model: "m"},
+		root := repoRoot(t)
+		path := filepath.Join(root, "internal", "server", "responses.go")
+		target := `if chunk.Reasoning != "" {`
+		neutral := `if false {`
+		orig, err := patchSource(t, path, target, neutral)
+		if err != nil {
+			t.Fatalf("neutralise reasoning emission: %v", err)
 		}
-		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
-		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", rec.Code)
+		defer func() {
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatalf("restore reasoning emission: %v", err)
+			}
+		}()
+		code, out := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/reasoning_summary_emitted")
+		if code == 0 {
+			t.Fatalf("bite proof failed: reasoning guard passed after neutralising production emission:\n%s", out)
 		}
-		body := rec.Body.String()
-		if strings.Contains(body, "event: response.reasoning_summary_text.delta") {
-			t.Fatal("bite proof failed: reasoning event still emitted after neutralisation")
+		t.Logf("reasoning guard FAILed with neutralised production (exit %d)", code)
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatalf("restore reasoning emission: %v", err)
 		}
+		code2, out2 := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/reasoning_summary_emitted")
+		if code2 != 0 {
+			t.Fatalf("bite proof failed: reasoning guard did not pass after restore (exit %d):\n%s", code2, out2)
+		}
+		t.Logf("reasoning guard PASSed with restored production (exit %d)", code2)
 	})
+
 	t.Run("bite_proof_custom_tool", func(t *testing.T) {
+		root := repoRoot(t)
+		path := filepath.Join(root, "internal", "server", "responses.go")
+		// Neutralise the custom-tool delta/done branch so
+		// response.custom_tool_call_input.* never fires.
+		target := `if tc.Type != "" && tc.Type != "function" {`
+		neutral := `if false {`
+		orig, err := patchSource(t, path, target, neutral)
+		if err != nil {
+			t.Fatalf("neutralise custom tool emission: %v", err)
+		}
+		defer func() {
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatalf("restore custom tool emission: %v", err)
+			}
+		}()
+		code, out := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/custom_tool_call_input_emitted")
+		if code == 0 {
+			t.Fatalf("bite proof failed: custom tool guard passed after neutralising production emission:\n%s", out)
+		}
+		t.Logf("custom tool guard FAILed with neutralised production (exit %d)", code)
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatalf("restore custom tool emission: %v", err)
+		}
+		code2, out2 := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/custom_tool_call_input_emitted")
+		if code2 != 0 {
+			t.Fatalf("bite proof failed: custom tool guard did not pass after restore (exit %d):\n%s", code2, out2)
+		}
+		t.Logf("custom tool guard PASSed with restored production (exit %d)", code2)
+	})
+
+	t.Run("reasoning_and_custom_tool_together", func(t *testing.T) {
 		eng := &captureEngine{
-			// Neutralised: no tool call deltas emitted.
-			resp: provider.ChatResponse{Content: "done", Model: "m"},
+			reasoningDeltas: []string{"checking the weather", " in Seattle"},
+			toolCallDeltas: []provider.ChunkToolCall{
+				{Index: 0, ID: "call_1", Type: "web_search", Name: "web_search", Arguments: `{"query`},
+				{Index: 0, ID: "call_1", Type: "web_search", Name: "web_search", Arguments: `\":\"Seattle\"}`},
+			},
+			resp: provider.ChatResponse{
+				Content:   "Here are the results",
+				Model:     "m",
+				ToolCalls: []provider.ToolCall{{ID: "call_1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"query":"Seattle"}`}}},
+			},
 		}
 		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
-		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"weather in Seattle","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
 		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", rec.Code)
+			t.Fatalf("stream create: status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
 		}
 		body := rec.Body.String()
-		if strings.Contains(body, "event: response.custom_tool_call_input.delta") {
-			t.Fatal("bite proof failed: custom_tool_call_input event still emitted after neutralisation")
+		for _, want := range []string{
+			"event: response.reasoning_summary_text.delta",
+			`"delta":"checking the weather"`,
+			"event: response.custom_tool_call_input.delta",
+			`"type":"web_search"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("stream body missing %q:\n%s", want, body)
+			}
+		}
+		// Reasoning must ride response.reasoning_summary_text.delta, never
+		// be folded into response.output_text.content.
+		for _, bad := range []string{
+			`event: response.output_text.delta` + "\n" + `data: {"type":"response.output_text.delta","delta":"checking the weather"}`,
+		} {
+			if strings.Contains(body, bad) {
+				t.Fatalf("reasoning leaked into output_text:\n%s", body)
+			}
 		}
 	})
+}
+
+// patchSource rewrites path by replacing old with new and returns the
+// original bytes. The caller restores them (typically via defer).
+func patchSource(t *testing.T, path, old, new string) (string, error) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	orig := string(b)
+	if !strings.Contains(orig, old) {
+		return orig, fmt.Errorf("bite target not found in %s", path)
+	}
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(orig, old, new)), 0o644); err != nil {
+		return orig, err
+	}
+	return orig, nil
+}
+
+// runFocusedTest runs one focused go test subtest and returns its exit code
+// and combined output. A non-zero exit means the subtest failed.
+func runFocusedTest(t *testing.T, root, subtest string) (int, []byte) {
+	t.Helper()
+	cmd := exec.Command("go", "test", "./internal/server/", "-run", subtest, "-count=1")
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else {
+			code = -1
+		}
+	}
+	return code, out
 }

@@ -83,6 +83,7 @@ const (
 type StreamEvent struct {
 	Delta        string
 	ToolCalls    []provider.ChunkToolCall
+	Reasoning    string
 	FinishReason string
 	Done         bool
 	Err          error
@@ -7111,6 +7112,7 @@ func (e *Engine) bridgeStream(ctx context.Context, att Attempt, client provider.
 			resp, err := cs.ChatStreamChunks(ctx, req, func(chunk provider.StreamChunk) error {
 				return send(StreamEvent{
 					Delta:        chunk.Content,
+					Reasoning:    chunk.Reasoning,
 					ToolCalls:    chunk.ToolCalls,
 					FinishReason: chunk.FinishReason,
 				})
@@ -8978,11 +8980,12 @@ func (e *Engine) chatStreamDrainChunks(ctx context.Context, chain []Attempt, req
 				}
 				continue
 			}
-			if ev.Delta == "" && len(ev.ToolCalls) == 0 && ev.FinishReason == "" {
+			if ev.Delta == "" && len(ev.ToolCalls) == 0 && ev.FinishReason == "" && ev.Reasoning == "" {
 				continue
 			}
 			chunk := provider.StreamChunk{
 				Content:      ev.Delta,
+				Reasoning:    ev.Reasoning,
 				ToolCalls:    ev.ToolCalls,
 				FinishReason: ev.FinishReason,
 			}
@@ -9025,7 +9028,7 @@ func (e *Engine) chatStreamDrainChunks(ctx context.Context, chain []Attempt, req
 				if dropped {
 					e.noteToolReplaysSuppressed(before - len(chunk.ToolCalls))
 				}
-				if chunk.Content == "" && len(chunk.ToolCalls) == 0 && chunk.FinishReason == "" {
+				if chunk.Content == "" && len(chunk.ToolCalls) == 0 && chunk.FinishReason == "" && chunk.Reasoning == "" {
 					continue
 				}
 			}

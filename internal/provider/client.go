@@ -2446,7 +2446,13 @@ func MergeToolCallDeltas(calls []ToolCall, deltas []ChunkToolCall) []ToolCall {
 		if d.ID != "" {
 			call.ID = d.ID
 		}
-		if call.Type == "" {
+		// Carry the tool kind from the wire ("function" for function
+		// tools, e.g. "web_search" for custom/built-in tools) instead of
+		// hardcoding it: a delta whose type never reaches the accumulator
+		// makes response.custom_tool_call_input.delta/.done impossible.
+		if d.Type != "" {
+			call.Type = d.Type
+		} else if call.Type == "" {
 			call.Type = "function"
 		}
 		if d.Name != "" {
@@ -2798,11 +2804,12 @@ func (c *openAIClient) ChatStreamChunks(ctx context.Context, req ChatRequest, on
 		if choice.Delta.ReasoningContent != "" {
 			reasoningBuf.WriteString(choice.Delta.ReasoningContent)
 		}
-		chunk := StreamChunk{Content: choice.Delta.Content, FinishReason: choice.FinishReason}
+		chunk := StreamChunk{Content: choice.Delta.Content, FinishReason: choice.FinishReason, Reasoning: choice.Delta.ReasoningContent}
 		for _, tc := range choice.Delta.ToolCalls {
 			chunk.ToolCalls = append(chunk.ToolCalls, ChunkToolCall{
 				Index:     tc.Index,
 				ID:        tc.ID,
+				Type:      tc.Type,
 				Name:      tc.Function.Name,
 				Arguments: tc.Function.Arguments,
 			})
@@ -2811,7 +2818,11 @@ func (c *openAIClient) ChatStreamChunks(ctx context.Context, req ChatRequest, on
 			u := chunkResp.usage()
 			chunk.Usage = &u
 		}
-		if chunk.Content == "" && len(chunk.ToolCalls) == 0 && chunk.FinishReason == "" && chunk.Usage == nil {
+		// A reasoning-only chunk (no content, no tool calls, no
+		// finish reason, no usage) is still a real chunk: the
+		// empty-chunk skip must not drop it, or a reasoning-only
+		// upstream stream never produces a reasoning delta.
+		if chunk.Content == "" && len(chunk.ToolCalls) == 0 && chunk.FinishReason == "" && chunk.Usage == nil && chunk.Reasoning == "" {
 			continue
 		}
 		if err := emit(chunk); err != nil {
