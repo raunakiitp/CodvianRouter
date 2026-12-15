@@ -197,3 +197,63 @@ func TestD1ManagementTokenRequiresAdminScope(t *testing.T) {
 		t.Fatalf("no key on GET /admin/management-tokens: status = %d, want 401", rec.Code)
 	}
 }
+
+// TestD1ManagementTokenBadRequests proves invalid bodies and bad methods
+// are refused before the ledger is touched.
+func TestD1ManagementTokenBadRequests(t *testing.T) {
+	s := newMTSetup(t)
+	srv := s.server(t)
+
+	// Invalid JSON → 400.
+	rec := mtCall(t, srv, http.MethodPost, "/admin/management-tokens", "{not json", s.raw)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid json: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// Missing name → 400.
+	rec = mtCall(t, srv, http.MethodPost, "/admin/management-tokens", `{"scopes":["chat"]}`, s.raw)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing name: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// PUT is not allowed on the collection → 405.
+	rec = mtCall(t, srv, http.MethodPut, "/admin/management-tokens", "", s.raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PUT collection: status = %d, want 405: %s", rec.Code, rec.Body.String())
+	}
+	// DELETE is not allowed on the collection → 405.
+	rec = mtCall(t, srv, http.MethodDelete, "/admin/management-tokens", "", s.raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE collection: status = %d, want 405: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestD1ManagementTokenGetUnknown proves GET on an unknown id is 404.
+func TestD1ManagementTokenGetUnknown(t *testing.T) {
+	s := newMTSetup(t)
+	srv := s.server(t)
+	rec := mtCall(t, srv, http.MethodGet, "/admin/management-tokens/no-such-mt-xyz", "", s.raw)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("get unknown: status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestD1ManagementTokenNoLedger proves the handler answers 503 when no
+// ledger is wired instead of inventing an empty list.
+func TestD1ManagementTokenNoLedger(t *testing.T) {
+	cfg := config.DefaultConfig(t.TempDir())
+	key, raw, err := config.IssueKey("test", []string{"admin"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AddGatewayKey(key); err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, &fakeEngine{}, WithConfig(cfg))
+	rec := mtCall(t, srv, http.MethodGet, "/admin/management-tokens", "", raw)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no ledger GET: status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+	rec = mtCall(t, srv, http.MethodPost, "/admin/management-tokens", `{"name":"n"}`, raw)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no ledger POST: status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+}

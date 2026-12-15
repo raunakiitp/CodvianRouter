@@ -210,3 +210,89 @@ func TestD1KeyBudgetUnknownKey404(t *testing.T) {
 		t.Fatalf("GetKeyBudget(no-such-key-xyz): err = %v, want sql.ErrNoRows", err)
 	}
 }
+
+// TestD1KeyLeaseBadInputs proves the lease handler refuses malformed
+// requests and unknown keys before touching config.
+func TestD1KeyLeaseBadInputs(t *testing.T) {
+	s := newKBSetup(t)
+	srv := s.server(t)
+
+	// Wrong method → 405.
+	rec := kbCall(t, srv, http.MethodGet, "/admin/keys/"+s.id+"/lease", "", s.raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET lease: status = %d, want 405: %s", rec.Code, rec.Body.String())
+	}
+	// Invalid JSON → 400.
+	rec = kbCall(t, srv, http.MethodPost, "/admin/keys/"+s.id+"/lease", "{not json", s.raw)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid json: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// Missing lease field → 400.
+	rec = kbCall(t, srv, http.MethodPost, "/admin/keys/"+s.id+"/lease", `{}`, s.raw)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing lease: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// Unknown key → 404.
+	rec = kbCall(t, srv, http.MethodPost, "/admin/keys/no-such-key-xyz/lease", `{"lease":true}`, s.raw)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown key lease: status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestD1KeyLeasePersistFailure proves a persist error rolls the lease
+// flag back and answers 500.
+func TestD1KeyLeasePersistFailure(t *testing.T) {
+	cfg := config.DefaultConfig(t.TempDir())
+	key, raw, err := config.IssueKey("test", []string{"admin"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AddGatewayKey(key); err != nil {
+		t.Fatal(err)
+	}
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "lease-fail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer led.Close()
+	srv := newTestServer(t, &fakeEngine{}, WithConfig(cfg), WithLedger(led),
+		WithConfigPersist(func() error { return errors.New("persist failed") }))
+
+	rec := kbCall(t, srv, http.MethodPost, "/admin/keys/"+key.ID+"/lease", `{"lease":true}`, raw)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("lease with failing persist: status = %d, want 500: %s", rec.Code, rec.Body.String())
+	}
+	// The flag must have been rolled back in memory.
+	var leasedKey *config.GatewayKey
+	for i := range cfg.GatewayKeys {
+		if cfg.GatewayKeys[i].ID == key.ID {
+			leasedKey = &cfg.GatewayKeys[i]
+		}
+	}
+	if leasedKey == nil || leasedKey.Leased {
+		t.Errorf("lease flag after failed persist = %v, want rolled back", leasedKey)
+	}
+}
+
+// TestD1KeyBudgetBadInputs proves malformed budget patches are refused.
+func TestD1KeyBudgetBadInputs(t *testing.T) {
+	s := newKBSetup(t)
+	srv := s.server(t)
+
+	rec := kbCall(t, srv, http.MethodGet, "/admin/keys/"+s.id+"/budget", "", s.raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET budget: status = %d, want 405: %s", rec.Code, rec.Body.String())
+	}
+	rec = kbCall(t, srv, http.MethodPatch, "/admin/keys/"+s.id+"/budget", "{not json", s.raw)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid json: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	rec = kbCall(t, srv, http.MethodPatch, "/admin/keys/"+s.id+"/budget", `{"limit_usd":-1}`, s.raw)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative limit: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	rec = kbCall(t, srv, http.MethodPatch, "/admin/keys/no-such-key-xyz/budget", `{"limit_usd":10}`, s.raw)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown key budget: status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+}

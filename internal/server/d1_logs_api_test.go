@@ -196,3 +196,90 @@ func TestD1LogsRequiresAuth(t *testing.T) {
 		t.Fatalf("no key on POST /api/logs/destinations: status = %d, want 401", rec.Code)
 	}
 }
+
+// TestD1LogsDestinationsBadRequests proves invalid bodies are refused
+// before the ledger is touched.
+func TestD1LogsDestinationsBadRequests(t *testing.T) {
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "dest-bad.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = led.Close() })
+	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"), WithLedger(led))
+
+	// Invalid JSON → 400.
+	rec := d1lgCall(t, srv, http.MethodPost, "/api/logs/destinations", "{not json", "test-key-123")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid json: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// Missing name → 400.
+	rec = d1lgCall(t, srv, http.MethodPost, "/api/logs/destinations", `{"url":"https://x"}`, "test-key-123")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing name: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// Missing url → 400.
+	rec = d1lgCall(t, srv, http.MethodPost, "/api/logs/destinations", `{"name":"n"}`, "test-key-123")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing url: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	// PUT on the collection → 405.
+	rec = d1lgCall(t, srv, http.MethodPut, "/api/logs/destinations", "", "test-key-123")
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PUT collection: status = %d, want 405: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestD1LogsDestinationsUnknown proves GET/PATCH/DELETE on an unknown id.
+func TestD1LogsDestinationsUnknown(t *testing.T) {
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "dest-unk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = led.Close() })
+	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"), WithLedger(led))
+
+	rec := d1lgCall(t, srv, http.MethodGet, "/api/logs/destinations/no-such-dest-xyz", "", "test-key-123")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("get unknown: status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	rec = d1lgCall(t, srv, http.MethodPatch, "/api/logs/destinations/no-such-dest-xyz", `{"name":"n"}`, "test-key-123")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("patch unknown: status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	// DELETE of an unknown id is a no-op 200 (no row existed to remove).
+	rec = d1lgCall(t, srv, http.MethodDelete, "/api/logs/destinations/no-such-dest-xyz", "", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete unknown: status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestD1LogsDestinationsNoLedger proves the destinations handlers answer
+// 503 with no ledger wired.
+func TestD1LogsDestinationsNoLedger(t *testing.T) {
+	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"))
+	rec := d1lgCall(t, srv, http.MethodGet, "/api/logs/destinations", "", "test-key-123")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no ledger list: status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+	rec = d1lgCall(t, srv, http.MethodPost, "/api/logs/destinations", `{"name":"n","url":"https://x"}`, "test-key-123")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no ledger create: status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+	rec = d1lgCall(t, srv, http.MethodDelete, "/api/logs/destinations/x", "", "test-key-123")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no ledger delete: status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestD1LogsExportJSONBadFormat proves the export endpoint only serves json.
+func TestD1LogsExportJSONBadFormat(t *testing.T) {
+	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"))
+	rec := d1lgCall(t, srv, http.MethodGet, "/api/logs/export?format=xml", "", "test-key-123")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("format=xml: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	rec = d1lgCall(t, srv, http.MethodPost, "/api/logs/export", "", "test-key-123")
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST export: status = %d, want 405: %s", rec.Code, rec.Body.String())
+	}
+}

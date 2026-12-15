@@ -298,3 +298,105 @@ func TestD1KeyPoolLeaseExclusivity(t *testing.T) {
 		t.Errorf("429 body = %s, want error type key_pool_limit", rec.Body.String())
 	}
 }
+
+// TestD1KeyPoolValidateRejects malformed pools before they reach the ledger.
+func TestD1KeyPoolValidateRejects(t *testing.T) {
+	s := newKeyPoolSetup(t)
+	srv := s.server(t)
+	bad := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"invalid json", `{oops`, "invalid key pool"},
+		{"empty name", `{"name":"","dimensions":[{"unit":"requests","window":"daily","limit":10}]}`, "name must not be empty"},
+		{"threshold above 1", `{"name":"n","saturation_threshold":1.5,"dimensions":[{"unit":"requests","window":"daily","limit":10}]}`, "saturation_threshold must be between 0 and 1"},
+		{"negative account count", `{"name":"n","account_count":-1,"dimensions":[{"unit":"requests","window":"daily","limit":10}]}`, "account_count must not be negative"},
+		{"no dimensions", `{"name":"n","dimensions":[]}`, "must have at least one dimension"},
+		{"duplicate dimension", `{"name":"n","dimensions":[{"unit":"requests","window":"daily","limit":10},{"unit":"requests","window":"daily","limit":10}]}`, "duplicate dimension"},
+		{"unknown unit", `{"name":"n","dimensions":[{"unit":"ops","window":"daily","limit":10}]}`, "unknown dimension unit"},
+		{"unknown window", `{"name":"n","dimensions":[{"unit":"requests","window":"yearly","limit":10}]}`, "unknown dimension window"},
+		{"non-positive limit", `{"name":"n","dimensions":[{"unit":"requests","window":"daily","limit":0}]}`, "limit must be positive"},
+		{"empty key_id", `{"name":"n","dimensions":[{"unit":"requests","window":"daily","limit":10}],"allocations":[{"key_id":"","weight":50}]}`, "allocation must name a key_id"},
+		{"weight above 100", `{"name":"n","dimensions":[{"unit":"requests","window":"daily","limit":10}],"allocations":[{"key_id":"k","weight":101}]}`, "must be 0-100"},
+		{"unknown policy", `{"name":"n","dimensions":[{"unit":"requests","window":"daily","limit":10}],"allocations":[{"key_id":"k","weight":50,"policy":"rogue"}]}`, "unknown policy"},
+		{"non-positive cap", `{"name":"n","dimensions":[{"unit":"requests","window":"daily","limit":10}],"allocations":[{"key_id":"k","weight":50,"cap_value":0,"cap_unit":"requests"}]}`, "must be positive"},
+		{"weights sum to zero", `{"name":"n","dimensions":[{"unit":"requests","window":"daily","limit":10}],"allocations":[{"key_id":"k","weight":0}]}`, "all shares are zero"},
+		{"weights sum above 100", `{"name":"n","dimensions":[{"unit":"requests","window":"daily","limit":10}],"allocations":[{"key_id":"a","weight":60},{"key_id":"b","weight":60}]}`, "weights sum to"},
+	}
+	for _, tc := range bad {
+		rec := kpCall(t, srv, http.MethodPost, "/admin/key-pools", tc.body, s.raw)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400: %s", tc.name, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("%s: body %q does not contain %q", tc.name, rec.Body.String(), tc.want)
+		}
+	}
+}
+
+// TestD1KeyPoolNoLedger proves the key-pools handlers answer 503 with no
+// ledger wired instead of inventing pools.
+func TestD1KeyPoolNoLedger(t *testing.T) {
+	cfg := config.DefaultConfig(t.TempDir())
+	key, raw, err := config.IssueKey("test", []string{"admin"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AddGatewayKey(key); err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, &fakeEngine{}, WithConfig(cfg))
+	rec := kpCall(t, srv, http.MethodGet, "/admin/key-pools", "", raw)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no ledger list: status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+	rec = kpCall(t, srv, http.MethodPost, "/admin/key-pools", `{"name":"n","dimensions":[{"unit":"requests","window":"daily","limit":10}]}`, raw)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no ledger create: status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestD1KeyPoolMethodNotAllowed proves wrong HTTP methods are refused.
+func TestD1KeyPoolMethodNotAllowed(t *testing.T) {
+	s := newKeyPoolSetup(t)
+	srv := s.server(t)
+	rec := kpCall(t, srv, http.MethodPut, "/admin/key-pools", "", s.raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PUT collection: status = %d, want 405: %s", rec.Code, rec.Body.String())
+	}
+	rec = kpCall(t, srv, http.MethodPost, "/admin/key-pools/pool-x", "", s.raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST item: status = %d, want 405: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestD1KeyPoolUnknownItem proves GET/PATCH/DELETE on an unknown pool are 404.
+func TestD1KeyPoolUnknownItem(t *testing.T) {
+	s := newKeyPoolSetup(t)
+	srv := s.server(t)
+	for _, m := range []string{http.MethodGet, http.MethodPatch, http.MethodDelete} {
+		body := ""
+		if m == http.MethodPatch {
+			body = "{}"
+		}
+		rec := kpCall(t, srv, m, "/admin/key-pools/no-such-pool-xyz", body, s.raw)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s unknown pool: status = %d, want 404: %s", m, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// TestD1KeyPoolCreateConflict proves creating a pool that already exists is 409.
+func TestD1KeyPoolCreateConflict(t *testing.T) {
+	s := newKeyPoolSetup(t)
+	srv := s.server(t)
+	body := `{"id":"pool-dup","name":"first","dimensions":[{"unit":"requests","window":"daily","limit":10}]}`
+	if rec := kpCall(t, srv, http.MethodPost, "/admin/key-pools", body, s.raw); rec.Code != http.StatusCreated {
+		t.Fatalf("first create: status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	rec := kpCall(t, srv, http.MethodPost, "/admin/key-pools", `{"id":"pool-dup","name":"second","dimensions":[{"unit":"requests","window":"daily","limit":10}]}`, s.raw)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("second create: status = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+}
