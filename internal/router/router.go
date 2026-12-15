@@ -1433,12 +1433,6 @@ type Engine struct {
 	// limit is never tried. Nil when not wired.
 	sessionLimits sessionLimitSource
 
-	// banked holds the session-limit resets observed but not yet
-	// redeemed (A10): the old window's unused remainder is claimed in
-	// the ledger once the reset has passed, so a banked reset is
-	// actually redeemed instead of dropped. Guarded by its own mutex.
-	banked bankedResetState
-
 	// tokMu guards the local-token-count reconciliation counters
 	// (see TokenCountStats): compared/diverged attempts, counting
 	// failures, and the most recent material divergence.
@@ -4835,7 +4829,7 @@ func (e *Engine) callChat(ctx context.Context, att Attempt, req provider.ChatReq
 		e.learnRateLimit(att, resp.RateLimit)
 	}
 	if err != nil {
-		e.learnRateLimitError(att, err)
+		e.learnRateLimitError(att, err, req.CallerID)
 	}
 	return attemptResult{att: att, resp: resp, err: err, latencyMs: time.Since(start).Milliseconds(), upstreamRttMs: upstreamRtt.Milliseconds(), called: true, reasoning: label}
 }
@@ -5843,9 +5837,11 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 		chain = kept
 	}
 	// A10 — banked-reset redemption. A subscription session limit that
-	// has reset leaves an old window behind, and its unused remainder
-	// is banked: the claim is recorded in the ledger here, before the
-	// dial, so a banked reset is actually redeemed instead of dropped.
+	// has reset leaves an old window behind: what that window had
+	// charged is given back to the account it belonged to, so the
+	// account's rolling 5-hour budget starts the new window fresh.
+	// The redemption is recorded and credited here, before the dial,
+	// so a banked reset is actually redeemed instead of dropped.
 	e.redeemBankedResets(ctx, req, chain, time.Now())
 
 	// Hedging vs explicit order (CHECKLIST 191): when the chain
@@ -7022,6 +7018,13 @@ func (e *Engine) chatStreamWithChainStrategy(ctx context.Context, chain []Attemp
 	// provider goes first when it still serves this model; a
 	// failure fails over to the rest of the chain.
 	chain = pinChain(chain, req.PinProviderID)
+	// A10 — banked-reset redemption, the streaming twin of the
+	// non-streaming path: a subscription session limit that has reset
+	// leaves an old window behind, and its unused remainder is banked
+	// and credited back to the account the window belonged to. The
+	// credit lands before the dial, so the account's budget changes
+	// on the very next request.
+	e.redeemBankedResets(ctx, req, chain, time.Now())
 	strategy := e.effectiveStrategy(reqStrategy, req.Model)
 	// Nestable strategy tree (CHECKLIST 177): same rule as the
 	// non-streaming path — when a tree orders this request the
@@ -7127,7 +7130,7 @@ func (e *Engine) bridgeStream(ctx context.Context, att Attempt, client provider.
 				})
 			})
 			if err != nil {
-				e.learnRateLimitError(att, err)
+				e.learnRateLimitError(att, err, req.CallerID)
 				_ = send(StreamEvent{Err: err})
 				return
 			}
@@ -7153,7 +7156,7 @@ func (e *Engine) bridgeStream(ctx context.Context, att Attempt, client provider.
 			return send(StreamEvent{Delta: delta})
 		})
 		if err != nil {
-			e.learnRateLimitError(att, err)
+			e.learnRateLimitError(att, err, req.CallerID)
 			_ = send(StreamEvent{Err: err})
 			return
 		}

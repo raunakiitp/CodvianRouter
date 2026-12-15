@@ -1679,30 +1679,36 @@ func (a *ledgerAdapter) RecordShared(providerName, model string, ok bool, latenc
 	a.w.RecordShared(providerName, model, ok, latencyMs)
 }
 
-// ClaimBankedReset records the durable banked-reset claim when a
-// subscription session limit resets (router.bankedResetClaimer): the
-// unused remainder of the old window is banked, so a banked reset is
-// actually redeemed.
+// RecordBankedReset banks a subscription session-limit reset durably
+// (router.bankedResetClaimer): the unused remainder of the old window
+// is banked in the ledger, so a banked reset survives a restart and
+// can be redeemed once the reset has passed.
 //
 // The write is synchronous on purpose: a session-limit reset is rare,
-// and the claim must be durable when the request returns — the batch
-// writer would delay it. A ledger without one records nothing (the
+// and the bank must be durable when the request returns — the batch
+// writer would delay it. A ledger without one banks nothing (the
 // path stays closed, never faked).
-func (a *ledgerAdapter) ClaimBankedReset(ctx context.Context, providerID, keyID string, limitUSD, unusedRemainderUSD float64, resetAt time.Time) (claimed float64, recorded bool, err error) {
+func (a *ledgerAdapter) RecordBankedReset(ctx context.Context, providerID, providerKeyID, gatewayKeyID string, resetAt time.Time) error {
+	if a == nil || a.l == nil {
+		return nil
+	}
+	return a.l.RecordBankedReset(ctx, providerID, providerKeyID, gatewayKeyID, resetAt)
+}
+
+// RedeemBankedReset redeems the due banked resets of one (provider,
+// provider key, gateway key) triple (router.bankedResetClaimer): the
+// old window's unused remainder is claimed and credited back to the
+// account the window belonged to, so the account's budget changes.
+//
+// The redemption rides the ledger directly: it is rare (one per
+// reset), and the credit must be durable when the request returns —
+// the batch writer would delay it. A ledger without one redeems
+// nothing (the path stays closed, never faked).
+func (a *ledgerAdapter) RedeemBankedReset(ctx context.Context, providerID, providerKeyID, gatewayKeyID string, now time.Time) (claimedUSD float64, credited bool, err error) {
 	if a == nil || a.l == nil {
 		return 0, false, nil
 	}
-	return a.l.ClaimBankedReset(ctx, providerID, keyID, limitUSD, unusedRemainderUSD, resetAt)
-}
-
-// RollingWindowBudget reads the gateway key's rolling 5-hour budget
-// window (router.bankedResetClaimer): the cap and the spend inside
-// the window, so the banked remainder is the window's unused part.
-func (a *ledgerAdapter) RollingWindowBudget(ctx context.Context, keyID string, at time.Time) (limitUSD, spentUSD float64, err error) {
-	if a == nil || a.l == nil {
-		return 0, 0, nil
-	}
-	return a.l.RollingWindowBudget(ctx, keyID, at)
+	return a.l.RedeemBankedReset(ctx, providerID, providerKeyID, gatewayKeyID, now)
 }
 
 // stack is the fully wired router: config, vault, ledger, registry,

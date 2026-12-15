@@ -199,7 +199,12 @@ func quotaHintExpiresAt(sig adaptive.RateLimitSignals, now time.Time) time.Time 
 // learnRateLimitError paces from a 429 error that carries parsed
 // signals (the OpenAI-compatible path attaches them in
 // mapStatusErrorForEndpoint). Other errors carry no signals.
-func (e *Engine) learnRateLimitError(att Attempt, err error) {
+//
+// gatewayKeyID is the account the request arrived under (the gateway
+// key): the banked-reset bank belongs to that account, so the reset's
+// unused remainder is credited back to the account whose window it
+// was.
+func (e *Engine) learnRateLimitError(att Attempt, err error, gatewayKeyID string) {
 	var rlErr *provider.RateLimitError
 	if errors.As(err, &rlErr) && rlErr.Signals != nil {
 		e.learnRateLimit(att, rlErr.Signals)
@@ -209,7 +214,7 @@ func (e *Engine) learnRateLimitError(att Attempt, err error) {
 		e.recordSessionLimit(att, rlErr.Signals)
 		// A10: the same reset banks the old window's unused
 		// remainder, so it can be redeemed once the reset passes.
-		e.recordBankedReset(att, rlErr.Signals)
+		e.recordBankedReset(context.Background(), att, rlErr.Signals, gatewayKeyID)
 	}
 }
 

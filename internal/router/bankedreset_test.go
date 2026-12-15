@@ -2,17 +2,16 @@ package router
 
 // A10 — banked-reset redemption.
 //
-// The e2e test drives the real path: an upstream limit response names
+// The e2e tests drive the REAL path: an upstream limit response names
 // a subscription session-limit reset, the reset passes, and the banked
-// reset is redeemed — the ledger carries the claim. The guard test
-// pins the production call site, so neutralising the claim fails the
-// guard (the bite proof).
+// reset is redeemed — the account's rolling 5-hour budget actually
+// changes. They are EXECUTION guards: neutralising the production call
+// (the bank, the redemption, the credit) makes them fail, because
+// nothing else is asserted than what the running code does.
 
 import (
 	"context"
-	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +26,10 @@ import (
 // upstream the banked-reset tests share: the first upstream call
 // answers with the session-limit response (naming a reset that has
 // already passed), every later call succeeds.
+//
+// The account's budget is spent to its cap, so the reset's effect is
+// observable: before the redemption the account is refused by the
+// budget gate, after it the account is admitted again.
 func bankedResetStack(t *testing.T) (*Engine, *ledger.Ledger, string, Config) {
 	t.Helper()
 	ctx := context.Background()
@@ -37,33 +40,54 @@ func bankedResetStack(t *testing.T) (*Engine, *ledger.Ledger, string, Config) {
 	t.Cleanup(func() { _ = led.Close() })
 
 	const gwKey = "gk-banked"
-	if err := led.SetKeyBudget(ctx, gwKey, 100, ledger.UnpricedFailClosed); err != nil {
+	if err := led.SetKeyBudget(ctx, gwKey, 2, ledger.UnpricedFailClosed); err != nil {
 		t.Fatalf("set key budget: %v", err)
 	}
-	// Some priced spend inside the window, so the banked remainder is
-	// the window's UNUSED part and not the whole cap.
+	// Priced spend inside the window, up to the cap: the account's
+	// window is spent, so the reset has something to restore.
 	prices := ledger.Prices{
 		{Provider: "claude", Model: "m"}: {PromptPerToken: 0.001, CompletionPerToken: 0.002},
 	}
 	if _, err := led.RecordUsage(ctx, ledger.Usage{
 		GatewayKeyID: gwKey, Provider: "claude", Model: "m",
-		PromptTokens: 100, CompletionTokens: 50, SplitKnown: true, OK: true,
+		PromptTokens: 1000, CompletionTokens: 500, SplitKnown: true, OK: true,
 	}, prices); err != nil {
 		t.Fatalf("record usage: %v", err)
 	}
 
 	resetAt := time.Now().Add(-time.Minute)
 	var calls atomic.Int32
-	client := &fakeClient{chatFn: func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+	// The first upstream call of either kind answers with the
+	// session-limit response, every later call succeeds.
+	failWithLimit := func() error {
 		if calls.Add(1) == 1 {
-			return nil, &provider.RateLimitError{Body: "limit", Signals: &adaptive.RateLimitSignals{
+			return &provider.RateLimitError{Body: "limit", Signals: &adaptive.RateLimitSignals{
 				SessionLimitResetAt: &resetAt,
 				SessionLimitStatus:  "rejected",
 				SessionLimitClaim:   "5h",
 			}}
 		}
-		return &provider.ChatResponse{Content: "served"}, nil
-	}}
+		return nil
+	}
+	client := &fakeClient{
+		chatFn: func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+			if err := failWithLimit(); err != nil {
+				return nil, err
+			}
+			return &provider.ChatResponse{Content: "served"}, nil
+		},
+		streamFn: func(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
+			if err := failWithLimit(); err != nil {
+				return nil, err
+			}
+			if onDelta != nil {
+				if err := onDelta("served"); err != nil {
+					return nil, err
+				}
+			}
+			return &provider.ChatResponse{Content: "served"}, nil
+		},
+	}
 	cfg := testConfig()
 	cfg.ChainFor = func(model string) []Attempt {
 		return []Attempt{{ProviderID: "claude", Model: model}}
@@ -73,16 +97,34 @@ func bankedResetStack(t *testing.T) (*Engine, *ledger.Ledger, string, Config) {
 	return eng, led, gwKey, cfg
 }
 
-// A banked reset redeems: the session-limit reset is observed, the
-// reset passes, and the ledger carries the banked-reset claim for the
-// old window's unused remainder.
-func TestBankedResetRedeemsWhenTheSessionLimitResets(t *testing.T) {
-	ctx := context.Background()
-	eng, led, gwKey, cfg := bankedResetStack(t)
-	req := provider.ChatRequest{
+// bankedResetRequest is the request the banked-reset tests send: the
+// account (CallerID) is the gateway key whose budget is at stake.
+func bankedResetRequest(gwKey string) provider.ChatRequest {
+	return provider.ChatRequest{
 		Model:    "m",
 		CallerID: gwKey,
 		Messages: []provider.Message{{Role: "user", Content: "hi"}},
+	}
+}
+
+// A banked reset redeems: the session-limit reset is observed, the
+// reset passes, and the ACCOUNT's budget changes — the claim is
+// recorded and the account's rolling 5-hour cap is restored, so an
+// account the cap refused is admitted again.
+//
+// This is the execution guard for the production call site: neutralise
+// e.redeemBankedResets (router.go) or the ledger's credit and this
+// test FAILS.
+func TestBankedResetProductionPathCreditsTheAccountBudget(t *testing.T) {
+	ctx := context.Background()
+	eng, led, gwKey, cfg := bankedResetStack(t)
+	req := bankedResetRequest(gwKey)
+	priced := func(string) bool { return true }
+
+	// Before the redemption the account's window is spent: the budget
+	// gate refuses it.
+	if err := led.CheckKeyBudget(ctx, gwKey, []string{"m"}, priced, time.Now()); err == nil {
+		t.Fatal("the account at its cap was admitted before the reset")
 	}
 
 	// First request: the upstream refuses with the session-limit
@@ -93,7 +135,7 @@ func TestBankedResetRedeemsWhenTheSessionLimitResets(t *testing.T) {
 	}
 
 	// Second request: the reset has passed, so the banked reset is
-	// redeemed and the claim is recorded in the ledger.
+	// redeemed and the account's budget changes.
 	resp, _, err := eng.ChatWithChain(ctx, cfg.ChainFor("m"), req)
 	if err != nil {
 		t.Fatalf("second Chat: %v", err)
@@ -101,6 +143,8 @@ func TestBankedResetRedeemsWhenTheSessionLimitResets(t *testing.T) {
 	if resp.Content != "served" {
 		t.Fatalf("content = %q, want the upstream to serve after the reset", resp.Content)
 	}
+
+	// The claim is durable and readable back.
 	claimed, found, err := led.BankedResetClaim(ctx, "claude", gwKey)
 	if err != nil {
 		t.Fatalf("read banked reset: %v", err)
@@ -108,10 +152,103 @@ func TestBankedResetRedeemsWhenTheSessionLimitResets(t *testing.T) {
 	if !found {
 		t.Fatal("the banked reset was never redeemed: the ledger carries no banked-reset claim")
 	}
-	// The window's cap was 100 and 0.2 was spent inside it, so the
-	// banked remainder is 99.8.
-	if claimed < 99.7 || claimed > 99.9 {
-		t.Fatalf("claimed = %g, want the window's unused remainder (99.8)", claimed)
+	if claimed < 1.9 || claimed > 2.1 {
+		t.Fatalf("claimed = %g, want the spend the reset gave back (2)", claimed)
+	}
+
+	// The account's budget actually changed: the allowance is on the
+	// account and the remaining budget is back to the full cap.
+	allowance, err := led.BankedAllowanceUSD(ctx, gwKey, time.Now())
+	if err != nil {
+		t.Fatalf("banked allowance: %v", err)
+	}
+	if allowance < 1.9 || allowance > 2.1 {
+		t.Fatalf("allowance = %g, want 2: the redemption changed no budget", allowance)
+	}
+	st, err := led.KeyBudgetStatus(ctx, gwKey, time.Now())
+	if err != nil {
+		t.Fatalf("key budget status: %v", err)
+	}
+	if st.RemainingUSD == nil || *st.RemainingUSD < 1.9 || *st.RemainingUSD > 2.1 {
+		t.Fatalf("remaining = %v, want the full cap back (2)", st.RemainingUSD)
+	}
+
+	// The routing effect: the account the cap refused is admitted.
+	if err := led.CheckKeyBudget(ctx, gwKey, []string{"m"}, priced, time.Now()); err != nil {
+		t.Fatalf("the account is still refused after the reset: %v", err)
+	}
+}
+
+// The pending bank is DURABLE: a restart between the reset and the
+// redemption loses nothing. The second engine is built over the same
+// ledger database and redeems the bank the first one left behind.
+func TestBankedResetSurvivesARestart(t *testing.T) {
+	ctx := context.Background()
+	eng, led, gwKey, cfg := bankedResetStack(t)
+	req := bankedResetRequest(gwKey)
+
+	if _, _, err := eng.ChatWithChain(ctx, cfg.ChainFor("m"), req); err != nil {
+		t.Logf("first Chat failed (the limit response was not retried): %v", err)
+	}
+
+	// A fresh engine over the SAME ledger: the bank is still pending
+	// (it lives in the ledger database, not in the engine's memory).
+	restarted := NewEngine(map[string]provider.Client{"claude": &fakeClient{chatFn: func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+		return &provider.ChatResponse{Content: "served"}, nil
+	}}}, led, cfg)
+	restarted.SetSessionLimits(oauth.NewSessionLimitTracker())
+
+	if _, _, err := restarted.ChatWithChain(ctx, cfg.ChainFor("m"), req); err != nil {
+		t.Fatalf("Chat after the restart: %v", err)
+	}
+	allowance, err := led.BankedAllowanceUSD(ctx, gwKey, time.Now())
+	if err != nil {
+		t.Fatalf("banked allowance: %v", err)
+	}
+	if allowance < 1.9 || allowance > 2.1 {
+		t.Fatalf("allowance after the restart = %g, want 2: the pending bank did not survive the restart", allowance)
+	}
+}
+
+// The STREAMING path redeems too: a banked reset is credited back to
+// the account on the streaming request path exactly like it is on the
+// non-streaming one.
+func TestBankedResetRedeemsOnTheStreamingPath(t *testing.T) {
+	ctx := context.Background()
+	eng, led, gwKey, cfg := bankedResetStack(t)
+	req := bankedResetRequest(gwKey)
+
+	// Bank the reset on the streaming path: the upstream refuses with
+	// the session-limit response.
+	stream, err := eng.ChatStreamWithChain(ctx, cfg.ChainFor("m"), req)
+	if err != nil {
+		t.Fatalf("ChatStreamWithChain: %v", err)
+	}
+	for ev := range stream {
+		_ = ev
+	}
+
+	// The next streaming request redeems it.
+	stream, err = eng.ChatStreamWithChain(ctx, cfg.ChainFor("m"), req)
+	if err != nil {
+		t.Fatalf("second ChatStreamWithChain: %v", err)
+	}
+	served := false
+	for ev := range stream {
+		if ev.Done {
+			served = true
+		}
+	}
+	if !served {
+		t.Fatal("the stream did not finish")
+	}
+
+	allowance, err := led.BankedAllowanceUSD(ctx, gwKey, time.Now())
+	if err != nil {
+		t.Fatalf("banked allowance: %v", err)
+	}
+	if allowance < 1.9 || allowance > 2.1 {
+		t.Fatalf("allowance after the streaming redemption = %g, want 2: the streaming path redeemed nothing", allowance)
 	}
 }
 
@@ -119,11 +256,7 @@ func TestBankedResetRedeemsWhenTheSessionLimitResets(t *testing.T) {
 func TestBankedResetClaimIsNotReadableByAnotherKey(t *testing.T) {
 	ctx := context.Background()
 	eng, led, gwKey, cfg := bankedResetStack(t)
-	req := provider.ChatRequest{
-		Model:    "m",
-		CallerID: gwKey,
-		Messages: []provider.Message{{Role: "user", Content: "hi"}},
-	}
+	req := bankedResetRequest(gwKey)
 	if _, _, err := eng.ChatWithChain(ctx, cfg.ChainFor("m"), req); err != nil {
 		t.Logf("first Chat failed (the limit response was not retried): %v", err)
 	}
@@ -161,11 +294,7 @@ func TestBankedResetNotClaimedForAnUndocumentedProvider(t *testing.T) {
 		return []Attempt{{ProviderID: "openrouter", Model: model}}
 	}
 	eng = NewEngine(map[string]provider.Client{"openrouter": client}, led, cfg)
-	req := provider.ChatRequest{
-		Model:    "m",
-		CallerID: gwKey,
-		Messages: []provider.Message{{Role: "user", Content: "hi"}},
-	}
+	req := bankedResetRequest(gwKey)
 	if _, _, err := eng.ChatWithChain(ctx, cfg.ChainFor("m"), req); err == nil {
 		t.Fatal("the request should have failed with the limit response")
 	}
@@ -174,34 +303,11 @@ func TestBankedResetNotClaimedForAnUndocumentedProvider(t *testing.T) {
 	} else if found {
 		t.Fatal("a provider without a documented rollover rule got a banked-reset claim")
 	}
-}
-
-// The call-site guard: the production path must actually call the
-// ledger's banked-reset claim, and the record/redeem hooks must stay
-// wired. Neutralise the claim call and this test FAILS.
-func TestBankedResetProductionPathCallsTheLedgerClaim(t *testing.T) {
-	claimSrc, err := os.ReadFile("bankedreset.go")
+	allowance, err := led.BankedAllowanceUSD(ctx, gwKey, time.Now())
 	if err != nil {
-		t.Fatalf("read bankedreset.go: %v", err)
+		t.Fatalf("banked allowance: %v", err)
 	}
-	if !strings.Contains(string(claimSrc), "claimer.ClaimBankedReset(ctx") {
-		t.Fatal("the production banked-reset path no longer calls the ledger's banked-reset claim")
-	}
-	if strings.Contains(string(claimSrc), "func Test") {
-		t.Fatal("bankedreset.go carries a test function; the claim call must live in the production path")
-	}
-	recordSrc, err := os.ReadFile("ratelimit.go")
-	if err != nil {
-		t.Fatalf("read ratelimit.go: %v", err)
-	}
-	if !strings.Contains(string(recordSrc), "e.recordBankedReset(") {
-		t.Fatal("the limit-response path no longer records the banked reset")
-	}
-	pathSrc, err := os.ReadFile("router.go")
-	if err != nil {
-		t.Fatalf("read router.go: %v", err)
-	}
-	if !strings.Contains(string(pathSrc), "e.redeemBankedResets(") {
-		t.Fatal("the request path no longer redeems the banked reset")
+	if allowance != 0 {
+		t.Fatalf("allowance = %g, want 0: an undocumented provider was credited", allowance)
 	}
 }

@@ -13,8 +13,15 @@ func TestRolloverEnabledOnlyWithADocumentedSource(t *testing.T) {
 	if !ok {
 		t.Fatal("claude has no documented rollover fact; the reset-credit path would stay closed")
 	}
-	if !fact.Documented || !SupportsRollover("claude") {
+	if !fact.Documented || !fact.RestoresAllowance || !SupportsRollover("claude") {
 		t.Fatalf("claude's rollover fact is not enabled: %+v", fact)
+	}
+	// The provider documents that the allowance RESETS IN FULL — it
+	// does NOT document that the unused remainder carries on top of
+	// the fresh allowance, so the live-quota cache's carry stays
+	// closed for it (CarriesRollover).
+	if fact.CarriesRemainder || CarriesRollover("claude") {
+		t.Fatalf("claude's rollover fact enables the remainder carry: %+v", fact)
 	}
 	if fact.Source == "" || !strings.HasPrefix(fact.Source, "https://") {
 		t.Fatalf("claude's rollover fact carries no documentation URL: %q", fact.Source)
@@ -37,17 +44,19 @@ func TestRolloverClosedForUndocumentedProviders(t *testing.T) {
 	}
 }
 
-// The live-quota specs follow the same rule: no shipped fetcher may
+// The live-quota specs follow the CARRY rule: no shipped fetcher may
 // enable Spec.Rollover unless the provider's own documentation says
-// the unused remainder carries into the next window.
+// the unused remainder carries into the next window. The flag is
+// derived from the facts, so the specs and the documentation cannot
+// drift apart.
 func TestNoLiveSpecEnablesRolloverWithoutDocumentation(t *testing.T) {
 	for id, spec := range Specs() {
 		if !spec.Rollover {
 			continue
 		}
 		fact, ok := RolloverFactFor(id)
-		if !ok || !fact.Documented {
-			t.Fatalf("live spec %q enables Rollover without a documented fact", id)
+		if !ok || !fact.Documented || !fact.CarriesRemainder {
+			t.Fatalf("live spec %q enables Rollover without a documented carry-over fact", id)
 		}
 	}
 }
