@@ -18,9 +18,14 @@
 // upstream. Generations travel as raw JSON, edits as raw
 // multipart/form-data — forwarded verbatim, never decoded and
 // rebuilt, so binary image parts cannot be mangled by a
-// re-encode. The upstream's response body is returned verbatim
-// (b64_json stays b64_json); only the model and usage block are
-// parsed, for the ledger and telemetry headers.
+// re-encode. The ONE exception is the image size mapping: when a
+// client asks for an aspect ratio, the size field alone is
+// rewritten to the canonical OpenAI size, and only then is the
+// body re-encoded (JSON: every other field's value travels
+// intact; multipart: every other field and every binary part is
+// copied byte for byte). The upstream's response body is returned
+// verbatim (b64_json stays b64_json); only the model and usage
+// block are parsed, for the ledger and telemetry headers.
 //
 // OpenAI-compatible wire ONLY: a native-wire provider
 // (Anthropic/Gemini/Cohere/Bedrock) is skipped at engine
@@ -174,53 +179,73 @@ func (s *Server) handleImages(w http.ResponseWriter, r *http.Request, op provide
 	contentType := r.Header.Get("Content-Type")
 	switch op {
 	case provider.ImageGenerations:
-		var decoded struct {
-			Model  string `json:"model"`
-			Prompt string `json:"prompt"`
-			Stream *bool  `json:"stream"`
-			Size   string `json:"size"`
-		}
-		if err := json.Unmarshal(body, &decoded); err != nil {
+		// The JSON body is decoded ONCE into its raw top-level
+		// fields. The size mapping patches the "size" field and
+		// re-encodes the REST of the body verbatim, so every other
+		// field the client sent (n, response_format, quality,
+		// user, and any field this gateway does not even know
+		// about) reaches the upstream intact. Decoding into a
+		// fixed struct instead would DROP every field the struct
+		// does not name the moment the size had to change — a
+		// silent field loss on the way upstream.
+		fields, err := decodeJSONObject(body)
+		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 			return
 		}
-		if decoded.Model == "" {
+		model, err = jsonStringField(fields, "model")
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+			return
+		}
+		prompt, err = jsonStringField(fields, "prompt")
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+			return
+		}
+		stream, err := jsonBoolField(fields, "stream")
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+			return
+		}
+		if model == "" {
 			writeError(w, http.StatusBadRequest, "images generations request model is required")
 			return
 		}
-		if decoded.Prompt == "" {
+		if prompt == "" {
 			writeError(w, http.StatusBadRequest, "images generations request prompt is required")
 			return
 		}
-		if decoded.Stream != nil && *decoded.Stream {
+		if stream {
 			writeError(w, http.StatusBadRequest, "images generations streaming (stream:true) is not supported by this gateway")
 			return
 		}
 		// Translate the requested size into the canonical OpenAI size the
 		// upstream request carries: an aspect ratio ("16:9") is mapped
 		// through OpenAISizeForAspectRatio; a literal size must be a
-		// known OpenAI size (AspectRatioForOpenAISize) or at least a
-		// well-formed WxH (ParseOpenAISize). Anything else is refused
-		// here, before any provider is dialled. The body is only
-		// re-encoded when the size actually changed, so a request that
-		// already carries a canonical size travels verbatim.
-		if decoded.Size != "" {
-			size := resolvedImageSize(decoded.Size)
-			if size == "" {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("images generations request size %q is not a recognised OpenAI size or aspect ratio", decoded.Size))
+		// known OpenAI size (AspectRatioForOpenAISize). A size that is
+		// merely WELL-FORMED ("640x480") is NOT supported and is
+		// refused here, before any provider is dialled: the gateway
+		// never passes a size through that it cannot honour. The body
+		// is only re-encoded when the size actually changed, and then
+		// ONLY the size field's value changes.
+		mapped, sizeErr := mapJSONImageSize(body, fields)
+		if sizeErr != nil {
+			var unsupported *unsupportedImageSizeError
+			var encodeErr *imageBodyEncodeError
+			switch {
+			case errors.As(sizeErr, &unsupported):
+				writeError(w, http.StatusBadRequest, "images generations request "+unsupported.Error())
+				return
+			case errors.As(sizeErr, &encodeErr):
+				writeServerError(w, http.StatusInternalServerError, "images generations request could not be re-encoded: "+encodeErr.Error())
+				return
+			default:
+				writeError(w, http.StatusBadRequest, "invalid request: "+sizeErr.Error())
 				return
 			}
-			if size != decoded.Size {
-				decoded.Size = size
-				reencoded, err := json.Marshal(decoded)
-				if err != nil {
-					writeServerError(w, http.StatusInternalServerError, "images generations request could not be re-encoded: "+err.Error())
-					return
-				}
-				body = reencoded
-			}
 		}
-		model, prompt = decoded.Model, decoded.Prompt
+		body = mapped
 	case provider.ImageEdits:
 		if contentType == "" || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "multipart/form-data") {
 			writeError(w, http.StatusBadRequest, "images edits request must be multipart/form-data")
@@ -240,6 +265,32 @@ func (s *Server) handleImages(w http.ResponseWriter, r *http.Request, op provide
 			writeError(w, http.StatusBadRequest, "images edits request prompt is required")
 			return
 		}
+		// The edits path maps the size too: an aspect ratio
+		// ("16:9") in the multipart "size" field becomes the
+		// canonical OpenAI size the upstream expects. This is the
+		// ONE rebuild on the edits path, and it happens ONLY when
+		// the size actually changes: every other field and every
+		// binary image part is copied byte for byte, and a body
+		// whose size needs no change travels verbatim (bytes AND
+		// boundary). A size the gateway cannot honour is refused
+		// here, before any provider is dialled.
+		mapped, mappedContentType, sizeErr := mapMultipartImageSize(body, contentType)
+		if sizeErr != nil {
+			var unsupported *unsupportedImageSizeError
+			var encodeErr *imageBodyEncodeError
+			switch {
+			case errors.As(sizeErr, &unsupported):
+				writeError(w, http.StatusBadRequest, "images edits request "+unsupported.Error())
+				return
+			case errors.As(sizeErr, &encodeErr):
+				writeServerError(w, http.StatusInternalServerError, "images edits request could not be re-encoded: "+encodeErr.Error())
+				return
+			default:
+				writeError(w, http.StatusBadRequest, "invalid request: "+sizeErr.Error())
+				return
+			}
+		}
+		body, contentType = mapped, mappedContentType
 	default:
 		writeServerError(w, http.StatusInternalServerError, "unknown images endpoint")
 		return
@@ -613,23 +664,278 @@ func rewriteJSONModel(body []byte, model string) ([]byte, error) {
 }
 
 // resolvedImageSize translates one client-requested image size into
-// the canonical OpenAI "WxH" size the upstream request carries. An
-// aspect ratio ("16:9") maps to its canonical size via
-// OpenAISizeForAspectRatio; a literal size must be a known OpenAI
-// size (AspectRatioForOpenAISize) or at least a well-formed WxH
-// (ParseOpenAISize). Anything else is unresolvable and the caller
-// refuses the request before dialling any provider.
-func resolvedImageSize(requested string) string {
+// the canonical OpenAI "WxH" size the upstream request carries, and
+// reports whether the request can be honoured at all.
+//
+// A recognised aspect ratio ("16:9") maps to its canonical size via
+// OpenAISizeForAspectRatio; a canonical OpenAI size ("1024x1024") is
+// already the target form (AspectRatioForOpenAISize). A size that is
+// merely WELL-FORMED ("640x480") is NOT supported: the gateway maps
+// only the sizes it knows and passes on nothing it cannot honour —
+// the request is refused, never forwarded with a size the upstream
+// would reject. Anything that is not a size at all ("bogus") is
+// refused the same way.
+func resolvedImageSize(requested string) (string, bool) {
 	if mapped, ok := translate.OpenAISizeForAspectRatio(requested); ok {
-		return mapped
+		return mapped, true
 	}
 	if _, ok := translate.AspectRatioForOpenAISize(requested); ok {
-		return requested
+		return requested, true
 	}
-	if _, _, ok := translate.ParseOpenAISize(requested); ok {
-		return requested
+	return "", false
+}
+
+// unsupportedImageSizeError names the size the client asked for and
+// says why the gateway cannot honour it. It is the honest refusal
+// for a size the upstream would reject anyway: a well-formed size
+// that is not one of the mapped OpenAI sizes is named as such, never
+// quietly passed through.
+type unsupportedImageSizeError struct {
+	requested string
+}
+
+func (e *unsupportedImageSizeError) Error() string {
+	reason := "it is not a recognised OpenAI image size or aspect ratio"
+	if _, _, ok := translate.ParseOpenAISize(e.requested); ok {
+		reason = "it is a well-formed size, but not one of the OpenAI image sizes this gateway maps"
 	}
-	return ""
+	return fmt.Sprintf("size %q is not supported: %s (supported sizes: %s; supported aspect ratios: %s)",
+		e.requested,
+		reason,
+		strings.Join(translate.SupportedOpenAISizes(), ", "),
+		strings.Join(translate.SupportedOpenAIRatios(), ", "))
+}
+
+// imageBodyEncodeError marks a failure to re-encode a request body
+// after the size mapping changed it. It is a gateway fault, not a
+// client fault: the handler answers 500, never a 400 that blames the
+// caller.
+type imageBodyEncodeError struct{ err error }
+
+func (e *imageBodyEncodeError) Error() string { return e.err.Error() }
+
+func (e *imageBodyEncodeError) Unwrap() error { return e.err }
+
+// decodeJSONObject decodes a JSON request body into its raw
+// top-level fields. The raw map is what keeps every field the client
+// sent: the size mapping patches ONE field in it and re-encodes the
+// rest, so a request's other parameters can never be dropped.
+func decodeJSONObject(body []byte) (map[string]json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		return nil, errors.New("request body is not a JSON object")
+	}
+	return fields, nil
+}
+
+// jsonStringField returns the named field's string value, or "" when
+// the field is absent. A field of the wrong type is an error: a
+// malformed request is refused, never silently coerced.
+func jsonStringField(fields map[string]json.RawMessage, name string) (string, error) {
+	raw, ok := fields[name]
+	if !ok {
+		return "", nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", fmt.Errorf("field %q must be a string", name)
+	}
+	return value, nil
+}
+
+// jsonBoolField returns the named field's boolean value, false when
+// the field is absent. A field of the wrong type is an error.
+func jsonBoolField(fields map[string]json.RawMessage, name string) (bool, error) {
+	raw, ok := fields[name]
+	if !ok {
+		return false, nil
+	}
+	var value bool
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return false, fmt.Errorf("field %q must be a boolean", name)
+	}
+	return value, nil
+}
+
+// marshalJSONFields encodes a raw field map back to JSON. HTML
+// escaping is off, so every field's VALUE travels byte for byte;
+// only the field ORDER follows Go's map ordering, which no JSON
+// reader depends on.
+func marshalJSONFields(fields map[string]json.RawMessage) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(fields); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
+// mapJSONImageSize translates the "size" field of a JSON images
+// request into the canonical OpenAI size and returns the body the
+// upstream should receive.
+//
+// ONLY the size field's value changes: every other field the client
+// sent (n, response_format, quality, user, and any field this
+// gateway does not know about) travels to the upstream with the value
+// it was sent. A body whose size needs no change is returned
+// UNCHANGED, byte for byte. A size the gateway cannot honour is an
+// error, refused before any provider is dialled.
+func mapJSONImageSize(body []byte, fields map[string]json.RawMessage) ([]byte, error) {
+	raw, ok := fields["size"]
+	if !ok {
+		return body, nil
+	}
+	var requested string
+	if err := json.Unmarshal(raw, &requested); err != nil {
+		return nil, fmt.Errorf("field \"size\" must be a string")
+	}
+	requested = strings.TrimSpace(requested)
+	if requested == "" {
+		return body, nil
+	}
+	size, supported := resolvedImageSize(requested)
+	if !supported {
+		return nil, &unsupportedImageSizeError{requested: requested}
+	}
+	if size == requested {
+		return body, nil
+	}
+	encoded, err := json.Marshal(size)
+	if err != nil {
+		return nil, &imageBodyEncodeError{err: err}
+	}
+	fields["size"] = encoded
+	out, err := marshalJSONFields(fields)
+	if err != nil {
+		return nil, &imageBodyEncodeError{err: err}
+	}
+	return out, nil
+}
+
+// mapMultipartImageSize translates the "size" field of a multipart
+// images edits request into the canonical OpenAI size, and returns
+// the body and content type the upstream should receive.
+//
+// The body is left UNCHANGED (bytes AND boundary) when the size needs
+// no change — the usual case — and rebuilt ONLY when the size
+// changes: then every other field and every binary image part is
+// copied byte for byte, and the returned content type carries the
+// rebuilt body's new boundary. A size the gateway cannot honour is an
+// error, refused before any provider is dialled.
+func mapMultipartImageSize(body []byte, contentType string) ([]byte, string, error) {
+	requested, found, err := multipartFieldValue(body, contentType, "size")
+	if err != nil {
+		return nil, "", err
+	}
+	requested = strings.TrimSpace(requested)
+	if !found || requested == "" {
+		return body, contentType, nil
+	}
+	size, supported := resolvedImageSize(requested)
+	if !supported {
+		return nil, "", &unsupportedImageSizeError{requested: requested}
+	}
+	if size == requested {
+		return body, contentType, nil
+	}
+	out, outContentType, err := rewriteMultipartField(body, contentType, "size", size)
+	if err != nil {
+		return nil, "", &imageBodyEncodeError{err: err}
+	}
+	return out, outContentType, nil
+}
+
+// multipartFieldValue returns the value of the named TEXT field in a
+// multipart/form-data body, WITHOUT rebuilding the body: the caller
+// keeps the original bytes and forwards them verbatim. File parts are
+// skipped, not loaded as fields.
+func multipartFieldValue(body []byte, contentType, name string) (value string, found bool, err error) {
+	boundary, err := multipartBoundary(contentType)
+	if err != nil {
+		return "", false, err
+	}
+	mr := multipart.NewReader(bytes.NewReader(body), boundary)
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if part.FormName() != name || part.FileName() != "" {
+			_, _ = io.Copy(io.Discard, part)
+			continue
+		}
+		// Text field: bounded by the whole-body cap the caller
+		// already applied, so no second cap is invented here.
+		content, err := io.ReadAll(part)
+		if err != nil {
+			return "", false, err
+		}
+		return string(content), true, nil
+	}
+	return "", false, nil
+}
+
+// rewriteMultipartField returns a copy of a multipart/form-data body
+// with the named TEXT field's value replaced by newValue, plus the
+// content type that matches the rebuilt body (a new boundary). Every
+// other field and every binary part is copied byte for byte, so an
+// image part can never be mangled by the rebuild.
+func rewriteMultipartField(body []byte, contentType, name, newValue string) ([]byte, string, error) {
+	boundary, err := multipartBoundary(contentType)
+	if err != nil {
+		return nil, "", err
+	}
+	mr := multipart.NewReader(bytes.NewReader(body), boundary)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		content, err := io.ReadAll(part)
+		if err != nil {
+			return nil, "", err
+		}
+		if part.FormName() == name && part.FileName() == "" {
+			content = []byte(newValue)
+		}
+		w, err := mw.CreatePart(part.Header)
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err := w.Write(content); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), mw.FormDataContentType(), nil
+}
+
+// multipartBoundary extracts the boundary parameter of a
+// multipart/form-data content type.
+func multipartBoundary(contentType string) (string, error) {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return "", err
+	}
+	boundary, ok := params["boundary"]
+	if !ok || boundary == "" {
+		return "", errors.New("multipart/form-data request has no boundary")
+	}
+	return boundary, nil
 }
 
 // translateBackImageSize maps a recognised "size" field in an images

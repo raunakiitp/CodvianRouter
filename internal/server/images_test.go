@@ -15,7 +15,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -406,6 +408,236 @@ func TestImagesSizeMappingCallSite(t *testing.T) {
 	if eng.imageCalls != 0 {
 		t.Errorf("engine calls = %d, want 0 (malformed size refused before dialling)", eng.imageCalls)
 	}
+}
+
+// A size mapping must not COST the request its other fields: an
+// aspect-ratio request with n=3, quality and user set (plus
+// response_format) reaches the upstream with EVERY field intact and
+// only the size mapped. The upstream payload is asserted field by
+// field — a re-encode from a reduced struct would drop n,
+// response_format, quality and user, and this test fails on that
+// field loss.
+func TestImagesGenerationsSizeMappingPreservesAllFields(t *testing.T) {
+	eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv := newTestServer(t, eng)
+	body := `{"model":"mock-model","prompt":"A red sailboat","size":"16:9","n":3,"quality":"high","user":"acct-42","response_format":"b64_json"}`
+	rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations", []byte(body), "application/json", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(eng.lastReq.Body, &sent); err != nil {
+		t.Fatalf("engine body is not a JSON object: %v (body: %s)", err, eng.lastReq.Body)
+	}
+	want := map[string]string{
+		"model":           `"mock-model"`,
+		"prompt":          `"A red sailboat"`,
+		"n":               `3`,
+		"quality":         `"high"`,
+		"user":            `"acct-42"`,
+		"response_format": `"b64_json"`,
+		"size":            `"1792x1024"`,
+	}
+	for name, wantRaw := range want {
+		got, ok := sent[name]
+		if !ok {
+			t.Errorf("upstream payload has no %q field (payload: %s)", name, eng.lastReq.Body)
+			continue
+		}
+		if string(got) != wantRaw {
+			t.Errorf("upstream payload field %q = %s, want %s", name, got, wantRaw)
+		}
+	}
+	if len(sent) != len(want) {
+		t.Errorf("upstream payload has %d fields, want %d (payload: %s)", len(sent), len(want), eng.lastReq.Body)
+	}
+	if eng.lastReq.Operation != provider.ImageGenerations || eng.lastReq.Model != "mock-model" || eng.lastReq.PromptText != "A red sailboat" {
+		t.Errorf("engine request = %+v, want generations/mock-model with the prompt", eng.lastReq)
+	}
+}
+
+// An unsupported but WELL-FORMED size ("640x480") must be refused
+// honestly before any provider is dialled — never passed through for
+// the upstream to accept or reject at a wrong aspect. A malformed
+// size is refused the same way, and the refusal body names the size
+// that was refused.
+func TestImagesGenerationsUnsupportedSizeRejected(t *testing.T) {
+	for _, size := range []string{"640x480", "200x100", "bogus", "16/9"} {
+		eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+		srv := newTestServer(t, eng)
+		body := fmt.Sprintf(`{"model":"mock-model","prompt":"x","size":%q}`, size)
+		rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations", []byte(body), "application/json", "test-key-123")
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("size %q: status = %d, want 400 (body: %s)", size, rec.Code, rec.Body.String())
+			continue
+		}
+		if eng.imageCalls != 0 {
+			t.Errorf("size %q: engine calls = %d, want 0 (refused before dialling)", size, eng.imageCalls)
+		}
+		if !strings.Contains(rec.Body.String(), size) {
+			t.Errorf("size %q: body = %q, want it to name the refused size", size, rec.Body.String())
+		}
+	}
+}
+
+// The edits path maps the size too: an aspect ratio in the multipart
+// "size" field becomes the canonical OpenAI size upstream, while
+// every other field (n, quality, user) and the binary image part
+// travel intact.
+func TestImagesEditsSizeMapping(t *testing.T) {
+	eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv := newTestServer(t, eng)
+	imageBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x01, 0x02, 0x03}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("model", "mock-model")
+	_ = mw.WriteField("prompt", "Add a lighthouse")
+	_ = mw.WriteField("size", "16:9")
+	_ = mw.WriteField("n", "3")
+	_ = mw.WriteField("quality", "high")
+	_ = mw.WriteField("user", "acct-42")
+	part, err := mw.CreateFormFile("image", "in.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	if _, err := part.Write(imageBytes); err != nil {
+		t.Fatalf("write image part: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("mw.Close: %v", err)
+	}
+
+	rec := doImageReq(t, srv, srv.handleImagesEdits, http.MethodPost, "/v1/images/edits", buf.Bytes(), mw.FormDataContentType(), "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	fields, files := readMultipartFields(t, eng.lastReq.Body, eng.lastReq.ContentType)
+	want := map[string]string{
+		"model":   "mock-model",
+		"prompt":  "Add a lighthouse",
+		"n":       "3",
+		"quality": "high",
+		"user":    "acct-42",
+		"size":    "1792x1024",
+	}
+	for name, wantValue := range want {
+		got, ok := fields[name]
+		if !ok {
+			t.Errorf("upstream multipart body has no %q field (fields: %v)", name, fields)
+			continue
+		}
+		if got != wantValue {
+			t.Errorf("upstream multipart field %q = %q, want %q", name, got, wantValue)
+		}
+	}
+	if got := files["image"]; !bytes.Equal(got, imageBytes) {
+		t.Errorf("upstream image part = %x, want byte-identical %x", got, imageBytes)
+	}
+	if eng.lastReq.Operation != provider.ImageEdits || eng.lastReq.Model != "mock-model" || eng.lastReq.PromptText != "Add a lighthouse" {
+		t.Errorf("engine request = %+v, want edits/mock-model with the prompt", eng.lastReq)
+	}
+}
+
+// An unsupported but WELL-FORMED size in an edits multipart body is
+// refused honestly too, before any provider is dialled: the upstream
+// never sees the bad size, and the refusal names it.
+func TestImagesEditsUnsupportedSizeRejected(t *testing.T) {
+	imageBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n'}
+	for _, size := range []string{"640x480", "bogus"} {
+		eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+		srv := newTestServer(t, eng)
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("model", "mock-model")
+		_ = mw.WriteField("prompt", "Add a lighthouse")
+		_ = mw.WriteField("size", size)
+		part, err := mw.CreateFormFile("image", "in.png")
+		if err != nil {
+			t.Fatalf("CreateFormFile: %v", err)
+		}
+		_, _ = part.Write(imageBytes)
+		_ = mw.Close()
+
+		rec := doImageReq(t, srv, srv.handleImagesEdits, http.MethodPost, "/v1/images/edits", buf.Bytes(), mw.FormDataContentType(), "test-key-123")
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("size %q: status = %d, want 400 (body: %s)", size, rec.Code, rec.Body.String())
+			continue
+		}
+		if eng.imageCalls != 0 {
+			t.Errorf("size %q: engine calls = %d, want 0", size, eng.imageCalls)
+		}
+		if !strings.Contains(rec.Body.String(), size) {
+			t.Errorf("size %q: body = %q, want it to name the refused size", size, rec.Body.String())
+		}
+	}
+}
+
+// A canonical size ("1024x1024") on an edits body needs no mapping:
+// the body reaches the engine UNCHANGED — same bytes, same boundary
+// — because nothing in it had to change.
+func TestImagesEditsCanonicalSizeTravelsVerbatim(t *testing.T) {
+	eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv := newTestServer(t, eng)
+	imageBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n'}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("model", "mock-model")
+	_ = mw.WriteField("prompt", "Add a lighthouse")
+	_ = mw.WriteField("size", "1024x1024")
+	part, _ := mw.CreateFormFile("image", "in.png")
+	_, _ = part.Write(imageBytes)
+	_ = mw.Close()
+	raw := buf.Bytes()
+
+	rec := doImageReq(t, srv, srv.handleImagesEdits, http.MethodPost, "/v1/images/edits", raw, mw.FormDataContentType(), "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if !bytes.Equal(eng.lastReq.Body, raw) {
+		t.Errorf("engine body differs from the client's multipart bytes (mapped an unchanged size: %d vs %d bytes)", len(eng.lastReq.Body), len(raw))
+	}
+	if eng.lastReq.ContentType != mw.FormDataContentType() {
+		t.Errorf("engine Content-Type = %q, want %q (unchanged size keeps the original boundary)", eng.lastReq.ContentType, mw.FormDataContentType())
+	}
+}
+
+// readMultipartFields parses a multipart/form-data body into its text
+// fields (first value per name wins) and its file parts (name ->
+// bytes), for tests asserting what the upstream received.
+func readMultipartFields(t *testing.T, body []byte, contentType string) (fields map[string]string, files map[string][]byte) {
+	t.Helper()
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		t.Fatalf("parse content type: %v", err)
+	}
+	boundary := params["boundary"]
+	if boundary == "" {
+		t.Fatal("content type has no multipart boundary")
+	}
+	fields = map[string]string{}
+	files = map[string][]byte{}
+	mr := multipart.NewReader(bytes.NewReader(body), boundary)
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read multipart part: %v", err)
+		}
+		content, err := io.ReadAll(part)
+		if err != nil {
+			t.Fatalf("read multipart part content: %v", err)
+		}
+		if part.FileName() != "" {
+			files[part.FormName()] = content
+			continue
+		}
+		if _, ok := fields[part.FormName()]; !ok {
+			fields[part.FormName()] = string(content)
+		}
+	}
+	return fields, files
 }
 
 // sniffMultipartFields: model/prompt come out of the raw stream;

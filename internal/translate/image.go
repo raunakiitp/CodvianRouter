@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/base64"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -34,6 +35,30 @@ func AspectRatioForOpenAISize(size string) (ratio string, ok bool) {
 func OpenAISizeForAspectRatio(ratio string) (size string, ok bool) {
 	size, ok = knownOpenAIRatios[ratio]
 	return size, ok
+}
+
+// SupportedOpenAISizes returns the canonical OpenAI image sizes the
+// router recognises, sorted. It is the single source the router's
+// honest refusals name, so a refusal can never advertise a size the
+// router does not actually map.
+func SupportedOpenAISizes() []string {
+	out := make([]string, 0, len(knownOpenAISizes))
+	for size := range knownOpenAISizes {
+		out = append(out, size)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SupportedOpenAIRatios returns the aspect ratios the router
+// recognises, sorted.
+func SupportedOpenAIRatios() []string {
+	out := make([]string, 0, len(knownOpenAIRatios))
+	for ratio := range knownOpenAIRatios {
+		out = append(out, ratio)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ParseOpenAISize parses a "WxH" size into width and height.
