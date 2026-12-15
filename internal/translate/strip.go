@@ -262,73 +262,51 @@ func clampReasoningEffort(effort, cap string) string {
 	return effort
 }
 
-// modelMaxima holds the router-declared maximum output tokens per
-// named model: the declared ceilings the old hardcoded map carried,
-// keyed by model ID. Values are router-declared maxima for the models
-// they name (documented wire defaults / documented maxima); nothing
-// here is invented for a model the router does not name.
-//
-// The clamp itself is now catalog-driven: maxOutputForModel reports
-// a looked-up maximum only for models catalog.All() lists as served
-// by some provider (their static model lists). Models unknown to the
-// catalog — and models no catalogued provider serves — are never
-// clamped: limits are never invented for an unknown model.
-var modelMaxima = map[string]int{
-	"claude-3-opus":     4096,
-	"claude-3-sonnet":   4096,
-	"claude-3-haiku":    4096,
-	"claude-3-5-sonnet": 8192,
-	"gemini-1.5-pro":    8192,
-	"gemini-1.5-flash":  8192,
-	"gemini-2.0-flash":  8192,
-	"gemini-2.5-pro":    65536,
-	"clova-x":           4096,
-	"hyperclova-x":      4096,
-	"clova-x-seed":      4096,
-	"clova-x-lite":      2048,
-	"antigravity-code":  4096,
-	"antigravity-chat":  4096,
-	"antigravity-pro":   8192,
-	"antigravity-lite":  2048,
-	"gpt-5":             128000,
-	"gpt-4o":            4096,
-	"gpt-4o-mini":       16384,
-	"o1":                32768,
-}
-
-// knownModels is the lazily built set of model IDs the catalog lists
-// under some provider's static models. It is the catalog-driven
-// eligibility gate for the max-output clamp.
-var knownModels struct {
+// modelMaxima is built once from the catalog: every models.dev
+// limit.output the catalog carries for a (provider, model) pair,
+// aggregated per model id. A model id enters the table only when some
+// catalogued provider lists the model statically and models.dev
+// reports a limit.output for it — the catalog both gates eligibility
+// and supplies the maximum. When several providers declare different
+// maxima for one model id, the smallest declared maximum wins, so a
+// clamped value stays below the ceiling of every upstream serving that
+// model id. Models unknown to the catalog are never clamped: limits
+// are never invented.
+var modelMaxima struct {
 	once sync.Once
-	set  map[string]bool
+	m    map[string]int
 }
 
-// knownModelSet builds the catalog model set once: every model ID in
-// every catalogued provider's static model list (catalog.All()).
-func knownModelSet() map[string]bool {
-	knownModels.once.Do(func() {
-		set := make(map[string]bool)
+// modelMaximaMap builds the model-keyed maximum-output table lazily:
+// for every catalogued provider, every static model the provider
+// lists and models.dev reports a limit.output for, keyed by model id.
+func modelMaximaMap() map[string]int {
+	modelMaxima.once.Do(func() {
+		m := make(map[string]int)
 		for _, p := range catalog.All() {
-			for _, m := range p.Models {
-				set[m] = true
+			for _, model := range p.StaticModels() {
+				max, ok := catalog.MaxOutputForModel(p.ID, model)
+				if !ok || max <= 0 {
+					continue
+				}
+				if cur, have := m[model]; have && cur <= max {
+					continue
+				}
+				m[model] = max
 			}
 		}
-		knownModels.set = set
+		modelMaxima.m = m
 	})
-	return knownModels.set
+	return modelMaxima.m
 }
 
 // maxOutputForModel is the catalog-driven max-output lookup. It
 // reports a looked-up maximum only for models the catalog lists as
-// served by some provider; everything else returns ok = false and
-// StripCanonical leaves max_tokens untouched (limits are never
-// invented).
+// served by some provider (the table above is built exclusively from
+// catalog data); everything else returns ok = false and StripCanonical
+// leaves max_tokens untouched (limits are never invented).
 func maxOutputForModel(model string) (int, bool) {
-	if !knownModelSet()[model] {
-		return 0, false
-	}
-	max, ok := modelMaxima[model]
+	max, ok := modelMaximaMap()[model]
 	return max, ok
 }
 

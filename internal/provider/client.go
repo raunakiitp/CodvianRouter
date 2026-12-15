@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/adaptive"
+	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/reasoning"
 	"github.com/raunakiitp/codvian-router/internal/stage"
@@ -2405,7 +2406,7 @@ func (c *openAIClient) toChatCompletionRequest(req ChatRequest) (chatCompletionR
 		Model:           req.Model,
 		Messages:        messages,
 		Stream:          req.Stream,
-		MaxTokens:       req.MaxTokens,
+		MaxTokens:       clampMaxOutput(c.providerID, req.Model, req.MaxTokens),
 		Temperature:     req.Temperature,
 		TopP:            req.TopP,
 		ReasoningEffort: req.ReasoningEffort,
@@ -2427,6 +2428,33 @@ func (c *openAIClient) toChatCompletionRequest(req ChatRequest) (chatCompletionR
 	// gate checks providerID).
 	c.applyOpenRouterPromptCacheMarker(&out, req)
 	return out, nil
+}
+
+// clampMaxOutput ceilings maxTokens at the catalog-declared models.dev
+// limit.output for (providerID, model) when the catalog declares one and
+// the request asks for more. A zero maxTokens means "provider default"
+// and is left alone; an ad-hoc client with no provider ID (built outside
+// the registry) is never clamped, and a model unknown to the catalog is
+// never clamped: limits are never invented, and nothing is clamped for a
+// provider that declares no maximum.
+func clampMaxOutput(providerID, model string, maxTokens int) int {
+	if maxTokens <= 0 || providerID == "" {
+		return maxTokens
+	}
+	if max, ok := catalog.MaxOutputForModel(providerID, model); ok && maxTokens > max {
+		return max
+	}
+	return maxTokens
+}
+
+// clampRequestMaxOutput clamps one request's max_tokens to the
+// catalog-declared models.dev limit.output for this client's provider
+// and model. It is the production-path entry point: every client that
+// sends max_tokens calls it before the wire conversion, so the upstream
+// never sees a max_tokens the catalog doesn't declare for the model.
+func (c *openAIClient) clampRequestMaxOutput(req ChatRequest) ChatRequest {
+	req.MaxTokens = clampMaxOutput(c.providerID, req.Model, req.MaxTokens)
+	return req
 }
 
 // MergeToolCallDeltas folds streaming tool-call deltas into the
@@ -2560,8 +2588,10 @@ func isStripRetryable(err error) bool {
 
 // stripFor400Retry returns a copy of req with the parameters most
 // likely to have provoked an upstream 400 removed: temperature, top_p
-// and stop. max_tokens is kept (the translate-side max-output clamp
-// already ceilinged it for known models) and model/messages/tools are
+// and stop. max_tokens is kept (the production max-output clamp,
+// clampMaxOutput in toChatCompletionRequest and the native-wire
+// clients, already ceilinged it to the catalog-declared models.dev
+// limit.output for known models) and model/messages/tools are
 // untouched.
 func stripFor400Retry(req ChatRequest) ChatRequest {
 	out := req
