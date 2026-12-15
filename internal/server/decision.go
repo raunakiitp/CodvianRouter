@@ -135,6 +135,29 @@ func (s *Server) lastDecision() (router.RoutingInfo, bool) {
 	return rep.LastRouting()
 }
 
+// lastDecisionFor returns the routing decision paired with the given
+// request id, or ok=false when the engine has no record for that id
+// (the engine was never given an id for the request, or the record
+// was evicted from the bounded id index). It never returns a
+// concurrent request's decision. Engines that predate pairing (no
+// LastRoutingFor) cannot serve a paired decision.
+func (s *Server) lastDecisionFor(requestID string) (router.RoutingInfo, bool) {
+	if requestID == "" {
+		return router.RoutingInfo{}, false
+	}
+	rep, ok := s.engine.(strategyReporter)
+	if !ok {
+		return router.RoutingInfo{}, false
+	}
+	pairer, ok := rep.(interface {
+		LastRoutingFor(string) (router.RoutingInfo, bool)
+	})
+	if !ok {
+		return router.RoutingInfo{}, false
+	}
+	return pairer.LastRoutingFor(requestID)
+}
+
 // setDecisionHeader marks a non-streaming response with the routing
 // decision that served it. models are the model names this response
 // may legitimately name: the model the client asked for and the
@@ -170,6 +193,29 @@ func (s *Server) setDecisionHeader(w http.ResponseWriter, models ...string) {
 	}
 }
 
+func (s *Server) setDecisionHeaderFor(w http.ResponseWriter, requestID string, models ...string) {
+	if s.decisionSuppressed() {
+		return
+	}
+	info, ok := s.lastDecisionFor(requestID)
+	if !ok {
+		return
+	}
+	matched := false
+	for _, m := range models {
+		if m != "" && info.Model == m {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return
+	}
+	if v, ok := decisionHeaderValue(info); ok {
+		w.Header().Set("X-Codvian-Decision", v)
+	}
+}
+
 // setStreamDecisionHeader marks a streaming response with the routing
 // decision that serves it. It must be called on the first chunk,
 // before the first SSE write commits the headers. Unlike the
@@ -187,6 +233,33 @@ func (s *Server) setStreamDecisionHeader(w http.ResponseWriter, reqModel string)
 		return
 	}
 	info, ok := s.lastDecision()
+	if !ok {
+		return
+	}
+	// A record naming a different concrete model than requested
+	// belongs to another request — except for virtual models,
+	// where the engine resolves before recording.
+	if info.Model != reqModel && !autorouter.IsVirtualModel(reqModel) {
+		return
+	}
+	if v, ok := decisionHeaderValue(info); ok {
+		w.Header().Set("X-Codvian-Decision", v)
+	}
+}
+
+func (s *Server) setStreamDecisionHeaderFor(w http.ResponseWriter, reqModel string, requestID string) {
+	if s.decisionSuppressed() {
+		return
+	}
+	info, ok := s.lastDecisionFor(requestID)
+	gInfo, gOk := func() (router.RoutingInfo, bool) {
+		rep, ok2 := s.engine.(strategyReporter)
+		if !ok2 {
+			return router.RoutingInfo{}, false
+		}
+		return rep.LastRouting()
+	}()
+	s.logger.Printf("DEBUG stream header: requestID=%q lastDecisionFor ok=%v info=%+v global=%+v/%v", requestID, ok, info, gInfo, gOk)
 	if !ok {
 		return
 	}

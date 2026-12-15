@@ -1,0 +1,69 @@
+Correction round for PR #428 (C3 G41 traffic replay): operator surface,
+free-text redaction, streaming coverage, retention, and decision pairing.
+
+## Changes
+
+1. G41 operator surface (G41-1). GET /admin/traffic, GET /admin/traffic/{id}
+   and POST /admin/traffic/replay give an operator a live view of the
+   recorded-traffic ledger and a way to re-route a recorded row through this
+   server's engine. Gateway-key auth with the admin scope (guard table,
+   TierManagement); 503 when no ledger is configured. Replay re-uses the
+   server's own engine and wired clients only — it never dials an unwired
+   provider. Bite proof: neutralizing the production recording call site
+   (server without ledger) leaves the ledger empty; the list/get/replay
+   round trip reproduces the recorded decision with an empty diff.
+
+2. Free-text secret redaction in stored message content (G41-2). redactTrafficBody
+   now redacts secret-shaped material inside free-text string values (API-key
+   shapes such as sk-*, AWS AKIA*, Google AIza*, GitHub tokens, GitLab
+   glpat-*, Slack xox*, and Bearer tokens) in addition to the existing
+   secret-shaped JSON keys and Authorization-style header lines. Bite probe:
+   a secret typed inside a message content is stored as [redacted] while
+   non-secret content survives verbatim (TestTrafficBodyRedactsContentSecrets).
+
+3. Streaming coverage (G41-3). The production recording call site now also
+   fires for served streaming chat completions (handleChatStream), so the
+   ledger covers both streaming and non-streaming chat. Replay pairs each row
+   with its own routing decision (item 5), so a recorded stream re-routes to
+   the same decision. Non-chat surfaces (/v1/messages verbatim relay,
+   embeddings, Responses API, images, audio, MCP) are NOT covered by replay
+   recording in this PR — they are not recorded into router_traffic and have
+   no replay path. Coverage is therefore: chat completions (streaming and
+   non-streaming) only; everything else is honestly out of scope for this
+   slice and should be added in a follow-up rather than assumed.
+
+4. Retention (G41-4). router_traffic is now bounded: Ledger.TrafficRetentionDays
+   (age cap, default 7 days, matching usage_events) and
+   TrafficRetentionCount (count cap, 0 = unlimited). Open prunes expired and
+   over-cap rows at startup (best-effort); PruneExpiredTraffic and
+   PruneTrafficToCount are available on demand. Bite probes: aged rows are
+   pruned, newest-N rows are kept under the count cap.
+
+5. Decision pairing by request ID (G41-5). The engine-global LastRouting record
+   could be overwritten by a concurrent request with the same strategy+model
+   before the server read it, misattributing the serving provider (and hence
+   the recorded decision). Routing records are now tagged with the request id
+   (router.WithRequestID on the engine context) and indexed per id
+   (LastRoutingFor); recordRoutingDecision only fills in the serving provider
+   when strategy, model AND request id match. Recording and decision headers
+   read LastRoutingFor(id) and fail closed (no row, no header) when no record
+   is paired with this request — never a concurrent request's decision. Bite
+   proof: A starts, B starts (overwriting the global slot), B completes, then
+   A completes — without the fix A's provider is written onto B's record
+   (LastRouting names prov-x with request id req-b); with the fix B's record
+   keeps prov-b.
+
+## Verification
+
+- gofmt -w, go build ./..., go vet ./... clean
+- go test ./internal/server/ ./internal/router/ ./internal/ledger/ ./internal/degrade/ green
+- Full suite note: TestQualityLoopRankingCostBenchmark is wall-clock sensitive
+  (100 us/ordering threshold); it passed on a quiet baseline and is unrelated
+  to this slice (ranking is untouched).
+- scripts/ci.sh steps: gofmt, naming gate, secrets gate, route-guard gate,
+  commit-author gate all run; the docker go-version pin and PKG-6 digest
+  checks are unchanged.
+
+## Commit author
+
+Every commit is authored Raunak yadav <yadavraunak2004@gmail.com> (G6 gate).

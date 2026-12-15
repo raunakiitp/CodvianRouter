@@ -3225,6 +3225,200 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /admin/traffic:
+    get:
+      summary: "Recorded-traffic router-decision replay (G41): the recorded rows, oldest first, paginated by ?afterID and capped by ?limit (default 50, max 500). Request bodies are stored redacted and size-bounded, so no verbatim secret is served here either. Gateway-key auth with the admin scope; 503 when no ledger is configured."
+      tags:
+        - MANAGEMENT
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing or invalid gateway key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Gateway key authenticated but lacks a required scope (admin).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /admin/traffic/replay:
+    post:
+      summary: "Router-decision replay (G41): re-routes one recorded traffic row through this server's engine and returns the replayed decision plus a human-readable diff against the recorded one. An empty diff means the router would serve the same decision now. Reads only: the replay re-uses this server's engine and its wired clients, never a provider this server was not configured with. Gateway-key auth with the admin scope; 503 when no ledger is configured."
+      tags:
+        - MANAGEMENT
+      requestBody:
+        required: false
+        description: JSON request body; the route summary and docs/API_REFERENCE.md carry the shape.
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing or invalid gateway key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Gateway key authenticated but lacks a required scope (admin).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /admin/traffic/{id}:
+    get:
+      summary: "One recorded-traffic row by id (G41 replay ledger): the redacted, size-bounded request body plus the router decision (provider, model, strategy, reason, region step) that served it. 404 when the id is unknown. Gateway-key auth with the admin scope; 503 when no ledger is configured."
+      tags:
+        - MANAGEMENT
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Path parameter from the route template.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing or invalid gateway key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Gateway key authenticated but lacks a required scope (admin).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /admin/tunnel/start:
     post:
       summary: "Starts the local TCP tunnel: forwards a loopback port to the gateway's listen address (real TCP proxy, loopback-only, stdlib only)."

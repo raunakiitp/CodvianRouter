@@ -149,3 +149,61 @@ func TestTrafficRecordCallSiteWired(t *testing.T) {
 		t.Fatalf("ReplayTraffic = (%v, %q), want a zero diff", err, diff)
 	}
 }
+
+// TestTrafficStreamRecordsAndReplays: a served STREAM is recorded by the
+// production call site in handleChatStream (the recording call site is not
+// chat-only) and replays to the same decision.
+func TestTrafficStreamRecordsAndReplays(t *testing.T) {
+	upA := &decisionUpstream{streamChunks: []string{"hello ", "stream"}, chatContent: "hello from A"}
+	upB := &decisionUpstream{streamChunks: []string{"never served"}}
+	srvA := newDecisionUpstream(t, upA)
+	srvB := newDecisionUpstream(t, upB)
+	t.Cleanup(func() { srvA.Close(); srvB.Close() })
+	eng := newDecisionEngine(t, map[string]provider.Client{
+		"prov-a": newDecisionClient(t, srvA),
+		"prov-b": newDecisionClient(t, srvB),
+	}, "cheapest", chainForModel("gpt-4o",
+		router.Attempt{ProviderID: "prov-a", Model: "gpt-4o"},
+		router.Attempt{ProviderID: "prov-b", Model: "gpt-4o"},
+	))
+	l, err := ledger.Open(t.TempDir() + "/stream-replay.db")
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	srv := newTestServer(t, eng, WithStaticKeys("test-key-123"), WithLedger(l))
+
+	streamBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"stream me"}],"stream":true}`
+	rec := doReq(t, srv, http.MethodPost, "/v1/chat/completions", streamBody, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chat stream = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	wantDecisionHeader(t, rec, "provider=prov-a; model=gpt-4o; strategy=cheapest; reason=cheapest")
+	body := rec.Body.String()
+	if !strings.Contains(body, `"content":"hello "`) || !strings.Contains(body, `"content":"stream"`) {
+		t.Fatalf("stream body missing chunks: %s", body)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(body), "data: [DONE]") {
+		t.Fatalf("stream does not end with [DONE]: %s", body)
+	}
+
+	rows, err := l.TrafficList(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatalf("TrafficList: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("stream call site recorded %d rows, want 1", len(rows))
+	}
+	rt := rows[0]
+	if rt.Model != "gpt-4o" || rt.Decision.Provider != "prov-a" || rt.Decision.Strategy != "cheapest" {
+		t.Fatalf("recorded stream row = %+v, want prov-a/gpt-4o/cheapest", rt.Decision)
+	}
+
+	replayed, diff, err := srv.ReplayTraffic(context.Background(), &rt)
+	if err != nil || diff != "" {
+		t.Fatalf("ReplayTraffic = (%v, %q), want a zero diff", err, diff)
+	}
+	if replayed.Provider != "prov-a" || replayed.Model != "gpt-4o" {
+		t.Fatalf("replayed decision = %+v, want prov-a/gpt-4o", replayed)
+	}
+}

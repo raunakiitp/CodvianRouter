@@ -75,6 +75,41 @@ var trafficSecretKeys = map[string]bool{
 // (non-JSON) request bodies that we cannot parse reshape.
 var trafficHeaderRedactor = regexp.MustCompile(`(?im)^(authorization|x-api-key|proxy-authorization|cookie):[ \t]*.*$`)
 
+// trafficContentRedactors redact secret-shaped material that appears as a
+// free-text string value (for example an API key or a bearer token typed
+// inside a message content) rather than as a secret-shaped JSON key. Each
+// match is replaced with "[redacted]". The leading comment on each pattern
+// documents what it catches; the patterns themselves avoid spelling out
+// complete example credentials.
+var trafficContentRedactors = []*regexp.Regexp{
+	// Bearer tokens in free text: "Bearer <16+ chars>".
+	regexp.MustCompile(`(?i)Bearer [A-Za-z0-9\-_.+/]{16,}`),
+	// API keys in the "sk-" family (OpenAI-style and providers that copy
+	// the shape), allowing the separators those shapes use.
+	regexp.MustCompile(`sk-[A-Za-z0-9_-]{16,}`),
+	// AWS access key ids.
+	regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
+	// Google API keys.
+	regexp.MustCompile(`AIza[0-9A-Za-z_-]{35}`),
+	// GitHub fine-grained / personal access tokens.
+	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{30,}`),
+	// GitHub OAuth / app tokens.
+	regexp.MustCompile(`gh[pous]_[A-Za-z0-9]{30,}`),
+	// GitLab personal access tokens.
+	regexp.MustCompile(`glpat-[A-Za-z0-9_-]{20,}`),
+	// Slack tokens.
+	regexp.MustCompile(`xox[baprs]-[0-9A-Za-z-]{10,}`),
+}
+
+// redactContentSecrets replaces every secret-shaped match in s with
+// "[redacted]".
+func redactContentSecrets(s string) string {
+	for _, re := range trafficContentRedactors {
+		s = re.ReplaceAllString(s, "[redacted]")
+	}
+	return s
+}
+
 // RecordTraffic records one served request for recorded-traffic replay.
 // The body is redacted (secret-shaped JSON keys and Authorization-style
 // headers are replaced with [redacted]) and bounded to
@@ -180,6 +215,85 @@ func (l *Ledger) TrafficGet(ctx context.Context, id int64) (*RecordedTraffic, er
 	return &r, nil
 }
 
+// DefaultTrafficRetentionDays is the retention window for router_traffic
+// rows when the operator configures none: 7 days, matching the
+// usage_events default. Rows older than this are pruned at startup by
+// Open and on demand by PruneExpiredTraffic.
+const DefaultTrafficRetentionDays = 7
+
+// SetTrafficRetention configures the router_traffic retention window in
+// days and the maximum number of rows to keep. days <= 0 resets to the
+// default; count <= 0 disables the count cap. It does not prune by
+// itself: Open prunes at startup with the configured values; call
+// PruneExpiredTraffic and PruneTrafficToCount to apply immediately.
+func (l *Ledger) SetTrafficRetention(days, count int) {
+	if l == nil {
+		return
+	}
+	if days <= 0 {
+		l.TrafficRetentionDays = DefaultTrafficRetentionDays
+	} else {
+		l.TrafficRetentionDays = days
+	}
+	l.TrafficRetentionCount = count
+}
+
+// trafficRetentionDays returns the retention window in force: the
+// configured TrafficRetentionDays when positive, else the default. It
+// never returns <= 0.
+func (l *Ledger) trafficRetentionDays() int {
+	if l != nil && l.TrafficRetentionDays > 0 {
+		return l.TrafficRetentionDays
+	}
+	return DefaultTrafficRetentionDays
+}
+
+// PruneExpiredTraffic deletes router_traffic rows older than the
+// retention window (ts strictly before the cutoff) and returns how many
+// rows were deleted. now is the reference instant (tests pass a fixed
+// time). It is idempotent and safe to call concurrently with recording:
+// a row recorded mid-prune carries a fresh ts that is never expired.
+func (l *Ledger) PruneExpiredTraffic(ctx context.Context, now time.Time) (int64, error) {
+	if l == nil || l.db == nil {
+		return 0, fmt.Errorf("ledger: prune expired traffic: ledger not open")
+	}
+	cutoff := now.Add(-time.Duration(l.trafficRetentionDays()) * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	res, err := l.db.ExecContext(ctx, `DELETE FROM router_traffic WHERE ts < ?`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("ledger: prune expired traffic: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("ledger: prune expired traffic count: %w", err)
+	}
+	return n, nil
+}
+
+// PruneTrafficToCount keeps at most keep rows (the newest by id) and
+// deletes the rest, returning how many rows were deleted. keep <= 0
+// disables the count cap (no-op).
+func (l *Ledger) PruneTrafficToCount(ctx context.Context, keep int) (int64, error) {
+	if l == nil || l.db == nil {
+		return 0, fmt.Errorf("ledger: prune traffic to count: ledger not open")
+	}
+	if keep <= 0 {
+		return 0, nil
+	}
+	res, err := l.db.ExecContext(ctx, `
+		DELETE FROM router_traffic
+		WHERE id NOT IN (
+			SELECT id FROM router_traffic ORDER BY id DESC LIMIT ?
+		)`, keep)
+	if err != nil {
+		return 0, fmt.Errorf("ledger: prune traffic to count: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("ledger: prune traffic to count rows: %w", err)
+	}
+	return n, nil
+}
+
 // redactTrafficBody returns body with every secret-shaped key redacted.
 // JSON bodies are walked recursively and re-emitted; raw bodies have their
 // Authorization-style header lines redacted. An opaque body that is
@@ -187,13 +301,13 @@ func (l *Ledger) TrafficGet(ctx context.Context, id int64) (*RecordedTraffic, er
 func redactTrafficBody(body []byte) []byte {
 	var v any
 	if err := json.Unmarshal(body, &v); err != nil {
-		return []byte(trafficHeaderRedactor.ReplaceAllString(string(body), `${1}: [redacted]`))
+		return []byte(redactContentSecrets(trafficHeaderRedactor.ReplaceAllString(string(body), `${1}: [redacted]`)))
 	}
 	redacted, err := json.Marshal(redactTrafficValue(v))
 	if err != nil {
 		// Cannot re-emit: fall back to header-only redaction of the
 		// raw bytes rather than dropping the body entirely.
-		return []byte(trafficHeaderRedactor.ReplaceAllString(string(body), `${1}: [redacted]`))
+		return []byte(redactContentSecrets(trafficHeaderRedactor.ReplaceAllString(string(body), `${1}: [redacted]`)))
 	}
 	return redacted
 }
@@ -219,6 +333,15 @@ func redactTrafficValue(v any) any {
 		}
 		return out
 	default:
-		return v
+		return redactContentSecretsIfString(v)
 	}
+}
+
+// redactContentSecretsIfString redacts secret-shaped material inside a
+// string value and returns every other value untouched.
+func redactContentSecretsIfString(v any) any {
+	if s, ok := v.(string); ok {
+		return redactContentSecrets(s)
+	}
+	return v
 }

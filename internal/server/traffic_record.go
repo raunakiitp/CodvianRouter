@@ -17,6 +17,7 @@ import (
 
 	"github.com/raunakiitp/codvian-router/internal/ledger"
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/router"
 )
 
 // trafficRecord is the production call site that records each served
@@ -35,8 +36,19 @@ func (s *Server) recordTrafficForReplay(ctx context.Context, r *http.Request, ra
 	if hook == nil {
 		return
 	}
-	info, ok := s.lastDecision()
+	requestID, ok := router.RequestIDFromCtx(ctx)
 	if !ok {
+		s.logger.Printf("traffic: no request id on context; not recording")
+		return
+	}
+	info, ok := s.lastDecisionFor(requestID)
+	if !ok {
+		// The engine has no decision record paired with this
+		// request (a concurrent request overwrote the global slot,
+		// or the engine was never given an id for it). Record
+		// nothing rather than attributing the decision to
+		// another request.
+		s.logger.Printf("traffic: no routing decision paired with request %s; not recording", requestID)
 		return
 	}
 	dec := ledger.RouterDecision{
@@ -66,6 +78,10 @@ func (s *Server) ReplayTraffic(ctx context.Context, rt *ledger.RecordedTraffic) 
 	if err := json.Unmarshal(rt.RequestBody, &req); err != nil {
 		return ledger.RouterDecision{}, "", fmt.Errorf("traffic: replay: decode recorded body: %w", err)
 	}
+	// A replay re-routes the recorded request as a single non-streaming
+	// request: it diffs the routing decision, it never re-streams
+	// upstream. The recorded body is untouched.
+	req.Stream = false
 	if _, err := s.engine.Chat(ctx, req); err != nil {
 		return ledger.RouterDecision{}, "", fmt.Errorf("traffic: replay: engine routed request: %w", err)
 	}

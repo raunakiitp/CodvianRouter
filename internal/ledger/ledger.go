@@ -807,6 +807,15 @@ type Ledger struct {
 	// to apply a configured window to rows Open already pruned
 	// at the default.
 	UsageRetentionDays int
+
+	// TrafficRetentionDays is the router_traffic retention window in
+	// days. 0 means the default (DefaultTrafficRetentionDays, 7 days).
+	// The operator sets it after Open; Open prunes at startup with the
+	// configured value.
+	TrafficRetentionDays int
+	// TrafficRetentionCount is the maximum number of router_traffic
+	// rows to keep (newest by id). 0 disables the count cap.
+	TrafficRetentionCount int
 }
 
 const schema = `
@@ -1300,6 +1309,14 @@ func Open(path string) (*Ledger, error) {
 	// window is set). A fresh database has no rows, so this is
 	// a no-op there.
 	_, _ = l.PruneExpiredUsage(context.Background(), time.Now())
+	// G41 (lane C3): prune recorded-traffic rows older than the
+	// retention window and beyond the count cap, so the replay
+	// ledger cannot grow unbounded across restarts. Best-effort:
+	// a prune failure must never fail startup.
+	_, _ = l.PruneExpiredTraffic(context.Background(), time.Now())
+	if l.TrafficRetentionCount > 0 {
+		_, _ = l.PruneTrafficToCount(context.Background(), l.TrafficRetentionCount)
+	}
 	return l, nil
 }
 

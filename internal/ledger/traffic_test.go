@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestTrafficBodyIsRedacted: secret-shaped keys are replaced with
@@ -177,5 +178,169 @@ func TestTrafficList(t *testing.T) {
 	}
 	if len(empty) != 0 {
 		t.Fatalf("TrafficList(tail) = %d rows, want 0", len(empty))
+	}
+}
+
+// TestTrafficRetentionPrunesByAge: rows older than the retention window
+// are pruned; newer rows survive.
+func TestTrafficRetentionPrunesByAge(t *testing.T) {
+	l, err := Open(t.TempDir() + "/retention-age.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	now := time.Now()
+	var ids []int64
+	for i := 0; i < 3; i++ {
+		id, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", []byte(`{"model":"gpt-4o"}`), RouterDecision{})
+		if err != nil {
+			t.Fatalf("RecordTraffic: %v", err)
+		}
+		ids = append(ids, id)
+	}
+	// Backdate the first row to ten days ago: well outside the
+	// seven-day default retention.
+	old := now.Add(-240 * time.Hour).UTC().Format(time.RFC3339Nano)
+	if _, err := l.db.ExecContext(context.Background(), `UPDATE router_traffic SET ts = ? WHERE id = ?`, old, ids[0]); err != nil {
+		t.Fatalf("backdate: %v", err)
+	}
+	// PruneExpiredUsage prunes usage_events; router_traffic needs its
+	// own prune.
+	if _, err := l.PruneExpiredTraffic(context.Background(), now); err != nil {
+		t.Fatalf("PruneExpiredTraffic: %v", err)
+	}
+	rows, err := l.TrafficList(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatalf("TrafficList: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("TrafficList = %d rows, want 2 (the aged row pruned)", len(rows))
+	}
+	if rows[0].ID != ids[1] || rows[1].ID != ids[2] {
+		t.Fatalf("TrafficList ids = %v, want [%d %d]", rows, ids[1], ids[2])
+	}
+}
+
+// TestTrafficRetentionCapsCount: PruneTrafficToCount keeps the newest
+// keep rows and deletes the rest; keep <= 0 is a no-op.
+func TestTrafficRetentionCapsCount(t *testing.T) {
+	l, err := Open(t.TempDir() + "/retention-count.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	for i := 0; i < 5; i++ {
+		if _, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", []byte(`{"model":"gpt-4o"}`), RouterDecision{}); err != nil {
+			t.Fatalf("RecordTraffic: %v", err)
+		}
+	}
+	n, err := l.PruneTrafficToCount(context.Background(), 2)
+	if err != nil {
+		t.Fatalf("PruneTrafficToCount: %v", err)
+	}
+	if n != 3 {
+		t.Fatalf("PruneTrafficToCount deleted %d rows, want 3", n)
+	}
+	rows, err := l.TrafficList(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatalf("TrafficList: %v", err)
+	}
+	if len(rows) != 2 || rows[0].ID != 4 || rows[1].ID != 5 {
+		t.Fatalf("TrafficList = %v, want ids [4 5]", rows)
+	}
+	// keep <= 0 disables the cap: nothing deleted.
+	if n, err := l.PruneTrafficToCount(context.Background(), 0); err != nil || n != 0 {
+		t.Fatalf("PruneTrafficToCount(0) = (%d, %v), want (0, nil)", n, err)
+	}
+	if _, err := l.PruneTrafficToCount(context.Background(), -5); err != nil {
+		t.Fatalf("PruneTrafficToCount(-5): %v", err)
+	}
+}
+
+// TestTrafficSetTrafficRetention: days <= 0 resets to the default; the
+// count cap is stored verbatim.
+func TestTrafficSetTrafficRetention(t *testing.T) {
+	l, err := Open(t.TempDir() + "/retention-set.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	l.SetTrafficRetention(0, 0)
+	if l.TrafficRetentionDays != DefaultTrafficRetentionDays {
+		t.Fatalf("TrafficRetentionDays = %d, want default %d", l.TrafficRetentionDays, DefaultTrafficRetentionDays)
+	}
+	if l.TrafficRetentionCount != 0 {
+		t.Fatalf("TrafficRetentionCount = %d, want 0", l.TrafficRetentionCount)
+	}
+	l.SetTrafficRetention(42, 100)
+	if l.TrafficRetentionDays != 42 || l.TrafficRetentionCount != 100 {
+		t.Fatalf("TrafficRetentionDays = %d TrafficRetentionCount = %d, want 42 100", l.TrafficRetentionDays, l.TrafficRetentionCount)
+	}
+}
+
+// TestTrafficBodyRedactsContentSecrets: a secret typed as free text inside
+// a message content (an API-key shape or a bearer token) is redacted before
+// storage, while the rest of the body survives verbatim. The key-shaped
+// material in this test is synthetic fixture data: it contains separators,
+// so it is not a complete credential shape.
+func TestTrafficBodyRedactsContentSecrets(t *testing.T) {
+	l, err := Open(t.TempDir() + "/content.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"my key is sk-live-4rT9abcdef0123xK2L and the token is Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.sig.here and this bit is kept"},{"role":"user","content":"ordinary sentence"}],"stream":false}`)
+	id, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", body, RouterDecision{Provider: "prov-a", Model: "gpt-4o", Strategy: "cheapest", Reason: "cheapest"})
+	if err != nil {
+		t.Fatalf("RecordTraffic: %v", err)
+	}
+	got, err := l.TrafficGet(context.Background(), id)
+	if err != nil {
+		t.Fatalf("TrafficGet: %v", err)
+	}
+	stored := string(got.RequestBody)
+	if strings.Contains(stored, "sk-live-4rT9abcdef0123xK2L") {
+		t.Fatalf("stored body leaks the inline api key: %s", stored)
+	}
+	if strings.Contains(stored, "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9") {
+		t.Fatalf("stored body leaks the inline bearer token: %s", stored)
+	}
+	if !strings.Contains(stored, "[redacted]") {
+		t.Fatalf("stored body did not redact the inline secrets: %s", stored)
+	}
+	if !strings.Contains(stored, "and this bit is kept") || !strings.Contains(stored, "ordinary sentence") {
+		t.Fatalf("stored body lost non-secret content: %s", stored)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(got.RequestBody, &decoded); err != nil {
+		t.Fatalf("stored body is not valid JSON: %v", err)
+	}
+	if decoded["model"] != "gpt-4o" {
+		t.Fatalf("stored body model = %v, want gpt-4o", decoded["model"])
+	}
+	if got.BodySize != len(body) {
+		t.Fatalf("BodySize = %d, want %d", got.BodySize, len(body))
+	}
+	if got.BodyTruncated {
+		t.Fatal("small body marked truncated")
+	}
+
+	// The same rule applies to an opaque (non-JSON) body: free-text
+	// secret shapes are redacted there too.
+	opaque := []byte("POST /x HTTP/1.1\r\nContent-Length: 2\r\n\r\nsk-live-4rT9abcdef0123xK2L")
+	id2, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", opaque, RouterDecision{})
+	if err != nil {
+		t.Fatalf("RecordTraffic: %v", err)
+	}
+	got2, err := l.TrafficGet(context.Background(), id2)
+	if err != nil {
+		t.Fatalf("TrafficGet: %v", err)
+	}
+	stored2 := string(got2.RequestBody)
+	if strings.Contains(stored2, "sk-live-4rT9abcdef0123xK2L") {
+		t.Fatalf("stored opaque body leaks the inline api key: %s", stored2)
+	}
+	if !strings.Contains(stored2, "[redacted]") {
+		t.Fatalf("stored opaque body did not redact the inline secret: %s", stored2)
 	}
 }

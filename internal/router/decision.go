@@ -122,8 +122,8 @@ func decisionReason(strategy string, trace *routetrace.RouteTrace, contract *rou
 // model, never the requested one: naming it against the requested
 // model compared a same-model failure with the same model and
 // reported no step at all for every equivalent-model winner.
-func (e *Engine) recordDecision(trace *routetrace.RouteTrace, contract *routetrace.RoutingContract, treeOrdered bool, strategy, model, servingModel, providerID string) {
-	e.recordRoutingDecision(strategy, model, providerID, decisionReason(strategy, trace, contract, treeOrdered), e.regionStepForWinner(trace, providerID, servingModel))
+func (e *Engine) recordDecision(trace *routetrace.RouteTrace, contract *routetrace.RoutingContract, treeOrdered bool, strategy, model, servingModel, providerID string, requestID string) {
+	e.recordRoutingDecision(strategy, model, providerID, decisionReason(strategy, trace, contract, treeOrdered), e.regionStepForWinner(trace, providerID, servingModel), requestID)
 }
 
 // recordRoutingDecision fills in the serving provider of the most
@@ -136,10 +136,13 @@ func (e *Engine) recordDecision(trace *routetrace.RouteTrace, contract *routetra
 // records the same provider again without one. The same rule holds
 // for regionStep (CHECKLIST 257): an empty step leaves a
 // previously recorded step untouched.
-func (e *Engine) recordRoutingDecision(strategy, model, providerID, reason, regionStep string) {
+func (e *Engine) recordRoutingDecision(strategy, model, providerID, reason, regionStep string, requestID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.lastRoutingOK || e.lastRouting.Strategy != strategy || e.lastRouting.Model != model {
+	if e.lastRouting == nil || e.lastRouting.Strategy != strategy || e.lastRouting.Model != model {
+		return
+	}
+	if requestID != "" && e.lastRouting.RequestID != requestID {
 		return
 	}
 	e.lastRouting.Provider = providerID
