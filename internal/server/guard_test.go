@@ -109,7 +109,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /v1/models/query", "GET /v1/models/health", "GET /v1/models/{model...}", "POST /v1/providers/{provider}/chat/completions", "GET /v1/providers/{provider}/models", "GET /v1/providers/{provider}/status", "GET /v1beta/models", "POST /v1beta/models/{rest...}",
 		"POST /v1/completions", "POST /v1/relay/chat/completions", "GET /v1/classify", "GET /v1/explain/routing", "GET /v1/segment", "POST /v1/images/generations", "POST /v1/images/edits",
 		"POST /v1/audio/speech", "POST /v1/audio/text-to-speech", "POST /v1/audio/text-to-speech/{voiceId}", "POST /v1/audio/transcriptions", "POST /v1/audio/speech-to-text", "POST /v1/audio/translations",
-		"POST /v1/moderations", "POST /v1/search", "POST /v1/web/fetch", "POST /v1/ocr", "POST /v1/videos/generations", "GET /v1/videos/{id}", "POST /v1/music/generations",
+		"POST /v1/moderations", "POST /v1/search", "POST /v1/web/fetch", "POST /v1/ocr", "GET /v1/ocr/jobs/{id}", "POST /v1/videos/generations", "GET /v1/videos/{id}", "POST /v1/music/generations",
 		"POST /v1/messages/count_tokens", "GET /v1/responses/{id}/input_items", "GET /v1/responses/input_tokens",
 		"POST /v1/files", "GET /v1/files", "GET /v1/files/{id}", "DELETE /v1/files/{id}", "GET /v1/files/{id}/content",
 		"POST /v1/batches", "GET /v1/batches", "GET /v1/batches/{id}", "POST /v1/batches/{id}/cancel", "DELETE /v1/batches/{id}", "DELETE /v1/batches/delete-completed",
@@ -280,8 +280,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 338 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/338: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 339 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/339: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint; +1 MANAGEMENT for the OCR async job poll GET /v1/ocr/jobs/{id})", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 

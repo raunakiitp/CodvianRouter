@@ -71,6 +71,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/health"
 	"github.com/raunakiitp/codvian-router/internal/learned"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
+	"github.com/raunakiitp/codvian-router/internal/loadshed"
 	"github.com/raunakiitp/codvian-router/internal/mcp"
 	"github.com/raunakiitp/codvian-router/internal/mcptools"
 	"github.com/raunakiitp/codvian-router/internal/metrics"
@@ -1108,6 +1109,13 @@ type Server struct {
 	// preBudgetConfig holds the A15 Phase 2 pre-routing token-budget policy config.
 	// Nil means the policy is disabled (backwards compatible).
 	preBudgetConfig *prebudget.PreBudgetConfig
+	// shedder is the host load shedder (loadshed). Nil admits everything
+	// (fail open); when wired it gates every /v1/* request at pre-body
+	// admission so a hung host sheds low-priority traffic first.
+	shedder *loadshed.Shedder
+	// emptyTurns counts turns that produced no usable content, keyed by
+	// model (a health signal, never synthesized). Never nil after New.
+	emptyTurns *health.EmptyTurnCounter
 }
 
 // Option configures a Server.
@@ -1545,6 +1553,13 @@ func WithPreBudgetConfig(cfg *prebudget.PreBudgetConfig) Option {
 	return func(s *Server) { s.preBudgetConfig = cfg }
 }
 
+// WithLoadShedder wires the host load shedder into pre-body admission: under
+// host pressure only the most important classes are admitted and the rest are
+// shed with 503. Nil (default) admits everything — fail open.
+func WithLoadShedder(sh *loadshed.Shedder) Option {
+	return func(s *Server) { s.shedder = sh }
+}
+
 // requireAgentGuard is the agent-guard middleware — the client guardrail
 // family. It runs as a gate BEFORE routing on every route it wraps,
 // including the chat path (register wraps the chat handlers with it).
@@ -1898,7 +1913,7 @@ func (s *Server) agentCardBaseURL() string {
 }
 
 func New(engine Engine, opts ...Option) *Server {
-	s := &Server{engine: engine, timeout: DefaultTimeout, logger: log.Default(), startedAt: time.Now(), guardrails: guardrails.NewStore(), tunnel: newTunnelManager(), wipeTokens: map[[32]byte]time.Time{}, reqBudgets: newRequestBudgetStore(), responses: responses.New(), traffic: newKeyTrafficLimiter(), keySessions: newKeySessionTracker(), codeOutcomes: autorouter.NewOutcomeStore(), dedupStore: compress.NewSessionDedupStore(), providerLogin: providerlogin.NewOpenRouterFlow()}
+	s := &Server{engine: engine, timeout: DefaultTimeout, logger: log.Default(), startedAt: time.Now(), guardrails: guardrails.NewStore(), tunnel: newTunnelManager(), wipeTokens: map[[32]byte]time.Time{}, reqBudgets: newRequestBudgetStore(), responses: responses.New(), traffic: newKeyTrafficLimiter(), keySessions: newKeySessionTracker(), codeOutcomes: autorouter.NewOutcomeStore(), dedupStore: compress.NewSessionDedupStore(), providerLogin: providerlogin.NewOpenRouterFlow(), emptyTurns: health.NewEmptyTurnCounter(1000)}
 	// A15 Phase 2: pre-routing token-budget policy (ON by default with measured savings)
 	s.preBudgetConfig = prebudget.DefaultPreBudgetConfig()
 	// M2 telemetry defaults (overridden by WithTelemetryCollector /
@@ -6594,6 +6609,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// written here, immediately before the body, with the
 	// Decision/Budget headers above.
 	meta := s.responseMeta(ctx, req, resp, start)
+	// (5) Empty-turn health signal: a turn that produced no usable
+	// content (no text, no tool calls) is empty for its model even when
+	// the provider itself is up.
+	if resp.Content == "" && len(resp.ToolCalls) == 0 {
+		s.emptyTurns.Add(model)
+	}
 	s.writeResponseHeaders(w, ctx, meta)
 	s.recordTelemetry(ctx, meta, http.StatusOK)
 	// Async guardrail mode (CHECKLIST 185): the response is

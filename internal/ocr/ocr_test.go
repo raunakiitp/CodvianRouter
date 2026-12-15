@@ -6,21 +6,27 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/raunakiitp/codvian-router/internal/ledger"
+	"github.com/raunakiitp/codvian-router/internal/provider"
 )
 
 // fakeExecutor scripts one ExecuteOCR result; calls record the request.
 type fakeExecutor struct {
-	mu      sync.Mutex
-	calls   int
-	lastReq Request
-	resp    *Result
-	err     error
-	delay   time.Duration
+	mu                sync.Mutex
+	calls             int
+	lastReq           Request
+	resp              *Result
+	err               error
+	delay             time.Duration
+	blockUntilCtxDone bool // blocks until the context is cancelled: the hung-upstream stand-in
 }
 
 func (f *fakeExecutor) ExecuteOCR(ctx context.Context, req Request) (*Result, error) {
@@ -28,6 +34,10 @@ func (f *fakeExecutor) ExecuteOCR(ctx context.Context, req Request) (*Result, er
 	f.calls++
 	f.lastReq = req
 	f.mu.Unlock()
+	if f.blockUntilCtxDone {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if f.delay > 0 {
 		select {
 		case <-time.After(f.delay):
@@ -226,7 +236,7 @@ func TestRunnerSubmitAndPoll(t *testing.T) {
 	store := NewMemoryStore(100, time.Hour)
 	runner := NewRunner(exec, store)
 
-	jobID, err := runner.Submit(context.Background(), Request{Provider: "p", Model: "m"})
+	jobID, err := runner.Submit(context.Background(), "key-a", Request{Provider: "p", Model: "m"})
 	if err != nil {
 		t.Fatalf("Submit: %v", err)
 	}
@@ -235,7 +245,7 @@ func TestRunnerSubmitAndPoll(t *testing.T) {
 	}
 
 	// Initially accepted.
-	job, ok := runner.Poll(jobID)
+	job, ok := runner.Poll(jobID, "key-a")
 	if !ok {
 		t.Fatal("Poll missing submitted job")
 	}
@@ -247,7 +257,7 @@ func TestRunnerSubmitAndPoll(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var final Job
 	for time.Now().Before(deadline) {
-		j, ok := runner.Poll(jobID)
+		j, ok := runner.Poll(jobID, "key-a")
 		if !ok {
 			t.Fatal("Poll lost job mid-flight")
 		}
@@ -278,5 +288,217 @@ func TestResultConcatenate(t *testing.T) {
 	var empty Result
 	if empty.Concatenate() != "" {
 		t.Fatal("empty concatenate not empty")
+	}
+}
+
+// unguessableID validates the unguessable job-id shape.
+var unguessableID = regexp.MustCompile(`^ocr-[0-9a-f]{48}$`)
+
+// TestRunnerExecutionTimeout: a hung upstream must not leave a job
+// "accepted" forever — the runner bounds execution and the job moves to
+// failed with a real timeout error.
+func TestRunnerExecutionTimeout(t *testing.T) {
+	store := NewMemoryStore(100, time.Hour)
+	runner := NewRunner(&fakeExecutor{blockUntilCtxDone: true}, store, WithExecTimeout(50*time.Millisecond))
+	jobID, err := runner.Submit(context.Background(), "key-a", Request{Provider: "p", Model: "m"})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+
+	// The job is accepted at submit time...
+	j, ok := runner.Poll(jobID, "key-a")
+	if !ok || j.Status != JobStatusAccepted {
+		t.Fatalf("initial job = %+v ok=%v, want accepted", j, ok)
+	}
+	// ...but never stays accepted: the execution context times out.
+	deadline := time.Now().Add(5 * time.Second)
+	var final Job
+	for time.Now().Before(deadline) {
+		j, ok := runner.Poll(jobID, "key-a")
+		if !ok {
+			t.Fatal("poll lost the job mid-flight")
+		}
+		if j.Status == JobStatusSucceeded || j.Status == JobStatusFailed {
+			final = j
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if final.Status != JobStatusFailed {
+		t.Fatalf("final status = %v, want failed (execution timed out)", final.Status)
+	}
+	if !strings.Contains(final.Error, "context deadline") && !strings.Contains(final.Error, "deadline") {
+		t.Fatalf("error = %q, want a deadline/timeout error", final.Error)
+	}
+}
+
+// TestRunnerEmitsRunningStatus: a synchronous executor's job reports
+// "running" while work is in progress (accepted -> running -> terminal).
+func TestRunnerEmitsRunningStatus(t *testing.T) {
+	store := NewMemoryStore(100, time.Hour)
+	runner := NewRunner(&fakeExecutor{delay: 200 * time.Millisecond}, store)
+	jobID, err := runner.Submit(context.Background(), "key-a", Request{Provider: "p", Model: "m"})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	sawRunning := false
+	var final Job
+	for time.Now().Before(deadline) {
+		j, ok := runner.Poll(jobID, "key-a")
+		if !ok {
+			t.Fatal("poll lost the job mid-flight")
+		}
+		switch j.Status {
+		case JobStatusRunning:
+			sawRunning = true
+		case JobStatusSucceeded, JobStatusFailed:
+			final = j
+			deadline = time.Now() // give the loop one more tick to observe running
+		}
+		if sawRunning && (final.Status != "") {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !sawRunning {
+		t.Fatal("never observed job status running")
+	}
+	if final.Status != JobStatusSucceeded {
+		t.Fatalf("final status = %v, want succeeded", final.Status)
+	}
+}
+
+// TestRunnerKeyOwnership: a job is readable only by the key that created it.
+func TestRunnerKeyOwnership(t *testing.T) {
+	store := NewMemoryStore(100, time.Hour)
+	runner := NewRunner(&fakeExecutor{}, store)
+	idA, err := runner.Submit(context.Background(), "key-a", Request{Provider: "p", Model: "m"})
+	if err != nil {
+		t.Fatalf("Submit key-a: %v", err)
+	}
+	idB, err := runner.Submit(context.Background(), "key-b", Request{Provider: "p", Model: "m"})
+	if err != nil {
+		t.Fatalf("Submit key-b: %v", err)
+	}
+
+	if j, ok := runner.Poll(idA, "key-b"); ok {
+		t.Fatalf("key-b read key-a's job: %+v, want refusal", j)
+	}
+	if j, ok := runner.Poll(idB, "key-a"); ok {
+		t.Fatalf("key-a read key-b's job: %+v, want refusal", j)
+	}
+	j, ok := runner.Poll(idA, "key-a")
+	if !ok || j.KeyID != "key-a" {
+		t.Fatalf("key-a read own job: ok=%v job=%+v, want success", ok, j)
+	}
+	// Unknown id stays unknown for every key.
+	if _, ok := runner.Poll("nope", "key-a"); ok {
+		t.Fatal("poll of unknown id succeeded")
+	}
+}
+
+// TestRunnerJobIDUnguessable: job ids are unguessable (24 random bytes,
+// hex-encoded), so a client cannot brute-force another key's jobs.
+func TestRunnerJobIDUnguessable(t *testing.T) {
+	store := NewMemoryStore(100, time.Hour)
+	runner := NewRunner(&fakeExecutor{}, store)
+	var ids []string
+	for i := 0; i < 3; i++ {
+		id, err := runner.Submit(context.Background(), "key-a", Request{Provider: "p", Model: "m"})
+		if err != nil {
+			t.Fatalf("Submit: %v", err)
+		}
+		if !unguessableID.MatchString(id) {
+			t.Fatalf("job id = %q, want shape ocr-<48 hex>", id)
+		}
+		ids = append(ids, id)
+	}
+	for i := 1; i < len(ids); i++ {
+		if ids[i] == ids[0] {
+			t.Fatalf("duplicate job id %q", ids[i])
+		}
+	}
+}
+
+// TestRunnerLedgerAttributesCreator: successful async spend is recorded in
+// the ledger under the creating key (GatewayKeyID), not the provider key.
+func TestRunnerLedgerAttributesCreator(t *testing.T) {
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "ledger.db"))
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = led.Close() })
+
+	store := NewMemoryStore(100, time.Hour)
+	runner := NewRunner(&fakeExecutor{resp: &Result{ProviderID: "p", Model: "m", Pages: []Page{{Index: 0, Markdown: "# x"}}}},
+		store, WithExecTimeout(time.Minute), WithLedger(led, ledger.Prices{}))
+	jobID, err := runner.Submit(context.Background(), "key-a", Request{Provider: "p", Model: "m"})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		j, ok := runner.Poll(jobID, "key-a")
+		if !ok {
+			t.Fatal("poll lost the job")
+		}
+		if j.Status == JobStatusSucceeded {
+			break
+		}
+		if j.Status == JobStatusFailed {
+			t.Fatalf("job failed: %s", j.Error)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	events, err := led.RecentEvents(context.Background(), 10, ledger.LogAll)
+	if err != nil {
+		t.Fatalf("RecentEvents: %v", err)
+	}
+	var found bool
+	for _, e := range events {
+		if e.GatewayKeyID == "key-a" && e.Provider == "p" && e.Model == "m" && e.Endpoint == string(provider.EndpointOCR) && e.OK {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no ledger row for creating key-a OCR spend; events = %+v", events)
+	}
+}
+
+// TestMistralParsePagesProcessed: pages_processed is parsed from the
+// upstream's usage_info and carried on the result.
+func TestMistralParsePagesProcessed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write([]byte(`{"pages":[{"index":0,"markdown":"# one"},{"index":1,"markdown":"# two"}],"model":"mistral-ocr-latest","usage_info":{"pages_processed":2}}`))
+	}))
+	defer srv.Close()
+	exec := &Mistral{BaseURL: srv.URL, APIKey: "sk-test", HTTP: srv.Client()}
+	res, err := exec.ExecuteOCR(context.Background(), Request{Model: "mistral-ocr-latest", Document: json.RawMessage(`{"type":"document_url","document_url":"https://example.com/d.pdf"}`)})
+	if err != nil {
+		t.Fatalf("ExecuteOCR: %v", err)
+	}
+	if res.PagesProcessed != 2 {
+		t.Fatalf("pages_processed = %d, want 2", res.PagesProcessed)
+	}
+}
+
+// TestMistralParsePagesProcessedAbsent: without usage_info the field is
+// zero — never invented.
+func TestMistralParsePagesProcessedAbsent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write([]byte(`{"pages":[{"index":0,"markdown":"# one"}],"model":"mistral-ocr-latest"}`))
+	}))
+	defer srv.Close()
+	exec := &Mistral{BaseURL: srv.URL}
+	res, err := exec.ExecuteOCR(context.Background(), Request{Model: "m", Document: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatalf("ExecuteOCR: %v", err)
+	}
+	if res.PagesProcessed != 0 {
+		t.Fatalf("pages_processed = %d, want 0", res.PagesProcessed)
 	}
 }

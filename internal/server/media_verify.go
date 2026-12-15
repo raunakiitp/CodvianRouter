@@ -90,6 +90,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/cache"
 	"github.com/raunakiitp/codvian-router/internal/ocr"
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/quota"
 	"github.com/raunakiitp/codvian-router/internal/router"
 )
 
@@ -825,13 +826,30 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 	}
 	defer s.exitKeySession(sessionKey)
 
+	// Parse the OCR request's model + document once: the async branch and
+	// the sync upstream body both build {model, document} from it.
+	var docBody struct {
+		Model    string          `json:"model"`
+		Document json.RawMessage `json:"document"`
+	}
+	_ = json.Unmarshal(body, &docBody)
+
+	// `async` is a gateway-only field: stripped from the upstream payload.
+	async := false
+	if spec.name == "ocr" {
+		var asyncBody struct {
+			Async bool `json:"async"`
+		}
+		_ = json.Unmarshal(body, &asyncBody)
+		async = asyncBody.Async
+	}
+
 	mediaReq := provider.MediaPassthroughRequest{
 		ProviderID:       providerID,
 		Model:            model,
 		Endpoint:         spec.endpoint,
 		Method:           spec.method,
 		Path:             path,
-		Body:             json.RawMessage(body),
 		ExtraHeaders:     extra,
 		CallerID:         bookReq.CallerID,
 		BudgetUSD:        bookReq.BudgetUSD,
@@ -840,6 +858,32 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 	}
 	if spec.method == http.MethodGet {
 		mediaReq.Body = nil
+	} else {
+		// The upstream body: for OCR the gateway-only fields
+		// (`provider`, `async`) are stripped — the upstream receives
+		// {model, document} exactly as documented. Every other surface
+		// forwards the request body verbatim.
+		if spec.name == "ocr" {
+			upstream, _ := json.Marshal(map[string]any{"model": docBody.Model, "document": docBody.Document})
+			mediaReq.Body = upstream
+		} else {
+			mediaReq.Body = json.RawMessage(body)
+		}
+	}
+
+	// (3) Native-unit quota: OCR is metered in pages. Before dialling,
+	// enforce the caller's live UnitPages allowance for the provider —
+	// a spent pages quota is refused before any provider hit. No live
+	// pages reading (no fetcher, or a different unit) means no gate.
+	if spec.name == "ocr" && s.quotaService != nil {
+		if reading, err := s.quotaService.ReadingFor(ctx, providerID); err == nil &&
+			reading.Unit == quota.UnitPages && reading.Remaining <= 0 {
+			meta := s.responseMeta(ctx, bookReq, nil, handlerStart)
+			s.writeResponseHeaders(w, ctx, meta)
+			s.recordTelemetry(ctx, meta, http.StatusTooManyRequests)
+			writeError(w, http.StatusTooManyRequests, "ocr pages quota exhausted for "+providerID)
+			return
+		}
 	}
 
 	// OCR async (opt-in): submit a background OCR job and return its id so
@@ -849,26 +893,17 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 	// (async absent or false) falls through to the single engine call below.
 	// `provider` and `async` are gateway-only fields; the upstream receives
 	// {model, document} exactly as the documented OCR shape.
-	async := false
-	if spec.name == "ocr" {
-		var asyncBody struct {
-			Async bool `json:"async"`
+	// Async without a runner answers 503 honestly: never a silent sync 200.
+	if async {
+		if s.ocrRunner == nil {
+			writeError(w, http.StatusServiceUnavailable, "ocr async jobs are not available on this server")
+			return
 		}
-		_ = json.Unmarshal(body, &asyncBody)
-		async = asyncBody.Async
-	}
-	if async && s.ocrRunner != nil {
 		jobStart := time.Now()
-		var docBody struct {
-			Model    string          `json:"model"`
-			Document json.RawMessage `json:"document"`
-		}
-		_ = json.Unmarshal(body, &docBody)
-		upstream, _ := json.Marshal(map[string]any{"model": docBody.Model, "document": json.RawMessage(docBody.Document)})
-		jobID, err := s.ocrRunner.Submit(ctx, ocr.Request{
+		jobID, err := s.ocrRunner.Submit(ctx, s.callerKeyID(r), ocr.Request{
 			Provider: providerID,
 			Model:    model,
-			Document: json.RawMessage(upstream),
+			Document: json.RawMessage(mediaReq.Body),
 		})
 		if err != nil {
 			meta := s.responseMeta(ctx, bookReq, nil, jobStart)

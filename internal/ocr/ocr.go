@@ -20,6 +20,8 @@ package ocr
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/raunakiitp/codvian-router/internal/ledger"
+	"github.com/raunakiitp/codvian-router/internal/provider"
 )
 
 // JobStatus is the lifecycle stage of one OCR job.
@@ -53,14 +58,16 @@ type Page struct {
 }
 
 // Result is one OCR execution's outcome: the provider's pages, the
-// concatenated text, and the upstream response verbatim (Raw) so nothing
-// is lost in translation.
+// concatenated text, the number of pages the upstream actually
+// processed (pages_processed, when the provider reports it), and the
+// upstream response verbatim (Raw) so nothing is lost in translation.
 type Result struct {
-	ProviderID string          `json:"provider_id"`
-	Model      string          `json:"model"`
-	Pages      []Page          `json:"pages"`
-	Text       string          `json:"text"`
-	Raw        json.RawMessage `json:"-"`
+	ProviderID     string          `json:"provider_id"`
+	Model          string          `json:"model"`
+	Pages          []Page          `json:"pages"`
+	Text           string          `json:"text"`
+	PagesProcessed int             `json:"pages_processed,omitempty"`
+	Raw            json.RawMessage `json:"-"`
 }
 
 // Concatenate joins the pages' markdown into a single text block, with a
@@ -92,6 +99,8 @@ type Request struct {
 // Job is one recorded OCR job. Status moves accepted -> running ->
 // succeeded/failed. Result is present only on success; Error holds the
 // executor's real error string on failure (never the provider key).
+// KeyID is the gateway key that created the job: only that key may read
+// the job back, and async spend is attributed to it in the ledger.
 type Job struct {
 	ID        string    `json:"id"`
 	Provider  string    `json:"provider"`
@@ -99,6 +108,7 @@ type Job struct {
 	Status    JobStatus `json:"status"`
 	Result    *Result   `json:"result,omitempty"`
 	Error     string    `json:"error,omitempty"`
+	KeyID     string    `json:"key_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -224,6 +234,11 @@ func (m *Mistral) ExecuteOCR(ctx context.Context, req Request) (*Result, error) 
 			Markdown string `json:"markdown"`
 		} `json:"pages"`
 		Model string `json:"model"`
+		// usage_info.pages_processed: the number of pages the upstream
+		// actually processed (Mistral OCR reports it alongside pages).
+		UsageInfo struct {
+			PagesProcessed int `json:"pages_processed"`
+		} `json:"usage_info"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		// The upstream returned 200 but not the documented shape:
@@ -238,11 +253,12 @@ func (m *Mistral) ExecuteOCR(ctx context.Context, req Request) (*Result, error) 
 	}
 	text = strings.TrimSpace(text)
 	return &Result{
-		ProviderID: "mistral",
-		Model:      req.Model,
-		Pages:      pages,
-		Text:       text,
-		Raw:        raw,
+		ProviderID:     "mistral",
+		Model:          req.Model,
+		Pages:          pages,
+		Text:           text,
+		PagesProcessed: parsed.UsageInfo.PagesProcessed,
+		Raw:            raw,
 	}, nil
 }
 
@@ -295,6 +311,7 @@ func (s *MemoryStore) Create(job Job) error {
 		Status:    job.Status,
 		Result:    job.Result,
 		Error:     job.Error,
+		KeyID:     job.KeyID,
 		CreatedAt: job.CreatedAt,
 		UpdatedAt: job.UpdatedAt,
 	}
@@ -341,34 +358,113 @@ func (s *MemoryStore) evictLocked(now time.Time) {
 
 // Runner submits OCR jobs to an executor and records their real outcomes
 // in a store, so clients can poll. A synchronous executor resolves the job
-// at submit time; an async executor is polled on demand.
+// at submit time; an async executor is polled on demand (provider-side
+// polling, where the provider supports it).
+//
+// Execution is bounded by execTimeout: a hung upstream must not leave a job
+// "accepted" forever — on timeout the job moves to failed with a real
+// timeout error. Spend is attributed to keyID, the gateway key that created
+// the job, and recorded in the ledger.
 type Runner struct {
-	exec  Executor
-	store Store
+	exec        Executor
+	store       Store
+	execTimeout time.Duration
+	ledger      *ledger.Ledger
+	prices      ledger.Prices
+
+	mu          sync.Mutex
+	providerJob map[string]string // our job id -> provider-side job id (async executors only)
+}
+
+// RunnerOption configures a Runner.
+type RunnerOption func(*Runner)
+
+// WithExecTimeout bounds one job's execution. 0 means no timeout
+// (the submitter's request context still bounds the submission).
+func WithExecTimeout(d time.Duration) RunnerOption {
+	return func(r *Runner) { r.execTimeout = d }
+}
+
+// WithLedger attributes successful async OCR spend to the creating key
+// in the ledger, charged at the given prices.
+func WithLedger(l *ledger.Ledger, prices ledger.Prices) RunnerOption {
+	return func(r *Runner) { r.ledger = l; r.prices = prices }
 }
 
 // NewRunner returns a runner that executes with exec and stores jobs in
 // store.
-func NewRunner(exec Executor, store Store) *Runner {
-	return &Runner{exec: exec, store: store}
+func NewRunner(exec Executor, store Store, opts ...RunnerOption) *Runner {
+	r := &Runner{exec: exec, store: store, providerJob: map[string]string{}}
+	for _, o := range opts {
+		o(r)
+	}
+	return r
 }
 
-// Submit creates an accepted job, runs ExecuteOCR in the background, and
-// records the real result (or the real error) when it finishes. It
-// returns the job id. The context passed here only bounds the submission;
-// execution uses context.Background so an in-flight job survives the
-// submitter's context (mirroring a real async API).
-func (r *Runner) Submit(ctx context.Context, req Request) (string, error) {
+// newJobID returns an unguessable job id: a client must not be able to
+// guess another key's job id and poll it.
+func newJobID() string {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		// crypto/rand essentially never fails; fall back to a
+		// time-based id rather than a guessable one.
+		return fmt.Sprintf("ocr-%d", time.Now().UnixNano())
+	}
+	return "ocr-" + hex.EncodeToString(b)
+}
+
+// Submit creates an accepted job and starts its execution. keyID is the
+// gateway key that created the job; only that key may read the job back
+// (see Poll), and successful spend is attributed to it in the ledger.
+// The context passed here only bounds the submission; execution runs on
+// its own bounded context so an in-flight job survives the submitter's
+// context (mirroring a real async API).
+func (r *Runner) Submit(ctx context.Context, keyID string, req Request) (string, error) {
 	if r == nil || r.exec == nil || r.store == nil {
 		return "", errors.New("ocr: runner not wired")
 	}
-	job := Job{ID: fmt.Sprintf("ocr-%d", time.Now().UnixNano()), Provider: req.Provider, Model: req.Model, Status: JobStatusAccepted}
+	job := Job{ID: newJobID(), Provider: req.Provider, Model: req.Model, KeyID: keyID, Status: JobStatusAccepted}
 	if err := r.store.Create(job); err != nil {
 		return "", fmt.Errorf("ocr: create job: %w", err)
 	}
+	// Provider-side polling where the provider supports it: an async
+	// executor owns the job lifecycle (submit + poll); the gateway only
+	// relays. Otherwise the executor is synchronous and the gateway runs
+	// it in the background, transitioning accepted -> running -> terminal.
+	if ae, ok := r.exec.(AsyncExecutor); ok {
+		go func() {
+			providerJobID, err := ae.SubmitOCR(context.Background(), req)
+			r.mu.Lock()
+			if err == nil {
+				r.providerJob[job.ID] = providerJobID
+			}
+			r.mu.Unlock()
+			if err != nil {
+				j := job
+				j.Status = JobStatusFailed
+				j.Error = err.Error()
+				j.UpdatedAt = time.Now()
+				_ = r.store.Update(j)
+			}
+		}()
+		return job.ID, nil
+	}
+
+	execCtx := context.Background()
+	var cancel context.CancelFunc
+	if r.execTimeout > 0 {
+		execCtx, cancel = context.WithTimeout(execCtx, r.execTimeout)
+	}
 	go func() {
+		if cancel != nil {
+			defer cancel()
+		}
 		j := job // snapshot
-		res, err := r.exec.ExecuteOCR(context.Background(), req)
+		j.UpdatedAt = time.Now()
+		j.Status = JobStatusRunning
+		_ = r.store.Update(j) // emit "running": work has started
+
+		res, err := r.exec.ExecuteOCR(execCtx, req)
 		j.UpdatedAt = time.Now()
 		if err != nil {
 			j.Status = JobStatusFailed
@@ -376,17 +472,99 @@ func (r *Runner) Submit(ctx context.Context, req Request) (string, error) {
 		} else {
 			j.Status = JobStatusSucceeded
 			j.Result = res
+			r.recordSpend(keyID, req, res)
 		}
 		_ = r.store.Update(j)
 	}()
 	return job.ID, nil
 }
 
-// Poll returns the job's current state. A not-yet-terminal job reports
-// its status (accepted/running) with no result.
-func (r *Runner) Poll(jobID string) (Job, bool) {
+// recordSpend attributes a successful OCR job's spend to the creating key
+// in the ledger. OCR responses carry no token usage, so the row records
+// the attempt with zero tokens and the real cost where priced; the key
+// attribution is the point: async spend shows up under the creating key.
+func (r *Runner) recordSpend(keyID string, req Request, res *Result) {
+	if r.ledger == nil {
+		return
+	}
+	_, err := r.ledger.RecordUsage(context.Background(), ledger.Usage{
+		GatewayKeyID: keyID,
+		Provider:     req.Provider,
+		Model:        req.Model,
+		Endpoint:     string(provider.EndpointOCR),
+		OK:           true,
+	}, r.prices)
+	if err != nil {
+		// Never fail a finished job because the ledger write failed.
+		return
+	}
+}
+
+// Poll returns the job's current state. A job is readable only by the key
+// that created it: a different key (or no key, when the job has one) gets
+// "not found" — a job's existence is never revealed to another caller.
+// A not-yet-terminal job reports its status (accepted/running) with no
+// result. For provider-polled jobs the provider's own state is fetched
+// first.
+func (r *Runner) Poll(jobID, keyID string) (Job, bool) {
 	if r == nil || r.store == nil {
 		return Job{}, false
 	}
-	return r.store.Get(jobID)
+	if ae, ok := r.exec.(AsyncExecutor); ok {
+		r.mu.Lock()
+		providerJobID, ok := r.providerJob[jobID]
+		r.mu.Unlock()
+		if ok && providerJobID != "" {
+			res, err := ae.PollOCR(context.Background(), providerJobID)
+			if err == nil {
+				j := Job{ID: jobID, Status: JobStatusSucceeded, Result: res}
+				_ = r.store.Update(j)
+				return j, true
+			}
+			// Still running provider-side: report running, not terminal.
+			j, _ := r.store.Get(jobID)
+			j.Status = JobStatusRunning
+			return j, true
+		}
+	}
+	j, ok := r.store.Get(jobID)
+	if !ok {
+		return Job{}, false
+	}
+	if j.KeyID != "" && j.KeyID != keyID {
+		return Job{}, false
+	}
+	return j, true
+}
+
+// DefaultExecTimeout is the default execution bound for an OCR job: long
+// enough for a 1000-page document, short enough that a hung upstream
+// eventually fails the job instead of leaving it accepted forever.
+const DefaultExecTimeout = 5 * time.Minute
+
+// RegistryExecutor routes ExecuteOCR through the registry when the
+// provider is registered (the real Mistral executor in production), and
+// falls back to another executor (the engine-backed passthrough) for
+// providers the registry does not cover. Safe for concurrent use.
+type RegistryExecutor struct {
+	reg      *Registry
+	fallback Executor
+}
+
+// ExecuteOCR executes with the registered executor for req.Provider when
+// one exists, otherwise falls back.
+func (e RegistryExecutor) ExecuteOCR(ctx context.Context, req Request) (*Result, error) {
+	if exec, ok := e.reg.Lookup(req.Provider); ok {
+		return exec.ExecuteOCR(ctx, req)
+	}
+	if e.fallback != nil {
+		return e.fallback.ExecuteOCR(ctx, req)
+	}
+	return nil, ErrExecutorNil
+}
+
+// NewRegistryExecutor returns an executor that routes through the registry
+// for registered providers and falls back to fallback otherwise.
+func NewRegistryExecutor(reg *Registry, fallback Executor) Executor {
+	return RegistryExecutor{reg: reg, fallback: fallback}
 }

@@ -231,6 +231,7 @@ POST /v1/moderations | MANAGEMENT | scopes=chat | auth=key | Moderations — Ope
 POST /v1/search | MANAGEMENT | scopes=chat | auth=key | Search — Perplexity Search API passthrough, verbatim, replay-exempt: exactly one upstream attempt, never replayed onto another target. Gateway-key auth required.
 POST /v1/web/fetch | MANAGEMENT | scopes=chat | auth=key | Fetches and extracts clean text from a web URL with SSRF protection. Gateway-key auth required.
 POST /v1/ocr | MANAGEMENT | scopes=chat | auth=key | OCR — Mistral OCR API passthrough, verbatim, replay-exempt: exactly one upstream attempt. Gateway-key auth required.
+GET /v1/ocr/jobs/{id} | MANAGEMENT | scopes=chat | auth=key | Poll an async OCR job: readable only by the key that created it, returns accepted/running/succeeded/failed status. Gateway-key auth required.
 POST /v1/videos/generations | MANAGEMENT | scopes=chat | auth=key | Video generations — Runway text-to-video passthrough, returns a task id; replay-exempt: exactly one upstream attempt. Gateway-key auth required.
 GET /v1/videos/{id} | MANAGEMENT | scopes=chat | auth=key | Video task status — Runway task poll by id; unknown ids answer 404. Gateway-key auth required.
 POST /v1/music/generations | MANAGEMENT | scopes=chat | auth=key | Music generations — MiniMax music generation passthrough, synchronous; replay-exempt: exactly one upstream attempt. Gateway-key auth required.

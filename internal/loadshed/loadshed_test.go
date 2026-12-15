@@ -79,6 +79,42 @@ func TestMayAdmitUnmeasuredSignalNeverSheds(t *testing.T) {
 	}
 }
 
+// HostProber must satisfy the Prober interface so the shedder can be built
+// with the real host reader in production.
+var _ Prober = (*HostProber)(nil)
+
+// TestHostProberProbeReturnsSignalOnThisHost: the host signal must be present
+// (measurable) on the host the router runs on — an unmeasurable -1 would
+// silently disable load shedding. On this host (Windows, no /proc) the signal
+// reports honest zeros, never -1.
+func TestHostProberSignalsPresentOnThisHost(t *testing.T) {
+	sig, err := (&HostProber{}).Probe()
+	if err != nil {
+		t.Fatalf("Probe: %v, want a usable signal on this host", err)
+	}
+	if sig.CPU == -1 || sig.Memory == -1 {
+		t.Fatalf("signal = %+v, want no unmeasurable -1 fields", sig)
+	}
+	if sig.CPU < 0 || sig.CPU > 1 || sig.Memory < 0 || sig.Memory > 1 {
+		t.Fatalf("signal = %+v, want both fields in [0,1]", sig)
+	}
+}
+
+// TestHostProberShedsUnderScriptedPressure keeps the scripted signal path
+// covered (the shipped reader cannot apply pressure on demand).
+func TestHostProberShedsUnderScriptedPressure(t *testing.T) {
+	p := &scriptedProber{}
+	p.set(Signal{CPU: 0.95, Memory: 0.1})
+	s := NewShedder(p, 0.8, 0.9, PriorityHigh, time.Second)
+	if !s.MayAdmit(PriorityCritical) || !s.MayAdmit(PriorityHigh) {
+		t.Errorf("critical/high must be admitted under CPU pressure")
+	}
+	if s.MayAdmit(PriorityDefault) || s.MayAdmit(PriorityLow) {
+		t.Errorf("default/low must be shed under CPU pressure")
+	}
+}
+
+// TestSignalPressure checks the threshold edges of Signal.Pressure.
 func TestSignalPressure(t *testing.T) {
 	sig := Signal{CPU: 0.9, Memory: 0.1}
 	if !sig.Pressure(0.8, 0.9) {

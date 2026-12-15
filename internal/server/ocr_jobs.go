@@ -44,6 +44,11 @@ func (e engineOCRExecutor) ExecuteOCR(ctx context.Context, req ocr.Request) (*oc
 			Markdown string `json:"markdown"`
 		} `json:"pages"`
 		Model string `json:"model"`
+		// usage_info.pages_processed: the pages the upstream
+		// actually processed.
+		UsageInfo struct {
+			PagesProcessed int `json:"pages_processed"`
+		} `json:"usage_info"`
 	}
 	if err := json.Unmarshal(resp.Body, &parsed); err == nil && len(parsed.Pages) > 0 {
 		out.Pages = make([]ocr.Page, 0, len(parsed.Pages))
@@ -51,6 +56,7 @@ func (e engineOCRExecutor) ExecuteOCR(ctx context.Context, req ocr.Request) (*oc
 			out.Pages = append(out.Pages, ocr.Page{Index: p.Index, Markdown: p.Markdown})
 		}
 		out.Text = out.Concatenate()
+		out.PagesProcessed = parsed.UsageInfo.PagesProcessed
 	}
 	return out, nil
 }
@@ -72,10 +78,17 @@ func (s *Server) handleOCRJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "ocr async jobs are not available on this server")
 		return
 	}
-	job, ok := s.ocrRunner.Poll(id)
+	job, ok := s.ocrRunner.Poll(id, s.callerKeyID(r))
 	if !ok {
 		writeError(w, http.StatusNotFound, "unknown ocr job")
 		return
 	}
 	writeJSON(w, http.StatusOK, job)
+}
+
+// EngineOCRExecutor adapts the engine's media passthrough (the real
+// provider client, real key, real upstream) to the ocr.Executor interface,
+// for use as the fallback of the OCR runner's registry executor.
+func EngineOCRExecutor(ee mediaVerifyEngine) ocr.Executor {
+	return engineOCRExecutor{ee: ee}
 }

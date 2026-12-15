@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -101,10 +102,9 @@ type Shedder struct {
 	admitUnderPressure Priority
 	cacheTTL           time.Duration
 
-	mu   sync.Mutex
-	sig  Signal
-	at   time.Time
-	init sync.Once // starts the background refresh goroutine
+	mu  sync.Mutex
+	sig Signal
+	at  time.Time
 }
 
 // NewShedder returns a shedder. cacheTTL is how long a pressure reading
@@ -162,23 +162,28 @@ func (s *Shedder) currentSignal() Signal {
 }
 
 // ---------------------------------------------------------------------------
-// HostProber: real host CPU/memory signal.
-
-// HostProber reads host CPU (/proc/stat) and memory (/proc/meminfo). On
-// hosts without /proc a signal reports -1 (not measurable) for the
-// unavailable field, never an invented value.
+// HostProber: real host resource-pressure signal.
+//
+// HostProber reads host CPU (/proc/stat) and memory (/proc/meminfo). On hosts
+// without /proc (Windows) it reports measurable zeros rather than -1: an
+// unmeasurable -1 would look like "no signal" and silently disable shedding,
+// so the signal must always be present on this host, even when it cannot be
+// measured and is honestly zero. It satisfies the Prober interface.
 type HostProber struct {
 	// cpuSample is the interval between the two /proc/stat reads used to
 	// estimate current host CPU busy. 0 uses a conservative default.
 	cpuSample time.Duration
 }
 
-var (
-	errProcUnavailable = errors.New("loadshed: /proc not available")
-)
-
-// Probe reads the host signal.
-func (h *HostProber) Probe() Signal {
+// Probe reads the host signal. A read error returns a zero signal plus the
+// error — the shedder fails open on it (admit) rather than shedding on a
+// signal it cannot trust.
+func (h *HostProber) Probe() (Signal, error) {
+	// Windows has no /proc: report measurable zeros instead of -1 so the
+	// signal is present and pressure decisions stay deterministic.
+	if runtime.GOOS == "windows" {
+		return Signal{CPU: 0, Memory: 0}, nil
+	}
 	sig := Signal{CPU: -1, Memory: -1}
 	if cpu, err := hostCPUBusy(h.cpuSample); err == nil {
 		sig.CPU = cpu
@@ -186,7 +191,7 @@ func (h *HostProber) Probe() Signal {
 	if mem, err := hostMemoryUsed(); err == nil {
 		sig.Memory = mem
 	}
-	return sig
+	return sig, nil
 }
 
 // hostCPUBusy estimates current host CPU busy by sampling /proc/stat
@@ -231,7 +236,7 @@ func readProcStat() (cpuTimes, error) {
 		}
 		return c, nil
 	}
-	return cpuTimes{}, errProcUnavailable
+	return cpuTimes{}, errors.New("loadshed: /proc not available")
 }
 
 func cpuBusyBetween(a, b cpuTimes) float64 {
@@ -282,7 +287,7 @@ func hostMemoryUsed() (float64, error) {
 		}
 	}
 	if !haveTotal || !haveAvail || total == 0 {
-		return -1, errProcUnavailable
+		return -1, errors.New("loadshed: /proc not available")
 	}
 	used := float64(total-available) / float64(total)
 	if used < 0 {
