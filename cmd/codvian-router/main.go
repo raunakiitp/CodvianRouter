@@ -6374,6 +6374,22 @@ func runServe(opts options) int {
 			return release.LatestTag(ctx, client, updateAPIBase(), release.DefaultRepo)
 		}),
 	)
+	// G31 proxy-pool webhooks: serve mode wires the tracker too, so a
+	// pool going down/up during real routing delivers webhooks to
+	// subscribed endpoints without anyone invoking an MCP tool (the MCP
+	// transport drives transitions through proxy_check instead). Built
+	// from the same config the server's own dispatcher uses.
+	if len(st.cfg.Webhooks) > 0 {
+		endpoints := make([]webhooks.Endpoint, 0, len(st.cfg.Webhooks))
+		for _, w := range st.cfg.Webhooks {
+			endpoints = append(endpoints, webhooks.Endpoint{ID: w.ID, URL: w.URL, Events: w.Events, Secret: w.Secret, Kind: w.Kind, Metadata: w.Metadata})
+		}
+		d := webhooks.New(endpoints, nil, log.New(os.Stderr, "codvian-router: ", log.LstdFlags))
+		ph := webhooks.WireProxyPoolHealth(d)
+		webhooks.ProductionPoolHealth = ph
+		go proxyPoolHealthMonitor(watchCtx, ph, os.Getenv("CODVIAN_PROXY_ENDPOINTS"))
+	}
+
 	// GAP-eval (eval -> routing): the Server, which owns the eval store
 	// the scheduler writes, now exists, so hand the routing signal path
 	// its per-model eval signal reader. Before this point the signal is
@@ -6701,6 +6717,73 @@ func runServe(opts options) int {
 			return relaunchAfterRestart()
 		}
 		return 0
+	}
+}
+
+// proxyProbeInterval is how often serve mode re-probes the configured
+// proxy pool. 30 seconds in production; tests shorten it, and operators
+// may set CODVIAN_PROXY_HEALTH_INTERVAL. A probe really dials through
+// each configured proxy, so each proxy bears its own dial timeout —
+// never the next interval's.
+var proxyProbeInterval = 30 * time.Second
+
+// proxyPoolHealthMonitor is serve-mode pool health monitoring: it probes
+// the configured proxy pool (CODVIAN_PROXY_ENDPOINTS) on an interval and
+// edge-emits proxy.set_aside / proxy.pool.exhausted / proxy.set_aside
+// (reason "recovered") through ph, so a pool transition during serve
+// delivers the webhook with no MCP tool involved. It stops when ctx is
+// cancelled (shutdown). A nil ph or an empty endpoint spec is a no-op:
+// the pool is simply not wired in this process.
+func proxyPoolHealthMonitor(ctx context.Context, ph *webhooks.ProxyPoolHealth, spec string) {
+	if ph == nil || spec == "" {
+		return
+	}
+	interval := proxyProbeInterval
+	if d := os.Getenv("CODVIAN_PROXY_HEALTH_INTERVAL"); d != "" {
+		if parsed, err := time.ParseDuration(d); err == nil && parsed > 0 {
+			interval = parsed
+		}
+	}
+	pool := mcp.NewProxyPool(spec)
+	probeOnce(pool, ph) // observe the initial state without waiting for the first tick
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			probeOnce(pool, ph)
+		}
+	}
+}
+
+// probeOnce probes every configured proxy and edge-emits the matching
+// transition: all unhealthy -> exhausted, some unhealthy -> set aside,
+// all healthy -> recovered (emits only on a real transition back from
+// degraded). Mirrors the MCP transport's toolProxyCheck so both paths
+// drive the same tracker semantics.
+func probeOnce(pool *mcp.ProxyPool, ph *webhooks.ProxyPoolHealth) {
+	states, err := pool.Check("")
+	if err != nil {
+		log.Printf("codvian-router: proxy pool health check: %v", err)
+		return
+	}
+	healthy := 0
+	for _, ps := range states {
+		if ps.Health == "healthy" {
+			healthy++
+		}
+	}
+	switch {
+	case len(states) == 0:
+		ph.MarkExhausted("default", 0)
+	case healthy == len(states):
+		ph.Recovered("default")
+	case healthy == 0:
+		ph.MarkExhausted("default", 0)
+	default:
+		ph.SetAside("default", "health-check-failed")
 	}
 }
 

@@ -55,8 +55,10 @@ func WireProxyPoolHealth(d *Dispatcher) *ProxyPoolHealth {
 	return NewProxyPoolHealth(notify)
 }
 
-// ProductionPoolHealth is set by the production call site (runMCP / runServe)
-// so the guard test can assert the construction is present.
+// ProductionPoolHealth is set by the production call sites — runMCP
+// (doctor_configure_mcp.go) and runServe (main.go) — so the guard tests
+// can assert both constructions are present. Only one transport runs per
+// process, so the last writer wins and the other stays nil.
 var ProductionPoolHealth *ProxyPoolHealth
 
 // SetAside takes a pool out of rotation and emits proxy.set_aside on the
