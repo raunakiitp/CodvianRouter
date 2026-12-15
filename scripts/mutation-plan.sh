@@ -117,7 +117,11 @@ def file_cost(pkg, name, mutants):
         if n:
             per.append(float(orow.get("total_seconds") or 0.0) / n)
     if per:
-        return sorted(per)[len(per) // 2] * max(1, mutants)
+        # WORST-CASE per-mutant cost: an unpriced file must never be
+        # treated as cheaper than the most expensive measured file.
+        # Using the median let heavy unpriced files (longcontext.go's
+        # 60s TIMED OUT mutant) pack into cheap buckets at a fantasy cost.
+        return sorted(per)[-1] * max(1, mutants)
     return float(mutants) * COST_PER_MUTANT_SECONDS
 
 

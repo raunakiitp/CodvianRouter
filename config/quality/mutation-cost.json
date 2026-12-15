@@ -1071,6 +1071,46 @@
    "over_50s": 0,
    "p95_seconds": 7.73,
    "total_seconds": 56.0
+  },
+  "corpus.go": {
+   "max_seconds": 0.0,
+   "median_seconds": 0.0,
+   "mutants_observed": 0,
+   "over_50s": 0,
+   "p95_seconds": 0.0,
+   "total_seconds": 0.001
+  },
+  "golden.go": {
+   "max_seconds": 0.0,
+   "median_seconds": 0.0,
+   "mutants_observed": 0,
+   "over_50s": 0,
+   "p95_seconds": 0.0,
+   "total_seconds": 0.001
+  },
+  "longcontext.go": {
+   "max_seconds": 60.0,
+   "median_seconds": 1.44,
+   "mutants_observed": 15,
+   "over_50s": 1,
+   "p95_seconds": 60.0,
+   "total_seconds": 74.3
+  },
+  "modes.go": {
+   "max_seconds": 1.7,
+   "median_seconds": 1.49,
+   "mutants_observed": 18,
+   "over_50s": 0,
+   "p95_seconds": 1.7,
+   "total_seconds": 26.3
+  },
+  "thresholds.go": {
+   "max_seconds": 3.2,
+   "median_seconds": 1.52,
+   "mutants_observed": 13,
+   "over_50s": 0,
+   "p95_seconds": 3.2,
+   "total_seconds": 19.7
   }
  },
  "method": "wall time between consecutive mutant log lines; the per-mutant timeout is 60 s",
