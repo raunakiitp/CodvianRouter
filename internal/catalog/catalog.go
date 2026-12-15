@@ -523,6 +523,16 @@ func (p Provider) Endpoint(name, variant string) (EndpointAuth, bool) {
 //
 // Order is deterministic: reference order, then verified-only additions
 // in file order, then additional providers in file order.
+// keyCreationFallbackManual lists api-key providers whose KeyCreationURL
+// is not the provider's docs root (Website) but which live re-audit shows
+// are not docs-verified key-creation pages either. They are reclassified
+// as fallbacks even though their URL differs from Website (trailing slashes
+// are normalized on both sides before the URL==Website comparison).
+var keyCreationFallbackManual = map[string]bool{
+	"agentrouter": true, // own notes admit the key page was not verified against the provider's docs
+	"requesty":    true, // https://app.requesty.ai/api-keys is a Next.js soft-404, not a key-creation page
+}
+
 func All() []Provider {
 	all := allIncludingRetired()
 	out := make([]Provider, 0, len(all))
@@ -640,22 +650,20 @@ func allIncludingRetired() []Provider {
 	}
 	// Mark fallback status per entry: a URL equal to the provider's
 	// docs root (Website) is a fallback; anything else is a
-	// docs-verified key-creation page. Manual overrides apply where
-	// the entry's own notes admit the key page was not verified
-	// against the provider (agentrouter) — those are reclassified
-	// as fallbacks even though their URL differs from Website.
+	// docs-verified key-creation page. Trailing slashes are normalized
+	// on both sides before the comparison, so a URL that differs from
+	// Website only by a trailing slash
+	// (e.g. https://aws.amazon.com/bedrock/ vs https://aws.amazon.com/bedrock)
+	// is flagged as a fallback instead of slipping through as "verified".
+	// Manual overrides (keyCreationFallbackManual) reclassify entries whose
+	// URL differs from Website yet is not a key page (requesty).
 	for i := range out {
 		if out[i].KeyCreationURL == "" {
 			continue // no URL: closeai-proxy, ospreyai (documented exceptions)
 		}
 		website := strings.TrimSuffix(out[i].Website, "/")
-		out[i].KeyCreationFallback = out[i].KeyCreationURL == website
-		// Manual reclassifications: entries whose notes admit the
-		// key page was not verified against the provider's own docs.
-		switch out[i].ID {
-		case "agentrouter":
-			out[i].KeyCreationFallback = true
-		}
+		url := strings.TrimSuffix(out[i].KeyCreationURL, "/")
+		out[i].KeyCreationFallback = url == website || keyCreationFallbackManual[out[i].ID]
 	}
 	// Static model lists (Lane G3): fill Models from the models.dev seed
 	// only where the entry records none, exactly like the key-creation

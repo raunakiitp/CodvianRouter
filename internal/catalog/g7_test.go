@@ -346,12 +346,14 @@ func TestKeyCreationURLs(t *testing.T) {
 			verified++
 		}
 		// A fallback flag means the URL is the docs root; a verified
-		// flag means it is not. Cross-check consistency.
+		// flag means it is not. Cross-check consistency (trailing slashes
+		// normalized on both sides; keyCreationFallbackManual exceptions aside).
 		website := strings.TrimSuffix(p.Website, "/")
-		if p.KeyCreationFallback && p.KeyCreationURL != website && p.ID != "agentrouter" {
+		url := strings.TrimSuffix(p.KeyCreationURL, "/")
+		if p.KeyCreationFallback && url != website && !keyCreationFallbackManual[p.ID] {
 			t.Fatalf("%q marked fallback but key URL %q != Website %q", p.ID, p.KeyCreationURL, website)
 		}
-		if !p.KeyCreationFallback && p.KeyCreationURL == website {
+		if !p.KeyCreationFallback && url == website {
 			t.Fatalf("%q marked verified but key URL %q == Website %q", p.ID, p.KeyCreationURL, website)
 		}
 	}

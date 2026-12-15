@@ -86,13 +86,8 @@ func TestKeyCreationURLsAreNotFabricated(t *testing.T) {
 // The test fails if any fallback entry is not marked as a fallback, or
 // if any verified entry is marked as one.
 func TestKeyCreationFallbackIsExplicitPerEntry(t *testing.T) {
-	// manualReclassified lists entries whose own notes admit the key
-	// page was not verified against the provider's own docs, so they
-	// are reclassified as fallbacks even though their URL differs from
-	// Website.
-	manualReclassified := map[string]bool{
-		"agentrouter": true,
-	}
+	// keyCreationFallbackManual (catalog.go) lists entries whose URL differs
+	// from Website yet are not docs-verified key pages (agentrouter, requesty).
 	var misflagged []string
 	for _, p := range All() {
 		if p.Category != CategoryAPIKey || p.Retired {
@@ -101,12 +96,12 @@ func TestKeyCreationFallbackIsExplicitPerEntry(t *testing.T) {
 		if noKeyPage[p.ID] {
 			continue // closeai-proxy, ospreyai: no URL at all
 		}
-		u := strings.TrimSpace(p.KeyCreationURL)
+		u := strings.TrimSuffix(strings.TrimSpace(p.KeyCreationURL), "/")
 		if u == "" {
 			continue // should not happen given TestEveryApiKeyProviderHasKeyCreationURL
 		}
 		website := strings.TrimSuffix(p.Website, "/")
-		expectedFallback := u == website || manualReclassified[p.ID]
+		expectedFallback := u == website || keyCreationFallbackManual[p.ID]
 		if p.KeyCreationFallback != expectedFallback {
 			misflagged = append(misflagged, p.ID)
 		}
