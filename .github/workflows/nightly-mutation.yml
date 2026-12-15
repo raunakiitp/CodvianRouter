@@ -107,6 +107,12 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The floors the gate enforces are ANCHORED to a commit outside
+          # the change (the anchor guard reads that commit's version of
+          # config/quality/mutation-scope.json), so the job needs the
+          # history, not a shallow copy of the head.
+          fetch-depth: 0
 
       - name: Download every per-job report
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
@@ -123,9 +129,20 @@ jobs:
       - name: Combine, logging the run
         run: bash scripts/mutation-combine.sh combined combined/plan.json combined/mutation-combined.json > mutation-run.log 2>&1
 
+      - name: Re-derive the recorded census from the raw reports
+        # The recorded per-package census is re-derived from THIS run's
+        # raw reports on every run and compared with the record: a
+        # recorded number that is not the measured number fails the job.
+        run: python3 scripts/mutation-scope-census.py combined/plan.json combined --scope=config/quality/mutation-scope.json >> mutation-run.log 2>&1
+
       - name: Mutation ratchet (killed rate vs docs/mutation-baseline.json)
         env:
           MUTATION_REPORT: combined/mutation-combined.json
+          # The anchor commit the floors are checked against. Empty on a
+          # scheduled run - the guard then falls back to the merge-base
+          # with the default branch.
+          MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha }}
+          MUTATION_SCOPE_ANCHOR_REF: ${{ github.event.pull_request.base.ref }}
         run: bash scripts/mutation.sh >> mutation-run.log 2>&1
 
       - name: Print the run log on failure

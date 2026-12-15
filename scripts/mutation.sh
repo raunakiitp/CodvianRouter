@@ -57,7 +57,11 @@ else
     WORK="$(mktemp -d)"
     trap 'rm -rf "$WORK"' EXIT
     PLAN="$WORK/plan.json"
-    bash scripts/mutation-plan.sh "${MUTATION_BUCKET_FILES:-12}" "$PLAN" > /dev/null
+    # The planner takes the plan file as its first argument (the second is
+    # the GitHub Actions output form); passing the bucket size here wrote
+    # the plan to a file named "12" and left $PLAN empty, so the combine
+    # below read no plan at all.
+    bash scripts/mutation-plan.sh "$PLAN" > /dev/null
     JOBS="$(python3 -c 'import json,sys; [print(j["name"]+"\t"+j["package"]+"\t"+j.get("exclude","")) for j in json.load(open(sys.argv[1]))["include"]]' "$PLAN")"
     while IFS=$'\t' read -r jname jpkg jexclude; do
         [ -n "$jname" ] || continue

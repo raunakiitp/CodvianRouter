@@ -52,7 +52,7 @@ permissions:
 
 jobs:
   ci:
-    needs: [mutation-ratchet, baseline-gate]
+    needs: [mutation-ratchet, baseline-gate, mutation-anchor]
     runs-on: ubuntu-24.04
     steps:
       - name: Check out
@@ -838,6 +838,28 @@ jobs:
           name: mutation-report-${{ matrix.name }}
           path: mutation-report-${{ matrix.name }}.json
 
+  # The proofs that the mutation floors are anchored: the gate's own
+  # behaviour, exercised end to end. The harness runs every case in a
+  # throwaway repository whose anchor commit holds the real floors, and
+  # prints the gate's exit code for each - a lowered floor, a jointly
+  # lowered baseline and a removed package must FAIL; a new package with
+  # its own floor and the honest scope must PASS. It needs no network
+  # and no measurement, so it runs on every push and pull request.
+  mutation-anchor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The harness builds its own throwaway repositories, so the
+          # history of this checkout is not what it reads - but the
+          # anchor commit must be resolvable for the guard's fallback.
+          fetch-depth: 0
+
+      - name: The anchor proofs (lowered floor / removed package must FAIL)
+        run: bash scripts/mutation-scope-anchor-test.sh
+
   mutation-ratchet:
     needs: [mutation-plan, mutation-gate]
     runs-on: ubuntu-24.04
@@ -845,6 +867,14 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The floors the gate enforces are ANCHORED to the base of the
+          # change: the anchor guard reads the base commit's version of
+          # config/quality/mutation-scope.json (git show <base>:...),
+          # which is not part of the change. A shallow copy of the head
+          # does not hold that commit, so the job needs the history and
+          # the base branch.
+          fetch-depth: 0
 
       - name: Download every per-job report
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
@@ -861,9 +891,26 @@ jobs:
       - name: Combine (fails when any job report is missing or outside its bucket)
         run: bash scripts/mutation-combine.sh combined combined/plan.json combined/mutation-combined.json
 
+      - name: Re-derive the recorded census from the raw reports
+        # The recorded per-package census is re-derived from THIS run's
+        # raw reports on every run and compared with the record: a
+        # recorded number that is not the measured number fails the job.
+        # The plan's packages must also be exactly the packages the
+        # scope file declares - a plan that measures a package the scope
+        # does not name (or a scope that names a package the plan does
+        # not measure) is a hole in the measurement.
+        run: python3 scripts/mutation-scope-census.py combined/plan.json combined --scope=config/quality/mutation-scope.json
+
       - name: Mutation ratchet (killed rate vs the recorded baseline)
         env:
           MUTATION_REPORT: combined/mutation-combined.json
+          # The anchor commit the floors are checked against: the base
+          # of the pull request (its scope file is not part of the
+          # change, so lowering a floor in the change fails the gate).
+          # Empty on a push - the guard then falls back to the
+          # merge-base with the default branch.
+          MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha }}
+          MUTATION_SCOPE_ANCHOR_REF: ${{ github.event.pull_request.base.ref }}
         run: bash scripts/check-mutation.sh
 
       - name: Upload the combined report (the umbrella baseline gate reuses it)
@@ -954,11 +1001,21 @@ jobs:
       # The umbrella coverage run executes the chromedp browser-driver tests;
       # they need the CI sandbox opt-in (same as the coverage job).
       CODVIAN_WEBEXEC_NO_SANDBOX: "1"
+      # The umbrella runs the mutation gate again over the combined
+      # report, and that gate's floors are anchored to the base of the
+      # pull request - the base commit's scope file is not part of the
+      # change, so lowering a floor in the change fails the gate.
+      MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha }}
+      MUTATION_SCOPE_ANCHOR_REF: ${{ github.event.pull_request.base.ref }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The anchor commit must be in the job: it holds the floors
+          # the mutation gate compares against.
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

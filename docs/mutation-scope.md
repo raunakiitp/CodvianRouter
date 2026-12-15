@@ -39,6 +39,13 @@ scope hole, not a pass) and when the scope file's baseline floor drifts
 from `config/quality/quality-baseline.json` (the baseline file is the
 authority and stays untouched).
 
+The floors themselves are checked against the **anchor commit** — the
+base of the change — and not against the file the change edits. See
+[section 5](#5-the-floors-are-anchored-to-the-base-commit): a floor read
+out of the file the change also writes is self-referential, and the
+anchor is what makes a lowered floor, a removed package and a shrunken
+baseline population fail.
+
 ## 2. The measured scope
 
 `config/quality/mutation-scope.json` is the single source of truth. The
@@ -145,7 +152,9 @@ Add the package to `config/quality/mutation-scope.json`:
   `killed`, `lived`, `timed_out`, `not_covered`, `not_viable`),
   `killed_rate_percent`, the per-file counts, and `floor_percent`.
   **The floor is the FIRST measured rate** and is never rewritten
-  afterwards — it ratchets from then on.
+  afterwards — it ratchets from then on, and it may never be *lowered*:
+  the anchor guard compares it with the base commit's floor and fails
+  the change when it dropped (section 5).
 * `baseline.census` — leave it alone; it describes the baseline
   population.
 * `widening` — one entry for the step: what the package added, the whole
@@ -182,6 +191,8 @@ MUTATION_REPORT=<combined-report> bash scripts/check-mutation.sh
 `scripts/mutation-scope-census.py` recomputes the per-package census
 from the measured reports and fails when it differs from the recorded
 one, so a recorded number that is not the measured number cannot ship.
+It also fails when the packages the plan measures are not exactly the
+packages the scope file declares.
 
 ### Step 5 — widen the baseline population separately (rare)
 
@@ -190,7 +201,10 @@ re-measures the baseline over the new population and rewrites
 `config/quality/quality-baseline.json` and `docs/mutation-baseline.json`
 together. That is NOT what a widening does — a widening never edits
 either file, and `scripts/mutation-scope-ratchet.sh` fails if the scope
-file's baseline floor drifts from the quality baseline.
+file's baseline floor drifts from the quality baseline. The population is
+also **pinned by the anchor commit**: dropping a package from it (or
+adding one) fails the change, because the recorded `74.73%` was measured
+over exactly that population (section 5).
 
 ## 4. The commands the gates run
 
@@ -202,9 +216,126 @@ file's baseline floor drifts from the quality baseline.
 | ratchet (PR) | `MUTATION_REPORT=<combined> bash scripts/check-mutation.sh` |
 | ratchet (nightly) | `MUTATION_REPORT=<combined> bash scripts/mutation.sh` |
 | per-package ratchet | `bash scripts/mutation-scope-ratchet.sh <combined>` |
+| anchor guard | `python3 scripts/mutation-scope-anchor.py` |
 | census | `python3 scripts/mutation-scope-census.py <plan.json> <reports-dir>` |
+| the proofs | `bash scripts/mutation-scope-anchor-test.sh` |
 
 The combined report carries the per-package census under `packages`, so
 the ratchets read the counts per package from it. The attribution is per
 JOB — a gremlins report carries the bare file name, not the package
 path, so only the plan knows which package a report measured.
+
+## 5. The floors are anchored to the base commit
+
+The floors live in `config/quality/mutation-scope.json` — the file the
+change also writes. A gate that reads a floor out of that file is
+**self-referential**: lower the floor in the same change that regresses
+the package and the gate compares the regression with the floor that was
+lowered with it. The gate would pass, and the record would say the
+package is fine.
+
+So the floors the gate enforces are compared with an **independent
+source**: the **anchor commit**, the base of the change, whose version
+of the same files is *not* part of the change
+(`git show <anchor>:config/quality/mutation-scope.json`).
+
+### What the anchor is, and how it is found
+
+`scripts/mutation-scope-anchor.py` resolves the anchor in this order:
+
+1. `--anchor <rev>`;
+2. `MUTATION_SCOPE_ANCHOR_COMMIT` — the CI workflows set it to the base
+   commit of the pull request (`github.event.pull_request.base.sha`);
+3. `MUTATION_SCOPE_ANCHOR_REF` — the base *branch* of the pull request
+   (`github.event.pull_request.base.ref`);
+4. `GITHUB_BASE_REF` — the base branch, when the workflow sets it;
+5. the merge-base with the default branch.
+
+The CI jobs that run the gate check out with `fetch-depth: 0`, so the
+base commit is in the job — a shallow copy of the head does not hold it.
+
+### What the anchor enforces
+
+| change | verdict |
+|---|---|
+| a package's floor is **lowered** | **FAIL** — a floor may be raised, never lowered |
+| a package is **removed** from the measured scope | **FAIL** — the scope may widen, it may not shrink |
+| the scope file's **baseline floor** is lowered | **FAIL** — the recorded baseline may not be lowered |
+| the scope floor **and** `config/quality/quality-baseline.json`'s value are lowered together | **FAIL** — the anchor still holds `74.73%` |
+| the **baseline population** loses (or gains) a package | **FAIL** — the population is pinned by the anchor |
+| a **new** package with its own first measured floor | **PASS** — widening is legitimate |
+| a package's measurement falls below its floor | **FAIL** — the ordinary ratchet |
+
+When the anchor does not carry a scope file at all (the change that
+*introduces* the scope file), every floor in the change is a first
+measured one and the per-package rules have nothing to compare against;
+the baseline floor and the baseline population are still checked against
+the anchor's `docs/mutation-baseline.json` and
+`config/quality/quality-baseline.json`, which carry `74.73%` and the
+three packages the baseline was measured over.
+
+A floor can therefore only be lowered by changing the **base** — the
+anchor moves with it. That is a deliberate, reviewed act on the base
+branch, never something a pull request can do to itself. The guard fails
+loudly (exit 2) when no anchor can be resolved at all: a gate with no
+independent source proves nothing, so it does not pass.
+
+### The proofs
+
+`scripts/mutation-scope-anchor-test.sh` runs every case above in a
+throwaway repository whose anchor commit holds the real floors, and
+prints the gate's exit code for each:
+
+```
+=== case 1: the honest scope ===
+exit=0 (expected 0)
+=== case 2: a package's floor lowered (80.71% -> 10.00%) ===
+exit=1 (expected 1)
+=== case 3: the scope file's baseline floor lowered (74.73% -> 10.00%) ===
+exit=1 (expected 1)
+=== case 4: the scope floor AND quality-baseline.json's value lowered together ===
+exit=1 (expected 1)
+=== case 5: a package removed from the scope file ===
+exit=1 (expected 1)
+=== case 6: a new package added with its own floor ===
+exit=0 (expected 0)
+=== case 7: a genuine per-package regression below the floor ===
+exit=1 (expected 1)
+```
+
+The harness itself fails when a case does not behave as it must.
+
+### The census is re-derived in CI
+
+The recorded census is not only enforced by hand. The `mutation-ratchet`
+job of `.github/workflows/ci.yml` (and the same job of
+`.github/workflows/nightly-mutation.yml`) re-derives the per-package
+census from **that run's raw bucket reports** on every run and compares
+it with the record:
+
+```bash
+python3 scripts/mutation-scope-census.py combined/plan.json combined \
+  --scope=config/quality/mutation-scope.json
+```
+
+A recorded count that is not the measured count fails the job, and so
+does a plan whose packages are not exactly the packages the scope file
+declares. When a count legitimately moved, the record is refreshed
+deliberately:
+
+```bash
+python3 scripts/mutation-scope-census.py combined/plan.json combined \
+  --scope=config/quality/mutation-scope.json --update
+```
+
+The refresh keeps every floor that was already recorded — only the
+measured counts are rewritten — and it is a reviewed commit like any
+other.
+
+### The recorded baseline is untouched
+
+`config/quality/quality-baseline.json` and `docs/mutation-baseline.json`
+still record **74.73%** and are byte-identical to `main`: no widening
+edits them, and the anchor guard fails any change that lowers the
+recorded baseline — in the scope file, in the quality baseline file, or
+in both at once.

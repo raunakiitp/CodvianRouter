@@ -120,6 +120,24 @@ def main(argv):
     scope = json.load(open(scope_path, encoding="utf-8"))
     print_census(census, scope)
 
+    # The packages the PLAN measures must be exactly the packages the
+    # scope file declares. The plan is the measured scope and the scope
+    # file is its record: a plan that measures a package the scope does
+    # not name, or a scope that names a package the plan does not
+    # measure, is a hole in the measurement - and a plan that quietly
+    # dropped a package is how the measured scope shrinks unnoticed.
+    plan_pkgs = {job["package"].strip("./") for job in plan}
+    declared = {p.strip("./") for p in scope.get("baseline", {}).get("packages", [])}
+    declared |= {p.strip("./") for p in scope.get("packages", {})}
+    if plan_pkgs != declared:
+        for pkg in sorted(plan_pkgs - declared):
+            print("mutation-census: MISMATCH the plan measures %s but %s does not name it"
+                  % (pkg, scope_path), file=sys.stderr)
+        for pkg in sorted(declared - plan_pkgs):
+            print("mutation-census: MISMATCH %s names %s but the plan does not measure it"
+                  % (scope_path, pkg), file=sys.stderr)
+        return 1
+
     if not update:
         # VERIFY: the recorded census must be the measured one.
         bad = []
