@@ -1,32 +1,54 @@
 package strategy
 
 import (
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/raunakiitp/codvian-router/internal/handoff"
 )
 
+// affinityGoPath returns the path of affinity.go next to this test file.
+func affinityGoPath() string {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		panic("runtime.Caller failed")
+	}
+	return filepath.Join(filepath.Dir(file), "affinity.go")
+}
+
+// assertHandoffDelegates is the duplication detector for the handoff
+// rendering consolidation. An identical reintroduced inline rendering body
+// produces byte-identical output, so behaviour alone cannot catch it:
+// BuildHandoffText must structurally delegate to handoff.Render with no
+// inline copy.
+func assertHandoffDelegates(t *testing.T) {
+	t.Helper()
+	assertSingleReturnCallTo(t, affinityGoPath(), "BuildHandoffText", "handoff.Render")
+}
+
 // TestHandoffRenderingSingleImplementationGuard: strategy.BuildHandoffText
 // must produce byte-identical output to the canonical handoff.Render for the
 // same fields — there is one rendering implementation (in internal/handoff).
 // If an inline rendering body is ever reintroduced in either call site, the
-// outputs diverge and this test fails.
+// outputs diverge and this test fails. The structural assertion below
+// additionally detects a reintroduced identical copy, which behaviour cannot.
 func TestHandoffRenderingSingleImplementationGuard(t *testing.T) {
 	s := HandoffSummary{
-		Summary:     "prior work summary",
-		TaskProgress: "in flight",
-		KeyDecisions: []string{"use model A", "raise timeout"},
+		Summary:        "prior work summary",
+		TaskProgress:   "in flight",
+		KeyDecisions:   []string{"use model A", "raise timeout"},
 		ActiveEntities: []string{"entity-1", "entity-2"},
-		MessageCount: 7,
+		MessageCount:   7,
 	}
 	want := handoff.Render(handoff.HandoffBlock{
-		Summary:     s.Summary,
-		TaskProgress: s.TaskProgress,
-		KeyDecisions: s.KeyDecisions,
+		Summary:        s.Summary,
+		TaskProgress:   s.TaskProgress,
+		KeyDecisions:   s.KeyDecisions,
 		ActiveEntities: s.ActiveEntities,
-		MessageCount: s.MessageCount,
-		Summarised:   true,
+		MessageCount:   s.MessageCount,
+		Summarised:     true,
 	})
 	got := BuildHandoffText(s)
 	if got != want {
@@ -50,4 +72,5 @@ func TestHandoffRenderingSingleImplementationGuard(t *testing.T) {
 	if strings.Contains(got, "<transfer_note>") {
 		t.Fatal("strategy BuildHandoffText must not emit a transfer note")
 	}
+	assertHandoffDelegates(t)
 }

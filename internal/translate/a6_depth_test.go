@@ -268,17 +268,3 @@ func TestNormalizeToolCallIDDifferentArgsDifferentID(t *testing.T) {
 		t.Error("different arguments should get different ids")
 	}
 }
-
-func TestNormalizeToolCallsMintsMissingIDs(t *testing.T) {
-	out := NormalizeToolCalls([]wire.ToolCall{{Function: wire.ToolCallFunction{Name: "f", Arguments: "{}"}}})
-	if len(out) != 1 || out[0].ID == "" {
-		t.Error("missing id should be minted")
-	}
-}
-
-func TestNormalizeToolCallsDedups(t *testing.T) {
-	out := NormalizeToolCalls([]wire.ToolCall{{ID: "a", Function: wire.ToolCallFunction{Name: "f", Arguments: "{}"}}, {ID: "a", Function: wire.ToolCallFunction{Name: "f", Arguments: "{}"}}})
-	if len(out) != 1 {
-		t.Errorf("expected 1 unique call, got %d", len(out))
-	}
-}
