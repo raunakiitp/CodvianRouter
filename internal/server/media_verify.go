@@ -88,6 +88,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/cache"
+	"github.com/raunakiitp/codvian-router/internal/ocr"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/router"
 )
@@ -287,6 +288,11 @@ func (s *Server) mediaPassthroughSearch(ctx context.Context, ee mediaVerifyEngin
 // the bookkeeping texts and any per-call upstream headers. The raw
 // body is forwarded verbatim — parse only reads it, never rewrites
 // it. For GET surfaces body is nil and parse reads the URL path.
+//
+// providerID, when non-empty, overrides spec.providerID for the call:
+// OCR uses it to let the caller select a provider from the request body
+// (the `provider` field), defaulting to spec.providerID ("mistral")
+// when absent. Every other surface returns "" and keeps spec.providerID.
 type mediaSpec struct {
 	name       string // "search" | "ocr" | "video" | "music", for errors + X-Codvian-Endpoint
 	providerID string
@@ -297,7 +303,7 @@ type mediaSpec struct {
 	// embeddings). Only /v1/ocr overrides it (50 MiB — see
 	// mediaOCRSpec).
 	maxRequestBody int64
-	parse          func(r *http.Request, body []byte) (path, model string, texts []string, extra map[string]string, err error)
+	parse          func(r *http.Request, body []byte) (path, model, providerID string, texts []string, extra map[string]string, err error)
 }
 
 // handleSearch serves POST /v1/search.
@@ -334,18 +340,18 @@ var mediaSearchSpec = mediaSpec{
 	providerID: "perplexity",
 	endpoint:   provider.EndpointSearch,
 	method:     http.MethodPost,
-	parse: func(r *http.Request, body []byte) (string, string, []string, map[string]string, error) {
+	parse: func(r *http.Request, body []byte) (string, string, string, []string, map[string]string, error) {
 		var req struct {
 			Query json.RawMessage `json:"query"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
-			return "", "", nil, nil, err
+			return "", "", "", nil, nil, err
 		}
 		texts, err := mediaSearchQueries(req.Query)
 		if err != nil {
-			return "", "", nil, nil, err
+			return "", "", "", nil, nil, err
 		}
-		return "search", "perplexity", texts, nil, nil
+		return "search", "perplexity", "", texts, nil, nil
 	},
 }
 
@@ -395,25 +401,30 @@ var mediaOCRSpec = mediaSpec{
 	endpoint:       provider.EndpointOCR,
 	method:         http.MethodPost,
 	maxRequestBody: 50 << 20,
-	parse: func(r *http.Request, body []byte) (string, string, []string, map[string]string, error) {
+	parse: func(r *http.Request, body []byte) (string, string, string, []string, map[string]string, error) {
 		var req struct {
 			Model    string          `json:"model"`
 			Document json.RawMessage `json:"document"`
+			Provider string          `json:"provider"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
-			return "", "", nil, nil, err
+			return "", "", "", nil, nil, err
 		}
 		if strings.TrimSpace(req.Model) == "" {
-			return "", "", nil, nil, errMediaField("model is required")
+			return "", "", "", nil, nil, errMediaField("model is required")
 		}
 		if len(req.Document) == 0 || string(req.Document) == "null" {
-			return "", "", nil, nil, errMediaField("document is required")
+			return "", "", "", nil, nil, errMediaField("document is required")
 		}
 		var doc map[string]any
 		if err := json.Unmarshal(req.Document, &doc); err != nil {
-			return "", "", nil, nil, errMediaField("document must be an object")
+			return "", "", "", nil, nil, errMediaField("document must be an object")
 		}
-		return "ocr", req.Model, nil, nil, nil
+		provider := strings.TrimSpace(req.Provider)
+		if provider == "" {
+			provider = "mistral"
+		}
+		return "ocr", req.Model, provider, nil, nil, nil
 	},
 }
 
@@ -428,22 +439,22 @@ var mediaVideoCreateSpec = mediaSpec{
 	providerID: "runwayml",
 	endpoint:   provider.EndpointVideo,
 	method:     http.MethodPost,
-	parse: func(r *http.Request, body []byte) (string, string, []string, map[string]string, error) {
+	parse: func(r *http.Request, body []byte) (string, string, string, []string, map[string]string, error) {
 		var req struct {
 			Model      string `json:"model"`
 			PromptText string `json:"promptText"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
-			return "", "", nil, nil, err
+			return "", "", "", nil, nil, err
 		}
 		if strings.TrimSpace(req.Model) == "" {
-			return "", "", nil, nil, errMediaField("model is required")
+			return "", "", "", nil, nil, errMediaField("model is required")
 		}
 		var texts []string
 		if strings.TrimSpace(req.PromptText) != "" {
 			texts = []string{req.PromptText}
 		}
-		return "text_to_video", req.Model, texts, map[string]string{"X-Runway-Version": "2024-11-06"}, nil
+		return "text_to_video", req.Model, "", texts, map[string]string{"X-Runway-Version": "2024-11-06"}, nil
 	},
 }
 
@@ -455,12 +466,12 @@ var mediaVideoTaskSpec = mediaSpec{
 	providerID: "runwayml",
 	endpoint:   provider.EndpointVideo,
 	method:     http.MethodGet,
-	parse: func(r *http.Request, body []byte) (string, string, []string, map[string]string, error) {
+	parse: func(r *http.Request, body []byte) (string, string, string, []string, map[string]string, error) {
 		id := strings.TrimPrefix(r.URL.Path, "/v1/videos/")
 		if id == "" || strings.Contains(id, "/") {
-			return "", "", nil, nil, errMediaField("video id is required in the path")
+			return "", "", "", nil, nil, errMediaField("video id is required in the path")
 		}
-		return "tasks/" + id, "runwayml", nil, map[string]string{"X-Runway-Version": "2024-11-06"}, nil
+		return "tasks/" + id, "runwayml", "", nil, map[string]string{"X-Runway-Version": "2024-11-06"}, nil
 	},
 }
 
@@ -497,17 +508,17 @@ var mediaMusicSpec = mediaSpec{
 	providerID: "minimax",
 	endpoint:   provider.EndpointMusic,
 	method:     http.MethodPost,
-	parse: func(r *http.Request, body []byte) (string, string, []string, map[string]string, error) {
+	parse: func(r *http.Request, body []byte) (string, string, string, []string, map[string]string, error) {
 		var req struct {
 			Model  string `json:"model"`
 			Prompt string `json:"prompt"`
 			Lyrics string `json:"lyrics"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
-			return "", "", nil, nil, err
+			return "", "", "", nil, nil, err
 		}
 		if strings.TrimSpace(req.Model) == "" {
-			return "", "", nil, nil, errMediaField("model is required")
+			return "", "", "", nil, nil, errMediaField("model is required")
 		}
 		var texts []string
 		if strings.TrimSpace(req.Prompt) != "" {
@@ -516,7 +527,7 @@ var mediaMusicSpec = mediaSpec{
 		if strings.TrimSpace(req.Lyrics) != "" {
 			texts = append(texts, req.Lyrics)
 		}
-		return "music_generation", req.Model, texts, nil, nil
+		return "music_generation", req.Model, "", texts, nil, nil
 	},
 }
 
@@ -678,7 +689,7 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 
 	// Decode + validate once; the raw body is what travels
 	// upstream, verbatim.
-	path, model, texts, extra, err := spec.parse(r, body)
+	path, model, ocrProviderID, texts, extra, err := spec.parse(r, body)
 	if err != nil {
 		if _, isField := err.(*mediaFieldError); isField {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -686,6 +697,13 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 		}
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
+	}
+	// OCR lets the caller select a provider from the body (the `provider`
+	// field, defaulting to "mistral"); every other surface keeps the spec's
+	// pinned provider. providerID is the routing / ledger label.
+	providerID := spec.providerID
+	if ocrProviderID != "" {
+		providerID = ocrProviderID
 	}
 
 	// Readiness gate: a gateway-provided local capability that is
@@ -808,7 +826,7 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 	defer s.exitKeySession(sessionKey)
 
 	mediaReq := provider.MediaPassthroughRequest{
-		ProviderID:       spec.providerID,
+		ProviderID:       providerID,
 		Model:            model,
 		Endpoint:         spec.endpoint,
 		Method:           spec.method,
@@ -822,6 +840,49 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 	}
 	if spec.method == http.MethodGet {
 		mediaReq.Body = nil
+	}
+
+	// OCR async (opt-in): submit a background OCR job and return its id so
+	// the client can poll GET /v1/ocr/jobs/{id}. The runner executes the
+	// real OCR call through the engine-backed executor (real provider, real
+	// key, real result — never an invented transcript). Synchronous OCR
+	// (async absent or false) falls through to the single engine call below.
+	// `provider` and `async` are gateway-only fields; the upstream receives
+	// {model, document} exactly as the documented OCR shape.
+	async := false
+	if spec.name == "ocr" {
+		var asyncBody struct {
+			Async bool `json:"async"`
+		}
+		_ = json.Unmarshal(body, &asyncBody)
+		async = asyncBody.Async
+	}
+	if async && s.ocrRunner != nil {
+		jobStart := time.Now()
+		var docBody struct {
+			Model    string          `json:"model"`
+			Document json.RawMessage `json:"document"`
+		}
+		_ = json.Unmarshal(body, &docBody)
+		upstream, _ := json.Marshal(map[string]any{"model": docBody.Model, "document": json.RawMessage(docBody.Document)})
+		jobID, err := s.ocrRunner.Submit(ctx, ocr.Request{
+			Provider: providerID,
+			Model:    model,
+			Document: json.RawMessage(upstream),
+		})
+		if err != nil {
+			meta := s.responseMeta(ctx, bookReq, nil, jobStart)
+			s.writeResponseHeaders(w, ctx, meta)
+			s.recordTelemetry(ctx, meta, http.StatusInternalServerError)
+			writeServerError(w, http.StatusInternalServerError, "ocr job submission failed: "+err.Error())
+			return
+		}
+		meta := s.responseMeta(ctx, bookReq, nil, jobStart)
+		s.writeResponseHeaders(w, ctx, meta)
+		s.recordTelemetry(ctx, meta, http.StatusAccepted)
+		w.Header().Set("X-Codvian-Endpoint", "ocr")
+		writeJSON(w, http.StatusAccepted, map[string]any{"id": jobID, "status": "accepted", "endpoint": "ocr"})
+		return
 	}
 
 	start := time.Now()

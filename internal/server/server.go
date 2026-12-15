@@ -78,6 +78,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/modelsync"
 	"github.com/raunakiitp/codvian-router/internal/oauth"
 	"github.com/raunakiitp/codvian-router/internal/observability"
+	"github.com/raunakiitp/codvian-router/internal/ocr"
 	"github.com/raunakiitp/codvian-router/internal/plugins"
 	"github.com/raunakiitp/codvian-router/internal/prebudget"
 	"github.com/raunakiitp/codvian-router/internal/provider"
@@ -366,6 +367,14 @@ type Model struct {
 	// An extension beyond the OpenAI shape, so the `provider`
 	// filter can match it without guessing from OwnedBy.
 	ProviderID string `json:"provider_id,omitempty"`
+	// Provider is the provider label for this row: the same value as
+	// ProviderID, included only when the operator opted in with
+	// WithModelProviderLabel. Default off keeps the response closer
+	// to the OpenAI shape (no provider field); opting in lets clients
+	// display the provider without a second lookup. OwnedBy is the
+	// display owner and is not a stable provider id, so this label is
+	// the authoritative provider when enabled.
+	Provider string `json:"provider,omitempty"`
 	// Category is how the user connects to this row's provider
 	// (the catalog category: api-key, free, local, no-auth,
 	// oauth, ...; "custom" for a hand-added provider). It is the
@@ -561,8 +570,16 @@ type Server struct {
 	// VideoStore holds per-principal extraction caps and TTL'd
 	// drilldown handles for the video bridge.
 	VideoStore *modality.Store
-	verifier   KeyVerifier
-	cfg        *config.Config // nil = no config loaded (settings export answers 503)
+	// ocrRunner runs OCR jobs (async polling) through the engine-backed
+	// executor; nil means async OCR submission is unavailable (503 on the
+	// job routes). Wired by WithOCRRunner, or by default in New.
+	ocrRunner *ocr.Runner
+	// modelProviderLabel, when set by WithModelProviderLabel, includes
+	// the provider label (Provider) on each GET /v1/models row. Default
+	// off keeps the list closer to the OpenAI shape.
+	modelProviderLabel bool
+	verifier           KeyVerifier
+	cfg                *config.Config // nil = no config loaded (settings export answers 503)
 	// oauth is the lazy OAuth 2.0 issuer (B3-07, oauth_api.go):
 	// created on first OAuth use from cfg.DataDir (in-memory
 	// only when cfg is nil or has no data dir). oauthMu guards
@@ -1206,6 +1223,20 @@ type HealthStatusLister interface {
 // endpoint still works and reports every provider as "unknown".
 func WithHealthChecker(l HealthStatusLister) Option {
 	return func(s *Server) { s.healthStatuses = l }
+}
+
+// WithOCRRunner wires the OCR async job runner (engine-backed executor +
+// job store) into the server. With no runner, POST /v1/ocr still works
+// synchronously, but async submission (the `async` field) and the job
+// polling route answer 503.
+func WithOCRRunner(r *ocr.Runner) Option {
+	return func(s *Server) { s.ocrRunner = r }
+}
+
+// WithModelProviderLabel opts into including the provider label
+// (Provider) on each GET /v1/models row. Default off.
+func WithModelProviderLabel() Option {
+	return func(s *Server) { s.modelProviderLabel = true }
 }
 
 // WithAutoRouter wires the local auto-router into the server: its
@@ -1886,6 +1917,15 @@ func New(engine Engine, opts ...Option) *Server {
 	for _, o := range opts {
 		o(s)
 	}
+	// Default-on OCR async runner: an engine-backed executor (real
+	// provider client, real key) plus a bounded in-memory job store.
+	// WithOCRRunner can replace it; when the engine has no media
+	// capability it stays nil and async OCR answers 503.
+	if s.ocrRunner == nil {
+		if ee, ok := engine.(mediaVerifyEngine); ok {
+			s.ocrRunner = ocr.NewRunner(engineOCRExecutor{ee: ee}, ocr.NewMemoryStore(1000, time.Hour))
+		}
+	}
 	// AK-2: mint the one-shot bootstrap token when bootstrap is
 	// pending (fresh install, or flipped back by revoke-all /
 	// config reset). main.go prints it to stdout at first boot.
@@ -2324,6 +2364,7 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/v1/search", s.handleSearch)
 	s.register(mux, "POST", "/v1/web/fetch", s.handleWebFetch)
 	s.register(mux, "POST", "/v1/ocr", s.handleOCR)
+	s.register(mux, "GET", "/v1/ocr/jobs/{id}", s.handleOCRJob)
 	s.register(mux, "POST", "/v1/videos/generations", s.handleVideoGenerations)
 	s.register(mux, "GET", "/v1/videos/{id}", s.handleVideoTask)
 	s.register(mux, "POST", "/v1/music/generations", s.handleMusic)
@@ -5714,6 +5755,13 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	models = s.filterV1Models(models, mf)
+	// Opt-in provider label (WithModelProviderLabel): each row carries
+	// its provider id. Default off omits the field entirely.
+	if s.modelProviderLabel {
+		for i := range models {
+			models[i].Provider = models[i].ProviderID
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": models})
 }
 

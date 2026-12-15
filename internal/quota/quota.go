@@ -61,6 +61,11 @@ const (
 	UnitUSD Unit = "usd"
 	// UnitCNY is a spendable-credit allowance in Chinese yuan.
 	UnitCNY Unit = "cny"
+	// UnitPages is a native media-unit allowance: the number of pages a
+	// media surface (OCR first) may process. Providers that publish a
+	// page counter report it here; unknown stays UnitNone, never
+	// invented.
+	UnitPages Unit = "pages"
 )
 
 // UnknownFraction is the fraction value for "the remaining quota is not
