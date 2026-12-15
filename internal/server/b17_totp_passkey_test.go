@@ -53,18 +53,61 @@ func breakPasskeySave(t *testing.T, st *passkeyStore) string {
 	return orig
 }
 
-// rotateBody builds a rotate request body for new_secret/secret2 with the
-// current code for curSecret and the confirm code for newSecret, both at
-// the current step (computed right before the request is sent).
-func rotateBody(t *testing.T, curSecret, newSecret string, pw string) string {
+// rotateBodyAtStep builds a rotate request body for new_secret/secret2
+// with the current code for curSecret and the confirm code for newSecret,
+// both minted for the given 30-second step. The step is explicit so a
+// test can reproduce a step boundary, and so postRotate can re-mint the
+// codes for the step the handler will validate against.
+func rotateBodyAtStep(t *testing.T, curSecret, newSecret string, pw string, step uint64) string {
 	t.Helper()
-	step := uint64(time.Now().Unix() / 30)
 	return dashJSONBody(t, map[string]string{
 		"new_secret":   newSecret,
 		"password":     pw,
 		"totp_code":    totpCodeForStep(t, curSecret, step),
 		"confirm_code": totpCodeForStep(t, newSecret, step),
 	})
+}
+
+// postRotate posts a rotate request whose body is rebuilt by body(step) —
+// body(step) must mint the request's TOTP codes for that 30-second step —
+// and absorbs a 30-second step boundary the same way
+// verifyTOTPWithFreshCode does.
+//
+// The handler validates the codes against its own time.Now(), and it spends
+// well over a second in the Argon2id password and backup-code hashes before
+// it gets there, so the step can advance between minting the codes and the
+// validation: a code minted for step N is stale once the handler validates
+// at step N+1. Stale is stale — the store rejects it, exactly as it must —
+// so the helper re-mints the codes for the new step and sends the request
+// again. It retries ONLY when the step actually advanced while the request
+// was in flight; every other failure (wrong password, wrong confirm code,
+// save failure) is returned to the caller untouched.
+func postRotate(t *testing.T, srv *Server, body func(step uint64) string, cookie *http.Cookie, adminKey string) *httptest.ResponseRecorder {
+	t.Helper()
+	var cookies []*http.Cookie
+	if cookie != nil {
+		cookies = append(cookies, cookie)
+	}
+	var rec *httptest.ResponseRecorder
+	for attempt := 0; attempt < 3; attempt++ {
+		step := uint64(time.Now().Unix() / totpInterval)
+		rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
+			body(step), adminKey, "", cookies...)
+		if rec.Code == http.StatusOK {
+			return rec
+		}
+		if uint64(time.Now().Unix()/totpInterval) == step {
+			// The step did not advance while the request was in flight:
+			// the failure is genuine, not a stale-code artefact.
+			return rec
+		}
+		// The step advanced mid-request: the codes were stale by the time
+		// the handler validated them. Drop the replay cache (the handler
+		// may have consumed the current code before the confirm code
+		// failed) and retry with codes minted for the new step.
+		clearUsedCodes(t, srv)
+	}
+	return rec
 }
 
 // ----- TOTP rotate: POST /dashboard/auth/totp/rotate -----
@@ -137,8 +180,9 @@ func TestTotpRotateE2E(t *testing.T) {
 
 	// Password + current code + confirm code from the new secret: 200.
 	clearUsedCodes(t, srv)
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
-		rotateBody(t, secret1, secret2, pw), "", "", cookie)
+	rec = postRotate(t, srv, func(step uint64) string {
+		return rotateBodyAtStep(t, secret1, secret2, pw, step)
+	}, cookie, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rotate with password + current code = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -190,11 +234,12 @@ func TestTotpRotateE2E(t *testing.T) {
 	// Gateway key stands in for password + current TOTP, but the confirm
 	// code from the new secret is still mandatory.
 	secret3 := totpNextSecret(t)
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
-		dashJSONBody(t, map[string]string{
+	rec = postRotate(t, srv, func(step uint64) string {
+		return dashJSONBody(t, map[string]string{
 			"new_secret":   secret3,
-			"confirm_code": totpCodeForStep(t, secret3, uint64(time.Now().Unix()/30)),
-		}), adminKey, "")
+			"confirm_code": totpCodeForStep(t, secret3, step),
+		})
+	}, nil, adminKey)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rotate with gateway key = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -224,8 +269,9 @@ func TestTotpRotateBiteProof(t *testing.T) {
 	step := uint64(time.Now().Unix() / 30)
 	secret2 := totpNextSecret(t)
 	rotate2 := func() *httptest.ResponseRecorder {
-		return dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
-			rotateBody(t, secret1, secret2, pw), "", "", cookie)
+		return postRotate(t, srv, func(step uint64) string {
+			return rotateBodyAtStep(t, secret1, secret2, pw, step)
+		}, cookie, "")
 	}
 
 	clearUsedCodes(t, srv)
@@ -248,8 +294,9 @@ func TestTotpRotateBiteProof(t *testing.T) {
 	// never 400) and leave the persisted state intact.
 	secret3 := totpNextSecret(t)
 	rotate3 := func() *httptest.ResponseRecorder {
-		return dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
-			rotateBody(t, secret2, secret3, pw), "", "", cookie)
+		return postRotate(t, srv, func(step uint64) string {
+			return rotateBodyAtStep(t, secret2, secret3, pw, step)
+		}, cookie, "")
 	}
 
 	clearUsedCodes(t, srv)
@@ -273,8 +320,9 @@ func TestTotpRotateBiteProof(t *testing.T) {
 	secret4 := totpNextSecret(t)
 	st.file = orig
 	clearUsedCodes(t, srv)
-	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
-		rotateBody(t, secret3, secret4, pw), "", "", cookie)
+	rec = postRotate(t, srv, func(step uint64) string {
+		return rotateBodyAtStep(t, secret3, secret4, pw, step)
+	}, cookie, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rotate after restore = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -303,8 +351,9 @@ func TestTotpRotateRestartPersists(t *testing.T) {
 
 	secret2 := totpNextSecret(t)
 	clearUsedCodes(t, srv)
-	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
-		rotateBody(t, secret1, secret2, pw), "", "", cookie)
+	rec := postRotate(t, srv, func(step uint64) string {
+		return rotateBodyAtStep(t, secret1, secret2, pw, step)
+	}, cookie, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rotate = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -326,6 +375,62 @@ func TestTotpRotateRestartPersists(t *testing.T) {
 		dashJSONBody(t, map[string]string{"code": backup2[0].(string)}), adminKey, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rotated backup code after restart = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestTotpRotateStepBoundaryIsAbsorbed pins the 30-second step boundary
+// that made the rotate tests flaky on Linux CI.
+//
+// The handler validates the TOTP codes against its own time.Now(), and it
+// spends well over a second in the Argon2id password and backup-code
+// hashes before it gets there — on a loaded CI runner under -race the
+// window is wide enough for the step to advance while the request is in
+// flight. A code minted for step N is then stale: the store rejects it,
+// correctly, and never a stale code is waved through.
+//
+// The test setup absorbs the crossing the way verifyTOTPWithFreshCode
+// does — the codes are re-minted for the step the handler validates
+// against and the request is sent again — so the rotation itself is
+// asserted on both operating systems.
+func TestTotpRotateStepBoundaryIsAbsorbed(t *testing.T) {
+	dir := t.TempDir()
+	srv, adminKey, _ := newDashAuthServer(t, dir)
+	pw := dashJWTTestPassword
+	dashSetupPassword(t, srv, adminKey, pw)
+
+	secret1, _ := enableTOTP(t, srv)
+	clearUsedCodes(t, srv)
+	cookie := totpSessionCookie(t, srv, adminKey, pw, secret1)
+
+	secret2 := totpNextSecret(t)
+
+	// A body minted for the PREVIOUS step is stale by the time the
+	// handler validates it: the handler is at that step or later, so the
+	// code is refused (403). This is the production behaviour, unchanged.
+	clearUsedCodes(t, srv)
+	stale := rotateBodyAtStep(t, secret1, secret2, pw, uint64(time.Now().Unix()/totpInterval)-1)
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate", stale, "", "", cookie)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("rotate with a previous-step code = %d, want 403 (body %q)", rec.Code, rec.Body.String())
+	}
+	// Nothing changed: the secret is still the original one.
+	clearUsedCodes(t, srv)
+	if rec := verifyTOTPWithFreshCode(t, srv, adminKey, secret1); rec.Code != http.StatusOK {
+		t.Fatalf("original secret no longer verifies after the refused rotate = %d (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// The helper absorbs the crossing: it re-mints the codes for the
+	// step the handler validates against, and the rotation goes through.
+	clearUsedCodes(t, srv)
+	rec = postRotate(t, srv, func(step uint64) string {
+		return rotateBodyAtStep(t, secret1, secret2, pw, step)
+	}, cookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rotate with fresh codes = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	clearUsedCodes(t, srv)
+	if rec := verifyTOTPWithFreshCode(t, srv, adminKey, secret2); rec.Code != http.StatusOK {
+		t.Fatalf("rotated secret does not verify = %d (body %q)", rec.Code, rec.Body.String())
 	}
 }
 
@@ -557,8 +662,9 @@ func TestTotpRotateAndRevokeAudit(t *testing.T) {
 
 	clearUsedCodes(t, srv)
 	secret2 := totpNextSecret(t)
-	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
-		rotateBody(t, secret1, secret2, pw), "", "", cookie)
+	rec := postRotate(t, srv, func(step uint64) string {
+		return rotateBodyAtStep(t, secret1, secret2, pw, step)
+	}, cookie, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rotate = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}

@@ -2256,6 +2256,11 @@ func (c *GatewayClient) ApiDashboardAuthPasskeyRegisterFinishPost(body []byte) (
 	return c.Do("POST", "/dashboard/auth/passkey/register/finish", body)
 }
 
+// ApiDashboardAuthPasskeyRevokePost calls POST /dashboard/auth/passkey/revoke on the gateway.
+func (c *GatewayClient) ApiDashboardAuthPasskeyRevokePost(body []byte) (*APIResponse, error) {
+	return c.Do("POST", "/dashboard/auth/passkey/revoke", body)
+}
+
 // ApiDashboardAuthSetupPost calls POST /dashboard/auth/setup on the gateway.
 func (c *GatewayClient) ApiDashboardAuthSetupPost(body []byte) (*APIResponse, error) {
 	return c.Do("POST", "/dashboard/auth/setup", body)
@@ -2279,6 +2284,11 @@ func (c *GatewayClient) ApiDashboardAuthTotpDisablePost(body []byte) (*APIRespon
 // ApiDashboardAuthTotpEnrollPost calls POST /dashboard/auth/totp/enroll on the gateway.
 func (c *GatewayClient) ApiDashboardAuthTotpEnrollPost(body []byte) (*APIResponse, error) {
 	return c.Do("POST", "/dashboard/auth/totp/enroll", body)
+}
+
+// ApiDashboardAuthTotpRotatePost calls POST /dashboard/auth/totp/rotate on the gateway.
+func (c *GatewayClient) ApiDashboardAuthTotpRotatePost(body []byte) (*APIResponse, error) {
+	return c.Do("POST", "/dashboard/auth/totp/rotate", body)
 }
 
 // ApiDashboardAuthTotpVerifyPost calls POST /dashboard/auth/totp/verify on the gateway.
@@ -3063,11 +3073,13 @@ var apiWrapperIndex = map[string]string{
 	"POST /dashboard/auth/passkey/authenticate/finish":           "ApiDashboardAuthPasskeyAuthenticateFinishPost",
 	"POST /dashboard/auth/passkey/register/begin":                "ApiDashboardAuthPasskeyRegisterBeginPost",
 	"POST /dashboard/auth/passkey/register/finish":               "ApiDashboardAuthPasskeyRegisterFinishPost",
+	"POST /dashboard/auth/passkey/revoke":                        "ApiDashboardAuthPasskeyRevokePost",
 	"POST /dashboard/auth/setup":                                 "ApiDashboardAuthSetupPost",
 	"POST /dashboard/auth/totp/backup-codes":                     "ApiDashboardAuthTotpBackupCodesPost",
 	"POST /dashboard/auth/totp/confirm":                          "ApiDashboardAuthTotpConfirmPost",
 	"POST /dashboard/auth/totp/disable":                          "ApiDashboardAuthTotpDisablePost",
 	"POST /dashboard/auth/totp/enroll":                           "ApiDashboardAuthTotpEnrollPost",
+	"POST /dashboard/auth/totp/rotate":                           "ApiDashboardAuthTotpRotatePost",
 	"POST /dashboard/auth/totp/verify":                           "ApiDashboardAuthTotpVerifyPost",
 	"POST /dashboard/chaos":                                      "ApiDashboardChaosPost",
 	"POST /dashboard/cooldown":                                   "ApiDashboardCooldownPost",
