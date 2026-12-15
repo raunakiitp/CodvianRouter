@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/raunakiitp/codvian-router/internal/a2a"
+	"github.com/raunakiitp/codvian-router/internal/config"
 )
 
 // testAgentCardVersion is the version injected into
@@ -217,6 +218,87 @@ func TestA2AAgentCardRealSkillDescriptors(t *testing.T) {
 	for _, secret := range []string{"gk_", "api_key", "apikey", "apiKey", "sk-", "secret", "password", "Authorization", "Bearer", `"token"`} {
 		if strings.Contains(body, secret) {
 			t.Fatalf("card body contains credential-looking substring %q: %s", secret, body)
+		}
+	}
+}
+
+func TestA2AAgentCardLiveSourceListsConductorSkills(t *testing.T) {
+	// With a fleet profile configured, the card served at
+	// /.well-known/agent.json lists the conductor-cli-<profile>
+	// skill: conductor skills are invokable, and the card must
+	// advertise them too. The card is built from the LIVE skill
+	// source (a2a.SkillDescriptorsFor over the production
+	// serverMCPSource, wired in server.go New), not the bare
+	// SkillDescriptors().
+
+	// Guard half: the served card must differ from the bare
+	// static registry, which never lists any conductor-cli-*
+	// skill. Neutralise the live-source call in server.go (revert
+	// New to a2a.SkillDescriptors()) and this test goes red;
+	// restore it and it goes green — run both ways, keep the real
+	// exit codes.
+	staticHasConductorCLI := false
+	for _, d := range a2a.SkillDescriptors() {
+		if strings.HasPrefix(d.ID, "conductor-cli-") {
+			staticHasConductorCLI = true
+		}
+	}
+	if staticHasConductorCLI {
+		t.Fatal("the static registry lists a conductor-cli-* skill: SkillDescriptors() must stay static-only")
+	}
+
+	serveCard := func(t *testing.T, cfg *config.Config) map[string]bool {
+		t.Helper()
+		srv := newTestServer(t, &fakeEngineWS{}, WithConfig(cfg), WithListenAddr("127.0.0.1:20128"))
+		req := httptest.NewRequest(http.MethodGet, "/.well-known/agent.json", nil)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /.well-known/agent.json: status %d, want %d (body %q)", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		var doc struct {
+			Skills []struct {
+				ID string `json:"id"`
+			} `json:"skills"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&doc); err != nil {
+			t.Fatalf("card is not valid JSON: %v", err)
+		}
+		ids := make(map[string]bool, len(doc.Skills))
+		for _, sk := range doc.Skills {
+			ids[sk.ID] = true
+		}
+		return ids
+	}
+
+	// One configured fleet profile → the conductor skill and its
+	// bound conductor-cli-heavy skill are both advertised.
+	cfg := config.DefaultConfig(t.TempDir())
+	cfg.Fleet = []config.FleetProfile{
+		{Name: "heavy", Endpoint: "https://fleet.example/heavy", Token: "tok-heavy"},
+	}
+	ids := serveCard(t, cfg)
+	if !ids["conductor"] {
+		t.Fatalf("card does not list the conductor skill: %v", ids)
+	}
+	if !ids["conductor-cli-heavy"] {
+		t.Fatalf("card does not advertise conductor-cli-heavy for the configured fleet profile: %v", ids)
+	}
+
+	// No fleet profile configured → no conductor-cli-* skill on
+	// the card; the conductor fails honestly instead of
+	// advertising an endpoint it cannot reach.
+	cfgNone := config.DefaultConfig(t.TempDir())
+	idsNone := serveCard(t, cfgNone)
+	for _, sk := range func() []string {
+		out := make([]string, 0, len(idsNone))
+		for id := range idsNone {
+			out = append(out, id)
+		}
+		return out
+	}() {
+		if strings.HasPrefix(sk, "conductor-cli-") {
+			t.Fatalf("no-fleet card lists %q, want no conductor-cli-* skills", sk)
 		}
 	}
 }
