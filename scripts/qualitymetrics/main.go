@@ -43,7 +43,21 @@ func main() {
 			fmt.Fprintln(os.Stderr, "usage: qualitymetrics compare <baseline.json> <measured.json> [metric...]")
 			os.Exit(2)
 		}
-		compare(os.Args[2], os.Args[3], os.Args[4:])
+		violations, err := compareFiles(os.Args[2], os.Args[3], os.Args[4:])
+		must(err)
+		if len(violations) == 0 {
+			fmt.Println("compare: PASS — every measured metric is at or better than the baseline")
+			return
+		}
+		fmt.Fprintf(os.Stderr, "compare: FAIL — %d metric(s) worse than the baseline:\n", len(violations))
+		for _, v := range violations {
+			if v.Kind == "missing" {
+				fmt.Fprintf(os.Stderr, "  %s: no measurement supplied (baseline %.4f, direction %s)\n", v.Metric, v.Baseline, v.Direction)
+				continue
+			}
+			fmt.Fprintf(os.Stderr, "  %s: measured %.4f vs baseline %.4f (direction %s)\n", v.Metric, v.Measured, v.Baseline, v.Direction)
+		}
+		os.Exit(1)
 	default:
 		usage()
 		os.Exit(2)
@@ -74,23 +88,14 @@ func emit(v any) {
 	must(enc.Encode(v))
 }
 
-func compare(baselinePath, measuredPath string, only []string) {
+func compareFiles(baselinePath, measuredPath string, only []string) ([]quality.Violation, error) {
 	baseline, err := quality.LoadBaseline(baselinePath)
-	must(err)
+	if err != nil {
+		return nil, err
+	}
 	measured, err := quality.LoadMeasured(measuredPath)
-	must(err)
-	violations := quality.Compare(baseline, measured, only...)
-	if len(violations) == 0 {
-		fmt.Println("compare: PASS — every measured metric is at or better than the baseline")
-		return
+	if err != nil {
+		return nil, err
 	}
-	fmt.Fprintf(os.Stderr, "compare: FAIL — %d metric(s) worse than the baseline:\n", len(violations))
-	for _, v := range violations {
-		if v.Kind == "missing" {
-			fmt.Fprintf(os.Stderr, "  %s: no measurement supplied (baseline %.4f, direction %s)\n", v.Metric, v.Baseline, v.Direction)
-			continue
-		}
-		fmt.Fprintf(os.Stderr, "  %s: measured %.4f vs baseline %.4f (direction %s)\n", v.Metric, v.Measured, v.Baseline, v.Direction)
-	}
-	os.Exit(1)
+	return quality.Compare(baseline, measured, only...), nil
 }
