@@ -102,6 +102,32 @@ func TestResolveModeTable(t *testing.T) {
 	}
 }
 
+// TestPanContentHeadroomEngines guards the G22 pan-content wiring:
+// pan-content is explicit-only (never in AllModes, never dial-walked)
+// and its headroom step runs the table engines — SmartCrusher lossless
+// columnar rewrite, Ionizer row sampling, Relevance sentence scoring —
+// the same table engines standard and aggressive/ultra run — so its
+// "every available content engine" claim covers tables as well as tool
+// output and prose. A test that passes with the pan-content case
+// removed from headroomEngines is not a toggle and does not count.
+func TestPanContentHeadroomEngines(t *testing.T) {
+	// Explicit-only contract: pan-content is not in the dial's mode
+	// order, so AutoTrigger and PickCheapestFitting can never select it.
+	for _, m := range AllModes {
+		if m == ModePanContent {
+			t.Fatalf("pan-content must not be in AllModes (explicit-only, never dial-walked)")
+		}
+	}
+	got := headroomEngines(ModePanContent, true)
+	want := []string{EngineSmartCrusher, EngineIonizer, EngineRelevance}
+	equalStrings(t, got, want)
+	// Without the lossy opt-in the lossy headroom engines do not run,
+	// same as aggressive/ultra.
+	if got := headroomEngines(ModePanContent, false); len(got) != 0 {
+		t.Fatalf("headroomEngines(pan-content, lossyOptIn=false) = %v, want empty", got)
+	}
+}
+
 // TestResolveModeBudgets pins per-step budgets: lossless steps are
 // never capped; the lossy pair carries the caller's budget.
 func TestResolveModeBudgets(t *testing.T) {

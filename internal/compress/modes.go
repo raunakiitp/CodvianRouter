@@ -75,9 +75,12 @@ const (
 	// prefix it runs every available content engine (the codex
 	// Responses tool-output engine, the RTK tool-output filter and the
 	// Caveman prose condenser), so it compresses tool output, prose and
-	// tables alike instead of a single content class. It is explicit-only
-	// (not in AllModes): the dial never auto-selects it, a request names
-	// it outright.
+	// tables alike. Apply's headroom step adds the headroom tabular
+	// engines (SmartCrusher columnar rewrite, Ionizer row sampling,
+	// Relevance sentence scoring — see headroomEngines in compress.go)
+	// under the same lossy opt-in, so tables are covered too. It is
+	// explicit-only (not in AllModes): the dial never auto-selects it,
+	// a request names it outright.
 	ModePanContent   Mode = "pan-content"
 	ModeStandard     Mode = "standard"
 	ModeAggressive   Mode = "aggressive"
@@ -434,8 +437,11 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		// pan-content: the lossless prefix, then every available content
 		// engine — the codex Responses tool-output engine, the RTK
 		// tool-output filter and the Caveman prose condenser — so it
-		// compresses tool output, prose and tables alike. Lossy, so it
-		// runs only under the lossy opt-in.
+		// compresses tool output, prose and tables alike; Apply's headroom
+		// step runs the headroom tabular engines on top (SmartCrusher,
+		// Ionizer, Relevance — see headroomEngines) under the same lossy
+		// opt-in. Lossy, so the whole pipeline runs only under the lossy
+		// opt-in.
 		steps = append(losslessSteps(avail),
 			buildStep(EngineCodex, 0, avail, true),
 			buildStep(EngineRTK, 0, avail, true),
