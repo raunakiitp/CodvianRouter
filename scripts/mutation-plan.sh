@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Mutation matrix plan: the FULL measured scope (internal/router,
-# internal/strategy, internal/compress/evalharness) split into jobs
-# that can each finish inside a hosted runner, WITHOUT reducing the
-# scope.
+# Mutation matrix plan: the FULL measured scope split into jobs that
+# can each finish inside a hosted runner, WITHOUT reducing the scope.
+#
+# The scope is read from ONE file, config/quality/mutation-scope.json:
+# the baseline population (internal/router, internal/strategy,
+# internal/compress/evalharness - the three packages the recorded
+# 74.73% baseline was measured over) plus every package a widening
+# added, each with the per-package census that widening measured. The
+# plan, the combine and the ratchet all read that file, so the measured
+# scope and the recorded census can never drift apart.
 #
 # Buckets are sized by MEASURED COST, not by file count and not by
 # mutant count alone: config/quality/mutation-cost.json carries the
@@ -33,6 +39,7 @@
 #   MUTATION_WORKERS         worker count for a light bucket
 #   MUTATION_DENSITY_FILE    density table path
 #   MUTATION_COST_FILE       measured cost table path
+#   MUTATION_SCOPE_FILE      measured scope + per-package census path
 #
 # Usage: scripts/mutation-plan.sh [plan-out.json] [gh]
 #   with "gh" it prints the GitHub Actions step-output form:
@@ -50,15 +57,30 @@ BUDGET_FLOOR="${MUTATION_BUDGET_SECONDS:-2700}"
 WORKERS_LIGHT="${MUTATION_WORKERS:-2}"
 DENSITY="${MUTATION_DENSITY_FILE:-config/quality/mutation-density.json}"
 COST="${MUTATION_COST_FILE:-config/quality/mutation-cost.json}"
-PACKAGES=(./internal/router ./internal/strategy ./internal/compress/evalharness)
-python3 - "$PER_MUTANTS" "$PER_FILES" "$BUDGET_FLOOR" "$WORKERS_LIGHT" "$DENSITY" "$COST" "$PLAN_OUT" "$GH_OUT" "${PACKAGES[@]}" <<'PY'
+SCOPE="${MUTATION_SCOPE_FILE:-config/quality/mutation-scope.json}"
+python3 - "$PER_MUTANTS" "$PER_FILES" "$BUDGET_FLOOR" "$WORKERS_LIGHT" "$DENSITY" "$COST" "$PLAN_OUT" "$GH_OUT" "$SCOPE" <<'PY'
 import json, re, os, sys
 
 per_mutants = int(sys.argv[1]); per_files = int(sys.argv[2]); budget_floor = int(sys.argv[3])
 per_cost = int(os.environ.get("MUTATION_BUCKET_COST_SECONDS", "900"))
 workers_light = int(sys.argv[4]); density_path = sys.argv[5]; cost_path = sys.argv[6]
-plan_out = sys.argv[7]; gh_out = sys.argv[8]
-packages = sys.argv[9:]
+plan_out = sys.argv[7]; gh_out = sys.argv[8]; scope_path = sys.argv[9]
+
+# The measured scope comes from ONE file: config/quality/mutation-scope.json.
+# It carries the baseline population (the three packages the 74.73%
+# baseline was measured over) and every package a widening added, with
+# the per-package census that widening measured. The plan, the combine
+# and the ratchet all read that file, so the measured scope and the
+# recorded census can never drift apart.
+scope = {}
+if not os.path.exists(scope_path):
+    raise SystemExit("mutation plan: no scope file at %s" % scope_path)
+with open(scope_path, encoding="utf-8") as f:
+    scope = json.load(f)
+packages = list(scope.get("baseline", {}).get("packages", []))
+packages += [p for p in scope.get("packages", {}) if p not in packages]
+if not packages:
+    raise SystemExit("mutation plan: %s lists no package" % scope_path)
 
 density = {}
 if os.path.exists(density_path):
@@ -69,10 +91,20 @@ if os.path.exists(density_path):
 # bucket logs of run 49303626107 spent on that file's mutants. A file
 # with no measured cost falls back to the package's measured median
 # cost per mutant, so an unmeasured file is never treated as free.
+#
+# The baseline scope's rows are keyed by bare file name (that is what
+# the CI log parser produced). The widened packages' rows are keyed by
+# PACKAGE PATH in "files_by_path", because two packages can hold a file
+# with the same name (internal/router/tree.go and
+# internal/strategytree/tree.go) and a basename-only lookup would then
+# charge one package the other package's measured cost. The path-keyed
+# rows are merged in LAST, so a path key always wins.
 cost = {}
 if os.path.exists(cost_path):
     with open(cost_path, encoding="utf-8") as f:
-        cost = json.load(f).get("files", {})
+        cost_doc = json.load(f)
+    cost = dict(cost_doc.get("files", {}))
+    cost.update(cost_doc.get("files_by_path", {}))
 
 
 def pkg_dir(pkg):
@@ -103,19 +135,33 @@ COST_PER_MUTANT_SECONDS = 60.0
 def file_cost(pkg, name, mutants):
     """The measured cost in seconds of one file's mutants.
 
-    The cost table is keyed by file name (the two packages that share
-    a name are disambiguated by the package's own measured median).
-    A file with no measured cost inherits the package's measured median
-    cost per mutant, so a new file is never assumed free.
+    The cost table is keyed by PATH ("<package path>/<file>.go") for
+    every file a widening measured, and by bare file name for the
+    baseline scope's files. The PATH key wins: two packages can hold a
+    file with the same name (internal/router/tree.go and
+    internal/strategytree/tree.go), and a basename-only lookup would
+    then charge one package the other package's measured cost.
+
+    A file with no measured cost inherits the MEASURED median cost per
+    mutant of its OWN package (the global median is the fallback), so an
+    unmeasured file is never assumed free.
     """
-    row = cost.get(name)
+    path_key = pkg_dir(pkg) + "/" + name
+    row = cost.get(path_key) or cost.get(name)
     if row and row.get("total_seconds"):
         return float(row["total_seconds"])
+    own = [orow for okey, orow in cost.items()
+           if okey.startswith(pkg_dir(pkg) + "/")]
     per = []
-    for other, orow in cost.items():
+    for orow in own:
         n = int(orow.get("mutants_observed") or 0)
         if n:
             per.append(float(orow.get("total_seconds") or 0.0) / n)
+    if not per:
+        for orow in cost.values():
+            n = int(orow.get("mutants_observed") or 0)
+            if n:
+                per.append(float(orow.get("total_seconds") or 0.0) / n)
     if per:
         return sorted(per)[len(per) // 2] * max(1, mutants)
     return float(mutants) * COST_PER_MUTANT_SECONDS
@@ -205,18 +251,21 @@ for pkg in packages:
             "budget": budget,
             "report": name,
         })
-        union.extend(bucket)
+        union.extend((pkg, f) for f in bucket)
 
 # The scope check: every source file of every measured package is in
-# exactly one bucket.
+# exactly one bucket. The identity of a file is its PACKAGE plus its
+# name: two packages can hold a file with the same name
+# (internal/router/tree.go and internal/strategytree/tree.go), and a
+# name-only check would call that a duplicate.
 seen = set()
-for b in union:
-    if b in seen:
-        raise SystemExit("mutation plan: %s appears in two buckets" % b)
-    seen.add(b)
+for pkg, b in union:
+    if (pkg, b) in seen:
+        raise SystemExit("mutation plan: %s/%s appears in two buckets" % (pkg, b))
+    seen.add((pkg, b))
 for pkg in packages:
     for f in os.listdir(pkg):
-        if f.endswith(".go") and not f.endswith("_test.go") and f not in seen:
+        if f.endswith(".go") and not f.endswith("_test.go") and (pkg, f) not in seen:
             raise SystemExit("mutation plan: %s/%s is in no bucket" % (pkg, f))
 
 doc = {"include": include}
