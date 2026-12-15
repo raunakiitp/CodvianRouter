@@ -991,16 +991,14 @@ func (s *Server) handlePasskeyRevoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var revokeErr error
-	if s.passkeyRevokeOverride != nil {
-		revokeErr = s.passkeyRevokeOverride(credID)
-	} else {
-		revokeErr = st.DeleteCredential(credID)
-	}
+	revokeErr := st.DeleteCredential(credID)
+	operator, _ := s.dashSessionOperator(r)
 	if revokeErr != nil {
+		s.recordDashLoginAudit(r, "passkey_revoke", "failure", http.StatusInternalServerError, operator, credID, revokeErr.Error())
 		writeError(w, http.StatusInternalServerError, "could not revoke passkey credential: "+revokeErr.Error())
 		return
 	}
+	s.recordDashLoginAudit(r, "passkey_revoke", "ok", http.StatusOK, operator, credID, "revoked")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"revoked":       true,
 		"credential_id": credID,

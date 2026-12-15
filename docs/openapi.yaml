@@ -17155,7 +17155,7 @@ paths:
                 $ref: "#/components/schemas/Error"
   /dashboard/auth/totp/rotate:
     post:
-      summary: "Rotates the TOTP secret (ChangeSecret): replaces the enrolled secret so the old code stops working immediately. Requires TOTP to be enabled and a valid dashboard session or admin gateway key."
+      summary: "Rotates the TOTP secret: replaces the enrolled secret so the old code stops working immediately. With a session cookie requires the current password plus a current TOTP or backup code (an admin gateway key stands in for both), plus a valid code from the new secret before activation; invalidates all backup codes and mints a fresh set. Requires TOTP to be enabled."
       tags:
         - MANAGEMENT
       requestBody:

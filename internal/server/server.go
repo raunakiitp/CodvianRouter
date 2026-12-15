@@ -601,12 +601,6 @@ type Server struct {
 	// data dir). Guarded by dashAuthMu.
 	totpAuth    *totpStore
 	totpAuthErr error
-	// totpRotateOverride, when non-nil, replaces totpStore.ChangeSecret in
-	// handleTotpRotate. Test-only seam for the rotate bite-proof test.
-	totpRotateOverride func(string) error
-	// passkeyRevokeOverride, when non-nil, replaces passkeyStore.DeleteCredential
-	// in handlePasskeyRevoke. Test-only seam for the revoke bite-proof test.
-	passkeyRevokeOverride func(string) error
 	// oauthStore is the lazy dashboard OAuth connection store (PR #52):
 	// created on first OAuth use from cfg.DataDir. Guarded by dashAuthMu.
 	oauthStore *oauthConnStore

@@ -130,7 +130,7 @@ var guardRouteTable = []GuardRoute{
 	{Method: "POST", Path: "/dashboard/auth/totp/verify", Tier: TierManagement, Description: "Verifies a TOTP or backup code for login step 2; on success sets the session cookie.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/dashboard/auth/totp/disable", Tier: TierManagement, Description: "Disables TOTP. Requires a valid session plus current password and TOTP/backup code, or an admin gateway key.", Scopes: []string{"admin"}},
 	{Method: "POST", Path: "/dashboard/auth/totp/backup-codes", Tier: TierManagement, Description: "Regenerates single-use backup codes. Requires a valid session and current password.", Scopes: []string{"admin"}},
-	{Method: "POST", Path: "/dashboard/auth/totp/rotate", Tier: TierManagement, Description: "Rotates the TOTP secret (ChangeSecret): replaces the enrolled secret so the old code stops working immediately. Requires TOTP to be enabled and a valid dashboard session or admin gateway key.", Scopes: []string{"admin"}},
+	{Method: "POST", Path: "/dashboard/auth/totp/rotate", Tier: TierManagement, Description: "Rotates the TOTP secret: replaces the enrolled secret so the old code stops working immediately. With a session cookie requires the current password plus a current TOTP or backup code (an admin gateway key stands in for both), plus a valid code from the new secret before activation; invalidates all backup codes and mints a fresh set. Requires TOTP to be enabled.", Scopes: []string{"admin"}},
 	// Lane G36: the operator session list and per-session revoke. The
 	// list is a read-only session-gated feed like the other /dashboard
 	// feeds; the revoke mutates persisted revocation state, so it is
