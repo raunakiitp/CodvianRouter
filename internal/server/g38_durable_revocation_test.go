@@ -120,12 +120,15 @@ func TestRevokeTokenSaveFailureReportsErrorAndTokenStaysValid(t *testing.T) {
 		t.Fatalf("first revoke: %v", err)
 	}
 
-	// Make the state file read-only to force a save failure.
+	// Make the .tmp path a directory to force a save failure.
+	// saveJWTStateLocked opens tmp with O_WRONLY|O_CREATE|O_TRUNC,
+	// which fails on both POSIX (EISDIR) and Windows when tmp is a directory.
 	statePath := filepath.Join(dir, dashJWTStateFile)
-	if err := os.Chmod(statePath, 0400); err != nil {
-		t.Fatalf("chmod state read-only: %v", err)
+	tmpPath := statePath + ".tmp"
+	if err := os.Mkdir(tmpPath, 0700); err != nil {
+		t.Fatalf("mkdir tmp path: %v", err)
 	}
-	defer os.Chmod(statePath, 0600) // restore for cleanup
+	defer os.Remove(tmpPath)
 
 	// Mint another token; its revoke will fail to persist.
 	tok2, _, err := st.MintDashboardJWT("", time.Now())
@@ -198,12 +201,15 @@ func TestRevokeOperatorTokensSaveFailureReportsError(t *testing.T) {
 		t.Fatalf("first revoke: %v", err)
 	}
 
-	// Make the state file read-only to force a save failure.
+	// Make the .tmp path a directory to force a save failure.
+	// saveJWTStateLocked opens tmp with O_WRONLY|O_CREATE|O_TRUNC,
+	// which fails on both POSIX (EISDIR) and Windows when tmp is a directory.
 	statePath := filepath.Join(dir, dashJWTStateFile)
-	if err := os.Chmod(statePath, 0400); err != nil {
-		t.Fatalf("chmod state read-only: %v", err)
+	tmpPath := statePath + ".tmp"
+	if err := os.Mkdir(tmpPath, 0700); err != nil {
+		t.Fatalf("mkdir tmp path: %v", err)
 	}
-	defer os.Chmod(statePath, 0600)
+	defer os.Remove(tmpPath)
 
 	// RevokeOperatorTokens must return an error.
 	if err := st.RevokeOperatorTokens("alice"); err == nil {

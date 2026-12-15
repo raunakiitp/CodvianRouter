@@ -470,6 +470,8 @@ func (s *Server) handleOperatorsPassword(w http.ResponseWriter, r *http.Request)
 	if dst, derr := s.dashboardAuth(); derr == nil && dst != nil {
 		if err := dst.InvalidateOperatorSessions(name); err != nil {
 			s.logger.Printf("operators: revoke sessions for password reset of %q failed: %v", name, err)
+			writeServerError(w, http.StatusInternalServerError, "could not revoke sessions: password set but old sessions may remain valid until expiry")
+			return
 		}
 	}
 	s.auditOperator(r, "operator.password.reset", name, "")

@@ -778,12 +778,15 @@ func TestLogoutRevokeSaveFailureReturns500(t *testing.T) {
 
 	c := dashLoginOK(t, srv, dashJWTTestPassword)
 
-	// Force save failure: make the state file read-only.
+	// Force save failure: make the .tmp path a directory so
+	// saveJWTStateLocked's OpenFile(tmp, O_WRONLY|O_CREATE|O_TRUNC)
+	// fails on both POSIX (EISDIR) and Windows.
 	statePath := filepath.Join(dir, dashJWTStateFile)
-	if err := os.Chmod(statePath, 0400); err != nil {
-		t.Fatalf("chmod state read-only: %v", err)
+	tmpPath := statePath + ".tmp"
+	if err := os.Mkdir(tmpPath, 0700); err != nil {
+		t.Fatalf("mkdir tmp path: %v", err)
 	}
-	defer os.Chmod(statePath, 0600)
+	defer os.Remove(tmpPath)
 
 	// Logout must surface the save failure: 500, not 200.
 	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/logout", "", "", "", c)
