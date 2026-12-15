@@ -620,21 +620,21 @@ func TestG35RadarView(t *testing.T) {
 	seed := func(ok bool, completion int) {
 		t.Helper()
 		if _, err := led.RecordUsage(context.Background(), ledger.Usage{
-			GatewayKeyID:    "d9-k1",
-			Provider:        "d9-prov",
-			Model:           "d9-model",
-			PromptTokens:    10,
+			GatewayKeyID:     "d9-k1",
+			Provider:         "d9-prov",
+			Model:            "d9-model",
+			PromptTokens:     10,
 			CompletionTokens: completion,
-			TotalTokens:     10 + completion,
-			SplitKnown:      true,
-			OK:              ok,
+			TotalTokens:      10 + completion,
+			SplitKnown:       true,
+			OK:               ok,
 		}, prices); err != nil {
 			t.Fatalf("RecordUsage: %v", err)
 		}
 	}
-	seed(true, 1000)          // this hour: 1 OK, 1k tokens
-	seed(false, 500)          // same hour: 1 error
-	seed(true, 2000)          // next hour: 1 OK, 2k tokens
+	seed(true, 1000) // this hour: 1 OK, 1k tokens
+	seed(false, 500) // same hour: 1 error
+	seed(true, 2000) // next hour: 1 OK, 2k tokens
 
 	feed := g35GetFeed(t, srv, "/dashboard/radar")
 	if feed["has_events"] != true {
