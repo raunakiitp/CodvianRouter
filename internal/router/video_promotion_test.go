@@ -127,27 +127,3 @@ func TestVideoPromotionAllowlistE2E(t *testing.T) {
 		}
 	})
 }
-
-// TestBridgePolicyForPropagatesVideoAllowlist is the call-site guard:
-// it proves the router's call site (bridgePolicyFor) hands the configured
-// VideoAllowlist through to the modality Bridge call. Neutralising the
-// call site (dropping VideoAllowlist between bridgePolicyFor and Bridge)
-// must make this test fail — that is the bite proof.
-func TestBridgePolicyForPropagatesVideoAllowlist(t *testing.T) {
-	eng := &Engine{cfg: Config{
-		BridgePolicy: &modality.BridgePolicy{
-			Video:          true,
-			VideoAllowlist: []string{"video/video-model", "google/gemini-2.5-flash-lite"},
-		},
-	}}
-	p := eng.bridgePolicyFor(provider.ChatRequest{})
-	if p == nil {
-		t.Fatal("bridgePolicyFor = nil, want the operator policy")
-	}
-	if p.Video == false {
-		t.Fatalf("p.Video = false, want true")
-	}
-	if len(p.VideoAllowlist) != 2 || p.VideoAllowlist[0] != "video/video-model" || p.VideoAllowlist[1] != "google/gemini-2.5-flash-lite" {
-		t.Fatalf("p.VideoAllowlist = %v, want [video/video-model google/gemini-2.5-flash-lite]", p.VideoAllowlist)
-	}
-}

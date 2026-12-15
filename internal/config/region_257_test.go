@@ -14,6 +14,7 @@ import (
 func region257Config(t *testing.T) *Config {
 	t.Helper()
 	c := DefaultConfig(t.TempDir())
+	c.Bridges = nil
 	c.Providers = []ProviderConfig{{
 		ID: "prov-a", Name: "A", BaseURL: "https://a.example/v1",
 		Enabled: true,

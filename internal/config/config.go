@@ -1951,6 +1951,22 @@ func DefaultConfig(dataDir string) *Config {
 		A2AEnabled:       false,
 		routingMu:        &sync.RWMutex{},
 		pricesMu:         &sync.RWMutex{},
+		// G27 video promotion: the evidenced allowlist ships with the
+		// default config so the operator-configured allowlist actually
+		// carries the provider/model entries (models.dev modalities
+		// evidence, never a guess from a model id). Bridging stays
+		// opt-in: Video defaults false and an allowlist naming models
+		// nothing configured offers is a config error, so nothing
+		// is turned on by surprise.
+		Bridges: &BridgesConfig{
+			VideoAllowlist: []string{
+				"gemini/gemini-2.5-flash-lite",
+				"gemini/gemini-flash-latest",
+				"nvidia/nemotron-3.5-super-vl-120b-a12b",
+				"bedrock/amazon.nova-pro-v1:0",
+				"stepfun/step-5",
+			},
+		},
 		AutoRouter: AutoRouterConfig{
 			Threshold:   autorouter.DefaultThreshold,
 			DefaultTier: string(autorouter.DefaultTier),
@@ -2037,6 +2053,77 @@ func validateProviderEntry(i int, p ProviderConfig) error {
 				return fmt.Errorf("config: provider %q model %q fixed_params.max_tokens must be >= 1 (got %v)", p.ID, m.ID, *fp.MaxTokens)
 			}
 		}
+	}
+	return nil
+}
+
+// validateVideoAllowlist rejects bridges.video_allowlist entries naming
+// providers/models the operator has not configured, so the allowlist can
+// never silently reference a provider/model nothing serves. "provider/model"
+// needs that configured provider to offer that model id; a bare model id
+// needs at least one configured provider to offer it. Entry shape is always
+// checked; membership is checked against the configured providers, and a
+// config with no providers configured (a fresh default) validates on shape
+// alone since there is nothing to match against yet.
+func validateVideoAllowlist(c *Config) error {
+	if c.Bridges == nil || len(c.Bridges.VideoAllowlist) == 0 {
+		return nil
+	}
+	providerModels := make(map[string]map[string]bool, len(c.Providers))
+	anyModel := make(map[string]bool, len(c.Providers))
+	for _, p := range c.Providers {
+		if providerModels[p.ID] == nil {
+			providerModels[p.ID] = make(map[string]bool)
+		}
+		for _, m := range p.Models {
+			if m.ID == "" {
+				continue
+			}
+			providerModels[p.ID][m.ID] = true
+			anyModel[m.ID] = true
+		}
+	}
+	providersConfigured := len(c.Providers) > 0
+	for i, entry := range c.Bridges.VideoAllowlist {
+		if err := validateVideoAllowlistEntry(i, entry, providerModels, anyModel, providersConfigured); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateVideoAllowlistEntry checks one bridges.video_allowlist entry.
+func validateVideoAllowlistEntry(i int, entry string, providerModels map[string]map[string]bool, anyModel map[string]bool, providersConfigured bool) error {
+	entry = strings.TrimSpace(entry)
+	if entry == "" {
+		return fmt.Errorf("config: bridges.video_allowlist[%d] is empty", i)
+	}
+	parts := strings.SplitN(entry, "/", 2)
+	if len(parts) == 2 {
+		provider, model := parts[0], parts[1]
+		if provider == "" || model == "" || strings.Contains(model, "/") {
+			return fmt.Errorf("config: bridges.video_allowlist[%d] %q must be a bare model id or \"provider/model\"", i, entry)
+		}
+		if !providersConfigured {
+			return nil
+		}
+		if _, ok := providerModels[provider]; !ok {
+			return fmt.Errorf("config: bridges.video_allowlist[%d] %q names provider %q that is not configured", i, entry, provider)
+		}
+		if !providerModels[provider][model] {
+			return fmt.Errorf("config: bridges.video_allowlist[%d] %q: provider %q does not offer model %q", i, entry, provider, model)
+		}
+		return nil
+	}
+	model := parts[0]
+	if model == "" || strings.Contains(model, "/") {
+		return fmt.Errorf("config: bridges.video_allowlist[%d] %q must be a bare model id or \"provider/model\"", i, entry)
+	}
+	if !providersConfigured {
+		return nil
+	}
+	if !anyModel[model] {
+		return fmt.Errorf("config: bridges.video_allowlist[%d] %q: no configured provider offers model %q", i, entry, model)
 	}
 	return nil
 }
@@ -2794,6 +2881,9 @@ func (c *Config) Validate() error {
 		if err := validateProviderEntry(i, p); err != nil {
 			return err
 		}
+	}
+	if err := validateVideoAllowlist(c); err != nil {
+		return err
 	}
 	// Operator-configured prices (USD per 1M tokens): every entry
 	// is validated with the model named, so a bad price fails at
