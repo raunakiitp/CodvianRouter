@@ -103,6 +103,7 @@ func init() {
 	register(&freebuffHandler{})
 	register(&openferenceHandler{})
 	register(&workbuddyHandler{})
+	register(&renderhourHandler{info: renderhourInfo()})
 	register(gatewayDeviceHandler{info: kilocodeInfo(), base: "https://api.kilo.ai"})
 	register(gatewayDeviceHandler{info: megabrainInfo(), base: "https://api.getmegabrain.com"})
 	registerImportOnly(Info{

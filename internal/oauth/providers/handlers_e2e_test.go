@@ -1323,6 +1323,109 @@ func TestFreebuffHandlerE2E(t *testing.T) {
 	}
 }
 
+// TestRenderHourHandlerE2E — PKCE authorize URL, form code exchange,
+// rotating refresh, all against RenderHour's published discovery
+// endpoints (authorize /oauth/authorize, token /api/oauth/token) with a
+// public client (no secret).
+func TestRenderHourHandlerE2E(t *testing.T) {
+	t.Setenv("CODVIAN_OAUTH_RENDERHOUR_CLIENT_ID", "rhc_test_client_1")
+	var exchanged, refreshed int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/oauth/token", func(w http.ResponseWriter, r *http.Request) {
+		body := readBody(t, r)
+		switch body["grant_type"] {
+		case "authorization_code":
+			exchanged++
+			if body["client_id"] != "rhc_test_client_1" {
+				t.Errorf("client_id = %q", body["client_id"])
+			}
+			if body["code"] != "auth-code-rh" {
+				t.Errorf("code = %q", body["code"])
+			}
+			if body["redirect_uri"] != "http://127.0.0.1:54545/callback" {
+				t.Errorf("redirect_uri = %q", body["redirect_uri"])
+			}
+			if len(body["code_verifier"]) < 43 {
+				t.Errorf("code_verifier = %q, want an RFC 7636 verifier", body["code_verifier"])
+			}
+			writeJSONToken(t, w, map[string]any{
+				"access_token":  "«redacted:rh-…»",
+				"refresh_token": "rh-rot-1",
+				"token_type":    "bearer",
+				"expires_in":    3600,
+				"scope":         "",
+			})
+		case "refresh_token":
+			refreshed++
+			if body["refresh_token"] != "rh-rot-1" {
+				t.Errorf("refresh_token = %q, want the stored (rotated) one", body["refresh_token"])
+			}
+			if body["client_id"] != "rhc_test_client_1" {
+				t.Errorf("client_id = %q", body["client_id"])
+			}
+			writeJSONToken(t, w, map[string]any{
+				"access_token":  "«redacted:rh-…»",
+				"refresh_token": "rh-rot-2",
+				"token_type":    "bearer",
+				"expires_in":    3600,
+			})
+		default:
+			t.Errorf("unexpected grant_type %q", body["grant_type"])
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	SetEndpointsForTest(t, "renderhour", map[string]string{
+		"auth":  srv.URL + "/oauth/authorize",
+		"token": srv.URL + "/api/oauth/token",
+	})
+
+	h, err := Get("renderhour")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if h.Info().Flow != FlowPKCE || h.Info().DocsURL != "https://renderhour.com/.well-known/oauth-authorization-server" {
+		t.Errorf("info = %+v, want FlowPKCE with the discovery doc as source", h.Info())
+	}
+	state, authURL, verifier, err := h.StartAuthorization("http://127.0.0.1:54545/callback")
+	if err != nil {
+		t.Fatalf("StartAuthorization: %v", err)
+	}
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatalf("authorize URL: %v", err)
+	}
+	q := u.Query()
+	if q.Get("client_id") != "rhc_test_client_1" || q.Get("response_type") != "code" ||
+		q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") != s256(verifier) ||
+		q.Get("state") != state || q.Get("redirect_uri") != "http://127.0.0.1:54545/callback" {
+		t.Errorf("authorize params = %v (state=%s verifier=%s)", q, state, verifier)
+	}
+
+	tr, err := h.ExchangeCode(e2eCtx, srv.Client(), "auth-code-rh", "http://127.0.0.1:54545/callback", verifier)
+	if err != nil {
+		t.Fatalf("ExchangeCode: %v", err)
+	}
+	if tr.AccessToken != "«redacted:rh-…»" || tr.RefreshToken != "rh-rot-1" || tr.ExpiresIn != 3600 {
+		t.Errorf("exchange result = %+v", tr)
+	}
+	if tr.TokenURL != srv.URL+"/api/oauth/token" {
+		t.Errorf("exchange TokenURL = %q, want the token endpoint", tr.TokenURL)
+	}
+
+	tr2, err := h.Refresh(e2eCtx, srv.Client(), tr.RefreshToken)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if tr2.AccessToken != "«redacted:rh-…»" || tr2.RefreshToken != "rh-rot-2" {
+		t.Errorf("refresh result = %+v, want the rotated pair", tr2)
+	}
+	if exchanged != 1 || refreshed != 1 {
+		t.Errorf("mock hits: exchange=%d refresh=%d, want 1/1", exchanged, refreshed)
+	}
+}
+
 func errIs(err error, target error) bool {
 	if err == nil {
 		return false
