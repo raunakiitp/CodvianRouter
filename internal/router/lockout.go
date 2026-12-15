@@ -106,7 +106,12 @@ func FamilyOf(model string) string {
 type providerFamilyScope struct {
 	providerID string
 	family     string
-	source     string
+	// models, when non-empty, restricts this row to the listed models:
+	// qwen-cloud hosts several families, so its rows are per-family with an
+	// explicit model list taken from the catalog. Empty means every model
+	// of the provider shares the documented family scope.
+	models []string
+	source string
 }
 
 // providerFamilyScopes is the per-provider family scope table. Rows
@@ -143,15 +148,55 @@ var providerFamilyScopes = []providerFamilyScope{
 		source: "internal/catalog/verified.go entry \"bigmodel\" (verified from provider docs): \"...hosting the GLM family\" — https://docs.bigmodel.cn/cn/guide/develop/http/introduction",
 	},
 	{
+		// item C6/G7-1: qwen-cloud does NOT have one family. The catalog's
+		// static model list (internal/catalog/providers_models.go entry
+		// "qwen-cloud", models.dev snapshot 2026-12-09) lists 49 models:
+		// 35 Qwen and 14 non-Qwen — GLM, DeepSeek, Kimi and Macaron. The
+		// single "qwen" row bucketed every model as Qwen, so a kimi-k3 429
+		// wrongly widened the lock to qwen-max. Split the row by the actual
+		// model family instead.
+		providerID: "qwen-cloud",
+		family:     "glm",
+		models:     []string{"ZHIPU/GLM-5.2", "ZHIPU/GLM-5.3", "glm-5.2", "glm-5.3-prime", "glm-5.4"},
+		source:     "internal/catalog/verified.go entry qwen-cloud (verified 2026-11-27 against Alibaba's Model Studio docs, https://help.aliyun.com/en/model-studio/base-url) plus static model list internal/catalog/providers_models.go entry qwen-cloud: ZHIPU/GLM-5.2, ZHIPU/GLM-5.3, glm-5.2, glm-5.3-prime and glm-5.4 belong to the GLM family",
+	},
+	{
+		providerID: "qwen-cloud",
+		family:     "deepseek",
+		models:     []string{"deepseek-v4-flash-0731"},
+		source:     "internal/catalog/verified.go entry qwen-cloud plus static model list internal/catalog/providers_models.go entry qwen-cloud: deepseek-v4-flash-0731 belongs to the DeepSeek family",
+	},
+	{
+		providerID: "qwen-cloud",
+		family:     "kimi",
+		models:     []string{"kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-prime", "kimi/kimi-k3"},
+		source:     "internal/catalog/verified.go entry qwen-cloud plus static model list internal/catalog/providers_models.go entry qwen-cloud: kimi-k3, kimi-k3.1-pro, kimi-k3.1-pro-prime and kimi/kimi-k3 belong to the Kimi family",
+	},
+	{
+		providerID: "qwen-cloud",
+		family:     "macaron",
+		models:     []string{"mindlab/macaron-v1-tall", "mindlab/macaron-v1.1-coding-venti", "mindlab/macaron-v1.1-venti", "mindlab/macaron-v1.1-venti-pro"},
+		source:     "internal/catalog/verified.go entry qwen-cloud plus static model list internal/catalog/providers_models.go entry qwen-cloud: mindlab/macaron-v1-tall, mindlab/macaron-v1.1-coding-venti, mindlab/macaron-v1.1-venti and mindlab/macaron-v1.1-venti-pro belong to the Macaron family",
+	},
+	{
 		providerID: "qwen-cloud",
 		family:     "qwen",
-		// internal/catalog/verified.go entry "qwen-cloud"
-		// (VerificationDocs, verified 2026-11-27 against Alibaba's
-		// own Model Studio docs): "OpenAI-compatible chat/embeddings
-		// for the Qwen family at
-		// dashscope.aliyuncs.com/compatible-mode/v1 (Beijing)".
-		// https://help.aliyun.com/en/model-studio/base-url
-		source: "internal/catalog/verified.go entry \"qwen-cloud\" (verified from provider docs): \"OpenAI-compatible chat/embeddings for the Qwen family\" — https://help.aliyun.com/en/model-studio/base-url",
+		// item C6/G7-1: the Qwen models of qwen-cloud keep the documented
+		// Qwen family scope (qwen-max, qwen-plus, ...). Only the models
+		// listed here map to "qwen"; GLM/Kimi/DeepSeek/Macaron models map
+		// to their own rows above.
+		models: []string{"qwen-flash", "qwen-flash-character", "qwen-max", "qwen-mt-flash", "qwen-mt-lite", "qwen-mt-plus", "qwen-plus", "qwen-plus-character", "qwen-plus-character-ja", "qwen-vl-ocr", "qwen3-asr-flash", "qwen3-coder-flash", "qwen3-omni-flash", "qwen3-vl-30b-a3b", "qwen3-vl-plus", "qwen3.5-122b-a10b", "qwen3.5-27b", "qwen3.5-35b-a3b", "qwen3.5-397b-a17b", "qwen3.5-flash", "qwen3.5-omni-flash", "qwen3.5-omni-plus", "qwen3.5-plus", "qwen3.6-27b", "qwen3.6-35b-a3b", "qwen3.6-flash", "qwen3.6-plus", "qwen3.7-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.8-flash", "qwen3.8-max", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen4-max"},
+		source: "internal/catalog/verified.go entry qwen-cloud (verified 2026-11-27 against Alibaba's Model Studio docs): OpenAI-compatible chat/embeddings for the Qwen family — https://help.aliyun.com/en/model-studio/base-url; static model list internal/catalog/providers_models.go entry qwen-cloud: qwen-max, qwen-plus and the other qwen-* models belong to the Qwen family",
+	},
+	{
+		// item C6/G7-2: evidenced typhoon row. internal/catalog/verified.go
+		// entry "typhoon" (verified 2026-11-27 against OpenTyphoon's own
+		// docs): OpenAI-compatible chat completions at
+		// api.opentyphoon.ai/v1 for the Typhoon Thai-language family.
+		// https://docs.opentyphoon.ai/en/quickstart/
+		providerID: "typhoon",
+		family:     "typhoon",
+		source:     "internal/catalog/verified.go entry typhoon (verified 2026-11-27 against OpenTyphoon's own docs): OpenAI-compatible chat completions at api.opentyphoon.ai/v1 for the Typhoon Thai-language family — https://docs.opentyphoon.ai/en/quickstart/",
 	},
 	{
 		providerID: "maritalk",
@@ -166,15 +211,32 @@ var providerFamilyScopes = []providerFamilyScope{
 }
 
 // familyScope reports the quota family scope for one model of one
-// provider: the per-provider table wins when the provider is listed
-// (the provider's own docs name a single shared family), otherwise
-// the global name-suffix heuristic FamilyOf(model) applies — the
-// conservative rule that never widens a lock on a guess.
+// provider: the per-provider table wins when the provider is listed.
+// A row whose models list is non-empty covers only those models
+// (qwen-cloud hosts several families); a row with an empty models list
+// names the single family scope every model of the provider shares.
+// Providers absent from the table keep the global name-suffix heuristic
+// FamilyOf(model) — the conservative rule that never widens a lock on
+// a guess — so the heuristic is retained for the 648 providers without
+// evidenced catalog family data.
 func familyScope(providerID, model string) string {
 	for _, e := range providerFamilyScopes {
-		if e.providerID == providerID {
-			return e.family
+		if e.providerID != providerID {
+			continue
 		}
+		if len(e.models) > 0 {
+			covered := false
+			for _, m := range e.models {
+				if m == model {
+					covered = true
+					break
+				}
+			}
+			if !covered {
+				continue
+			}
+		}
+		return e.family
 	}
 	return FamilyOf(model)
 }

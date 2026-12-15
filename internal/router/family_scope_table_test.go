@@ -8,67 +8,82 @@ import (
 // TestFamilyScopeTableOverridesNameSuffixHeuristic proves every
 // per-provider table entry wins over the global name-suffix
 // heuristic (FamilyOf): models of one documented family share the
-// table's family scope, while the heuristic buckets each model
-// under its own name. The source of each entry is recorded in the
-// table itself and asserted here.
+// table's family scope. The source of each entry is recorded in the
+// table itself and asserted here. Providers absent from the table keep
+// the heuristic (see TestFamilyScopeHeuristicRetainedElsewhere).
 func TestFamilyScopeTableOverridesNameSuffixHeuristic(t *testing.T) {
 	cases := []struct {
 		provider   string
-		models     []string
+		model      string
 		family     string
 		sourceHint string // the entry's recorded source must name this family
 	}{
 		// internal/catalog/verified.go, entry "yi" (verified from
 		// 01.AI's own platform docs): "OpenAI-compatible chat for
 		// the Yi family".
-		{"yi", []string{"yi-lightning", "yi-large"}, "yi", "Yi family"},
+		{"yi", "yi-lightning", "yi", "Yi family"},
 		// internal/catalog/verified.go, entry "bigmodel" (verified
 		// from Zhipu's own BigModel docs): "...hosting the GLM
 		// family".
-		{"bigmodel", []string{"glm-4", "glm-4v"}, "glm", "GLM family"},
-		// internal/catalog/verified.go, entry "qwen-cloud" (verified
-		// from Alibaba's own Model Studio docs): "OpenAI-compatible
-		// chat/embeddings for the Qwen family".
-		{"qwen-cloud", []string{"qwen-max", "qwen-plus"}, "qwen", "Qwen family"},
+		{"bigmodel", "glm-4", "glm", "GLM family"},
 		// internal/catalog/verified.go, entry "maritalk" (verified
 		// from Maritaca's own OpenAI-compat docs): "...for the
 		// Sabia family".
-		{"maritalk", []string{"sabia-3", "sabia-3-5"}, "sabia", "Sabia family"},
+		{"maritalk", "sabia-3", "sabia", "Sabia family"},
+		// item C6/G7-2: evidenced typhoon row. internal/catalog/
+		// verified.go entry "typhoon" (verified from OpenTyphoon's
+		// own docs): "...for the Typhoon Thai-language family".
+		{"typhoon", "typhoon-v1", "typhoon", "Typhoon"},
+		// item C6/G7-1: qwen-cloud split by the ACTUAL model family
+		// (catalog static model list entry "qwen-cloud"), not all-as-Qwen.
+		{"qwen-cloud", "qwen-max", "qwen", "Qwen family"},
+		{"qwen-cloud", "kimi-k3", "kimi", "Kimi"},
+		{"qwen-cloud", "glm-5.2", "glm", "GLM"},
+		{"qwen-cloud", "deepseek-v4-flash-0731", "deepseek", "DeepSeek"},
+		{"qwen-cloud", "mindlab/macaron-v1.1-venti", "macaron", "Macaron"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.provider, func(t *testing.T) {
-			var seenSource bool
+		t.Run(tc.provider+"/"+tc.model, func(t *testing.T) {
+			var seen bool
 			for _, e := range providerFamilyScopes {
-				if e.providerID == tc.provider {
-					if !strings.Contains(e.source, tc.sourceHint) {
-						t.Fatalf("entry for %q carries no source hint %q: %q", tc.provider, tc.sourceHint, e.source)
-					}
-					if e.family != tc.family {
-						t.Fatalf("entry for %q: family = %q, want %q", tc.provider, e.family, tc.family)
-					}
-					seenSource = true
+				if e.providerID != tc.provider {
+					continue
 				}
-			}
-			if !seenSource {
-				t.Fatalf("no table entry for provider %q", tc.provider)
-			}
-			// All of the provider's models share the documented
-			// family scope.
-			for _, m := range tc.models {
-				if got := familyScope(tc.provider, m); got != tc.family {
-					t.Fatalf("familyScope(%q, %q) = %q, want %q", tc.provider, m, got, tc.family)
+				if len(e.models) > 0 {
+					covered := false
+					for _, m := range e.models {
+						if m == tc.model {
+							covered = true
+							break
+						}
+					}
+					if !covered {
+						continue
+					}
 				}
+				if !strings.Contains(e.source, tc.sourceHint) {
+					t.Fatalf("entry for %q model %q carries no source hint %q: %q", tc.provider, tc.model, tc.sourceHint, e.source)
+				}
+				if e.family != tc.family {
+					t.Fatalf("entry for %q model %q: family = %q, want %q", tc.provider, tc.model, e.family, tc.family)
+				}
+				seen = true
 			}
-			// The name-suffix heuristic does not compute this:
-			// it buckets sibling models under their own names,
-			// so a quota-family failure on one model would not
-			// lock its documented siblings — the misclassification
-			// the table corrects. Unlisted providers keep the
-			// heuristic unchanged.
-			if len(tc.models) >= 2 && FamilyOf(tc.models[0]) == FamilyOf(tc.models[1]) {
-				t.Fatalf("heuristic control: FamilyOf(%q) == FamilyOf(%q), test cannot show the misclassification", tc.models[0], tc.models[1])
+			if !seen {
+				t.Fatalf("no table entry covers %q of %q", tc.model, tc.provider)
+			}
+			if got := familyScope(tc.provider, tc.model); got != tc.family {
+				t.Fatalf("familyScope(%q, %q) = %q, want %q", tc.provider, tc.model, got, tc.family)
 			}
 		})
+	}
+
+	// Heuristic control: the name-suffix heuristic buckets kimi-k3 under
+	// its own name ("kimi-k3"), not the documented Kimi family — so without
+	// the table a 429 on kimi-k3 would widen to the wrong bucket. The
+	// split qwen-cloud row corrects this (see the lockout probe below).
+	if FamilyOf("kimi-k3") == "kimi" {
+		t.Fatalf("heuristic control: FamilyOf(kimi-k3) = %q, want != %q", "kimi", "kimi")
 	}
 
 	// Unlisted providers fall back to the heuristic unchanged.
@@ -123,5 +138,61 @@ func TestModelLockoutHonorsPerProviderFamilyTable(t *testing.T) {
 	}
 	if _, locked := m3.Locked("p1", key, "claude-opus-4"); locked {
 		t.Fatalf("control: heuristic keeps unrelated models unlocked")
+	}
+}
+
+// TestQwenCloudLockoutSplitsByActualFamily is the C6/G7-1 guard: a
+// 429 on kimi-k3 (Kimi family) locks the Kimi family but MUST NOT lock
+// qwen-max (Qwen family) — the misclassification the split row fixes.
+func TestQwenCloudLockoutSplitsByActualFamily(t *testing.T) {
+	m := NewModelLockout(LockoutConfig{Enabled: true})
+	const provider = "qwen-cloud"
+	const key = "k1"
+
+	if locked, _ := m.Record(provider, key, "kimi-k3", 429); !locked {
+		t.Fatalf("429 must lock")
+	}
+	if _, locked := m.Locked(provider, key, "kimi-k3.1-pro"); !locked {
+		t.Fatalf("429 on kimi-k3 must lock kimi-k3.1-pro: one Kimi family, one quota bucket")
+	}
+	if _, locked := m.Locked(provider, key, "qwen-max"); locked {
+		t.Fatalf("kimi-k3 429 must NOT lock qwen-max: different families, different quota buckets")
+	}
+
+	// qwen-max still locks qwen-plus (one documented Qwen family).
+	m2 := NewModelLockout(LockoutConfig{Enabled: true})
+	m2.Record(provider, key, "qwen-max", 429)
+	if _, locked := m2.Locked(provider, key, "qwen-plus"); !locked {
+		t.Fatalf("429 on qwen-max must lock qwen-plus")
+	}
+}
+
+// TestTyphoonFamilyRow is the C6/G7-2 guard: the evidenced typhoon row
+// scopes typhoon models to the Typhoon family.
+func TestTyphoonFamilyRow(t *testing.T) {
+	if got := familyScope("typhoon", "typhoon-v1"); got != "typhoon" {
+		t.Fatalf("familyScope(typhoon, typhoon-v1) = %q, want %q", got, "typhoon")
+	}
+	m := NewModelLockout(LockoutConfig{Enabled: true})
+	const provider = "typhoon"
+	const key = "k1"
+	if locked, _ := m.Record(provider, key, "typhoon-v1", 429); !locked {
+		t.Fatalf("429 must lock")
+	}
+	if _, locked := m.Locked(provider, key, "typhoon-v2"); !locked {
+		t.Fatalf("429 on typhoon-v1 must lock typhoon-v2: one Typhoon family")
+	}
+}
+
+// TestFamilyScopeHeuristicRetainedElsewhere is the C6/G7-3 honesty
+// test: only evidenced providers (catalog family data) have table rows;
+// every other provider keeps the name-suffix heuristic. No invented
+// families.
+func TestFamilyScopeHeuristicRetainedElsewhere(t *testing.T) {
+	unlisted := []string{"p1", "openai", "anthropic", "deepseek"}
+	for _, p := range unlisted {
+		if got := familyScope(p, "gpt-4o-2024-11-20"); got != "gpt-4o" {
+			t.Fatalf("familyScope(%q, gpt-4o-2024-11-20) = %q, want heuristic result %q (heuristic retained)", p, got, "gpt-4o")
+		}
 	}
 }
