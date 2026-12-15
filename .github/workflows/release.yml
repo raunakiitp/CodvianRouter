@@ -226,6 +226,22 @@ jobs:
           go build -o /tmp/codvian-router ./cmd/codvian-router
           /tmp/codvian-router release verify "${{ github.ref_name }}" --dir dist --skip-image --skip-attestation
 
+      # G50: growth-table auto-append — measure the live tree and append
+      # one row for this release tag to README.md, then push README back
+      # so the table grows one row per release. The row is re-measured,
+      # never copied from an earlier row.
+      - name: Append growth-table row for this release
+        run: |
+          mkdir -p .gt-tmp
+          sed '1d' scripts/gen-growth-table.go > .gt-tmp/main.go
+          go run ./.gt-tmp/main.go "${{ github.ref_name }}"
+          rm -rf .gt-tmp
+          git config user.name "Raunak yadav"
+          git config user.email "yadavraunak2004@gmail.com"
+          git add README.md
+          git commit -m "G50: append growth-table row for ${{ github.ref_name }}"
+          git push
+
       # The published image's manifest digest, read from the
       # artifacts.json GoReleaser writes to dist/ (the Docker Image
       # entry's extra.Digest). The digest — not the tag — is the

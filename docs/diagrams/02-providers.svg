@@ -12,18 +12,7 @@
 <rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
 <text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Providers view</text>
 <text x="40" y="82" fill="#8aa0c8" font-size="14">live provider facts — no keys, no base URLs</text>
-<text x="40" y="118" fill="#8aa0c8" font-size="14">2 configured · 2 enabled · 2 unverified</text><g class="rise">
-  <rect x="40" y="140" width="420" height="118" rx="12" fill="#111a30" stroke="#1e2a44"/>
-  <circle cx="62" cy="170" r="6" fill="#5bd6a0" class="pulse"/>
-  <text x="80" y="174" fill="#e8eefc" font-size="17" font-weight="600">mock-a</text>
-  <text x="56" y="202" fill="#8aa0c8" font-size="13">Connected · not probed · wire openai · auth bearer</text>
-  <text x="56" y="226" fill="#8aa0c8" font-size="13">id prov_0c64c4bce2df8f73 · 1 model(s) · 1 key(s)</text>
-</g><g class="rise">
-  <rect x="40" y="272" width="420" height="118" rx="12" fill="#111a30" stroke="#1e2a44"/>
-  <circle cx="62" cy="302" r="6" fill="#5bd6a0" class="pulse"/>
-  <text x="80" y="306" fill="#e8eefc" font-size="17" font-weight="600">mock-b</text>
-  <text x="56" y="334" fill="#8aa0c8" font-size="13">Connected · not probed · wire openai · auth bearer</text>
-  <text x="56" y="358" fill="#8aa0c8" font-size="13">id prov_618240d19cbe84ac · 1 model(s) · 1 key(s)</text>
-</g>
+<text x="40" y="180" fill="#8aa0c8" font-size="16">No providers configured — honest empty state.</text>
+<text x="40" y="210" fill="#8aa0c8" font-size="13">Add one with POST /api/providers; the key is tested live before it is stored.</text>
 <text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /dashboard/providers — ids, key fingerprints, model counts and connection state read live.</text>
 </svg>

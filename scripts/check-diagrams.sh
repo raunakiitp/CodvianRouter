@@ -23,6 +23,9 @@ expected=(
   10-webhooks
   11-guardrails
   12-org
+  13-routing-trace
+  14-eval-scorecard
+  15-strategy-weights
 )
 
 fail=0
@@ -67,12 +70,12 @@ for name in "${expected[@]}"; do
 done
 
 count=$(ls "$dir"/*.svg 2>/dev/null | wc -l | tr -d ' ')
-if [ "$count" -ne 12 ]; then
-  echo "EXPECTED 12 SVGs in $dir, found $count" >&2
+if [ "$count" -ne 15 ]; then
+  echo "EXPECTED 15 SVGs in $dir, found $count" >&2
   fail=1
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "check-diagrams: OK — 12/12 diagrams present, well-formed, animated"
+  echo "check-diagrams: OK — 15/15 diagrams present, well-formed, animated"
 fi
 exit "$fail"
