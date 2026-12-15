@@ -34,6 +34,20 @@ EXCLUDED = {
 }
 
 GETENV_RE = re.compile(r"os\.(?:Getenv|LookupEnv)\s*\(\s*([^)]+?)\s*\)")
+# An indirect read through a helper wrapper whose first argument is a static
+# name: requireEnv("VAR"), g30EnvToken("VAR", ...), g30EnvBase("VAR", ...).
+WRAPPER_RE = re.compile(r"\b(requireEnv|g30EnvToken|g30EnvBase)\s*\(\s*\"([^\"]*)\"")
+# An injected getenv: a call to a getenv-typed parameter, statically resolvable
+# to a literal name or a package-level string constant: getenv("VAR") or
+# getenv(EnvConst). Only the parameter literally named `getenv` is treated this
+# way (CapFromEnv, CompressDescriptionsEnabled).
+GETENV_PARAM_RE = re.compile(r"\bgetenv\s*\(\s*([^)]+?)\s*\)")
+# OAuth client credentials built by concatenation:
+# CODVIAN_OAUTH_<PROVIDER>_CLIENT_ID / _CLIENT_SECRET for each provider in the
+# oauthProviders registry of internal/server/oauth_conn.go.
+OAUTH_CONCAT_RE = re.compile(r"CODVIAN_OAUTH_.*_CLIENT_(?:ID|SECRET)")
+OAUTH_PROVIDERS_BLOCK_RE = re.compile(r"oauthProviders\s*=\s*map\[string\]oauthProvider\s*\{")
+OAUTH_PROVIDER_KEY_RE = re.compile(r"\"([a-z][a-z0-9]*)\"\s*:")
 # A const member line: `Name = "value"` (inside a `const (...)` block).
 CONST_MEMBER_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\"([^\"]*)\"\s*$")
 # A single-line const declaration: `const Name = "value"`.
@@ -97,8 +111,25 @@ def resolve_arg(arg: str, consts: dict[str, str]) -> str | None:
     return None  # dynamic (variable / parameter / concat) -> cannot derive
 
 
+def _add_env(found: dict[str, list[str]], rel: str, lineno: int, var: str | None) -> None:
+    if var is None or var in EXCLUDED:
+        return
+    found.setdefault(var, []).append(f"{rel}:{lineno}")
+
 def collect_code_envs(root: str) -> dict[str, list[str]]:
-    """Scan non-test .go files; return {env_var: [evidence file:line]}."""
+    """Scan non-test .go files; return {env_var: [evidence file:line]}.
+
+    Direct reads (os.Getenv/os.LookupEnv with a string literal or a
+    package-level constant resolvable to one) plus *indirect* reads the
+    literal-only scan would miss:
+      - requireEnv("VAR") wrapper (cmd/codvian-liveeval)
+      - g30EnvToken("VAR", ...) / g30EnvBase("VAR", ...) helpers (internal/mcp)
+      - injected getenv parameters: getenv("VAR") / getenv(EnvConst)
+        (internal/evalharness CapFromEnv, internal/mcp CompressDescriptionsEnabled)
+      - concat-built OAuth credential names
+        CODVIAN_OAUTH_<PROVIDER>_CLIENT_ID / _CLIENT_SECRET for every provider
+        in the oauthProviders registry (internal/server/oauth_conn.go)
+    """
     consts = collect_constants(root)
     found: dict[str, list[str]] = {}
     for dirpath, _dirs, files in os.walk(root):
@@ -110,14 +141,53 @@ def collect_code_envs(root: str) -> dict[str, list[str]]:
             path = os.path.join(dirpath, fn)
             rel = os.path.relpath(path, ROOT)
             with open(path, "r", encoding="utf-8", errors="replace") as f:
-                for lineno, line in enumerate(f, 1):
-                    for m in GETENV_RE.finditer(line):
-                        resolved = resolve_arg(m.group(1), consts)
-                        if resolved is None:
-                            continue
-                        if resolved in EXCLUDED:
-                            continue
-                        found.setdefault(resolved, []).append(f"{rel}:{lineno}")
+                lines = f.readlines()
+            text = "".join(lines)
+            # Direct reads.
+            for lineno, line in enumerate(lines, 1):
+                for m in GETENV_RE.finditer(line):
+                    _add_env(found, rel, lineno, resolve_arg(m.group(1), consts))
+            # Indirect reads through static-argument wrappers.
+            for lineno, line in enumerate(lines, 1):
+                for m in WRAPPER_RE.finditer(line):
+                    _add_env(found, rel, lineno, m.group(2))
+            # Injected getenv: literal name or const-resolvable name.
+            for lineno, line in enumerate(lines, 1):
+                for m in GETENV_PARAM_RE.finditer(line):
+                    _add_env(found, rel, lineno, resolve_arg(m.group(1), consts))
+            # Concat-built OAuth credential names: expand one ID/SECRET pair per
+            # provider key registered in this file's oauthProviders map, but
+            # only when the file actually builds those names by concatenation.
+            concat_lineno = None
+            for lineno, line in enumerate(lines, 1):
+                if OAUTH_CONCAT_RE.search(line):
+                    concat_lineno = lineno
+                    break
+            if concat_lineno is None or not OAUTH_PROVIDERS_BLOCK_RE.search(text):
+                continue
+            start = text.find("oauthProviders = map[string]oauthProvider")
+            if start < 0:
+                continue
+            brace = text.find("{", start)
+            if brace < 0:
+                continue
+            depth = 0
+            end = len(text)
+            for i in range(brace, len(text)):
+                if text[i] == "{":
+                    depth += 1
+                elif text[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = i + 1
+                        break
+            block = text[start:end]
+            for key in OAUTH_PROVIDER_KEY_RE.findall(block):
+                upper = key.upper()
+                _add_env(found, rel, concat_lineno,
+                         f"CODVIAN_OAUTH_{upper}_CLIENT_ID")
+                _add_env(found, rel, concat_lineno,
+                         f"CODVIAN_OAUTH_{upper}_CLIENT_SECRET")
     return found
 
 
@@ -149,6 +219,19 @@ def write_env_example(envs: dict[str, list[str]], out_path: str) -> None:
             lines.append(f'{var}="{val}"')
         else:
             lines.append(f"{var}=")
+    lines.append("")
+    # Excluded explicitly, in the generated reference: the code also reads Go
+    # runtime knobs and OS variables (GOGC, GOMEMLIMIT, PATH, SystemRoot,
+    # LOCALAPPDATA). They are not router configuration and are deliberately
+    # not listed above — read by internal/gctune/gctune.go, honoured by the Go
+    # runtime at startup, and applied identically to generation and checking
+    # by scripts/sync-env-check.py so both sides stay in sync.
+    lines.append("# Excluded from .env.example (not router configuration):")
+    lines.append("#   GOGC           Go garbage-collector knob (runtime); internal/gctune")
+    lines.append("#                   never overrides an explicitly set GOGC env var.")
+    lines.append("#   GOMEMLIMIT     Go memory-limit knob (runtime); honoured at startup,")
+    lines.append("#                   re-applied and logged by internal/gctune/gctune.go.")
+    lines.append("#   PATH, SystemRoot, LOCALAPPDATA  operating-system variables")
     lines.append("")
     with open(out_path, "w", encoding="utf-8", newline="") as f:
         f.write("\n".join(lines))

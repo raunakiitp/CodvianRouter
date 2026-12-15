@@ -209,6 +209,28 @@ Diagnostics-only (default behaviour is unchanged without them):
 | `CODVIAN_BENCH_HISTORY_DIR` | Directory for benchmark history artifacts | `main.go:5989` |
 | `CODVIAN_ROUTER_SUPERVISED` | Internal: set by the supervisor for its child process — do not set by hand | `internal/tray/supervisor.go:49` |
 
+## Live evaluation (`cmd/codvian-liveeval`)
+
+The gated live-provider evaluation (`codvian-liveeval`) spends real provider
+credits only when the operator opens the gate
+(`LIVE_EVAL_ENABLED=true` **and** `LIVE_EVAL_API_KEY` set); every other case
+is a successful no-op. With the gate open every piece of wiring is required
+and a misconfiguration fails loudly.
+
+| Variable | Effect | Default | Evidence |
+| --- | --- | --- | --- |
+| `LIVE_EVAL_ENABLED` | Opens the operator gate; must be exactly `true` (case-sensitive) | unset — gate closed | `cmd/codvian-liveeval/main.go:57` |
+| `LIVE_EVAL_API_KEY` | Provider API key for the live run (secret) | unset — required with the gate | `cmd/codvian-liveeval/main.go:57,76` |
+| `LIVE_EVAL_PROVIDER` | Upstream provider wire format for the live run | `openai` | `cmd/codvian-liveeval/main.go:67` |
+| `LIVE_EVAL_BASE_URL` | Provider base URL for the live run | none — required with the gate | `cmd/codvian-liveeval/main.go:65` |
+| `LIVE_EVAL_MODEL` | Model under test | none — required with the gate | `cmd/codvian-liveeval/main.go:66` |
+| `LIVE_EVAL_LEDGER_DB` | Ledger DB the spend cap is enforced against | none — required with the gate | `cmd/codvian-liveeval/main.go:81` |
+| `LIVE_EVAL_PRICES_FILE` | Operator price file every spend is priced against | none — required with the gate | `cmd/codvian-liveeval/main.go:88` |
+| `LIVE_EVAL_CASES_FILE` | Live cases file for the run | none — required with the gate | `cmd/codvian-liveeval/main.go:92` |
+| `LIVE_EVAL_SCORECARD` | Path the run summary is written to | `live-eval-scorecard.json` | `cmd/codvian-liveeval/main.go:97` |
+| `LIVE_EVAL_RUNS_MD` | Path the per-run line is appended to | `docs/live-eval-runs.md` | `cmd/codvian-liveeval/main.go:101` |
+| `LIVE_EVAL_MAX_SPEND_USD` | Capped spend in US dollars for the run | `$5.00` (`DefaultMaxSpendUSD`; empty means the default) | `internal/evalharness/liveeval.go:49,161` |
+
 ## Undocumented environment variables
 
 The variables below are read by the code (`os.Getenv`/`os.LookupEnv`) but were not
@@ -242,14 +264,15 @@ ever drift out of sync.
 | `CODVIAN_WEBEXEC_NO_SANDBOX` | `1`/`true`/`yes`/`on` disables the Chrome sandbox for webexec | `internal/webexec/browser.go:70` |
 | `CODEX_CONFIG_PATH` | Codex config path used by setup checks | `cmd/codvian-router/setup.go:172` |
 | `GROK_HOME` / `OPENCLAUDE_CONFIG_DIR` / `WHYCODES_HOME` / `PI_CODING_AGENT_DIR` / `PRIME_AGENT_CODING_AGENT_DIR` | Third-party coding-agent config directories discovered by setup | `cmd/codvian-router/setup_ga2.go:189,344,498,548`; `cmd/codvian-router/setup_ga3.go:966` |
-| `LIVE_EVAL_API_KEY` | Live-eval API key (secret — placeholder only in `.env.example`) | `cmd/codvian-liveeval/main.go:57,76` |
-| `LIVE_EVAL_ENABLED` | `true` opens the live-eval operator gate | `cmd/codvian-liveeval/main.go:57` |
-| `LIVE_EVAL_PROVIDER` | Live-eval upstream provider wire format | `cmd/codvian-liveeval/main.go:67` |
-| `LIVE_EVAL_RUNS_MD` | Path to write the live-eval runs markdown | `cmd/codvian-liveeval/main.go:101` |
-| `LIVE_EVAL_SCORECARD` | Path to the live-eval scorecard | `cmd/codvian-liveeval/main.go:97` |
-| `NOAUTH_DISABLED` | `1` disables the noauth bridge entirely (kill switch) | `internal/noauth/bridge.go:26` |
+| `NOAUTH_DISABLED` | Any non-empty value disables the noauth bridge entirely (kill switch) | `internal/noauth/bridge.go:26` |
 
-`CODVIAN_ROUTER_PORT` is read only by the Dockerfile's healthcheck
+Go runtime knobs: `GOGC` and `GOMEMLIMIT` are read by `internal/gctune` — the Go
+runtime honours `GOMEMLIMIT` at startup and `gctune` re-applies and logs it.
+They are Go runtime configuration, not router configuration, so they are
+deliberately excluded from `.env.example` (stated in the file's own header
+comments), and an explicitly set `GOGC` is never overridden by `gctune`.
+
+| `CODVIAN_ROUTER_PORT` is read only by the Dockerfile's healthcheck
 helper inside the container — the router binary itself takes its port
 from the config file or `--port`/`--listen`.
 
