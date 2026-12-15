@@ -392,10 +392,12 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 	// columnar rewrite (lossless) runs for standard; aggressive and
 	// ultra add the lossy Ionizer row sampler and Relevance sentence
 	// scorer, both only under the lossy opt-in.
+	// EngineContext shared by the headroom stage and the mode-engine
+	// dispatch below (the codex engine reads ctx.CodexMaxChars).
+	ctx := EngineContext{RTKLevel: rtkLevel}
 	if mode != ModeOff {
 		headroom := headroomEngines(mode, lossyMax > 0)
 		if len(headroom) > 0 {
-			ctx := EngineContext{RTKLevel: rtkLevel}
 			var applied []string
 			if opts.Pool != nil && len(out) > 1 {
 				pooled, pooledApplied, ok := runHeadroomViaPool(out, headroom, ctx, opts.Pool)
@@ -496,6 +498,18 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 						lossyChanged = true
 					}
 					out = condensed.Messages
+				case EngineCodex:
+					// Codex Responses tool-output engine (B4-26): ANSI strip,
+					// duplicate-line collapse, head+tail truncation under the
+					// opted-in budget. Runs on tool-role messages only; maxChars
+					// <= 0 means ANSI strip + duplicate collapse without
+					// truncation.
+					filtered, _ := CompressCodexResponses(out, ctx.CodexMaxChars)
+					if !reflect.DeepEqual(out, filtered) {
+						res.Steps = append(res.Steps, StepCodex)
+						lossyChanged = true
+					}
+					out = filtered
 				case EngineMessageAging:
 					// Aggressive's defining step (B4-31):
 					// older turns keep a shrinking head+tail

@@ -27,7 +27,7 @@ func equalStrings(t *testing.T, got, want []string) {
 }
 
 func TestParseMode(t *testing.T) {
-	for _, in := range []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image"} {
+	for _, in := range []string{"off", "lite", "codex-responses", "pan-content", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image"} {
 		m, err := ParseMode(in)
 		if err != nil {
 			t.Fatalf("ParseMode(%q): %v", in, err)
@@ -69,7 +69,8 @@ func TestResolveModeTable(t *testing.T) {
 		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineHeadroom, EngineHeuristicPrune, EngineSLMTier), true, true, nil},
 		{ModeRTK, []string{EngineRTK}, true, true, nil},
 		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineRTK, EngineCaveman), true, true, nil},
-		{ModeCodexResponses, append(append([]string{}, lossless...), EngineRTK), true, true, nil},
+		{ModeCodexResponses, append(append([]string{}, lossless...), EngineCodex), true, true, nil},
+		{ModePanContent, append(append([]string{}, lossless...), EngineCodex, EngineRTK, EngineCaveman), true, true, nil},
 		{ModeContextImage, append(append([]string{}, lossless...), EngineContextImage), true, false, nil},
 	}
 	for _, c := range cases {
@@ -168,7 +169,7 @@ func TestResolveModeAvailabilityToggle(t *testing.T) {
 
 	// Every unavailable step carries a non-empty reason.
 	avail3 := DefaultAvailability()
-	for _, m := range []Mode{ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked} {
+	for _, m := range []Mode{ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked, ModeCodexResponses, ModePanContent} {
 		p, err := ResolveMode(m, 0, avail3)
 		if err != nil {
 			t.Fatal(err)
@@ -337,6 +338,11 @@ func TestEstimateAfterTokens(t *testing.T) {
 		if after != tc.want || src != EstimateMeasured {
 			t.Errorf("%s estimate = (%d, %q), want (%d, measured)", tc.mode, after, src, tc.want)
 		}
+	}
+	// pan-content is not measured: unknown factor (1.0), never claims a saving.
+	after, src = EstimateAfterTokens(ModePanContent, 10000)
+	if after != 10000 || src != EstimateUnknown {
+		t.Errorf("pan-content estimate = (%d, %q), want (10000, unknown-mode)", after, src)
 	}
 	after, _ = EstimateAfterTokens(ModeLite, 0)
 	if after != 0 {
