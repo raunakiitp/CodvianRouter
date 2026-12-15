@@ -1,0 +1,30 @@
+# Codvian Router — Fly platform configuration.
+#
+# Smoke-tested in CI with `flyctl config validate -c fly.toml --strict`
+# when a Fly API token is present; otherwise parsed with tomllib and
+# shape-checked (required keys: app, build, http_service).
+
+app = "codvian-router"
+primary_region = "sea"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  CODVIAN_WEBEXEC_NO_SANDBOX = "1"
+
+[http_service]
+  internal_port = 21080
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  concurrency = 20
+
+  [[http_service.checks]]
+    interval = 10000
+    timeout = 2000
+    path = "/healthz"
+
+[metrics]
+  port = 9100
+  path = "/metrics"
