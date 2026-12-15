@@ -10,18 +10,32 @@ import (
 	"bufio"
 	"io"
 	"strings"
+	"time"
 )
 
 // enterRawMode is a no-op on Windows: console input remains line
-// buffered. The returned restore function does nothing.
-func enterRawMode() (func() error, error) {
+// buffered and there is no timed-refresh tick on this path (readKey
+// blocks until a line arrives). The returned restore function does
+// nothing; interval is intentionally unused.
+func enterRawMode(interval time.Duration) (func() error, error) {
+	_ = interval
 	return func() error { return nil }, nil
 }
 
 // readKey reads one line from in and returns its trimmed content as a
-// single keypress. An empty line reports "Enter".
+// single keypress. An empty line reports "Enter". The caller passes a
+// single, long-lived *bufio.Reader (runTUIInteractive builds one for
+// os.Stdin) — readKey no longer constructs a bufio.Reader per call.
+// If in is not already a *bufio.Reader it is wrapped once per call
+// (only non-TUI callers take that path).
 func readKey(in io.Reader) (string, error) {
-	line, err := bufio.NewReader(in).ReadString('\n')
+	var br *bufio.Reader
+	if r, ok := in.(*bufio.Reader); ok {
+		br = r
+	} else {
+		br = bufio.NewReader(in)
+	}
+	line, err := br.ReadString('\n')
 	if err != nil {
 		return "", err
 	}

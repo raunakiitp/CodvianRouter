@@ -23,6 +23,7 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -250,8 +251,16 @@ func fetchStrategies(gc *GatewayClient) (*tuiStrategies, string) {
 		DeadlineBudget int64  `json:"deadline_budget_ms"`
 		PricedModels   int    `json:"priced_models"`
 		Chains         []struct {
-			Model    string `json:"model"`
-			Strategy string `json:"strategy"`
+			// "strategy" in the feed is the per-model override only: blank
+			// when no override is set. Decode "effective_strategy", the
+			// strategy actually applied (override or the global fallback),
+			// so the view never renders blank rows.
+			Model string `json:"model"`
+			// "strategy" in the feed is the per-model override only: blank
+			// when no override is set. Decode "effective_strategy", the
+			// strategy actually applied (override or the global fallback),
+			// so the view never renders blank rows.
+			Strategy string `json:"effective_strategy"`
 		} `json:"chains"`
 		Last *struct {
 			Strategy string `json:"strategy"`
@@ -357,7 +366,15 @@ func renderProviders(b *strings.Builder, snap tuiSnapshot, scroll int) {
 		return
 	}
 	fmt.Fprintf(b, "  %-24s %-8s %-10s %-10s %s\n", "id", "state", "wire", "health", "last_error")
-	for _, p := range snap.Providers {
+	start := scroll
+	if start < 0 {
+		start = 0
+	}
+	if start > len(snap.Providers) {
+		start = len(snap.Providers)
+	}
+	for i := start; i < len(snap.Providers); i++ {
+		p := snap.Providers[i]
 		state := "disabled"
 		if p.Enabled {
 			state = "enabled"
@@ -517,6 +534,11 @@ func (m *tuiModel) applyKey(k string) {
 	}
 }
 
+// tuiReadKey is the key/tick source runTUIInteractive reads from. It is
+// a variable so tests can drive the refresh loop without a terminal:
+// a timed-refresh tick arrives as ("", nil).
+var tuiReadKey = readKey
+
 // RunTUI is the `codvian tui` entry point.
 func RunTUI(opts CLIOptions, args []string) int {
 	out := opts.outw()
@@ -563,7 +585,7 @@ pipe.
 		}
 	}
 	if stdinIsTerminal() && opts.In == nil {
-		return runTUIInteractive(out, gc, interval)
+		return runTUIInteractive(os.Stdin, out, gc, interval)
 	}
 	renderTUI(out, fetchTUISnapshot(gc), false, viewOverview, 0)
 	return 0
@@ -580,9 +602,19 @@ func renderTUI(w io.Writer, snap tuiSnapshot, live bool, view tuiView, scroll in
 	io.WriteString(w, b.String())
 }
 
-// runTUIInteractive runs the keyboard-driven live view loop.
-func runTUIInteractive(out io.Writer, gc *GatewayClient, interval time.Duration) int {
-	restore, err := enterRawMode()
+// tuiWrapReader wraps the interactive loop's stdin in a single
+// bufio.Reader for the whole session: readKey is fed one reader and
+// must never construct one per call (a fresh reader would discard
+// lookahead already pulled from the stream). It is a variable so the
+// wrap-once contract can be tested.
+var tuiWrapReader = func(in io.Reader) *bufio.Reader { return bufio.NewReader(in) }
+
+// runTUIInteractive runs the keyboard-driven live view loop. Every
+// frame re-fetches all endpoints, so the screen always shows current
+// router state; when no key arrives within interval the loop ticks and
+// re-renders on a timer instead of blocking on readKey forever.
+func runTUIInteractive(in io.Reader, out io.Writer, gc *GatewayClient, interval time.Duration) int {
+	restore, err := enterRawMode(interval)
 	if err == nil {
 		defer func() { _ = restore() }()
 	}
@@ -591,6 +623,7 @@ func runTUIInteractive(out io.Writer, gc *GatewayClient, interval time.Duration)
 	defer fmt.Fprintf(out, "\033[?25h")
 
 	model := tuiModel{view: viewOverview}
+	input := tuiWrapReader(in)
 	for {
 		// Every frame re-fetches all endpoints, so the screen always
 		// shows current router state.
@@ -600,12 +633,18 @@ func runTUIInteractive(out io.Writer, gc *GatewayClient, interval time.Duration)
 		if model.quit {
 			return 0
 		}
-		k, err := readKey(os.Stdin)
+		k, err := tuiReadKey(input)
 		if err != nil {
 			if err == io.EOF {
 				return 0
 			}
 			// A transient read error: keep showing the last frame.
+			continue
+		}
+		if k == "" {
+			// Timed-refresh tick: interval elapsed with no keypress,
+			// so the loop re-fetches and re-renders without waiting
+			// for a key.
 			continue
 		}
 		model.applyKey(k)
