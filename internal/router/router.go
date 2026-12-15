@@ -1133,12 +1133,11 @@ type Config struct {
 	// chain (already-tried targets, targets with no live
 	// client, zero-quota targets), so the hook never has to.
 	RefusalChainFor func(model string) []Attempt
-	// ServeCache turns IN-ENGINE cache consultation on (A13 Stream A):
-	// for a cacheable request the Engine consults the exact layer and then
-	// the semantic layer and serves a hit WITHOUT dialling a provider. It
-	// is OFF by default, so an engine built without wiring behaves exactly
-	// as before. ExposedCache/ExposedSemanticCache are the layers; the
-	// gates are the degrade wrapper's (see internal/router/cache.go).
+	// ServeCache is kept on Config for source compatibility, but the Engine
+	// no longer consults any cache: the degrade wrapper (main.go wires
+	// degrade.WrapWithSemantic with the exact and semantic stores) is the
+	// single cache owner, and the Engine holds no cache layers at all.
+	// OFF by default; setting ServeCache has no effect on routing.
 	ServeCache bool
 	// AllowNonZeroCacheTemp is the explicit permission to cache
 	// temperature>0 requests. Off by default: a temperature>0 answer is
@@ -1420,7 +1419,11 @@ type ProviderStats struct {
 	Samples           int
 }
 
-// Engine routes chat requests across providers.
+// Cache ownership is single-owner: the degrade wrapper (main.go wires
+// degrade.WrapWithSemantic with the exact and semantic stores) owns the
+// exact and semantic cache layers; the Engine itself holds no cache
+// layers and consults none, so every cacheable request is routed to a
+// provider and never served from an in-engine layer.
 type Engine struct {
 	clients   map[string]provider.Client
 	clientsMu sync.RWMutex // guards clients: AddClient writes it while requests read it
@@ -1600,11 +1603,7 @@ type Engine struct {
 	// SetGlobalStrategy, e.g. from the dashboard); "" means "use
 	// the configured global strategy".
 	runtimeGlobal string
-	// A13 Stream A: the in-engine cache layers and the metrics sink.
-	// Guarded by mu like every other runtime field; a nil layer means
-	// that layer is off.
-	exactCache    cache.ExactStore
-	semanticCache cache.SemanticStore
+
 	// runtimeChains overrides the per-chain strategy for one model
 	// (set via SetChainStrategy); an entry's "" value is never
 	// stored — clearing deletes the entry.
