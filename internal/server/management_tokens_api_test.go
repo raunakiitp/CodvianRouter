@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
@@ -66,7 +67,7 @@ func TestD1ManagementTokenCRUD(t *testing.T) {
 	s := newMTSetup(t)
 	srv := s.server(t)
 
-	// Create a token.
+	// Create a token (authenticated as the admin gateway key).
 	rec := mtCall(t, srv, http.MethodPost, "/admin/management-tokens",
 		`{"name":"ops-token","scopes":["admin","chat"]}`, s.raw)
 	if rec.Code != http.StatusCreated {
@@ -83,10 +84,11 @@ func TestD1ManagementTokenCRUD(t *testing.T) {
 	}
 	rawToken := created.Token
 
-	// List tokens.
-	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens", "", s.raw)
+	// The issued token authenticates on management routes: it is the
+	// credential, not the admin gateway key that issued it.
+	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens", "", rawToken)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("list status = %d, want 200: %s", rec.Code, rec.Body.String())
+		t.Fatalf("issued token on GET /admin/management-tokens: status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	var list struct {
 		Tokens []struct {
@@ -100,36 +102,72 @@ func TestD1ManagementTokenCRUD(t *testing.T) {
 		t.Fatalf("list tokens = %+v, want one token %q", list.Tokens, created.ID)
 	}
 
-	// Get one token (raw token is NOT returned again).
-	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens/"+created.ID, "", s.raw)
+	// Authenticating with the issued token touches last_used.
+	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens/"+created.ID, "", rawToken)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	var got struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		Token string `json:"token"`
+		ID       string    `json:"id"`
+		Name     string    `json:"name"`
+		LastUsed time.Time `json:"last_used"`
 	}
 	mtDecode(t, rec, &got)
 	if got.ID != created.ID || got.Name != "ops-token" {
 		t.Fatalf("got = %+v, want id %q name ops-token", got, created.ID)
 	}
-	if got.Token != "" {
-		t.Errorf("get should not return raw token, got %q", got.Token)
+	if got.LastUsed.IsZero() {
+		t.Error("last_used was not touched on authenticated use")
 	}
 
-	// Delete the token.
-	rec = mtCall(t, srv, http.MethodDelete, "/admin/management-tokens/"+created.ID, "", s.raw)
+	// The token authenticates on the other management surface too.
+	rec = mtCall(t, srv, http.MethodGet, "/admin/key-pools", "", rawToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("issued token on GET /admin/key-pools: status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	// Delete the token with the issued token itself.
+	rec = mtCall(t, srv, http.MethodDelete, "/admin/management-tokens/"+created.ID, "", rawToken)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 
-	// Confirm it's gone.
-	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens/"+created.ID, "", s.raw)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("get after delete status = %d, want 404: %s", rec.Code, rec.Body.String())
+	// Revoked: authenticating with the deleted token answers 401.
+	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens", "", rawToken)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("deleted token on GET /admin/management-tokens: status = %d, want 401: %s", rec.Code, rec.Body.String())
 	}
-	_ = rawToken
+}
+
+// TestD1ManagementTokenWrongScope proves a management token that lacks
+// the route's required scope is refused 403 (management auth, not just
+// gateway-key auth, is scope-checked).
+func TestD1ManagementTokenWrongScope(t *testing.T) {
+	s := newMTSetup(t)
+	srv := s.server(t)
+
+	rec := mtCall(t, srv, http.MethodPost, "/admin/management-tokens",
+		`{"name":"chat-token","scopes":["chat"]}`, s.raw)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	mtDecode(t, rec, &created)
+	if created.ID == "" || created.Token == "" {
+		t.Fatalf("created = %+v, want id and token", created)
+	}
+
+	// A chat-scoped management token on an admin-scoped route is 403.
+	rec = mtCall(t, srv, http.MethodGet, "/admin/management-tokens", "", created.Token)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("chat-scoped management token on GET /admin/management-tokens: status = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(strings.ToLower(rec.Body.String()), "scope") {
+		t.Errorf("403 body %q must name the missing scope", rec.Body.String())
+	}
 }
 
 func TestD1ManagementTokenRequiresAdminScope(t *testing.T) {

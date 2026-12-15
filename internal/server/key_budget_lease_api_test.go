@@ -4,7 +4,10 @@
 package server
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -178,5 +181,32 @@ func TestD1KeyBudgetRequiresAdminScope(t *testing.T) {
 		`{"lease":true}`, chatRaw)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("chat key on POST /admin/keys/{id}/lease: status = %d, want 403", rec.Code)
+	}
+}
+
+// TestD1KeyBudgetUnknownKey404 proves the budget family refuses unknown
+// keys: PATCH on a nonexistent key answers 404 and writes no ledger row.
+func TestD1KeyBudgetUnknownKey404(t *testing.T) {
+	s := newKBSetup(t)
+	srv := s.server(t)
+	for _, p := range []struct {
+		method, path, body string
+	}{
+		{http.MethodPatch, "/admin/keys/no-such-key-xyz/budget", `{"limit_usd":10}`},
+		{http.MethodPatch, "/admin/keys/no-such-key-xyz/budget-warn", `{"warning_threshold":0.5}`},
+		{http.MethodPatch, "/admin/keys/no-such-key-xyz/budget-reset", `{"reset_interval":"daily"}`},
+	} {
+		rec := kbCall(t, srv, p.method, p.path, p.body, s.raw)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s %s: status = %d, want 404: %s", p.method, p.path, rec.Code, rec.Body.String())
+		}
+	}
+	// No row was written for the nonexistent key.
+	_, err := s.led.GetKeyBudget(context.Background(), "no-such-key-xyz")
+	if err == nil {
+		t.Fatal("GetKeyBudget(no-such-key-xyz) succeeded, want sql.ErrNoRows (no row written)")
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("GetKeyBudget(no-such-key-xyz): err = %v, want sql.ErrNoRows", err)
 	}
 }

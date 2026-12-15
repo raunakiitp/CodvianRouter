@@ -1159,6 +1159,18 @@ CREATE TABLE IF NOT EXISTS management_tokens (
   last_used  INTEGER NOT NULL DEFAULT 0
 );
 
+-- log_export_destinations: log export destinations (Lane D1, B8-127).
+-- Durable destination records; the raw secret is stored so a shipper can
+-- use it, but it is never returned in any API list or get response.
+CREATE TABLE IF NOT EXISTS log_export_destinations (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL DEFAULT '',
+  url        TEXT NOT NULL DEFAULT '',
+  secret     TEXT NOT NULL DEFAULT '',
+  scopes     TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT ''
+);
+
 -- response_tree: the durable Responses conversation-tree index
 -- (CHECKLIST 237-238) — one row per served POST /v1/responses
 -- create, linking each response to its parent (previous_response_id).

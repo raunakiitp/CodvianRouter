@@ -50,6 +50,11 @@ var unavailableRoutes = map[string]unavailableRoute{
 	"PATCH /api/settings/account-fallback": {Reason: "account fallback strategy selection is not implemented"},
 
 	// Log feeds nothing ever wrote to.
+	"GET /api/logs/proxy":         {Reason: "no proxy log is recorded", UseInst: "GET /dashboard/logs for the ledger-backed request log"},
+	"GET /api/logs/activity":      {Reason: "no activity feed is recorded", UseInst: "GET /dashboard/logs for request activity"},
+	"GET /api/logs/conversations": {Reason: "conversation transcripts are not recorded here", UseInst: "GET /v1/responses for stored Responses API conversations"},
+	"GET /api/logs/compression":   {Reason: "no per-request compression log is recorded", UseInst: "GET /api/analytics/compression for compression analytics"},
+	"GET /api/logs/audit":         {Reason: "this audit feed was never written", UseInst: "GET /dashboard/audit for the audit feed"},
 
 	// Settings stores that nothing in the router read.
 	"GET /api/features":                     {Reason: "these feature flags were not wired to the features they name", UseInst: "the config file (each feature's own setting)"},

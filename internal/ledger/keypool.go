@@ -210,6 +210,154 @@ func (l *Ledger) loadKeyPoolChildren(ctx context.Context, pool *KeyPool) error {
 // KeyPoolDimensionStatus reads one dimension's live pool-wide consumption
 // in its current window plus the window's reset instant, for the dashboard
 // feed. A ledger error fails the read.
+// Consumption is summed from usage_events inside the dimension's window
+// (mirroring poolDimensionUsed): requests counts rows, tokens sums
+// total_tokens, usd sums cost_usd, successful rows only.
 func (l *Ledger) KeyPoolDimensionStatus(ctx context.Context, pool KeyPool, dim KeyPoolDimension, now time.Time) (used float64, nextReset time.Time, err error) {
-	return 0, now, nil
+	start, end, ok := poolWindow(dim.Window, now)
+	if !ok {
+		return 0, time.Time{}, fmt.Errorf("ledger: unknown key pool window %q", dim.Window)
+	}
+	used, err = l.poolDimensionUsed(ctx, dim.Unit, dim.Window, keyPoolMemberKeys(pool), start, end)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	if dim.Window == "5h" {
+		return used, now.Add(5 * time.Hour), nil
+	}
+	return used, end, nil
+}
+
+// keyPoolMemberKeys lists the key IDs holding an allocation in a key pool.
+func keyPoolMemberKeys(pool KeyPool) []string {
+	keys := make([]string, 0, len(pool.Allocations))
+	for _, a := range pool.Allocations {
+		keys = append(keys, a.KeyID)
+	}
+	return keys
+}
+
+// KeyPoolsForKey lists the key pools in which keyID holds an allocation
+// (Lane D1). Read live from the ledger; a ledger error fails the read.
+func (l *Ledger) KeyPoolsForKey(ctx context.Context, keyID string) ([]KeyPool, error) {
+	rows, err := l.rdb.QueryContext(ctx,
+		`SELECT DISTINCT p.id, p.name, p.saturation_threshold, p.account_count FROM key_pools p
+		JOIN key_pool_allocations a ON a.pool_id = p.id
+		WHERE a.key_id = ? ORDER BY p.id`, keyID)
+	if err != nil {
+		return nil, fmt.Errorf("ledger: key pools for key: %w", err)
+	}
+	defer rows.Close()
+	pools := []KeyPool{}
+	for rows.Next() {
+		var pool KeyPool
+		if err := rows.Scan(&pool.ID, &pool.Name, &pool.SaturationThreshold, &pool.AccountCount); err != nil {
+			return nil, fmt.Errorf("ledger: key pools for key: %w", err)
+		}
+		pools = append(pools, pool)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ledger: key pools for key: %w", err)
+	}
+	for i := range pools {
+		if err := l.loadKeyPoolChildren(ctx, &pools[i]); err != nil {
+			return nil, err
+		}
+	}
+	return pools, nil
+}
+
+// CheckKeyPoolFairShare is the pre-request gate for one key in one key
+// pool (Lane D1, the sector-typical decideFairShare over the key_pools
+// store): it returns a block when the key must be refused, and
+// penalized=true when a soft-policy key is allowed past its fair share.
+// A nil block + penalized=false is a clean allow. A ledger error fails
+// closed.
+func (l *Ledger) CheckKeyPoolFairShare(ctx context.Context, keyID string, pool KeyPool, now time.Time) (*FairShareBlock, bool, error) {
+	var alloc *KeyPoolAllocation
+	for i := range pool.Allocations {
+		if pool.Allocations[i].KeyID == keyID {
+			alloc = &pool.Allocations[i]
+			break
+		}
+	}
+	if alloc == nil {
+		return nil, false, nil
+	}
+	if len(pool.Dimensions) == 0 {
+		return nil, false, nil
+	}
+	threshold := pool.SaturationThreshold
+	if threshold == 0 {
+		threshold = 0.5
+	}
+	policy := normalizePoolPolicy(alloc.Policy)
+	members := keyPoolMemberKeys(pool)
+	penalized := false
+	for _, dim := range pool.Dimensions {
+		start, end, ok := poolWindow(dim.Window, now)
+		if !ok {
+			continue
+		}
+		// The block's reset instant: the window end for calendar
+		// windows; for the rolling 5h window usage ages out
+		// continuously, so the bound is now + 5h.
+		reset := end
+		if dim.Window == "5h" {
+			reset = now.Add(5 * time.Hour)
+		}
+		// M5.5: the dimension limit is per-account — the pool's
+		// real ceiling is limit × backing accounts.
+		effectiveLimit := pool.EffectiveLimit(dim)
+		consumed, err := l.poolDimensionUsed(ctx, dim.Unit, dim.Window, []string{keyID}, start, end)
+		if err != nil {
+			return nil, false, err
+		}
+		total, err := l.poolDimensionUsed(ctx, dim.Unit, dim.Window, members, start, end)
+		if err != nil {
+			return nil, false, err
+		}
+		fairShare := alloc.Weight / 100 * effectiveLimit
+		// Absolute cap: always enforced, either mode.
+		if alloc.CapValue != nil && alloc.CapUnit == dim.Unit && consumed >= *alloc.CapValue {
+			return &FairShareBlock{PoolID: pool.ID, Reason: "cap-absolute", EffectiveLimit: effectiveLimit, NextReset: reset}, false, nil
+		}
+		// Global ceiling: no room means no room, any policy.
+		if total >= effectiveLimit {
+			return &FairShareBlock{PoolID: pool.ID, Reason: "global-saturated", EffectiveLimit: effectiveLimit, NextReset: reset}, false, nil
+		}
+		var usedPercent float64
+		if effectiveLimit > 0 {
+			usedPercent = total / effectiveLimit
+		}
+		if usedPercent >= threshold {
+			// Strict mode.
+			switch policy {
+			case "hard":
+				if consumed >= fairShare {
+					return &FairShareBlock{PoolID: pool.ID, Reason: "fair-share", EffectiveLimit: effectiveLimit, NextReset: reset}, false, nil
+				}
+			case "soft":
+				if consumed >= fairShare {
+					penalized = true
+				}
+			case "burst":
+				// Allow while global headroom exists (checked above).
+			}
+		} else {
+			// Generous mode: borrowing allowed.
+			switch policy {
+			case "hard":
+				if consumed >= effectiveLimit {
+					return &FairShareBlock{PoolID: pool.ID, Reason: "global-saturated", EffectiveLimit: effectiveLimit, NextReset: reset}, false, nil
+				}
+			case "soft":
+				if consumed >= fairShare {
+					penalized = true
+				}
+			case "burst":
+			}
+		}
+	}
+	return nil, penalized, nil
 }

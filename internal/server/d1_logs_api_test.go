@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/raunakiitp/codvian-router/internal/ledger"
 )
 
 func d1lgCall(t *testing.T, srv *Server, method, path, body, key string) *httptest.ResponseRecorder {
@@ -32,16 +35,16 @@ func d1lgDecode(t *testing.T, rec *httptest.ResponseRecorder, v any) {
 func TestD1LogsFeeds(t *testing.T) {
 	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"))
 
-	// Proxy: empty list.
+	// Proxy: no proxy log is recorded -> honest 501.
 	rec := d1lgCall(t, srv, http.MethodGet, "/api/logs/proxy", "", "test-key-123")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("proxy status = %d, want 200", rec.Code)
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("proxy status = %d, want 501: %s", rec.Code, rec.Body.String())
 	}
 
-	// Console: no capture ring -> captured:false.
+	// Console: no capture ring -> captured:false, 200.
 	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/console", "", "test-key-123")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("console status = %d, want 200", rec.Code)
+		t.Fatalf("console status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	var console struct {
 		Captured bool `json:"captured"`
@@ -51,41 +54,46 @@ func TestD1LogsFeeds(t *testing.T) {
 		t.Errorf("console captured = %v, want false (no ring attached)", console.Captured)
 	}
 
-	// Timeline: 404.
+	// Timeline: timelines are not recorded -> honest 404.
 	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/timeline/req-123", "", "test-key-123")
 	if rec.Code != http.StatusNotFound {
-		t.Fatalf("timeline status = %d, want 404", rec.Code)
+		t.Fatalf("timeline status = %d, want 404: %s", rec.Code, rec.Body.String())
 	}
 
-	// Activity: empty events.
+	// Activity: no activity feed is recorded -> honest 501.
 	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/activity", "", "test-key-123")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("activity status = %d, want 200", rec.Code)
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("activity status = %d, want 501: %s", rec.Code, rec.Body.String())
 	}
 
-	// Conversations: empty.
+	// Conversations: transcripts live in the Responses API -> honest 501.
 	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/conversations", "", "test-key-123")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("conversations status = %d, want 200", rec.Code)
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("conversations status = %d, want 501: %s", rec.Code, rec.Body.String())
 	}
 
-	// Compression: empty.
+	// Compression: no per-request compression log -> honest 501.
 	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/compression", "", "test-key-123")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("compression status = %d, want 200", rec.Code)
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("compression status = %d, want 501: %s", rec.Code, rec.Body.String())
 	}
 
-	// Audit: empty.
+	// Audit: this audit feed was never written -> honest 501.
 	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/audit", "", "test-key-123")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("audit status = %d, want 200", rec.Code)
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("audit status = %d, want 501: %s", rec.Code, rec.Body.String())
 	}
 }
 
 func TestD1LogsDestinationsCRUD(t *testing.T) {
-	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"))
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "dest.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = led.Close() })
+	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"), WithLedger(led))
 
-	// Create a destination.
+	// Create a destination (create returns the raw secret exactly once).
 	rec := d1lgCall(t, srv, http.MethodPost, "/api/logs/destinations",
 		`{"name":"remote-logs","url":"https://logs.example.com/ingest","secret":"s3cr3t","scopes":["audit","traffic"]}`, "test-key-123")
 	if rec.Code != http.StatusCreated {
@@ -103,10 +111,13 @@ func TestD1LogsDestinationsCRUD(t *testing.T) {
 	}
 	destID := created.ID
 
-	// List destinations.
+	// List destinations: the raw secret must never appear in the list body.
 	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/destinations", "", "test-key-123")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "s3cr3t") {
+		t.Fatalf("list body contains the raw secret: %s", rec.Body.String())
 	}
 	var list struct {
 		Destinations []struct {
@@ -114,11 +125,15 @@ func TestD1LogsDestinationsCRUD(t *testing.T) {
 			Name   string   `json:"name"`
 			URL    string   `json:"url"`
 			Scopes []string `json:"scopes"`
+			Secret string   `json:"secret"`
 		} `json:"destinations"`
 	}
 	d1lgDecode(t, rec, &list)
 	if len(list.Destinations) != 1 || list.Destinations[0].ID != destID {
 		t.Fatalf("list destinations = %+v, want one destination %q", list.Destinations, destID)
+	}
+	if list.Destinations[0].Secret != "" {
+		t.Errorf("list destination returns secret %q, want empty", list.Destinations[0].Secret)
 	}
 
 	// Get one destination (no secret).
@@ -149,6 +164,9 @@ func TestD1LogsDestinationsCRUD(t *testing.T) {
 	d1lgDecode(t, rec, &got)
 	if got.Name != "remote-logs-v2" || got.URL != "https://logs.example.com/v2" {
 		t.Fatalf("patched = %+v, want name remote-logs-v2", got)
+	}
+	if got.Secret != "" {
+		t.Errorf("patch response returns secret %q, want empty", got.Secret)
 	}
 
 	// Delete the destination.

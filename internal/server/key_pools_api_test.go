@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -169,5 +170,131 @@ func TestD1KeyPoolRequiresAdminScope(t *testing.T) {
 	rec = kpCall(t, srv, http.MethodGet, "/admin/key-pools", "", "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no key on GET /admin/key-pools: status = %d, want 401", rec.Code)
+	}
+}
+
+// TestD1KeyPoolGateBlocksChat proves a D1 key pool is ENFORCED pre-call:
+// a pool at fair share refuses chat with 429 key_pool_limit before any
+// provider is called (a D1 pool at fair share used to answer 200 because
+// the gate only ever read quota_pools).
+func TestD1KeyPoolGateBlocksChat(t *testing.T) {
+	s := newKeyPoolSetup(t)
+	srv := s.server(t)
+	// Pool: 2 requests/day, s.id weight 50 → fair share 1, hard.
+	// One prior request today puts total at 1/2 = 50% (strict) with
+	// s.id at its fair share → the next chat is refused.
+	if err := s.led.SetKeyPool(context.Background(), ledger.KeyPool{
+		ID: "pool1", Name: "team",
+		Dimensions:  []ledger.KeyPoolDimension{{Unit: "requests", Window: "daily", Limit: 2}},
+		Allocations: []ledger.KeyPoolAllocation{{KeyID: s.id, Weight: 50, Policy: "hard"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.led.RecordUsage(context.Background(), ledger.Usage{
+		GatewayKeyID: s.id, Provider: "p", Model: "unpriced-model",
+		PromptTokens: 1, CompletionTokens: 1, OK: true,
+	}, ledger.Prices{}); err != nil {
+		t.Fatalf("seed usage: %v", err)
+	}
+	body := `{"model":"unpriced-model","messages":[{"role":"user","content":"hello"}]}`
+	rec := kpCall(t, srv, http.MethodPost, "/v1/chat/completions", body, s.raw)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("chat status = %d, want 429: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "key_pool_limit") {
+		t.Errorf("429 body = %s, want error type key_pool_limit", rec.Body.String())
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Error("429 must carry a Retry-After header")
+	}
+}
+
+// TestD1KeyPoolStatusReportsConsumption proves KeyPoolDimensionStatus
+// computes real usage from usage_events instead of returning a constant 0.
+func TestD1KeyPoolStatusReportsConsumption(t *testing.T) {
+	s := newKeyPoolSetup(t)
+	srv := s.server(t)
+	if err := s.led.SetKeyPool(context.Background(), ledger.KeyPool{
+		ID: "pool1", Name: "team",
+		Dimensions:  []ledger.KeyPoolDimension{{Unit: "requests", Window: "daily", Limit: 100}},
+		Allocations: []ledger.KeyPoolAllocation{{KeyID: s.id, Weight: 50, Policy: "hard"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.led.RecordUsage(context.Background(), ledger.Usage{
+		GatewayKeyID: s.id, Provider: "p", Model: "unpriced-model",
+		PromptTokens: 1, CompletionTokens: 1, OK: true,
+	}, ledger.Prices{}); err != nil {
+		t.Fatalf("seed usage: %v", err)
+	}
+	rec := kpCall(t, srv, http.MethodGet, "/admin/key-pools", "", s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Pools []struct {
+			ID         string `json:"id"`
+			Dimensions []struct {
+				Unit     string  `json:"unit"`
+				Consumed float64 `json:"consumed"`
+			} `json:"dimensions"`
+		} `json:"pools"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&list); err != nil {
+		t.Fatalf("decode: %v (body: %s)", err, rec.Body.String())
+	}
+	if len(list.Pools) != 1 || list.Pools[0].ID != "pool1" {
+		t.Fatalf("pools = %+v, want one pool pool1", list.Pools)
+	}
+	if len(list.Pools[0].Dimensions) != 1 || list.Pools[0].Dimensions[0].Unit != "requests" {
+		t.Fatalf("dimensions = %+v, want requests", list.Pools[0].Dimensions)
+	}
+	if got := list.Pools[0].Dimensions[0].Consumed; got != 1 {
+		t.Errorf("consumed = %v, want 1 (seeded usage is real, not a constant 0)", got)
+	}
+}
+
+// TestD1KeyPoolLeaseExclusivity proves the lease flag is a real admission
+// consumer (config/gatewaykey.go:106): a leased key's pool is exclusive to
+// its lessee — every other member key is refused while the lease is held.
+func TestD1KeyPoolLeaseExclusivity(t *testing.T) {
+	s := newKeyPoolSetup(t) // s.id/s.raw: admin key, the lessee
+	otherKey, otherRaw, err := config.IssueKey("other", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.cfg.AddGatewayKey(otherKey); err != nil {
+		t.Fatal(err)
+	}
+	srv := s.server(t)
+	if err := s.led.SetKeyPool(context.Background(), ledger.KeyPool{
+		ID: "pool1", Name: "team",
+		Dimensions: []ledger.KeyPoolDimension{{Unit: "requests", Window: "daily", Limit: 100}},
+		Allocations: []ledger.KeyPoolAllocation{
+			{KeyID: s.id, Weight: 50, Policy: "hard"},
+			{KeyID: otherKey.ID, Weight: 50, Policy: "hard"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Lease s.id.
+	rec := kpCall(t, srv, http.MethodPost, "/admin/keys/"+s.id+"/lease",
+		`{"lease":true}`, s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("lease status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	body := `{"model":"unpriced-model","messages":[{"role":"user","content":"hello"}]}`
+	// The lessee is still served.
+	rec = kpCall(t, srv, http.MethodPost, "/v1/chat/completions", body, s.raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("lessee chat status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	// Every other member key is refused while the lease is held.
+	rec = kpCall(t, srv, http.MethodPost, "/v1/chat/completions", body, otherRaw)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("non-lessee chat status = %d, want 429: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "key_pool_limit") {
+		t.Errorf("429 body = %s, want error type key_pool_limit", rec.Body.String())
 	}
 }

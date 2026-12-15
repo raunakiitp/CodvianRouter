@@ -2896,6 +2896,25 @@ func (s *Server) resolvePrincipal(r *http.Request) *principal {
 			p.Scopes, p.ScopesKnown = got, true
 		}
 	}
+	// Lane D1: a management token authenticates against the ledger's
+	// management tokens by SHA-256 hash lookup (the raw token is never
+	// stored). Its scopes ride the same principal, so requireScope
+	// enforces them on each route, and DELETE
+	// /admin/management-tokens/{id} revokes it: once the row is gone,
+	// VerifyManagementToken no longer matches and the next request
+	// answers 401.
+	if s.ledger != nil {
+		if tok, ok := s.ledger.VerifyManagementToken(r.Context(), raw); ok {
+			p.Authenticated = true
+			p.KeyID = "mt:" + tok.ID
+			p.Scopes = tok.Scopes
+			p.ScopesKnown = true
+			// Touch last_used on every authenticated use (best effort:
+			// a failed write never fails the request).
+			_ = s.ledger.UpdateManagementTokenLastUsed(r.Context(), tok.ID, time.Now().UTC())
+			return p
+		}
+	}
 	return p
 }
 
@@ -6308,6 +6327,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	refusedPools := s.checkQuotaPools(w, r)
 	stopGPools()
 	if refusedPools {
+		return
+	}
+	// Lane D1 key pools (fair-share + lease exclusivity): decided
+	// before the traffic check, right after the quota-pool gate.
+	stopGKeyPools := stageBegin("g_key_pools")
+	refusedKeyPools := s.checkKeyPools(w, r)
+	stopGKeyPools()
+	if refusedKeyPools {
 		return
 	}
 	// Quota schedules (M5.9): the caller's pools' time windows

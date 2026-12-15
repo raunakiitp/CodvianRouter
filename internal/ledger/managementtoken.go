@@ -6,7 +6,9 @@ package ledger
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"time"
 )
@@ -84,6 +86,48 @@ func (l *Ledger) DeleteManagementToken(ctx context.Context, id string) error {
 	_, err := l.db.ExecContext(ctx, `DELETE FROM management_tokens WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("ledger: delete management token: %w", err)
+	}
+	return nil
+}
+
+// HashToken returns a SHA-256 hex digest of a raw token for storage.
+// The raw token is never stored.
+func HashToken(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
+}
+
+// VerifyManagementToken checks raw against the stored management-token
+// hashes (Lane D1). A revoked (deleted) token never verifies. The
+// returned token carries its id, name and scopes; token_hash is not
+// returned.
+func (l *Ledger) VerifyManagementToken(ctx context.Context, raw string) (ManagementToken, bool) {
+	if raw == "" {
+		return ManagementToken{}, false
+	}
+	var tok ManagementToken
+	var scopesJSON string
+	var createdAt, lastUsed int64
+	err := l.rdb.QueryRowContext(ctx,
+		`SELECT id, name, token_hash, scopes, created_at, last_used FROM management_tokens WHERE token_hash = ?`,
+		HashToken(raw),
+	).Scan(&tok.ID, &tok.Name, &tok.TokenHash, &scopesJSON, &createdAt, &lastUsed)
+	if err != nil {
+		return ManagementToken{}, false
+	}
+	tok.Scopes = scopesFromJSON(scopesJSON)
+	tok.CreatedAt = time.UnixMilli(createdAt).UTC()
+	tok.LastUsed = time.UnixMilli(lastUsed).UTC()
+	return tok, true
+}
+
+// UpdateManagementTokenLastUsed stamps a management token's last_used
+// at now (Lane D1). A missing token is a no-op.
+func (l *Ledger) UpdateManagementTokenLastUsed(ctx context.Context, id string, now time.Time) error {
+	if _, err := l.db.ExecContext(ctx,
+		`UPDATE management_tokens SET last_used = ? WHERE id = ?`,
+		now.UnixMilli(), id); err != nil {
+		return fmt.Errorf("ledger: update management token last used: %w", err)
 	}
 	return nil
 }

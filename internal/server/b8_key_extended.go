@@ -357,6 +357,14 @@ func (s *Server) handleKeyBudget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "key budget unavailable: no ledger wired")
 		return
 	}
+	if s.cfg == nil {
+		writeError(w, http.StatusServiceUnavailable, "no config loaded")
+		return
+	}
+	if _, ok := s.cfg.FindGatewayKey(id); !ok {
+		writeError(w, http.StatusNotFound, "unknown gateway key "+id)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var in struct {
 		LimitUSD         *float64 `json:"limit_usd,omitempty"`
@@ -466,6 +474,14 @@ func (s *Server) handleKeyBudgetWarn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "key budget unavailable: no ledger wired")
 		return
 	}
+	if s.cfg == nil {
+		writeError(w, http.StatusServiceUnavailable, "no config loaded")
+		return
+	}
+	if _, ok := s.cfg.FindGatewayKey(id); !ok {
+		writeError(w, http.StatusNotFound, "unknown gateway key "+id)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var in struct {
 		WarningThreshold *float64 `json:"warning_threshold"`
@@ -508,6 +524,14 @@ func (s *Server) handleKeyBudgetReset(w http.ResponseWriter, r *http.Request) {
 	id := keyIDFromPath(r.URL.Path, "/admin/keys/", "/budget-reset")
 	if id == "" {
 		writeError(w, http.StatusBadRequest, "key id required")
+		return
+	}
+	if s.cfg == nil {
+		writeError(w, http.StatusServiceUnavailable, "no config loaded")
+		return
+	}
+	if _, ok := s.cfg.FindGatewayKey(id); !ok {
+		writeError(w, http.StatusNotFound, "unknown gateway key "+id)
 		return
 	}
 	if s.ledger == nil {

@@ -3508,7 +3508,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Proxy request log: always empty (no proxy log is recorded). Use GET /dashboard/logs for the ledger-backed request log. Gateway-key auth required.
+- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (no proxy log is recorded). Use GET /dashboard/logs for the ledger-backed request log. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3556,7 +3556,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Activity feed: always empty (no activity feed is recorded). Use GET /dashboard/logs for request activity. Gateway-key auth required.
+- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (no activity feed is recorded). Use GET /dashboard/logs for request activity. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3572,7 +3572,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Conversation transcripts: always empty (not recorded here). Use GET /v1/responses for stored Responses API conversations. Gateway-key auth required.
+- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (conversation transcripts are not recorded here). Use GET /v1/responses for stored Responses API conversations. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3588,7 +3588,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Per-request compression log: always empty (not recorded). Use GET /api/analytics/compression for compression analytics. Gateway-key auth required.
+- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (no per-request compression log is recorded). Use GET /api/analytics/compression for compression analytics. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3604,7 +3604,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Audit feed: always empty (never written). Use GET /dashboard/audit for the audit feed. Gateway-key auth required.
+- **Description:** Unavailable: answers 501 feature_unavailable, does nothing (this audit feed was never written). Use GET /dashboard/audit for the audit feed. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3636,7 +3636,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
-- **Description:** Lists log export destinations (name, url, scopes, created_at). The raw secret is never returned. Gateway-key auth required.
+- **Description:** Lists log export destinations (name, url, scopes, created_at). The raw secret is never returned. Destinations are CRUD-only; no shipper exports logs to them yet. Gateway-key auth required.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
@@ -3652,7 +3652,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** `admin` — scope `admin` implies every scope
 - **Auth:** Gateway key required — always, even if auth were relaxed for Tier 3
 - **Spawn-capable:** no
-- **Description:** Creates a log export destination. Returns the destination plus the raw secret exactly once. Management auth (admin scope) required.
+- **Description:** Creates a log export destination. Returns the destination plus the raw secret exactly once. CRUD-only; no shipper exports logs to destinations yet. Management auth (admin scope) required.
 - **Request body:** JSON object for the action described above. The exact field list lives in the handler and is NOT re-specified here — do not send fields guessed from this doc.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 

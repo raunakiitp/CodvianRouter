@@ -9,7 +9,6 @@ package server
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -85,7 +84,7 @@ func (s *Server) handleAPIManagementTokensCreate(w http.ResponseWriter, r *http.
 	tok := ledger.ManagementToken{
 		ID:        tokID,
 		Name:      in.Name,
-		TokenHash: hashToken(rawToken),
+		TokenHash: ledger.HashToken(rawToken),
 		Scopes:    in.Scopes,
 		CreatedAt: time.Now().UTC(),
 	}
@@ -163,11 +162,4 @@ type managementTokenView struct {
 	Scopes    []string  `json:"scopes"`
 	CreatedAt time.Time `json:"created_at"`
 	LastUsed  time.Time `json:"last_used,omitempty"`
-}
-
-// hashToken returns a SHA256 hex digest of a raw token for storage.
-// The raw token is never stored.
-func hashToken(token string) string {
-	h := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(h[:])
 }
