@@ -84,6 +84,12 @@ run_step "scripts/check-commit-authors.sh (commit authorship gate)" bash scripts
 # .github/workflows/ci.yml.
 run_step "scripts/check-pr-evidence.test.sh (pr-evidence unit test)" bash scripts/check-pr-evidence.test.sh
 
+# A2-fix: the mutation plan's own test. A cost row that observed NO
+# mutant is the absence of a measurement, not a price: the plan must
+# price such a file with the conservative worst-case cost and keep it
+# out of a shared bucket, and no bucket may cost more than its budget.
+run_step "scripts/mutation-plan.test.sh (mutation plan price test)" bash scripts/mutation-plan.test.sh
+
 # --- otel build tag (AUD-TEST-002): the tagged sources only compile with
 # -tags otel, and nothing in CI ever built them.
 run_step "go build -tags otel ./..." go build -tags otel ./...

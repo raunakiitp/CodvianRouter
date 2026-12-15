@@ -1113,6 +1113,6 @@
    "total_seconds": 19.7
   }
  },
- "method": "wall time between consecutive mutant log lines; the per-mutant timeout is 60 s",
+ "method": "wall time between consecutive mutant log lines; the per-mutant timeout is 60 s; a row with mutants_observed 0 is NOT a measurement (the log parser attributed no mutant to that file) and must never be used as a price - the planner prices such a file with the worst measured per-mutant cost in the table",
  "source": "measured from the CI bucket logs of runs 49303626107 and 49263876937 (hosted runner ubuntu-24.04)"
 }
