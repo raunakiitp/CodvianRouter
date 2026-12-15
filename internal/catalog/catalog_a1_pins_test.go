@@ -63,15 +63,15 @@ func TestA1Batch1EntriesFilled(t *testing.T) {
 func TestCatalogShapePins(t *testing.T) {
 	const wantTotal = 648 // 607 before lane G62; +41 new registry providers (22 of the 63 registry IDs already existed and were left untouched)
 	nilByCategory := map[Category]int{
-		CategoryAPIKey:        0,  // Lane D5 (G1, 2026-12-15): all 11 api-key base-less rows resolved — ospreyai filled with a verified base URL (https://open.ospreyai.cn); llamagate, fenayai, cerebrium, sap, udio, gitlab moved to honest categories; amazon-nova, closeai-proxy, jamaibase, packycode moved to honest categories
+		CategoryAPIKey:        0,  // Lane D5 (G1, 2026-12-15): all api-key base-less rows resolved — ospreyai carries the base URL documented on the provider's own site; llamagate, jamaibase, packycode and closeai-proxy carry provider-published base URLs; cerebrium, sap, aws-polly, amazon-nova and gitlab kept api-key / audio with per-instance / per-region template base URLs; fenayai, udio, codex-search and searxng-search stayed in honest no-API-surface categories
 		CategoryWebCookie:     39, // 37 before Lane D5; +2 (udio, codex-search moved here as web-only products with no public API)
 		CategoryOAuth:         15,
 		CategorySearch:        0, // Lane D5: codex-search and searxng-search moved out of search (web-only product; self-hosted)
 		CategoryLocal:         1, // Lane D5: searxng-search moved here (self-hosted metasearch)
-		CategoryAudio:         0, // Lane D5: aws-polly moved to cloud-agent (per-region SigV4, no single base URL)
+		CategoryAudio:         0, // Lane D5: aws-polly kept in audio with a per-region template base URL (https://polly.{region}.amazonaws.com), so no audio entry is without a base URL
 		CategoryNoAuth:        10,
-		CategoryCloudAgent:    7, // 3 before Lane D5; +4 (cerebrium, sap, aws-polly, amazon-nova — per-instance/per-region/exchange-auth, no single base URL)
-		CategoryUpstreamProxy: 8, // 2 before Lane D5; +6 (llamagate, fenayai, gitlab, closeai-proxy, jamaibase, packycode — gateways/proxies/relays with no single provider-owned base URL)
+		CategoryCloudAgent:    3, // back to the pre-D5 3 (cerebrium, sap, aws-polly, amazon-nova kept api-key / audio with per-instance / per-region template base URLs)
+		CategoryUpstreamProxy: 3, // 2 before Lane D5; +1 (fenayai — no provider-published base URL); llamagate, gitlab, closeai-proxy, jamaibase and packycode carry provider-published base URLs now
 	}
 	all := All()
 	if len(all) != wantTotal {
@@ -96,6 +96,50 @@ func TestCatalogShapePins(t *testing.T) {
 	}
 	if sum != total {
 		t.Errorf("live nil base-URL entries = %d, want %d across all categories", sum, total)
+	}
+}
+
+// TestLaneD5ResolvedEntriesCiteDocsEvidence is the Lane D5 evidence guard.
+// Every provider this lane resolved with a base URL must carry
+// VerificationDocs and a SourceURL that points at the provider's own
+// documentation — never reference-metadata, never empty — and must keep
+// its base URL. Stripping SourceURL + Verification from a resolved entry
+// must fail this test (the mutation/bite proof mutates one resolved entry,
+// expects this test to fail, then restores and expects it to pass).
+func TestLaneD5ResolvedEntriesCiteDocsEvidence(t *testing.T) {
+	resolved := map[string]string{
+		"llamagate":     "https://llamagate.dev/docs",
+		"jamaibase":     "https://docs.jamaibase.com/developer-reference/ts-js",
+		"packycode":     "https://codex.packycode.com/docs",
+		"closeai-proxy": "https://doc.closeai-asia.com/tutorial/api/openai.html",
+		"ospreyai":      "https://open.ospreyai.cn",
+		"cerebrium":     "https://cerebrium.ai/docs/endpoints/inference-api",
+		"sap":           "https://developers.sap.com/tutorials/ai-core-setup/",
+		"aws-polly":     "https://docs.aws.amazon.com/general/latest/gr/pol.html",
+		"amazon-nova":   "https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html",
+		"gitlab":        "https://docs.gitlab.com/api/code_suggestions/",
+	}
+	for id, wantSrc := range resolved {
+		p, ok := ByID(id)
+		if !ok {
+			t.Fatalf("%s: missing from the live catalog", id)
+		}
+		if p.Verification != VerificationDocs {
+			t.Errorf("%s: Verification = %q, want %q (docs-verified)", id, p.Verification, VerificationDocs)
+		}
+		src := strings.TrimSpace(p.SourceURL)
+		if src == "" || src == "reference-metadata" {
+			t.Errorf("%s: SourceURL = %q — resolved entries must cite provider documentation", id, src)
+		}
+		if src != wantSrc {
+			t.Errorf("%s: SourceURL = %q, want %q (the provider's own documentation)", id, src, wantSrc)
+		}
+		if !strings.HasPrefix(src, "https://") {
+			t.Errorf("%s: SourceURL %q is not https", id, src)
+		}
+		if len(p.BaseURLs) == 0 {
+			t.Errorf("%s: resolved entry has no base URL", id)
+		}
 	}
 }
 
