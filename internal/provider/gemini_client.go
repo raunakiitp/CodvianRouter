@@ -136,6 +136,7 @@ func (c *geminiClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse
 	if len(req.Messages) == 0 {
 		return nil, errors.New("chat request has no messages")
 	}
+	req = c.clampRequestMaxOutput(req)
 	gemReq, err := wire.ConvertGeminiRequest(toWireRequest(req))
 	if err != nil {
 		return nil, mapGeminiError(err)
@@ -209,6 +210,7 @@ func (c *geminiClient) ChatStreamChunks(ctx context.Context, req ChatRequest, on
 	if onChunk == nil {
 		onChunk = func(StreamChunk) error { return nil }
 	}
+	req = c.clampRequestMaxOutput(req)
 	gemReq, err := wire.ConvertGeminiRequest(toWireRequest(req))
 	if err != nil {
 		return nil, mapGeminiError(err)
