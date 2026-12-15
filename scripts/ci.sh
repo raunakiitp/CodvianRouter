@@ -90,6 +90,15 @@ run_step "scripts/check-pr-evidence.test.sh (pr-evidence unit test)" bash script
 # out of a shared bucket, and no bucket may cost more than its budget.
 run_step "scripts/mutation-plan.test.sh (mutation plan price test)" bash scripts/mutation-plan.test.sh
 
+# The local measurement path's planner invocation contract. The
+# planner takes the plan file as its FIRST argument (the second is the
+# GitHub Actions output form); the local path used to pass the bucket
+# size first and the plan path second, so the plan was written to a
+# file named "12", $WORK/plan.json never existed and the whole local
+# (and nightly) mutation run died before it measured anything.
+run_step "scripts/mutation-plan-argv.test.sh (mutation plan invocation test)" \
+  bash scripts/mutation-plan-argv.test.sh
+
 # --- otel build tag (AUD-TEST-002): the tagged sources only compile with
 # -tags otel, and nothing in CI ever built them.
 run_step "go build -tags otel ./..." go build -tags otel ./...
