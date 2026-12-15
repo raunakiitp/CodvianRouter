@@ -88,3 +88,85 @@ func TestRevocationCorruptStateFileFailsClosed(t *testing.T) {
 		t.Fatalf("corrupt state file: rebuild succeeded; want fail-closed error")
 	}
 }
+
+// TestRevokeTokenSaveFailureIsReportedAndNotDone: when the persisted
+// revocation record cannot be written, RevokeToken reports the save
+// error and does not report the revocation as done — nothing changes
+// in memory, the token stays valid, and a restart from disk never sees
+// a revocation that never persisted.
+func TestRevokeTokenSaveFailureIsReportedAndNotDone(t *testing.T) {
+	dir := t.TempDir()
+	st, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("newDashAuthStore: %v", err)
+	}
+	tok, _, err := st.MintDashboardJWT("operator-1", time.Now())
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err := st.parseDashboardJWT(tok, time.Now())
+	if err != nil {
+		t.Fatalf("parse minted token: %v", err)
+	}
+	// Point the state file at a missing directory: persistence fails.
+	st.stateFile = filepath.Join(dir, "no-such-dir", dashJWTStateFile)
+
+	if err := st.RevokeToken(claims.ID, tok); err == nil {
+		t.Fatalf("RevokeToken: expected the save error to be reported, got nil")
+	}
+
+	st.mu.Lock()
+	if _, revoked := st.revoked[claims.ID]; revoked {
+		t.Fatalf("RevokeToken: jti recorded as revoked although the save failed")
+	}
+	bound, live := st.tokens[tok]
+	st.mu.Unlock()
+	if !live || bound != "operator-1" {
+		t.Fatalf("RevokeToken: live token index changed although the save failed")
+	}
+
+	// A restart from disk sees no revocation record: the state file was
+	// never written, so the rebuilt store knows nothing of the revoke.
+	st2, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("rebuild after failed save: %v", err)
+	}
+	if _, err := st2.parseDashboardJWT(tok, time.Now()); err != nil {
+		t.Fatalf("restarted store rejects a token whose revocation never persisted: %v", err)
+	}
+}
+
+// TestRevokeOperatorTokensSaveFailureIsReportedAndNotDone: the same
+// persist-or-report contract for the operator-wide revoke path — on
+// save failure the error is returned, no jti is recorded as revoked,
+// and the live token index is untouched.
+func TestRevokeOperatorTokensSaveFailureIsReportedAndNotDone(t *testing.T) {
+	dir := t.TempDir()
+	st, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("newDashAuthStore: %v", err)
+	}
+	tok, _, err := st.MintDashboardJWT("bob", time.Now())
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err := st.parseDashboardJWT(tok, time.Now())
+	if err != nil {
+		t.Fatalf("parse minted token: %v", err)
+	}
+	st.stateFile = filepath.Join(dir, "no-such-dir", dashJWTStateFile)
+
+	if err := st.RevokeOperatorTokens("bob"); err == nil {
+		t.Fatalf("RevokeOperatorTokens: expected the save error to be reported, got nil")
+	}
+
+	st.mu.Lock()
+	if _, revoked := st.revoked[claims.ID]; revoked {
+		t.Fatalf("RevokeOperatorTokens: jti recorded as revoked although the save failed")
+	}
+	bound, live := st.tokens[tok]
+	st.mu.Unlock()
+	if !live || bound != "bob" {
+		t.Fatalf("RevokeOperatorTokens: live token index changed although the save failed")
+	}
+}

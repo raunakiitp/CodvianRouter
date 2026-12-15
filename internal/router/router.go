@@ -1133,12 +1133,17 @@ type Config struct {
 	// chain (already-tried targets, targets with no live
 	// client, zero-quota targets), so the hook never has to.
 	RefusalChainFor func(model string) []Attempt
-	// ServeCache turns IN-ENGINE cache consultation on (A13 Stream A):
-	// for a cacheable request the Engine consults the exact layer and then
-	// the semantic layer and serves a hit WITHOUT dialling a provider. It
-	// is OFF by default, so an engine built without wiring behaves exactly
-	// as before. ExposedCache/ExposedSemanticCache are the layers; the
-	// gates are the degrade wrapper's (see internal/router/cache.go).
+	// ServeCache gates IN-ENGINE cache consultation (A13 Stream A): when
+	// true the engine consults its exact layer and then its semantic layer
+	// for a cacheable request and serves a hit without dialling a provider
+	// — but only while the layers are wired. NewEngine leaves exactCache
+	// and semanticCache nil and nothing in the default build wires them
+	// (Engine.SetCaches installs them), so ServeCache=true on an unwired
+	// engine serves no hits: an unwired cache is not live, and every
+	// cacheable request still dials a provider. It is OFF by default, so
+	// an engine built without wiring behaves exactly as before. The finer
+	// gates (cacheable, bypass, temperature, routing contract) live in
+	// internal/router/cache.go.
 	ServeCache bool
 	// AllowNonZeroCacheTemp is the explicit permission to cache
 	// temperature>0 requests. Off by default: a temperature>0 answer is

@@ -428,7 +428,9 @@ func (s *Server) handleOperatorDisabled(w http.ResponseWriter, r *http.Request, 
 	if disabled {
 		// Disabling an account ends every session bound to it at once.
 		if dst, derr := s.dashboardAuth(); derr == nil && dst != nil {
-			dst.InvalidateOperatorSessions(name)
+			if err := dst.InvalidateOperatorSessions(name); err != nil {
+				s.logger.Printf("operators: revoke sessions for disabled operator %q failed: %v", name, err)
+			}
 		}
 		s.auditOperator(r, "operator.disable", name, "")
 	} else {
@@ -466,7 +468,9 @@ func (s *Server) handleOperatorsPassword(w http.ResponseWriter, r *http.Request)
 	}
 	// A password reset ends that operator's existing sessions.
 	if dst, derr := s.dashboardAuth(); derr == nil && dst != nil {
-		dst.InvalidateOperatorSessions(name)
+		if err := dst.InvalidateOperatorSessions(name); err != nil {
+			s.logger.Printf("operators: revoke sessions for password reset of %q failed: %v", name, err)
+		}
 	}
 	s.auditOperator(r, "operator.password.reset", name, "")
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "password_set": true})
