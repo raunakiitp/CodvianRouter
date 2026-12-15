@@ -1,0 +1,16 @@
+# CodeQL configuration for the Codvian Router (D10 / G42 CI breadth).
+#
+# The default query suite for Go runs in full — nothing is disabled.
+# Suppressions here are documented false positives only, never a bypass
+# of a real finding. Each suppression names the query, the path, and the
+# reason. Additions require the same review as any pipeline change.
+#
+# internal/server/totp.go imports crypto/sha1 because RFC 6238 (time-based
+# one-time passwords) mandates HMAC-SHA-1. That is a protocol requirement,
+# not a weak-hash vulnerability, so a weak-cryptographic-algorithm finding
+# on that file is a false positive and is suppressed.
+suppressions:
+  - id: go/weak-cryptographic-algorithm
+    justification: "RFC 6238 (TOTP) mandates HMAC-SHA-1 for time-based one-time passwords; this is a protocol requirement, not a vulnerability (internal/server/totp.go)"
+    paths:
+      - internal/server/totp.go

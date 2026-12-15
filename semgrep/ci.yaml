@@ -1,0 +1,34 @@
+# Semgrep ruleset for the Codvian Router CI gate (D10 / G42 CI breadth).
+#
+# Scope: patterns provably absent from the tree today, so any finding is
+# a regression and fails the `semgrep` job in .github/workflows/ci.yml
+# (blocking). Intentional, reviewed patterns are deliberately not
+# flagged — e.g. internal/server/totp.go's SHA-1 is RFC 6238-mandated
+# TOTP, not a bug, so no rule targets crypto/sha1 here.
+#
+# Rules are deliberately narrow: Semgrep complements CodeQL (also added
+# in ci.yml), it is not a catch-all. Every rule targets real defects
+# (world-writable file modes, deprecated weak ciphers), not style.
+rules:
+  - id: GO.WORLD_WRITABLE_FILE_MODE
+    languages: [go]
+    message: "World-writable file mode ($MODE) lets any local user read or write the file; use 0755/0600 or honor the umask"
+    severity: ERROR
+    patterns:
+      - pattern: os.WriteFile($PATH, $DATA, $MODE)
+      - pattern: os.OpenFile($PATH, $FLAGS, $MODE)
+      - pattern: os.MkdirAll($PATH, $MODE)
+      - pattern: os.Mkdir($PATH, $MODE)
+      - pattern: os.Chmod($PATH, $MODE)
+    metavariable-regex:
+      MODE: "^0o?777$"
+
+  - id: GO.DEPRECATED_WEAK_CIPHER
+    languages: [go]
+    message: "$ALGO is deprecated and cryptographically weak; use AES-GCM or ChaCha20-Poly1305"
+    severity: ERROR
+    patterns:
+      - pattern: import "crypto/$ALGO"
+      - pattern: '"crypto/$ALGO"'
+    metavariable-regex:
+      ALGO: "^(des|rc4)$"

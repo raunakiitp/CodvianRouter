@@ -223,6 +223,11 @@ jobs:
   # only job that tolerates a missing secret, and it does so by SKIPPING
   # cleanly (printing "sonarqube skipped: SONAR_TOKEN absent"), never by
   # failing. Every other job is a hard gate.
+  #
+  # D10 (G42) additions: codeql, semgrep, scorecard and flaky-quarantine
+  # are appended at the end of this file — each is blocking unless marked
+  # advisory with a written reason in its job. nightly-dast.yml runs the
+  # OWASP ZAP baseline nightly (advisory).
   # ===================================================================
 
   # --- 8 sharded unit-test jobs (unit-shard-1..8). The package lists are
@@ -265,7 +270,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 3 of 8
-        run: go test -race -count=1 ./internal/crypto ./internal/degrade ./internal/egress ./internal/eval ./internal/feedback ./internal/files ./internal/gctune ./internal/guardrails ./internal/guardrails/redteam
+        run: go test -race -count=1 ./internal/crypto ./internal/degrade ./internal/egress ./internal/eval ./internal/feedback ./internal/files ./internal/gctune ./internal/guardrails ./internal/guardrails/redteam ./internal/qa
 
   unit-shard-4:
     runs-on: ubuntu-24.04
@@ -937,3 +942,118 @@ jobs:
 
       - name: Run the umbrella baseline check
         run: bash scripts/check-baseline.sh
+
+  # ===================================================================
+  # D10 (G42) — CI breadth: CodeQL, Semgrep, Scorecard, flaky-test
+  # quarantine. Blocking unless marked advisory with a reason written
+  # in the job; no silent advisories.
+  # ===================================================================
+
+  # --- codeql: standard GitHub CodeQL analysis for Go; BLOCKING.
+  # Uploads SARIF to the security tab, so security-events: write.
+  # The only suppression: internal/server/totp.go imports SHA-1 because
+  # RFC 6238 (TOTP) mandates HMAC-SHA-1 — a protocol requirement, not a
+  # weak-hash bug; see .github/codeql/codeql-config.yml.
+  codeql:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Initialize CodeQL (Go, autobuild)
+        uses: github/codeql-action/init@ffc7fcb0bf2af26a8781c331b5da2f3c9cbe7a2e # v4.39.6
+        with:
+          languages: go
+          build-mode: autobuild
+          config-file: ./.github/codeql/codeql-config.yml
+      - name: Analyze and upload SARIF
+        uses: github/codeql-action/analyze@ffc7fcb0bf2af26a8781c331b5da2f3c9cbe7a2e # v4.39.6
+
+  # --- semgrep: repo-owned ruleset (semgrep/ci.yaml); BLOCKING.
+  # Targets world-writable file modes and deprecated weak ciphers — both
+  # provably absent from the tree today, so any finding is a regression
+  # and fails the job. No Semgrep cloud token: the scan runs locally.
+  semgrep:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Semgrep SAST scan (fail on findings)
+        uses: semgrep/semgrep-action@d84805b41d957ec12d8310e77a07912acb88999a # v0.48.0
+        with:
+          config: ./semgrep/ci.yaml
+
+  # --- scorecard: OSSF Scorecard; ADVISORY (reason below).
+  # Scorecard is a posture heuristic, not a vulnerability gate: several
+  # checks depend on project shape (fuzzing, packaging, release
+  # provenance, CII badge) rather than code defects, so blocking on a
+  # low score would red CI without fixing a defect. Results are written
+  # to scorecard.sarif/scorecard.json and uploaded as an artifact for
+  # review; this job never fails on scores.
+  scorecard:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Run OSSF Scorecard (no publishing, no threshold gate)
+        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
+        with:
+          results_format: sarif,json
+          results_file: scorecard.sarif,scorecard.json
+          results: false
+        continue-on-error: true
+      - name: Summarize scorecard results (advisory — see job comments)
+        run: |
+          echo "=== scorecard (advisory posture check, never blocking) ==="
+          if [ -f scorecard.json ]; then cat scorecard.json; else echo "scorecard.json not produced"; fi
+      - name: Upload scorecard reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: scorecard-reports
+          path: |
+            scorecard.sarif
+            scorecard.json
+          if-no-files-found: error
+
+  # --- flaky-quarantine: BLOCKING on quarantine-list hygiene.
+  # .github/quarantine.list names known-flaky tests; each is re-run 10x
+  # in isolation. Still flaky -> stays quarantined, job green. Stale
+  # (passed 10x) -> job FAILS until removed, so quarantine can never be
+  # a silent permanent advisory. Malformed lines or nonexistent tests
+  # fail the job (no fake entries).
+  flaky-quarantine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Validate .github/quarantine.list (format + every test exists)
+        run: bash scripts/quarantine-run.sh --validate .github/quarantine.list
+      - name: Re-run each quarantined test 10x (flaky expected, stable = stale)
+        run: bash scripts/quarantine-run.sh --run .github/quarantine.list quarantine-report.txt
+      - name: Upload quarantine report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: quarantine-report
+          path: quarantine-report.txt

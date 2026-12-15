@@ -1,0 +1,77 @@
+# Nightly DAST: OWASP ZAP baseline scan against a locally built router.
+#
+# ADVISORY — this job never blocks on scan output. A ZAP baseline scan of a
+# minimal local API surface returns informational findings (missing response
+# headers, cookie flags, etc.): configuration observations, not code defects,
+# and we cannot run an authenticated scan without credentials. Results are
+# published as zap-report.html/zap-report.json/zap-output.txt artifacts for
+# review. The job only fails if the scan itself cannot run
+# (infrastructure failure), never because ZAP reported findings.
+#
+# PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
+# full 40-char commit SHA of a tagged release, with the version in a
+# comment; the runner is ubuntu-24.04; Go is pinned to 1.27.5.
+# ghcr.io/zaproxy/zaproxy:stable is the OWASP-published stable image tag;
+# the job is advisory so a tag refresh is low risk.
+name: nightly-dast
+
+on:
+  schedule:
+    - cron: "0 4 * * *" # 04:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dast:
+    name: OWASP ZAP baseline DAST (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # artifact upload
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Build the router
+        run: go build -buildvcs=false -o /tmp/router ./cmd/codvian-router
+      - name: Start the router on 127.0.0.1:21080
+        run: |
+          /tmp/router serve --listen 127.0.0.1:21080 > /tmp/router.log 2>&1 &
+          echo $! > /tmp/router.pid
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:21080/healthz >/dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:21080/healthz >/dev/null || { cat /tmp/router.log; exit 1; }
+          echo "PASS: router answered /healthz"
+      - name: OWASP ZAP baseline scan against the local router
+        run: |
+          set +e
+          docker run --rm --network host -v "$PWD:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://127.0.0.1:21080 \
+            -r zap-report.html -j zap-report.json > zap-output.txt 2>&1
+          rc=$?
+          echo "ZAP baseline exit code: $rc"
+          cat zap-output.txt
+          # Advisory by design: never fail CI on scan output (see job header).
+          exit 0
+      - name: Stop the router
+        if: always()
+        run: kill "$(cat /tmp/router.pid)" 2>/dev/null || true
+      - name: Upload ZAP reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: zap-dast-report
+          path: |
+            zap-report.html
+            zap-report.json
+            zap-output.txt
+          if-no-files-found: error

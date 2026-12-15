@@ -1,0 +1,16 @@
+# Flaky-test quarantine list (D10 / G42 CI breadth).
+#
+# Format: <package>|<test function>|<first observed (YYYY-MM-DD)>|<reason / evidence>
+#
+# A name goes here only after an actual flaky failure has been observed
+# and investigated. Blank lines and '#' comments are ignored.
+#
+# CI enforces the list (scripts/quarantine-run.sh, job flaky-quarantine):
+#   * every entry is re-run 10x in isolation; failures are expected and
+#     tolerated — that is what quarantine means;
+#   * an entry that passes 10x in a row is STALE and fails CI until it
+#     is removed — quarantine is never a silent, permanent advisory;
+#   * malformed lines or tests that do not exist fail CI — no fake data.
+#
+# No entries yet: no flaky test has been observed in this tree. Add one
+# only with a linked investigation, never preemptively.
