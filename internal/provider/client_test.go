@@ -645,3 +645,101 @@ func TestIsStripRetryableGuard(t *testing.T) {
 		})
 	}
 }
+
+// TestChatClampsMaxOutputToCatalogMaximum is the production-path E2E:
+// the upstream must actually RECEIVE the clamped value. Provider
+// anthropic declares limit.output 64000 for claude-haiku-4-5 in the
+// models.dev snapshot (fetched 2026-12-09); a request asking for
+// max_tokens 100000 is ceilinged to 64000 before the dial, so the mock
+// upstream sees max_tokens == 64000 and answers 200. With the clamp
+// neutralised the test fails (upstream receives 100000 and the
+// assertion below fails); restored, it passes.
+// See the bite-proof notes in this PR: neutralise the clamp, watch
+// this test fail, restore, watch it pass.
+func TestChatClampsMaxOutputToCatalogMaximum(t *testing.T) {
+	var receivedMaxTokens int
+	var receivedModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model     string `json:"model"`
+			MaxTokens int    `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		receivedMaxTokens = body.MaxTokens
+		receivedModel = body.Model
+		// The upstream accepts the clamped value.
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-haiku-4-5","stop_reason":"end_turn","usage":{"input_tokens":4,"output_tokens":2}}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, "test-key", WithWireFormat(WireFormatAnthropic), WithAllowPrivateDestinations(true))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ac := c.(*anthropicClient)
+	ac.setHTTPAdapter("anthropic", nil)
+
+	resp, err := ac.Chat(context.Background(), ChatRequest{
+		Model:     "claude-haiku-4-5",
+		Messages:  []Message{{Role: "user", Content: "say hi"}},
+		MaxTokens: 100000, // over the catalog-declared 64000 maximum
+	})
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if receivedMaxTokens != 64000 {
+		t.Errorf("upstream received max_tokens = %d, want 64000 (clamped to catalog-declared limit.output); model = %q", receivedMaxTokens, receivedModel)
+	}
+	if receivedModel != "claude-haiku-4-5" {
+		t.Errorf("upstream received model = %q, want claude-haiku-4-5 (model untouched by the clamp)", receivedModel)
+	}
+	if resp.Content != "ok" {
+		t.Errorf("Content = %q, want ok (upstream accepted the clamped value)", resp.Content)
+	}
+}
+
+// TestChatPassesMaxOutputBelowCatalogMaximumUnchanged checks the other
+// side of the same gate: a max_tokens under the declared maximum is
+// sent through untouched, and a max_tokens of 0 (provider default)
+// stays 0.
+func TestChatPassesMaxOutputBelowCatalogMaximumUnchanged(t *testing.T) {
+	var received []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		received = append(received, body.MaxTokens)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-haiku-4-5","stop_reason":"end_turn","usage":{"input_tokens":4,"output_tokens":2}}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, "test-key", WithWireFormat(WireFormatAnthropic), WithAllowPrivateDestinations(true))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ac := c.(*anthropicClient)
+	ac.setHTTPAdapter("anthropic", nil)
+
+	if _, err := ac.Chat(context.Background(), ChatRequest{
+		Model:     "claude-haiku-4-5",
+		Messages:  []Message{{Role: "user", Content: "hi"}},
+		MaxTokens: 100, // below the 64000 maximum: untouched
+	}); err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if _, err := ac.Chat(context.Background(), ChatRequest{
+		Model:    "claude-haiku-4-5",
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		t.Fatalf("Chat: %v", err) // MaxTokens 0: Anthropic requires max_tokens on the wire, so ConvertRequest applies wire.DefaultMaxTokens (4096) — not a clamp.
+	}
+	if len(received) != 2 || received[0] != 100 || received[1] != 4096 {
+		t.Errorf("upstream received max_tokens %v, want [100 4096] (below-limit value untouched; unset becomes the wire default, not a clamp)", received)
+	}
+}

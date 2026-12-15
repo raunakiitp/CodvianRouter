@@ -514,6 +514,7 @@ func (c *anthropicClient) Chat(ctx context.Context, req ChatRequest) (*ChatRespo
 	if len(req.Messages) == 0 {
 		return nil, errors.New("chat request has no messages")
 	}
+	req = c.clampRequestMaxOutput(req)
 	anthReq, err := wire.ConvertRequest(toWireRequest(req))
 	if err != nil {
 		return nil, mapAnthropicError(err)
@@ -586,6 +587,7 @@ func (c *anthropicClient) ChatStreamChunks(ctx context.Context, req ChatRequest,
 	if onChunk == nil {
 		onChunk = func(StreamChunk) error { return nil }
 	}
+	req = c.clampRequestMaxOutput(req)
 	anthReq, err := wire.ConvertRequest(toWireRequest(req))
 	if err != nil {
 		return nil, mapAnthropicError(err)

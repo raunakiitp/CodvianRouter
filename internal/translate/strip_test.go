@@ -534,24 +534,28 @@ func paramValue(out wire.ChatCompletionRequest, name string) string {
 // is assigned in the production stripping path, so an over-limit max_tokens is
 // clamped to the looked-up per-model maximum, below-limit values are untouched,
 // and models without a looked-up maximum are never clamped (limits are never
-// invented).
+// invented). gpt-5.6-luna is catalog-listed (openai's static list) and models.dev
+// reports limit.output 128000 for it (fetched 2026-12-09, same snapshot the
+// static model lists were taken from).
 func TestMaxOutputLookupClamp(t *testing.T) {
 	prev := MaxOutputLookup
 	t.Cleanup(func() { MaxOutputLookup = prev })
 	MaxOutputLookup = maxOutputForModel
 	withStripConfig(t, FormatGemini, &StripConfig{ClampMaxOutput: true, MaxOutputField: "max_tokens"})
 
-	over := testOpenAIRequest() // model gpt-4o -> looked-up maximum 4096
-	over.MaxTokens = 50000
+	over := testOpenAIRequest() // model gpt-5.6-luna -> looked-up maximum 128000
+	over.Model = "gpt-5.6-luna"
+	over.MaxTokens = 200000
 	out, err := StripCanonical(FormatGemini, over)
 	if err != nil {
 		t.Fatalf("StripCanonical failed: %v", err)
 	}
-	if out.MaxTokens != 4096 {
-		t.Errorf("max_tokens = %d, want 4096 (over-limit value clamped to looked-up maximum)", out.MaxTokens)
+	if out.MaxTokens != 128000 {
+		t.Errorf("max_tokens = %d, want 128000 (over-limit value clamped to looked-up maximum)", out.MaxTokens)
 	}
 
-	under := testOpenAIRequest()
+	under := testOpenAIRequest() // below the looked-up maximum: no clamp
+	under.Model = "gpt-5.6-luna"
 	under.MaxTokens = 512
 	out, err = StripCanonical(FormatGemini, under)
 	if err != nil {
@@ -574,21 +578,20 @@ func TestMaxOutputLookupClamp(t *testing.T) {
 }
 
 // TestMaxOutputLookupCatalogDriven proves the clamp is catalog-driven:
-// a declared maximum clamps only models catalog.All() lists as served
-// by some provider. claude-3-opus carries a declared maximum (4096)
-// but no catalogued provider lists it statically, so it is never
-// clamped; gpt-4o is catalog-listed, so it clamps to 4096; an unknown
-// model is never clamped (limits are never invented).
+// gpt-5.6-luna is catalog-listed and carries a models.dev limit.output, so it
+// clamps to 128000; claude-3-opus is not catalog-listed by any provider (and the
+// snapshot carries no limit.output for it), so it is never clamped; an unknown
+// model is never clamped either.
 func TestMaxOutputLookupCatalogDriven(t *testing.T) {
 	prev := MaxOutputLookup
 	t.Cleanup(func() { MaxOutputLookup = prev })
 	MaxOutputLookup = maxOutputForModel
 
-	if max, ok := MaxOutputLookup("gpt-4o"); !ok || max != 4096 {
-		t.Errorf("MaxOutputLookup(gpt-4o) = (%d, %v), want (4096, true) (catalog-listed model is clamped)", max, ok)
+	if max, ok := MaxOutputLookup("gpt-5.6-luna"); !ok || max != 128000 {
+		t.Errorf("MaxOutputLookup(gpt-5.6-luna) = (%d, %v), want (128000, true) (catalog-listed model is clamped)", max, ok)
 	}
 	if max, ok := MaxOutputLookup("claude-3-opus"); ok {
-		t.Errorf("MaxOutputLookup(claude-3-opus) = (%d, true), want ok=false (declared maximum but not catalog-listed: never clamped)", max)
+		t.Errorf("MaxOutputLookup(claude-3-opus) = (%d, true), want ok=false (not catalog-listed: never clamped)", max)
 	}
 	if max, ok := MaxOutputLookup("no-such-model"); ok {
 		t.Errorf("MaxOutputLookup(no-such-model) = (%d, true), want ok=false (unknown model: limit never invented)", max)
