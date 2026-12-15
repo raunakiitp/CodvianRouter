@@ -52,27 +52,14 @@ jobs:
         # The SBOM is validated as CycloneDX 1.6 shape — required fields
         # bomFormat, specVersion, version, components — not merely as
         # well-formed JSON: {"foo":1} is valid JSON and is not an SBOM.
+        # The check is release.ValidateCycloneDXSBOM, run through
+        # `release-sbom --validate`; it is covered by `go test
+        # ./internal/release/...` and ./cmd/release-sbom/..., so the
+        # shape the sweep enforces cannot drift from the tree it
+        # validates.
         run: |
           go run ./cmd/release-sbom --version 0.0.0-dev --out /tmp/sbom.cyclonedx.json
-          python3 - <<'EOF'
-          import json, sys
-          with open("/tmp/sbom.cyclonedx.json") as f:
-              sbom = json.load(f)
-          for field in ("bomFormat", "specVersion", "version", "components"):
-              if field not in sbom:
-                  print(f"FAIL: SBOM is valid JSON but missing required field {field}", file=sys.stderr)
-                  sys.exit(1)
-          if sbom["bomFormat"] != "CycloneDX":
-              print(f"FAIL: SBOM bomFormat is {sbom['bomFormat']!r}, want CycloneDX", file=sys.stderr)
-              sys.exit(1)
-          if not sbom["specVersion"]:
-              print("FAIL: SBOM specVersion is empty", file=sys.stderr)
-              sys.exit(1)
-          if not isinstance(sbom["components"], list):
-              print("FAIL: SBOM components is not a list", file=sys.stderr)
-              sys.exit(1)
-          print("SBOM generated and valid CycloneDX shape (bomFormat, specVersion, version, components)")
-          EOF
+          go run ./cmd/release-sbom --validate /tmp/sbom.cyclonedx.json
 
       - name: Validate every workflow action pin resolves to a real commit
         # scripts/verify-action-pins.sh checks every `uses:` pin in
