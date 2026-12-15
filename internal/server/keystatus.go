@@ -1039,6 +1039,12 @@ type keyCreateRequest struct {
 	AllowedEndpoints *[]string `json:"allowed_endpoints"`
 	ForcedModel      *string   `json:"forced_model"`
 	Guardrails       *[]string `json:"guardrails"`
+	// RoutingOverrides lets the key creator pin per-model strategy
+	// overrides on the new key (same shape as key update). A pointer
+	// keeps "absent" (leave unset) distinct from a present empty map
+	// (clear every override). Validated before the key is issued, so
+	// a bad override never reaches the config file.
+	RoutingOverrides *map[string]string `json:"routing_overrides"`
 }
 
 // policyRequest renders this create request's policy section as
@@ -1059,14 +1065,15 @@ func (req keyCreateRequest) policyRequest() *keyPolicyRequest {
 // carries the masked value and the fingerprint, never the raw key
 // or the full hash.
 type keyCreateResponse struct {
-	KeyID             string        `json:"key_id"`
-	Name              string        `json:"name"`
-	GatewayKey        string        `json:"gateway_key"`
-	Key               routerKeyView `json:"key"`
-	Fingerprint       string        `json:"fingerprint"`
-	Policy            keyPolicyView `json:"policy"`
-	PersistedToConfig bool          `json:"persisted_to_config"`
-	Note              string        `json:"note"`
+	KeyID             string            `json:"key_id"`
+	Name              string            `json:"name"`
+	GatewayKey        string            `json:"gateway_key"`
+	Key               routerKeyView     `json:"key"`
+	Fingerprint       string            `json:"fingerprint"`
+	Policy            keyPolicyView     `json:"policy"`
+	PersistedToConfig bool              `json:"persisted_to_config"`
+	RoutingOverrides  map[string]string `json:"routing_overrides,omitempty"`
+	Note              string            `json:"note"`
 }
 
 // validGatewayScope reports whether scope is a scope a new key may
@@ -1205,6 +1212,15 @@ func (s *Server) handleKeyCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// RoutingOverrides: validated before anything is issued, so a
+	// bad override never reaches the config file (fail-before-mutate,
+	// like the guardrail and policy checks above).
+	if req.RoutingOverrides != nil {
+		if err := config.ValidateRoutingOverrides(*req.RoutingOverrides); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid routing_overrides: "+err.Error())
+			return
+		}
+	}
 	var rpm, tpm, rpd int
 	if hasTemplate {
 		rpm, tpm, rpd = tmpl.RequestsPerMinute, tmpl.TokensPerMinute, tmpl.RequestsPerDay
@@ -1253,6 +1269,12 @@ func (s *Server) handleKeyCreate(w http.ResponseWriter, r *http.Request) {
 	// from here on — see handleKeyRotate).
 	newKey.ApplyPolicy(policy)
 	newKey.Guardrails = append([]string(nil), guardrailsList...)
+	if req.RoutingOverrides != nil {
+		newKey.RoutingOverrides = make(map[string]string, len(*req.RoutingOverrides))
+		for model, strategyName := range *req.RoutingOverrides {
+			newKey.RoutingOverrides[model] = strategyName
+		}
+	}
 	if hasTemplate {
 		newKey.ThrottleDelayMs = tmpl.ThrottleDelayMs
 		newKey.MaxSessions = tmpl.MaxSessions
@@ -1287,9 +1309,14 @@ func (s *Server) handleKeyCreate(w http.ResponseWriter, r *http.Request) {
 		view.Scopes = []string{}
 	}
 	writeJSON(w, http.StatusCreated, keyCreateResponse{
-		KeyID: newKey.ID, Name: newKey.Name, GatewayKey: raw, Key: view,
-		Fingerprint: keyFingerprint(newKey), Policy: keyPolicyViewOf(newKey),
+		KeyID:             newKey.ID,
+		Name:              newKey.Name,
+		GatewayKey:        raw,
+		Key:               view,
+		Fingerprint:       keyFingerprint(newKey),
+		Policy:            keyPolicyViewOf(newKey),
 		PersistedToConfig: true,
-		Note:              "Save this key now — it is shown once and cannot be recovered. Use it as: Authorization: Bearer <key>.",
+		RoutingOverrides:  newKey.RoutingOverrides,
+		Note:              "Save this key now — it is shown once and cannot be recovered. Use it as: Authorization: Bearer ***",
 	})
 }

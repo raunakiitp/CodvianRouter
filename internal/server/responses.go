@@ -1105,6 +1105,10 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 
 	chat = responsesChatRequest(req, inputMsgs, base, pin)
 	chat.CallerID = s.callerKeyID(r)
+	// Per-key routing overrides (B18): the authenticated key's stored
+	// model-to-strategy override applies to this Responses request,
+	// before guardrails, budgets and the engine see it.
+	s.applyKeyRoutingOverrides(&chat)
 	// No replay of delivered tool calls (CHECKLIST 243, LiteLLM
 	// #51683): the fallback request excludes assistant tool
 	// calls the user already saw with no result attached — a

@@ -6890,6 +6890,9 @@ func (s *Server) handleWebSocketChat(w http.ResponseWriter, r *http.Request) {
 	// engine cannot attribute the attempt, the ledger row or the
 	// spend to the tenant that made the request.
 	req.CallerID = s.callerKeyID(r)
+	// Per-key routing overrides (B18): the authenticated key's stored
+	// model-to-strategy override applies to this WebSocket request.
+	s.applyKeyRoutingOverrides(&req)
 	// AUD-API-005: budget parity with the HTTP surface. The HTTP
 	// path reserves the prompt cost before the provider call and
 	// settles it afterwards; the WebSocket path must do the same or

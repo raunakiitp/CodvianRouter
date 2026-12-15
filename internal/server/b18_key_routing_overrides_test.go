@@ -6,12 +6,18 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/router"
@@ -151,44 +157,564 @@ func TestB18KeyRoutingOverrideE2E(t *testing.T) {
 	}
 }
 
-// TestB18KeyRoutingOverrideCallSitePresent is the call-site guard. It
-// parses server.go and requires handleChatCompletions to call the
-// per-key enforcement helper. Neutralising that one call makes this
-// test fail even when the helper and its unit tests still exist.
-func TestB18KeyRoutingOverrideCallSitePresent(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "server.go", nil, 0)
+// b18Fixtures issues an admin key, an override key and a plain key, adds
+// them to cfg, and returns a real-engine test server plus the raw keys
+// and the two key ids. Every surface test reuses it so the only variable
+// under test is the request path.
+func b18Fixtures(t *testing.T, eng *router.Engine) (*Server, string, string, string, string, string) {
+	t.Helper()
+	cfg := config.DefaultConfig(t.TempDir())
+	cfg.Routing.GlobalStrategy = "priority"
+
+	adminKey, adminRaw, err := config.IssueKey("b18-admin", []string{"admin"}, 0)
 	if err != nil {
-		t.Fatalf("parse server.go: %v", err)
+		t.Fatalf("issue admin key: %v", err)
+	}
+	overrideKey, overrideRaw, err := config.IssueKey("b18-override", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatalf("issue override key: %v", err)
+	}
+	plainKey, plainRaw, err := config.IssueKey("b18-plain", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatalf("issue plain key: %v", err)
+	}
+	for _, key := range []config.GatewayKey{adminKey, overrideKey, plainKey} {
+		if err := cfg.AddGatewayKey(key); err != nil {
+			t.Fatalf("add gateway key %s: %v", key.ID, err)
+		}
 	}
 
-	var handler *ast.FuncDecl
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if ok && fn.Name.Name == "handleChatCompletions" {
-			handler = fn
+	path := filepath.Join(t.TempDir(), "config.json")
+	srv := newTestServer(t, eng,
+		WithConfig(cfg),
+		WithConfigPersist(func() error { return cfg.Save(path) }))
+	return srv, adminRaw, overrideRaw, plainRaw, overrideKey.ID, plainKey.ID
+}
+
+// b18Engine is the real router engine behind every surface test: a
+// two-target chain in declared order, where the "cheapest" strategy
+// reverses it, so the served content identifies the routing decision.
+func b18Engine() *router.Engine {
+	return router.NewEngine(map[string]provider.Client{
+		"p-first":  &b18StaticClient{content: "served-by-first"},
+		"p-second": &b18StaticClient{content: "served-by-second"},
+	}, nil, router.Config{
+		Strategy: "priority",
+		ChainFor: func(model string) []router.Attempt {
+			return []router.Attempt{
+				{ProviderID: "p-first", Model: model},
+				{ProviderID: "p-second", Model: model},
+			}
+		},
+		StrategyHook: func(name string) func([]router.Attempt) []router.Attempt {
+			return func(chain []router.Attempt) []router.Attempt {
+				if name != "cheapest" {
+					return chain
+				}
+				out := append([]router.Attempt(nil), chain...)
+				for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+					out[i], out[j] = out[j], out[i]
+				}
+				return out
+			}
+		},
+	})
+}
+
+const b18Model = "b18-model"
+
+const b18OverrideBody = `{"routing_overrides":{"b18-model":"cheapest"}}`
+
+const b18ChatBody = `{"model":"b18-model","messages":[{"role":"user","content":"hello"}]}`
+
+// b18StoreOverride persists one model-specific override on one key
+// through the key-update API, exactly as an operator would.
+func b18StoreOverride(t *testing.T, srv *Server, keyID, adminRaw string) {
+	t.Helper()
+	rec := doReq(t, srv, http.MethodPost, "/admin/keys/"+keyID, b18OverrideBody, adminRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("store routing override = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// b18AssertServed posts one chat-shaped request on one surface under one
+// key and asserts the serving content matches the want. The override key
+// must reach "served-by-second" (the cheapest-strategy target); the plain
+// key must stay on "served-by-first" (the global priority target).
+func b18AssertServed(t *testing.T, srv *Server, path, overrideRaw, plainRaw string) {
+	t.Helper()
+	rec := doReq(t, srv, http.MethodPost, path, b18ChatBody, overrideRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("override key %s = %d, want 200: %s", path, rec.Code, rec.Body.String())
+	}
+	if got := b18ServedContent(t, rec.Body.Bytes()); got != "served-by-second" {
+		t.Fatalf("override key served %q on %s, want the cheapest-strategy target", got, path)
+	}
+
+	rec = doReq(t, srv, http.MethodPost, path, b18ChatBody, plainRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain key %s = %d, want 200: %s", path, rec.Code, rec.Body.String())
+	}
+	if got := b18ServedContent(t, rec.Body.Bytes()); got != "served-by-first" {
+		t.Fatalf("plain key served %q on %s, want the unchanged priority target", got, path)
+	}
+}
+
+// TestB18KeyRoutingOverrideAnthropicRelay: POST /v1/relay/chat/completions
+// runs through handleChatCompletions, so per-key overrides must flip it too.
+func TestB18KeyRoutingOverrideAnthropicRelay(t *testing.T) {
+	srv, adminRaw, overrideRaw, plainRaw, overrideKeyID, _ := b18Fixtures(t, b18Engine())
+	b18StoreOverride(t, srv, overrideKeyID, adminRaw)
+	b18AssertServed(t, srv, "/v1/relay/chat/completions", overrideRaw, plainRaw)
+}
+
+// TestB18KeyRoutingOverrideResponses: POST /v1/responses translates to the
+// canonical chat request and must apply the key override before the engine.
+func TestB18KeyRoutingOverrideResponses(t *testing.T) {
+	srv, adminRaw, overrideRaw, plainRaw, overrideKeyID, _ := b18Fixtures(t, b18Engine())
+	b18StoreOverride(t, srv, overrideKeyID, adminRaw)
+
+	responsesBody := `{"model":"b18-model","input":"hello"}`
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", responsesBody, overrideRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("override key responses = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var obj struct {
+		Output []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &obj); err != nil {
+		t.Fatalf("decode responses response: %v", err)
+	}
+	if len(obj.Output) == 0 || len(obj.Output[0].Content) == 0 {
+		t.Fatalf("responses response has no output content: %s", rec.Body.String())
+	}
+	if got := strings.TrimSpace(obj.Output[0].Content[0].Text); got != "served-by-second" {
+		t.Fatalf("override key responses served %q, want the cheapest-strategy target", got)
+	}
+
+	rec = doReq(t, srv, http.MethodPost, "/v1/responses", responsesBody, plainRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain key responses = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &obj); err != nil {
+		t.Fatalf("decode responses response: %v", err)
+	}
+	if got := strings.TrimSpace(obj.Output[0].Content[0].Text); got != "served-by-first" {
+		t.Fatalf("plain key responses served %q, want the unchanged priority target", got)
+	}
+}
+
+// TestB18KeyRoutingOverrideGeminiNative: POST /v1beta/models/{model}:generateContent
+// is the Gemini-native surface; it must apply the key override too.
+func TestB18KeyRoutingOverrideGeminiNative(t *testing.T) {
+	srv, adminRaw, overrideRaw, plainRaw, overrideKeyID, _ := b18Fixtures(t, b18Engine())
+	b18StoreOverride(t, srv, overrideKeyID, adminRaw)
+
+	geminiBody := `{"contents":[{"parts":[{"text":"hello"}]}]}`
+	rec := doReq(t, srv, http.MethodPost, "/v1beta/models/b18-model:generateContent", geminiBody, overrideRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("override key gemini = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var gem struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &gem); err != nil {
+		t.Fatalf("decode gemini response: %v", err)
+	}
+	if len(gem.Candidates) == 0 || len(gem.Candidates[0].Content.Parts) == 0 {
+		t.Fatalf("gemini response has no candidate content: %s", rec.Body.String())
+	}
+	if got := strings.TrimSpace(gem.Candidates[0].Content.Parts[0].Text); got != "served-by-second" {
+		t.Fatalf("override key gemini served %q, want the cheapest-strategy target", got)
+	}
+
+	rec = doReq(t, srv, http.MethodPost, "/v1beta/models/b18-model:generateContent", geminiBody, plainRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain key gemini = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &gem); err != nil {
+		t.Fatalf("decode gemini response: %v", err)
+	}
+	if got := strings.TrimSpace(gem.Candidates[0].Content.Parts[0].Text); got != "served-by-first" {
+		t.Fatalf("plain key gemini served %q, want the unchanged priority target", got)
+	}
+}
+
+// b18WSClient is a deterministic WebSocket upstream that records the
+// strategy it was asked with and serves content off it, so the WS test
+// can observe the effective strategy on the wire.
+type b18WSClient struct {
+	mu        sync.Mutex
+	strategy  string
+	lastModel string
+}
+
+func (c *b18WSClient) Chat(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+	return &provider.ChatResponse{Content: "served-by-first"}, nil
+}
+
+func (c *b18WSClient) ChatStream(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
+	c.mu.Lock()
+	c.strategy = req.Strategy
+	c.lastModel = req.Model
+	c.mu.Unlock()
+	content := "served-by-first"
+	if req.Strategy == "cheapest" {
+		content = "served-by-second"
+	}
+	_ = onDelta(content)
+	return &provider.ChatResponse{Content: content}, nil
+}
+
+func (c *b18WSClient) ListModels(context.Context) ([]string, error) { return nil, nil }
+
+func (c *b18WSClient) TestKey(context.Context) error { return nil }
+
+func (c *b18WSClient) captured() (strategy, model string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.strategy, c.lastModel
+}
+
+// b18WSRequest dials /v1/ws as one key and returns every text frame the
+// server sent before closing the socket.
+func b18WSRequest(t *testing.T, srv *Server, model, key string) string {
+	t.Helper()
+	httpSrv := httptest.NewServer(srv)
+	defer httpSrv.Close()
+
+	q := url.Values{}
+	q.Set("model", model)
+	q.Set("messages", `[{"role":"user","content":"hello"}]`)
+	wsURL := "ws" + httpSrv.URL[4:] + "/v1/ws?" + q.Encode()
+
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer "+key)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, headers)
+	if err != nil {
+		t.Fatalf("websocket dial = %v, want connected", err)
+	}
+	defer conn.Close()
+
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var frames []string
+	for {
+		_, msg, err := conn.ReadMessage()
+		if err != nil {
 			break
 		}
+		frames = append(frames, string(msg))
 	}
-	if handler == nil {
-		t.Fatal("handleChatCompletions not found in server.go")
+	return strings.Join(frames, "")
+}
+
+// readBatchFileOwned reads a batch result file owned by keyID (batch
+// output/error files are owner-scoped; plain st.Open cannot see them).
+func readBatchFileOwned(t *testing.T, srv *Server, id, keyID string) string {
+	t.Helper()
+	st, err := srv.filesStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, _, err := st.OpenFor(id, keyID)
+	if err != nil {
+		t.Fatalf("open batch file %s: %v", id, err)
+	}
+	defer rc.Close()
+	raw, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// TestB18KeyRoutingOverrideWebSocketChat: GET /v1/ws upgrades and streams
+// through the engine; the key override must flip the effective strategy.
+func TestB18KeyRoutingOverrideWebSocketChat(t *testing.T) {
+	wsClient := &b18WSClient{}
+	eng := router.NewEngine(map[string]provider.Client{
+		"p-first":  wsClient,
+		"p-second": wsClient,
+	}, nil, router.Config{
+		Strategy: "priority",
+		ChainFor: func(model string) []router.Attempt {
+			return []router.Attempt{
+				{ProviderID: "p-first", Model: model},
+				{ProviderID: "p-second", Model: model},
+			}
+		},
+		StrategyHook: func(name string) func([]router.Attempt) []router.Attempt {
+			return func(chain []router.Attempt) []router.Attempt {
+				if name != "cheapest" {
+					return chain
+				}
+				out := append([]router.Attempt(nil), chain...)
+				for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+					out[i], out[j] = out[j], out[i]
+				}
+				return out
+			}
+		},
+	})
+	srv, adminRaw, overrideRaw, plainRaw, overrideKeyID, _ := b18Fixtures(t, eng)
+
+	// Plain key: no override, global strategy, strategy empty on the wire.
+	frames := b18WSRequest(t, srv, b18Model, plainRaw)
+	if !strings.Contains(frames, "served-by-first") {
+		t.Fatalf("plain key WS served %q, want the priority target", frames)
+	}
+	if strategy, _ := wsClient.captured(); strategy != "" {
+		t.Fatalf("plain key WS strategy = %q, want empty (no override applied)", strategy)
 	}
 
-	called := false
-	ast.Inspect(handler.Body, func(node ast.Node) bool {
-		call, ok := node.(*ast.CallExpr)
-		if !ok {
-			return true
+	b18StoreOverride(t, srv, overrideKeyID, adminRaw)
+
+	// Override key: cheapest strategy applied on the WS path.
+	frames = b18WSRequest(t, srv, b18Model, overrideRaw)
+	if !strings.Contains(frames, "served-by-second") {
+		t.Fatalf("override key WS served %q, want the cheapest-strategy target", frames)
+	}
+	if strategy, _ := wsClient.captured(); strategy != "cheapest" {
+		t.Fatalf("override key WS strategy = %q, want cheapest", strategy)
+	}
+}
+
+// TestB18KeyRoutingOverrideLegacyCompletions: POST /v1/completions must
+// apply the key override before the engine.
+func TestB18KeyRoutingOverrideLegacyCompletions(t *testing.T) {
+	srv, adminRaw, overrideRaw, plainRaw, overrideKeyID, _ := b18Fixtures(t, b18Engine())
+	b18StoreOverride(t, srv, overrideKeyID, adminRaw)
+
+	legacyBody := `{"model":"b18-model","prompt":"hello"}`
+	rec := doReq(t, srv, http.MethodPost, "/v1/completions", legacyBody, overrideRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("override key completions = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var comp struct {
+		Choices []struct {
+			Text string `json:"text"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &comp); err != nil {
+		t.Fatalf("decode completions response: %v", err)
+	}
+	if len(comp.Choices) == 0 {
+		t.Fatalf("completions response has no choices: %s", rec.Body.String())
+	}
+	if got := strings.TrimSpace(comp.Choices[0].Text); got != "served-by-second" {
+		t.Fatalf("override key completions served %q, want the cheapest-strategy target", got)
+	}
+
+	rec = doReq(t, srv, http.MethodPost, "/v1/completions", legacyBody, plainRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain key completions = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &comp); err != nil {
+		t.Fatalf("decode completions response: %v", err)
+	}
+	if got := strings.TrimSpace(comp.Choices[0].Text); got != "served-by-first" {
+		t.Fatalf("plain key completions served %q, want the unchanged priority target", got)
+	}
+}
+
+// TestB18KeyRoutingOverrideBatches: POST /v1/batches executes every line
+// as the batch owner; the owner's override must flip each line's routing.
+func TestB18KeyRoutingOverrideBatches(t *testing.T) {
+	srv, adminRaw, overrideRaw, plainRaw, overrideKeyID, plainKeyID := b18Fixtures(t, b18Engine())
+	b18StoreOverride(t, srv, overrideKeyID, adminRaw)
+
+	batchLine := func(model string) string {
+		line, err := json.Marshal(map[string]any{
+			"custom_id": "req-1",
+			"method":    "POST",
+			"url":       "/v1/chat/completions",
+			"body": map[string]any{
+				"model": model,
+				"messages": []any{
+					map[string]any{"role": "user", "content": "hi"},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("marshal batch line: %v", err)
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if ok && sel.Sel.Name == "applyKeyRoutingOverrides" {
-			called = true
-			return false
+		return string(line) + "\n"
+	}
+
+	runBatch := func(t *testing.T, raw, keyID string, want string) {
+		t.Helper()
+		in := seedBatchInputOwned(t, srv, keyID, batchLine(b18Model))
+		create, err := json.Marshal(map[string]any{
+			"input_file_id":     in.ID,
+			"endpoint":          "/v1/chat/completions",
+			"completion_window": "24h",
+		})
+		if err != nil {
+			t.Fatalf("marshal batch create: %v", err)
 		}
-		return true
+		rec := doReq(t, srv, http.MethodPost, "/v1/batches", string(create), raw)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("batch create = %d, want 200: %s", rec.Code, rec.Body.String())
+		}
+		done := waitBatchStatus(t, srv, decodeBatch(t, rec).ID, "completed")
+		if done.OutputFileID == nil {
+			t.Fatal("completed batch has no output_file_id")
+		}
+		output := readBatchFileOwned(t, srv, *done.OutputFileID, keyID)
+		if !strings.Contains(output, want) {
+			t.Fatalf("batch output %q does not contain %q", output, want)
+		}
+	}
+
+	t.Run("override key", func(t *testing.T) {
+		runBatch(t, overrideRaw, overrideKeyID, "served-by-second")
 	})
-	if !called {
-		t.Fatal("handleChatCompletions does not call applyKeyRoutingOverrides; per-key routing overrides would not be enforced")
+	t.Run("plain key", func(t *testing.T) {
+		runBatch(t, plainRaw, plainKeyID, "served-by-first")
+	})
+}
+
+// TestB18KeyRoutingOverrideSurvivesRestart proves the overrides survive a
+// server-level restart: the override is stored and persisted on one
+// server instance, then a brand-new instance loads the same config file
+// and still flips routing for that key.
+func TestB18KeyRoutingOverrideSurvivesRestart(t *testing.T) {
+	cfg := config.DefaultConfig(t.TempDir())
+	cfg.Routing.GlobalStrategy = "priority"
+
+	adminKey, adminRaw, err := config.IssueKey("b18-admin", []string{"admin"}, 0)
+	if err != nil {
+		t.Fatalf("issue admin key: %v", err)
+	}
+	overrideKey, overrideRaw, err := config.IssueKey("b18-restart-override", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatalf("issue override key: %v", err)
+	}
+	plainKey, plainRaw, err := config.IssueKey("b18-restart-plain", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatalf("issue plain key: %v", err)
+	}
+	for _, key := range []config.GatewayKey{adminKey, overrideKey, plainKey} {
+		if err := cfg.AddGatewayKey(key); err != nil {
+			t.Fatalf("add gateway key %s: %v", key.ID, err)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	eng := b18Engine()
+	srv := newTestServer(t, eng,
+		WithConfig(cfg),
+		WithConfigPersist(func() error { return cfg.Save(path) }))
+
+	// Store the override through the API; the handler persists the
+	// config file before it answers 200.
+	b18StoreOverride(t, srv, overrideKey.ID, adminRaw)
+
+	body := b18ChatBody
+	rec := doReq(t, srv, http.MethodPost, "/v1/chat/completions", body, overrideRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("override key chat before restart = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := b18ServedContent(t, rec.Body.Bytes()); got != "served-by-second" {
+		t.Fatalf("served %q before restart, want the cheapest-strategy target", got)
+	}
+
+	// Restart: a brand-new server instance loads the persisted config
+	// file. No override is re-submitted; the stored value must speak for
+	// itself.
+	loaded, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("load persisted config: %v", err)
+	}
+	stored, ok := loaded.FindGatewayKey(overrideKey.ID)
+	if !ok || stored.RoutingOverrides["b18-model"] != "cheapest" {
+		t.Fatalf("persisted override did not survive reload: %+v", stored)
+	}
+
+	srv2 := newTestServer(t, eng,
+		WithConfig(loaded),
+		WithConfigPersist(func() error { return loaded.Save(path) }))
+
+	rec = doReq(t, srv2, http.MethodPost, "/v1/chat/completions", body, overrideRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("override key chat after restart = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := b18ServedContent(t, rec.Body.Bytes()); got != "served-by-second" {
+		t.Fatalf("override key served %q after restart, want the cheapest-strategy target", got)
+	}
+
+	rec = doReq(t, srv2, http.MethodPost, "/v1/chat/completions", body, plainRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain key chat after restart = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := b18ServedContent(t, rec.Body.Bytes()); got != "served-by-first" {
+		t.Fatalf("plain key served %q after restart, want the unchanged priority target", got)
+	}
+}
+
+// TestB18KeyRoutingOverrideCallSitePresent is the call-site guard. It
+// parses every production request surface and requires each one to call
+// the per-key enforcement helper. Neutralising any one call site makes
+// this test fail even when the helper and its unit tests still exist.
+func TestB18KeyRoutingOverrideCallSitePresent(t *testing.T) {
+	sites := []struct {
+		file, funcName string
+	}{
+		{"server.go", "handleChatCompletions"},
+		{"server.go", "handleWebSocketChat"},
+		{"responses.go", "handleResponses"},
+		{"gemini_native.go", "geminiGenerate"},
+		{"legacy_completions.go", "handleLegacyCompletions"},
+		{"batches.go", "runBatchWorker"},
+	}
+
+	for _, site := range sites {
+		t.Run(site.funcName, func(t *testing.T) {
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, site.file, nil, 0)
+			if err != nil {
+				t.Fatalf("parse %s: %v", site.file, err)
+			}
+
+			var handler *ast.FuncDecl
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if ok && fn.Name.Name == site.funcName {
+					handler = fn
+					break
+				}
+			}
+			if handler == nil {
+				t.Fatalf("%s not found in %s", site.funcName, site.file)
+			}
+
+			called := false
+			ast.Inspect(handler.Body, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "applyKeyRoutingOverrides" {
+					called = true
+					return false
+				}
+				return true
+			})
+			if !called {
+				t.Fatalf("%s.%s does not call applyKeyRoutingOverrides; per-key routing overrides would not be enforced on this surface", site.file, site.funcName)
+			}
+		})
 	}
 }
 

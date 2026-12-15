@@ -362,6 +362,9 @@ func (s *Server) handleLegacyCompletions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	req.CallerID = s.callerKeyID(r)
+	// Per-key routing overrides (B18): the authenticated key's stored
+	// model-to-strategy override applies to this legacy request.
+	s.applyKeyRoutingOverrides(&req)
 	req.CacheControls = parseCacheControls(r)
 	// Guardrails run on the prompt BEFORE any provider is
 	// dialled; a blocked request makes zero provider calls.
