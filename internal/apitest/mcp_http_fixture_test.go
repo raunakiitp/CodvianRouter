@@ -376,7 +376,7 @@ type mcpHTTPRecordSpec struct {
 	setup []string
 }
 
-// mcpHTTPToolNames is the full 122-tool surface in Tools() order:
+// mcpHTTPToolNames is the full 124-tool surface in Tools() order:
 // the 3 built-ins first, then the registered tools alphabetically.
 // The tools-list fixture pins every name by index (audit F2); the
 // stdio harness reuses this list via mcpAllToolNamePins so the two
@@ -404,7 +404,7 @@ var mcpHTTPToolNames = []string{
 	"kb_page_read", "kb_search", "list_combos",
 	"memory_add", "memory_clear", "memory_search",
 	"org_reporting", "pick_fastest_model", "plugin_adapters",
-	"plugin_errors", "plugin_get", "plugin_health",
+	"plugin_disable", "plugin_enable", "plugin_errors", "plugin_get", "plugin_health",
 	"plugin_hook_counts", "plugin_list", "plugin_recent",
 	"plugin_summary", "pool_get", "pool_key_usage",
 	"pool_list", "pool_saturation", "pricing_sync",
@@ -631,8 +631,8 @@ func mcpHTTPRecordSpecs() []mcpHTTPRecordSpec {
 		{
 			name: "tools-call-heartbeat", method: "tools/call", shape: "plain", key: "read",
 			request: `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"heartbeat","arguments":{}}}`,
-			assert:  ok(27, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(122), "result.structuredContent.uptime_seconds": nil, "result.structuredContent.audit_log": "enabled"}, "result.content", "result.structuredContent"),
-			notes:   "heartbeat with the mcp:read:status key: live snapshot — protocol 2025-03-26, all 122 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
+			assert:  ok(27, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(124), "result.structuredContent.uptime_seconds": nil, "result.structuredContent.audit_log": "enabled"}, "result.content", "result.structuredContent"),
+			notes:   "heartbeat with the mcp:read:status key: live snapshot — protocol 2025-03-26, all 124 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
 		},
 		{
 			name: "tools-call-tool-search", method: "tools/call", shape: "plain", key: "read",

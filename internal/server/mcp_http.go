@@ -541,7 +541,6 @@ func (st *mcpHTTPState) mcpServer() *mcp.Server {
 	if s.cfg != nil && s.cfg.DataDir != "" {
 		ms.WithGameStore(mcp.NewGameStore(filepath.Join(s.cfg.DataDir, "gamification.json")))
 		ms.WithCorpusIndex(mcp.NewCorpusIndex(filepath.Join(s.cfg.DataDir, "corpus-index.json")))
-		ms.WithAgentSkillStore(mcp.NewAgentSkillStore(filepath.Join(s.cfg.DataDir, "agent-skills.json")))
 	}
 	ms.WithVaultIndex(mcp.NewVaultIndex(os.Getenv("CODVIAN_VAULT_ROOT")))
 	ms.WithProxyPool(mcp.NewProxyPool(os.Getenv("CODVIAN_PROXY_ENDPOINTS")))
@@ -1149,6 +1148,13 @@ type serverMCPSource struct {
 	// session, where ActiveCombo/SetActiveCombo fall back to
 	// the process-wide st.activeCombo.
 	combo mcp.ComboState
+	// agentSkills is the one cached AgentSkillStore instance for
+	// this process. Created lazily on first access so concurrent
+	// calls share a single store and the register race (two stores
+	// loading/saving the same file independently) cannot lose
+	// writes.
+	agentSkills     *mcp.AgentSkillStore
+	agentSkillsOnce sync.Once
 }
 
 // WithContext implements mcp.ContextSource: it returns a copy of
@@ -2860,6 +2866,22 @@ func (x *serverMCPSource) MCPPluginStats() []plugins.PluginStats {
 	return x.srv.plugins.Snapshot()
 }
 
+// PluginEnable enables a registered plugin in the live registry.
+func (x *serverMCPSource) PluginEnable(name string) error {
+	if x.srv.plugins == nil {
+		return fmt.Errorf("plugins: no plugin registry wired in this serve process")
+	}
+	return x.srv.plugins.Enable(name)
+}
+
+// PluginDisable disables a registered plugin in the live registry.
+func (x *serverMCPSource) PluginDisable(name string) error {
+	if x.srv.plugins == nil {
+		return fmt.Errorf("plugins: no plugin registry wired in this serve process")
+	}
+	return x.srv.plugins.Disable(name)
+}
+
 // MCPCCRStore returns this process's lazy CCR marker store (nil when
 // there is no data dir or the open failed — the stdio transport has
 // none at all).
@@ -2874,10 +2896,15 @@ func (x *serverMCPSource) MCPStrategyKnown(name string) bool {
 }
 
 // MCPAgentSkillStore returns this process's agent-skill store, wired
-// from the data dir under <data-dir>/mcp/agent-skills.json.
+// from the data dir under <data-dir>/mcp/agent-skills.json. One
+// cached instance serves every call so concurrent register calls
+// share a single store and cannot lose writes to the register race.
 func (x *serverMCPSource) MCPAgentSkillStore() *mcp.AgentSkillStore {
 	if x.srv.cfg == nil || x.srv.cfg.DataDir == "" {
 		return nil
 	}
-	return mcp.NewAgentSkillStore(filepath.Join(x.srv.cfg.DataDir, "mcp", "agent-skills.json"))
+	x.agentSkillsOnce.Do(func() {
+		x.agentSkills = mcp.NewAgentSkillStore(filepath.Join(x.srv.cfg.DataDir, "mcp", "agent-skills.json"))
+	})
+	return x.agentSkills
 }

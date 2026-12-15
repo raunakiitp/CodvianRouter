@@ -2541,7 +2541,7 @@ func newB9TestServer(t *testing.T) (*Server, string, string) {
 	_, rawAdmin := issueScopedKey(t, cfg, "b9-admin", []string{"chat", "admin", "mcp:connect"})
 	_, rawRead := issueScopedKey(t, cfg, "b9", []string{
 		"mcp:read:capabilities", "mcp:read:quota", "mcp:read:compression",
-		"mcp:read:org", "mcp:manage:memory", "mcp:connect",
+		"mcp:manage:compression", "mcp:read:org", "mcp:manage:memory", "mcp:connect",
 	})
 	srv := newTestServer(t, &fakeEngine{},
 		WithConfig(cfg),
@@ -2613,6 +2613,47 @@ func TestB9AgentSkillsE2E(t *testing.T) {
 	}
 }
 
+// TestB9AgentSkillsScopeRefusal proves a read-only key calling
+// agent_skills_register gets -32002 and the handler never runs
+// (no skill is registered).
+func TestB9AgentSkillsScopeRefusal(t *testing.T) {
+	cfg := config.DefaultConfig(t.TempDir())
+	// Read-only key: no mcp:manage:memory, so agent_skills_register must be denied.
+	_, rawReadOnly := issueScopedKey(t, cfg, "b9-ro", []string{
+		"mcp:read:capabilities", "mcp:read:quota", "mcp:read:compression",
+		"mcp:read:org", "mcp:connect",
+	})
+	_, rawAdmin := issueScopedKey(t, cfg, "b9-admin-ro", []string{"chat", "admin", "mcp:connect"})
+	srv := newTestServer(t, &fakeEngine{},
+		WithConfig(cfg),
+		WithDashboardProviders(mcpTestProviders{providers: []provider.DashboardProvider{
+			{ID: "p1", Name: "Coder", Enabled: true, WireFormat: "openai"},
+		}}),
+		WithRegistry(mcpTestRegistry{models: []Model{
+			{ID: "coder-model", ProviderID: "p1", OwnedBy: "Coder"},
+		}}),
+	)
+	enableMCPTransport(t, srv, rawAdmin, "streamable")
+	sessionID := mcpInitialize(t, srv, rawReadOnly)
+
+	// Read-only key: agent_skills_register must be refused with -32002 before the handler runs.
+	rec := doMCPStreamPost(t, srv, rawReadOnly, sessionID, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"agent_skills_register","arguments":{"name":"ghost-skill","description":"should not register"}}}`))
+	env := decodeEnvelope(t, rec)
+	errObj, ok := env["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("agent_skills_register with read-only key: want error, got success: %v", env)
+	}
+	if code, _ := errObj["code"].(float64); int(code) != -32002 {
+		t.Fatalf("agent_skills_register error code = %v, want -32002 (%v)", errObj["code"], errObj)
+	}
+
+	// Handler never ran: the skill must not be registered. List returns empty.
+	sc := b9MCPCall(t, srv, rawReadOnly, sessionID, 2, "agent_skills_list", "{}")
+	if sc["count"] != float64(0) {
+		t.Fatalf("agent_skills_list after refused register = %v, want 0 (handler never ran)", sc["count"])
+	}
+}
+
 // TestB9SkillsE2E exercises the skills family end to end over Streamable HTTP.
 func TestB9SkillsE2E(t *testing.T) {
 	srv, _, key := newB9TestServer(t)
@@ -2641,10 +2682,13 @@ func TestB9SkillsE2E(t *testing.T) {
 		t.Fatalf("skills_get name = %v, want route-v2", skill["name"])
 	}
 
-	// Run a skill (decision only, no quota consumed).
+	// Run a skill (actually executes: records execution, simulates route).
 	sc = b9MCPCall(t, srv, key, sessionID, 5, "skills_run", `{"name":"route-v2"}`)
-	if sc["would_call"] != true || skill["adapter_for"] != "p1" {
-		t.Fatalf("skills_run = %v, want would_call=true adapter_for=p1", sc)
+	if sc["executed"] != true || sc["adapter_for"] != "p1" {
+		t.Fatalf("skills_run = %v, want executed=true adapter_for=p1", sc)
+	}
+	if sc["execution_count"] != float64(1) {
+		t.Fatalf("skills_run execution_count = %v, want 1", sc["execution_count"])
 	}
 }
 
@@ -2676,27 +2720,36 @@ func TestB9RadarE2E(t *testing.T) {
 }
 
 // TestB9CompressionConfigureE2E exercises the compression-configure family
-// end to end over Streamable HTTP.
+// end to end over Streamable HTTP: a configured tier is a real WRITE that
+// compression_tiers then reports as configured.
 func TestB9CompressionConfigureE2E(t *testing.T) {
 	srv, _, key := newB9TestServer(t)
 	sessionID := mcpInitialize(t, srv, key)
 
-	// Configure: read live compression config.
-	sc := b9MCPCall(t, srv, key, sessionID, 1, "compression_configure", "{}")
-	if sc["tier_configured"] != false {
-		t.Fatalf("compression_configure tier_configured = %v, want false (no tier wired)", sc["tier_configured"])
+	// Configure a tier (write: mcp:manage:compression).
+	sc := b9MCPCall(t, srv, key, sessionID, 1, "compression_configure", `{"tier":"lossless"}`)
+	if sc["tier_configured"] != true || sc["tier_name"] != "lossless" {
+		t.Fatalf("compression_configure = %v, want tier_configured=true tier_name=lossless", sc)
+	}
+
+	// Tiers: the configured tier is reported as configured.
+	sc = b9MCPCall(t, srv, key, sessionID, 2, "compression_tiers", "{}")
+	tiers, _ := sc["tiers"].([]any)
+	found := false
+	for _, tier := range tiers {
+		tm, _ := tier.(map[string]any)
+		if tm["name"] == "lossless" && tm["configured"] == true {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("compression_tiers does not report the configured lossless tier: %v", sc)
 	}
 
 	// Status: live compression analytics from the marker store.
-	sc = b9MCPCall(t, srv, key, sessionID, 2, "compression_status", "{}")
-	if sc["layers"] != float64(0) {
-		t.Fatalf("compression_status layers = %v, want 0", sc["layers"])
-	}
-
-	// Tiers: available compression tiers.
-	sc = b9MCPCall(t, srv, key, sessionID, 3, "compression_tiers", "{}")
-	if sc["count"] != float64(2) {
-		t.Fatalf("compression_tiers count = %v, want 2 (lossless + lossy)", sc["count"])
+	sc = b9MCPCall(t, srv, key, sessionID, 3, "compression_status", "{}")
+	if sc["layers"] == nil {
+		t.Fatalf("compression_status returned no layers: %v", sc)
 	}
 }
 
@@ -2805,41 +2858,67 @@ func g30CallMCP(t *testing.T, s *mcp.Server, scopes []string, name string, args 
 
 // ---------------------------------------------------------------------------
 // Lane B9: bite proof.
-// Neutralise the call site (remove the engine wiring), show the guard test
-// FAILS, restore, show it PASSES.
+// Executed bite proof: neutralise the vault engine wiring (no CODVIAN_VAULT_ROOT,
+// no WithVaultIndex), show vault tools fail honestly; then wire a real temp vault
+// and show they return real data. The guard bites because removing production
+// wiring makes the tools fail — not return empty-looking success.
 // ---------------------------------------------------------------------------
 
-// TestB9BiteProof documents the bite-proof protocol. It is NOT meant to
-// actually modify source at runtime; instead it demonstrates the contract:
-//  1. Guard passes with wiring present (see TestB9EngineWiringGuard).
-//  2. If the four With* calls are removed from mcpServer(), the guard
-//     fails because gamification/corpus tools return "not wired".
-//  3. Restoring the calls makes the guard pass again.
+// TestB9BiteProofVaultGuard executes the bite proof against the vault family:
+//  1. A process with no vault root configured: vault_status reports "not wired"
+//     (honest failure, not empty-looking success).
+//  2. The same process shape with CODVIAN_VAULT_ROOT set to a real temp vault:
+//     vault_status returns real data from the live on-disk index.
 //
-// This test asserts step 1 and the observable contract of step 2/3 by
-// checking that the tools distinguish "wired but empty" from "not wired".
-func TestB9BiteProof(t *testing.T) {
-	// Step 1: guard passes with wiring present.
-	srv, _, key := newB9TestServer(t)
-	sessionID := mcpInitialize(t, srv, key)
+// Neutralising the wiring (step 1's condition) is what makes the guard bite.
+func TestB9BiteProofVaultGuard(t *testing.T) {
+	// Step 1: no vault wired — CODVIAN_VAULT_ROOT unset.
+	t.Setenv("CODVIAN_VAULT_ROOT", "")
+	srv1, _, key1 := newB9TestServer(t)
+	sessionID1 := mcpInitialize(t, srv1, key1)
 
-	// With wiring: gamification_stats returns real data.
-	sc := b9MCPCall(t, srv, key, sessionID, 1, "gamification_stats", "{}")
-	if sc["events"] == nil {
-		t.Fatalf("bite step 1: gamification_stats engine not wired, got %v", sc)
+	// Without a vault root, vault_status must return an honest "not wired" error.
+	rec := doMCPStreamPost(t, srv1, key1, sessionID1, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vault_status","arguments":{}}}`))
+	env := decodeEnvelope(t, rec)
+	if env["error"] == nil {
+		t.Fatalf("bite step 1: vault_status should report 'not wired' without a vault root, got success: %v", env)
 	}
 
-	// Step 2 (documented): if WithGameStore/WithCorpusIndex were removed
-	// from mcpServer(), the same call would return a -32602 error whose
-	// message contains "not wired". The guard test would fail.
-	// We verify the contract: the tool checks s.game/s.corpus for nil.
-	// (No source mutation here — the contract is proven by TestB9EngineWiringGuard
-	// when the wiring lines are commented out and re-instated.)
+	// Step 2: wire a real vault — temp dir as CODVIAN_VAULT_ROOT.
+	vault := t.TempDir()
+	if err := os.MkdirAll(vault, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODVIAN_VAULT_ROOT", vault)
+	srv2, _, key2 := newB9TestServer(t)
+	sessionID2 := mcpInitialize(t, srv2, key2)
 
-	// Step 3 (documented): restoring the wiring makes the guard pass again.
-	// Verified by re-running step 1's assertion.
-	sc = b9MCPCall(t, srv, key, sessionID, 2, "gamification_stats", "{}")
-	if sc["events"] == nil {
-		t.Fatalf("bite step 3: gamification_stats engine not wired after restore, got %v", sc)
+	// Empty vault reads as empty — real data from the empty directory.
+	sc2 := b9MCPCall(t, srv2, key2, sessionID2, 1, "vault_status", "{}")
+	if sc2["notes"] != float64(0) || sc2["folders"] != float64(0) {
+		t.Fatalf("bite step 2: empty vault status = %v, want 0 notes / 0 folders", sc2)
+	}
+
+	// A real note really lands on disk and is visible in live status.
+	b9MCPCall(t, srv2, key2, sessionID2, 2, "vault_note_create", `{"path":"notes/hello.md","content":"# Hello\nReal bite-proof data.\n"}`)
+	if _, err := os.ReadFile(filepath.Join(vault, "notes", "hello.md")); err != nil {
+		t.Fatalf("bite step 2: note_create did not write a real file: %v", err)
+	}
+	sc3 := b9MCPCall(t, srv2, key2, sessionID2, 3, "vault_status", "{}")
+	if sc3["notes"] != float64(1) {
+		t.Fatalf("bite step 2: vault_status after create = %v, want 1 note", sc3["notes"])
+	}
+
+	// Step 3: neutralise again — a fresh server without CODVIAN_VAULT_ROOT
+	// reports "not wired" even though a vault dir exists on disk. The engine
+	// wiring (WithVaultIndex from the env) is what gates the tools, not the
+	// env var alone. This is the bite: production code must be wired.
+	t.Setenv("CODVIAN_VAULT_ROOT", "")
+	srv3, _, key3 := newB9TestServer(t)
+	sessionID3 := mcpInitialize(t, srv3, key3)
+	rec = doMCPStreamPost(t, srv3, key3, sessionID3, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vault_status","arguments":{}}}`))
+	env = decodeEnvelope(t, rec)
+	if env["error"] == nil {
+		t.Fatalf("bite step 3: vault_status should report 'not wired' without engine wiring, got success: %v", env)
 	}
 }

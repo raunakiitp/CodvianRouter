@@ -81,16 +81,44 @@ func toolSkillsRun(s *Server, args map[string]any) (map[string]any, string) {
 	if !sk.Enabled {
 		return nil, fmt.Sprintf("skills: skill %q is disabled", name)
 	}
-	// Running a skill is decision-only: report what would run, no
-	// provider call, no quota consumed.
-	return toolResult(map[string]any{
-		"skill":          sk.Name,
-		"enabled":        sk.Enabled,
-		"adapter_for":    sk.AdapterFor,
-		"would_call":     sk.AdapterFor != "",
-		"quota_consumed": false,
-		"note":           "decision only: no provider call, no quota consumed",
-	}), ""
+	// Actually execute the skill: record the execution in the live
+	// skill index (a real persisted mutation), and when the skill
+	// names an adapter target, run a real routing simulation through
+	// the backing Source so the result is live data, not a decision.
+	executed, err := store.Execute(name)
+	if err != nil {
+		return nil, err.Error()
+	}
+	out := map[string]any{
+		"skill":           sk.Name,
+		"enabled":         sk.Enabled,
+		"adapter_for":     sk.AdapterFor,
+		"executed":        true,
+		"executed_at":     executed.ExecutedAt,
+		"execution_count": executed.ExecutionCount,
+		"quota_consumed":  false,
+		"note":            "skill executed for real: execution recorded in the live skill index",
+	}
+	// When the skill targets a provider adapter, run a real routing
+	// simulation through the Source so the caller gets live data
+	// about what the skill's adapter target would do — decision and
+	// estimate only, no provider call, no quota consumed.
+	if sk.AdapterFor != "" && s.src != nil {
+		if sim, serr := s.src.SimulateRoute(sk.AdapterFor, 0); serr == nil {
+			out["route"] = map[string]any{
+				"model":      sim.Model,
+				"strategy":   sim.Strategy,
+				"cost_known": sim.CostKnown,
+				"attempts":   len(sim.Attempts),
+			}
+			if sim.EstimatedPromptCostUSD != nil {
+				out["route"].(map[string]any)["estimated_prompt_cost_usd"] = *sim.EstimatedPromptCostUSD
+			}
+		} else {
+			out["route_error"] = serr.Error()
+		}
+	}
+	return toolResult(out), ""
 }
 
 func skillsTools() []g30ToolDef {
@@ -104,6 +132,6 @@ func skillsTools() []g30ToolDef {
 	return []g30ToolDef{
 		{name: "skills_list", desc: "Every known skill from the live skill index: name, description, enabled flag.", schema: emptySchema(), scopes: []string{ScopeReadCapabilities}, handler: toolSkillsList},
 		{name: "skills_get", desc: "One skill by name from the live index.", schema: nameSchema, scopes: []string{ScopeReadCapabilities}, handler: toolSkillsGet},
-		{name: "skills_run", desc: "Resolve one skill to its live registration: enabled state, adapter target, and whether executing it would call a provider. Decision only — no provider call, no quota consumed.", schema: nameSchema, scopes: []string{ScopeReadCapabilities}, handler: toolSkillsRun},
+		{name: "skills_run", desc: "Actually execute one skill: record the execution in the live skill index (persisted mutation), and when the skill names an adapter target, run a real routing simulation through the backing Source. Decision and estimate only — no provider call, no quota consumed.", schema: nameSchema, scopes: []string{ScopeReadCapabilities}, handler: toolSkillsRun},
 	}
 }

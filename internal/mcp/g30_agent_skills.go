@@ -25,6 +25,10 @@ type AgentSkill struct {
 	Enabled      bool     `json:"enabled"`
 	AdapterFor   string   `json:"adapter_for,omitempty"`
 	RegisteredAt string   `json:"registered_at,omitempty"`
+	// ExecutedAt is the last time the skill was executed via skills_run,
+	// empty when the skill has never been run.
+	ExecutedAt     string `json:"executed_at,omitempty"`
+	ExecutionCount int    `json:"execution_count,omitempty"`
 }
 
 // AgentSkillStore is the persisted skill index behind the
@@ -182,6 +186,28 @@ func (s *AgentSkillStore) Remove(name string) error {
 	}
 	delete(s.skills, name)
 	return s.saveLocked()
+}
+
+// Execute records one real execution of the skill: it increments the
+// execution count, stamps executed_at, and persists. Returns the
+// updated skill. This is the write half of skills_run — the skill
+// was actually run, not merely resolved.
+func (s *AgentSkillStore) Execute(name string) (*AgentSkill, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(); err != nil {
+		return nil, err
+	}
+	sk, ok := s.skills[name]
+	if !ok {
+		return nil, fmt.Errorf("agent-skills: no skill %q", name)
+	}
+	sk.ExecutionCount++
+	sk.ExecutedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := s.saveLocked(); err != nil {
+		return nil, err
+	}
+	return sk, nil
 }
 
 // --- agent-skills tool handlers ------------------------------------------

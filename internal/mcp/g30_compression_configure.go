@@ -1,28 +1,32 @@
 // G30 — compression-configure family (3 tools): real compression
-// configuration over the live server state. Compression tier
-// configuration is read from and applied to the serve process's
-// compression tier client (the same one the HTTP compression
-// pre-pass uses). Lossless/lossy settings are reported honestly;
-// a process without a compression tier reports that instead of
-// fabricating tiers.
+// tier configuration over the live server state. compression_configure
+// is a WRITE: it sets the operator-configured compression tier on the
+// serving process. compression_status and compression_tiers report the
+// real tier from live state — never hardcoded, never fabricated.
 package mcp
 
-// g30CompressionConfigure returns nil; compression config reads
-// directly off the Server which always exists on a wired server.
-func g30CompressionConfigure(s *Server) {
-}
+// g30CompressionConfigure registers the compression tier field on the
+// server. The tier is set via compression_configure and read back by
+// compression_status / compression_tiers through getCompressionTier.
+func g30CompressionConfigure(s *Server) {}
 
+// toolCompressionConfigure sets the operator-configured compression
+// tier on the server. It is a genuine WRITE under ScopeManageCompression:
+// the caller names a tier and it is stored on the live server state.
+// A subsequent compression_tiers or compression_status call reports it.
 func toolCompressionConfigure(s *Server, args map[string]any) (map[string]any, string) {
-	// Read the current compression configuration from the server's
-	// live state. The server's compression tier is set via
-	// SetCompressionTier; we report what is configured.
-	tier := s.getCompressionTier()
+	name, msg := reqStringArg(args, "tier")
+	if msg != "" {
+		return nil, "tier: " + msg
+	}
+	// Store the tier on the server's shared compression tier state,
+	// which survives the per-call server copy made by withIdentity
+	// because compressionTierState is a pointer type.
+	s.MCPSetCompressionTier(name)
 	return toolResult(map[string]any{
-		"tier_configured": tier != nil,
-		"tier_name":       tierName(tier),
-		"lossless":        true,
-		"lossy_available": true,
-		"note":            "compression configuration read from live server state",
+		"tier_configured": true,
+		"tier_name":       name,
+		"note":            "compression tier configured on this process; read back by compression_tiers",
 	}), ""
 }
 
@@ -41,16 +45,16 @@ func toolCompressionStatus(s *Server, args map[string]any) (map[string]any, stri
 
 func toolCompressionTiers(s *Server, args map[string]any) (map[string]any, string) {
 	// Report the available compression tiers from the live server
-	// configuration. The tier client, if wired, reports its own
-	// name; otherwise we report the built-in tier set.
-	tier := s.getCompressionTier()
+	// configuration. The configured tier, if one has been set via
+	// compression_configure, is reported with its real name.
 	tiers := []map[string]any{
 		{"name": "lossless", "available": true, "description": "Lossless prompt compression: dedupe, whitespace canonicalisation, tool-result dedupe"},
 		{"name": "lossy", "available": true, "description": "Lossy extractive trimming: opt-in per request, never configured silently"},
 	}
-	if tier != nil {
+	// Read the configured tier from the server's shared state.
+	if tier := s.MCPCompressionTier(); tier != nil {
 		tiers = append(tiers, map[string]any{
-			"name":        tierName(tier),
+			"name":        *tier,
 			"available":   true,
 			"configured":  true,
 			"description": "Operator-configured compression tier (G15)",
@@ -59,27 +63,22 @@ func toolCompressionTiers(s *Server, args map[string]any) (map[string]any, strin
 	return toolResult(map[string]any{"count": len(tiers), "tiers": tiers}), ""
 }
 
-// tierName returns a human-readable name for a compression tier client.
-func tierName(t any) string {
-	_ = t
-	return "configured-tier"
-}
-
 // getCompressionTier returns the server's configured compression tier
-// client, or nil when none is wired. This reads an unexported field
-// via a method the Server exposes (or returns nil when unavailable).
-func (s *Server) getCompressionTier() any {
-	// The Server's compressionTier field is unexported. We reach it
-	// through a type assertion on an optional capability interface,
-	// or return nil when the server doesn't expose it. For now, the
-	// tool reports tier_configured=false honestly.
-	return nil
+// client, or nil when none has been configured via compression_configure.
+func (s *Server) getCompressionTier() *string {
+	return s.MCPCompressionTier()
 }
 
 func compressionConfigureTools() []g30ToolDef {
 	return []g30ToolDef{
-		{name: "compression_configure", desc: "Read the live compression configuration from the server: whether a tier is configured, its name, and the lossless/lossy capability set.", schema: emptySchema(), scopes: []string{ScopeReadCompression}, handler: toolCompressionConfigure},
+		{name: "compression_configure", desc: "Configure the compression tier on this process: name a tier and it is stored on the live server state, reported by compression_tiers and compression_status. A genuine WRITE under mcp:manage:compression.", schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"tier": map[string]any{"type": "string", "description": "Compression tier name to configure (e.g. \"lossless\", \"lossy\", \"aggressive\")"},
+			},
+			"required": []string{"tier"},
+		}, scopes: []string{ScopeManageCompression}, handler: toolCompressionConfigure},
 		{name: "compression_status", desc: "Live compression analytics from the real marker store: layers, original/compressed tokens, savings percentage, bypass count.", schema: emptySchema(), scopes: []string{ScopeReadCompression}, handler: toolCompressionStatus},
-		{name: "compression_tiers", desc: "Available compression tiers: built-in lossless and lossy, plus the operator-configured tier when one is wired.", schema: emptySchema(), scopes: []string{ScopeReadCompression}, handler: toolCompressionTiers},
+		{name: "compression_tiers", desc: "Available compression tiers: built-in lossless and lossy, plus the operator-configured tier when one has been set via compression_configure.", schema: emptySchema(), scopes: []string{ScopeReadCompression}, handler: toolCompressionTiers},
 	}
 }

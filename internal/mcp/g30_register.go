@@ -132,15 +132,3 @@ func (s *Server) WithProxyPool(p *ProxyPool) *Server {
 	s.proxypool = p
 	return s
 }
-
-// WithAgentSkillStore wires the agent-skill store into the server and
-// returns it, for chaining. Nil (the default) means the agent-skills
-// tools answer that no store is wired in this process.
-func (s *Server) WithAgentSkillStore(st *AgentSkillStore) *Server {
-	// The store is held on the Source via the optional
-	// AgentSkillStoreSource capability; the Server itself doesn't
-	// store it (tools read it through s.src). We keep the method
-	// for API symmetry with the other engine wiring options.
-	_ = st
-	return s
-}

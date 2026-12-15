@@ -393,13 +393,10 @@ type mcpSSERecordSpec struct {
 	notes   string
 }
 
-// mcpSSEToolNames is the full 110-tool surface in Tools() order:
+// mcpSSEToolNames is the full 112-tool surface in Tools() order:
 // the 3 built-ins first, then the registered tools alphabetically.
 // The tools-list fixture pins every name (the Streamable fixture
 // does the same).
-// mcpSSEToolNames is the full 110-tool surface in Tools() order:
-// the 3 built-ins first, then the registered tools alphabetically.
-// The tools-list fixture pins every name (audit F2).
 var mcpSSEToolNames = []string{
 	"router_status", "provider_list", "model_list",
 	"agent_skills_get", "agent_skills_list", "agent_skills_register",
@@ -419,7 +416,7 @@ var mcpSSEToolNames = []string{
 	"kb_page_read", "kb_search", "list_combos",
 	"memory_add", "memory_clear", "memory_search",
 	"org_reporting", "pick_fastest_model", "plugin_adapters",
-	"plugin_errors", "plugin_get", "plugin_health",
+	"plugin_disable", "plugin_enable", "plugin_errors", "plugin_get", "plugin_health",
 	"plugin_hook_counts", "plugin_list", "plugin_recent",
 	"plugin_summary", "pool_get", "pool_key_usage",
 	"pool_list", "pool_saturation", "pricing_sync",
@@ -489,7 +486,7 @@ func mcpSSERecordSpecs() []mcpSSERecordSpec {
 				MCPAssert: MCPAssert{ID: float64(2),
 					RequiredFields: []string{"result.tools"},
 					JSONPaths:      toolsListPaths,
-					JSONLengths:    map[string]int{"result.tools": 122}},
+					JSONLengths:    map[string]int{"result.tools": 124}},
 				HTTPStatus: 202,
 			},
 			notes: "tools/list over SSE announces all 122 tools (every name pinned, plus the count — a 25th tool fails even when every pinned name still matches); the list is unfiltered by caller scopes.",
@@ -580,8 +577,8 @@ func mcpSSERecordSpecs() []mcpSSERecordSpec {
 		{
 			name: "tools-call-heartbeat", method: "tools/call", key: "read",
 			request: `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"heartbeat","arguments":{}}}`,
-			assert:  ok(16, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(122), "result.structuredContent.audit_log": "enabled", "result.structuredContent.uptime_seconds": nil}, "result.content", "result.structuredContent"),
-			notes:   "heartbeat: live snapshot — protocol version, all 122 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
+			assert:  ok(16, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(124), "result.structuredContent.audit_log": "enabled", "result.structuredContent.uptime_seconds": nil}, "result.content", "result.structuredContent"),
+			notes:   "heartbeat: live snapshot — protocol version, all 124 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
 		},
 		{
 			name: "tools-call-list-combos", method: "tools/call", key: "router",

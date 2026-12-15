@@ -628,7 +628,7 @@ func TestG30SingleTools(t *testing.T) {
 	scopes := []string{ScopeReadQuota, ScopeReadCost, ScopeReadRouting, ScopeReadCapabilities}
 
 	snap := g30Result(t, s, scopes, "session_snapshot", nil)
-	if snap["server_name"] != ServerName || snap["tools_advertised"] != float64(122) {
+	if snap["server_name"] != ServerName || snap["tools_advertised"] != float64(124) {
 		t.Fatalf("session_snapshot = %v, want the live server facts", snap)
 	}
 	profile := g30Result(t, s, scopes, "resilience_profile", nil)

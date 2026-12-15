@@ -1516,8 +1516,8 @@ func mcpRecordSpecs() []mcpRecordSpec {
 			method:  "tools/call",
 			request: `{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"heartbeat","arguments":{}}}`,
 			assert: MCPAssert{ID: float64(20), RequiredFields: []string{"result.content", "result.structuredContent.tool_count"},
-				JSONPaths: map[string]any{"jsonrpc": "2.0", "result.structuredContent.uptime_seconds": float64(-1), "result.structuredContent.tool_count": float64(122), "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.audit_log": "disabled"}},
-			notes: "heartbeat: liveness snapshot — uptime -1 (no serving loop), 122 announced tools, protocol 2025-03-26, audit log disabled (not wired in the fixture server).",
+				JSONPaths: map[string]any{"jsonrpc": "2.0", "result.structuredContent.uptime_seconds": float64(-1), "result.structuredContent.tool_count": float64(124), "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.audit_log": "disabled"}},
+			notes: "heartbeat: liveness snapshot — uptime -1 (no serving loop), 124 announced tools, protocol 2025-03-26, audit log disabled (not wired in the fixture server).",
 		},
 		{
 			name:    "tools-call-tool-search",
