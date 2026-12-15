@@ -1,0 +1,33 @@
+# Codvian Router — deployment-layer smoke tests (lane d13 / task g66).
+#
+# Smoke-tests the Helm chart, the Kubernetes manifests, fly.toml and the
+# Nix flake. Each stage runs the real tool when available
+# (`helm template`, `kubectl --dry-run=client`, `flyctl config validate`,
+# `nix flake check`) and falls back to a syntax-and-shape test otherwise
+# (see scripts/check-deploy-smoke.sh). Pinned helm/kubectl are installed
+# so the real checks run on GitHub's runners; flyctl and nix are not
+# installed (no FLY_API_TOKEN / no systemd), so they shape-test here.
+
+name: deploy-smoke
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  deploy-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install helm (pinned v3.15.4)
+        run: |
+          if ! command -v helm >/dev/null 2>&1; then
+            curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 \
+              | bash -s -- --version v3.15.4
+          fi
+          helm version --short
+
+      - name: Deployment smoke tests
+        run: bash scripts/check-deploy-smoke.sh

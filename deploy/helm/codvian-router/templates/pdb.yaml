@@ -1,0 +1,11 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "codvian-router.fullname" . }}
+  labels:
+    {{- include "codvian-router.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "codvian-router.selectorLabels" . | nindent 6 }}

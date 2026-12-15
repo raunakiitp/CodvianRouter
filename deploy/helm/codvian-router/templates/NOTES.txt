@@ -1,0 +1,12 @@
+Codvian Router has been installed.
+
+Get the router URL by running these commands in the same shell:
+
+  export POD_NAME=$(kubectl get pods --namespace {{ .Release.Namespace }} -l "app.kubernetes.io/name={{ include "codvian-router.name" . }},app.kubernetes.io/instance={{ .Release.Name }}" -o jsonpath="{.items[0].metadata.name}")
+  kubectl port-forward --namespace {{ .Release.Namespace }} $POD_NAME 21080:21080
+
+The router is then reachable at http://127.0.0.1:21080/healthz.
+
+Uninstall with:
+
+  helm uninstall {{ .Release.Name }} -n {{ .Release.Namespace }}

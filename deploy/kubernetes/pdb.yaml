@@ -1,0 +1,14 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: codvian-router
+  namespace: codvian-router
+  labels:
+    app.kubernetes.io/name: codvian-router
+    app.kubernetes.io/instance: codvian-router
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: codvian-router
+      app.kubernetes.io/instance: codvian-router
