@@ -1,11 +1,23 @@
 # Codvian Router Helm chart values
-
-replicaCount: 2
+#
+# Image honesty: no image is pre-published to ghcr.io/raunakiitp/codvian-router.
+# Releases publish container images only on `v*.*.*` git tags — there is no
+# `ghcr.io/raunakiitp/codvian-router:0.1.0`. The chart therefore defaults to the
+# locally-built image `codvian-router:local` (build it with
+#   docker build -t codvian-router:local .
+#   docker save codvian-router:local | ...   # or `kind load docker-image`/`ctr import` for your cluster)
+# and pullPolicy IfNotPresent so a cluster node that already has the image uses it.
+# To deploy a release tag, set:
+#   --set image.repository=ghcr.io/raunakiitp/codvian-router
+#   --set image.tag=v0.1.0   (only after confirming that tag was published by the release workflow)
+#   --set image.pullPolicy=IfNotPresent
+#
+replicaCount: 1
 
 image:
-  repository: ghcr.io/raunakiitp/codvian-router
+  repository: codvian-router
   pullPolicy: IfNotPresent
-  tag: "0.1.0"
+  tag: "local"
 
 imagePullSecrets: []
 nameOverride: ""
@@ -18,24 +30,25 @@ serviceAccount:
 
 podAnnotations: {}
 
-podSecurityContext: {}
-  # fsGroup: 2000
+podSecurityContext:
+  # The distroless image runs as nonroot (uid/gid 65532). fsGroup makes the
+  # persisted volume writable by that user so `init` and `serve` can create
+  # the config and ledger on the volume.
+  fsGroup: 65532
+  runAsGroup: 65532
 
-securityContext: {}
-  # capabilities:
-  #   drop:
-  #   - ALL
-  # runAsNonRoot: true
-  # runAsUser: 65532
+securityContext:
+  runAsUser: 65532
+  runAsGroup: 65532
 
 service:
   type: ClusterIP
-  port: 21080
-  targetPort: 21080
+  port: 20128
+  targetPort: 20128
   annotations: {}
 
 ingress:
-  enabled: false
+  enabled: true
   className: ""
   annotations: {}
     # kubernetes.io/ingress.class: nginx
@@ -66,8 +79,21 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
+# Persistence: state must survive pod restarts. One PVC holds both the data
+# dir (ledger + vault master secret) and the config dir (gateway key created
+# by `init`) under /home/nonroot. Turn off only for ephemeral review stacks.
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""   # empty = the cluster's default StorageClass
+  # mounted at /home/nonroot, which covers both
+  # /home/nonroot/.local/share/codvian-router and /home/nonroot/.config/codvian-router
+
 env:
   CODVIAN_WEBEXEC_NO_SANDBOX: "1"
+  # HOME is set explicitly in the deployment template (init + serve resolve
+  # $HOME/.config and $HOME/.local/share into the persisted volume). Do not
+  # add it here: that would duplicate the env var.
 
 livenessProbe:
   httpGet:
