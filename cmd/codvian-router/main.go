@@ -7001,8 +7001,8 @@ func runInit(opts options) int {
 		return 1
 	}
 	if _, err := os.Stat(path); err == nil {
-		fmt.Fprintf(os.Stderr, "codvian-router: config already exists at %s (delete it first if you really want to start over)\n", path)
-		return 1
+		fmt.Fprintf(os.Stderr, "codvian-router: config already exists at %s; reusing it (the gateway key created by the first `init` run stays valid)\n", path)
+		return 0
 	} else if !os.IsNotExist(err) {
 		fmt.Fprintf(os.Stderr, "codvian-router: cannot check %s: %v\n", path, err)
 		return 1

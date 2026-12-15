@@ -1,7 +1,7 @@
 {
   description = "Codvian Router — Go toolchain, package and dev shell for the router service";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs = { self, nixpkgs }:
     let
@@ -19,13 +19,20 @@
         src = ./.;
         nativeBuildInputs = [ ];
         CGO_ENABLED = "0";
-        # go.sum pins the module graph; `nix-build` fetches the modules
-        # and reports the correct output hash if this is ever set.
+        # go.mod: `go 1.26.0` with `toolchain go1.27.5` — build with Go 1.27
+        # so the go directive and the pinned toolchain agree.
+        go = pkgs.go_1_27;
+        # go.sum pins the module graph; `nix build` downloads the modules and
+        # verifies vendorHash. The first run fails with a hash mismatch and
+        # prints the correct vendorHash — paste it here (replacing
+        # pkgs.lib.fakeSha256). A flake whose build has not produced this
+        # hash does not build.
+        vendorHash = pkgs.lib.fakeSha256;
       };
 
       devShells.${system}.default = pkgs.mkShell {
         name = "codvian-router-dev";
-        buildInputs = with pkgs; [ go ];
+        buildInputs = with pkgs; [ go_1_27 ];
         shellHook = ''
           export CODVIAN_WEBEXEC_NO_SANDBOX=1
         '';

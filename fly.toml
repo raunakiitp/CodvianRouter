@@ -3,6 +3,11 @@
 # Smoke-tested in CI with `flyctl config validate -c fly.toml --strict`
 # when a Fly API token is present; otherwise parsed with tomllib and
 # shape-checked (required keys: app, build, http_service).
+#
+# The router binds 127.0.0.1:20128 by default; Fly delivers traffic to the
+# container's eth0 address, so the listener and the published port must both
+# be 20128 (the binary's default). No `--listen` flag is needed on Fly: the
+# platform maps the listener directly.
 
 app = "codvian-router"
 primary_region = "sea"
@@ -14,7 +19,7 @@ primary_region = "sea"
   CODVIAN_WEBEXEC_NO_SANDBOX = "1"
 
 [http_service]
-  internal_port = 21080
+  internal_port = 20128
   force_https = true
   auto_stop_machines = true
   auto_start_machines = true
@@ -25,6 +30,9 @@ primary_region = "sea"
     timeout = 2000
     path = "/healthz"
 
+# /metrics is served by the same HTTP server the binary boots on
+# (cmd/codvian-router: serve), so the Fly metrics port is the same port:
+# 20128. A metrics port the binary does not listen on would never scrape.
 [metrics]
-  port = 9100
+  port = 20128
   path = "/metrics"
