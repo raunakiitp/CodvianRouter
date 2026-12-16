@@ -131,17 +131,25 @@ type responseOutputText struct {
 }
 
 // responseOutputItem is one item of a response's output array: a
-// message item (the assistant's text turn) or a function_call
-// item (one tool call).
+// message item (the assistant's text turn), a reasoning item,
+// or a tool call item (function_call or custom_tool_call).
 type responseOutputItem struct {
-	Type      string               `json:"type"`
-	ID        string               `json:"id"`
-	Status    string               `json:"status,omitempty"`
-	Role      string               `json:"role,omitempty"`
-	Content   []responseOutputText `json:"content,omitempty"`
-	CallID    string               `json:"call_id,omitempty"`
-	Name      string               `json:"name,omitempty"`
-	Arguments string               `json:"arguments,omitempty"`
+	Type      string                  `json:"type"`
+	ID        string                  `json:"id"`
+	Status    string                  `json:"status,omitempty"`
+	Role      string                  `json:"role,omitempty"`
+	Content   []responseOutputText    `json:"content,omitempty"`
+	CallID    string                  `json:"call_id,omitempty"`
+	Name      string                  `json:"name,omitempty"`
+	Arguments string                  `json:"arguments,omitempty"`
+	Input     string                  `json:"input,omitempty"`
+	Summary   []responseOutputSummary `json:"summary,omitempty"`
+}
+
+// responseOutputSummary is one summary entry for a reasoning item.
+type responseOutputSummary struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
 }
 
 // responseUsage is the Responses usage block. CachedTokens and
@@ -1607,14 +1615,32 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		}
 		return nil
 	}
+	writeEventNow := func(eventType string, payload any) error {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		return writeSSENow("event: " + eventType + "\ndata: " + string(b) + "\n\n")
+	}
+	// Sequence number for streamed events (OpenAI Responses spec):
+	// every event carries a monotonically increasing sequence_number.
+	var seq int
 	writeEvent := func(eventType string, payload any) error {
+		seq++
+		if m, ok := payload.(map[string]any); ok {
+			m["sequence_number"] = seq
+		}
 		b, err := json.Marshal(payload)
 		if err != nil {
 			return err
 		}
 		return writeSSE("event: " + eventType + "\ndata: " + string(b) + "\n\n")
 	}
-	writeEventNow := func(eventType string, payload any) error {
+	writeEventNow = func(eventType string, payload any) error {
+		seq++
+		if m, ok := payload.(map[string]any); ok {
+			m["sequence_number"] = seq
+		}
 		b, err := json.Marshal(payload)
 		if err != nil {
 			return err
@@ -1656,28 +1682,20 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 
 	var full strings.Builder
 	var toolCalls []provider.ToolCall
-	// Per-index function-call tracking for argument deltas: the
-	// output-item id minted on first sight, plus the call id and
-	// name from that first delta, and the output_index the item
-	// was added at (the message item is 0; function calls follow
-	// in first-sight order).
-	fcItemID := map[int]string{}
-	fcCallID := map[int]string{}
-	fcName := map[int]string{}
-	fcArgs := map[int]*strings.Builder{}
-	fcOutputIndex := map[int]int{}
-	outputIndex := 0 // message item is 0; function calls follow
+	// streamOutputItem tracks one output item through the stream,
+	// holding its final state for the completed object and done events.
+	type streamOutputItem struct {
+		item        *responseOutputItem
+		outputIdx   int
+		toolIdx     int // provider tool call index (for tool items)
+		isReasoning bool
+	}
+	// items indexed by output index (message=0, reasoning=1, tools follow).
+	// We append on first sight so indices are sequential.
+	var items []*streamOutputItem
 	itemAdded := false
-	// Reasoning item lifecycle: opened with response.output_item.added
-	// (type "reasoning") on the first reasoning summary delta, one
-	// response.reasoning_summary_text.delta per fragment, then
-	// response.reasoning_summary_text.done + response.output_item.done
-	// when the stream ends. Reasoning is never folded into full text.
-	var (
-		reasoningAdded  bool
-		reasoningItemID string
-		reasoningIdx    int
-	)
+	// Reasoning text accumulator.
+	var reasoningText strings.Builder
 	decisionSet := false
 
 	// Stream redaction (B3-26 / :798): the Responses stream
@@ -1715,6 +1733,15 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		}
 		if !itemAdded {
 			itemAdded = true
+			// Create and track message item at output index 0.
+			msgItem := &responseOutputItem{
+				Type:    "message",
+				ID:      msgID,
+				Status:  "in_progress",
+				Role:    "assistant",
+				Content: []responseOutputText{},
+			}
+			items = append(items, &streamOutputItem{item: msgItem, outputIdx: 0})
 			if err := writeEvent("response.created", map[string]any{
 				"type": "response.created", "response": createdObj,
 			}); err != nil {
@@ -1722,10 +1749,7 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 			}
 			if err := writeEvent("response.output_item.added", map[string]any{
 				"type": "response.output_item.added", "output_index": 0,
-				"item": map[string]any{
-					"type": "message", "id": msgID, "status": "in_progress",
-					"role": "assistant", "content": []any{},
-				},
+				"item": msgItem,
 			}); err != nil {
 				return err
 			}
@@ -1739,28 +1763,36 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		// fragment, response.reasoning_summary_text.done and
 		// response.output_item.done when the stream ends.
 		if chunk.Reasoning != "" {
-			if !reasoningAdded {
-				reasoningAdded = true
-				outputIndex++
-				reasoningIdx = outputIndex
-				reasoningItemID = newFunctionCallID()
+			// Find or create reasoning item.
+			var reasoningWrapper *streamOutputItem
+			for _, it := range items {
+				if it.isReasoning {
+					reasoningWrapper = it
+					break
+				}
+			}
+			if reasoningWrapper == nil {
+				reasoningItem := &responseOutputItem{
+					Type:    "reasoning",
+					ID:      newFunctionCallID(),
+					Status:  "in_progress",
+					Summary: []responseOutputSummary{},
+				}
+				reasoningWrapper = &streamOutputItem{item: reasoningItem, outputIdx: len(items), isReasoning: true}
+				items = append(items, reasoningWrapper)
 				if err := writeEvent("response.output_item.added", map[string]any{
 					"type":         "response.output_item.added",
-					"output_index": reasoningIdx,
-					"item": map[string]any{
-						"type":    "reasoning",
-						"id":      reasoningItemID,
-						"status":  "in_progress",
-						"summary": []any{},
-					},
+					"output_index": reasoningWrapper.outputIdx,
+					"item":         reasoningItem,
 				}); err != nil {
 					return err
 				}
 			}
+			reasoningText.WriteString(chunk.Reasoning)
 			if err := writeEvent("response.reasoning_summary_text.delta", map[string]any{
 				"type":          "response.reasoning_summary_text.delta",
-				"item_id":       reasoningItemID,
-				"output_index":  reasoningIdx,
+				"item_id":       reasoningWrapper.item.ID,
+				"output_index":  reasoningWrapper.outputIdx,
 				"summary_index": 0,
 				"delta":         chunk.Reasoning,
 			}); err != nil {
@@ -1795,48 +1827,63 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 			}
 		}
 		for _, tc := range chunk.ToolCalls {
-			idx := tc.Index
-			if _, ok := fcItemID[idx]; !ok {
-				outputIndex++
-				fcItemID[idx] = newFunctionCallID()
-				fcCallID[idx] = tc.ID
-				fcName[idx] = tc.Name
-				fcArgs[idx] = &strings.Builder{}
-				fcOutputIndex[idx] = outputIndex
+			// Find or create tool item by provider tool index.
+			var toolItem *streamOutputItem
+			for _, it := range items {
+				if !it.isReasoning && it.item.Type != "message" && it.toolIdx == tc.Index {
+					toolItem = it
+					break
+				}
+			}
+			if toolItem == nil {
+				// Determine item type: "function_call" for function tools,
+				// the custom tool type name (tc.Type) for custom tools.
 				itemType := tc.Type
-				if itemType == "" {
+				if itemType == "" || itemType == "function" {
 					itemType = "function_call"
 				}
-				if err := writeEvent("response.output_item.added", map[string]any{
-					"type": "response.output_item.added", "output_index": outputIndex,
-					"item": map[string]any{
-						"type":      itemType,
-						"id":        fcItemID[idx],
-						"status":    "in_progress",
-						"call_id":   tc.ID,
-						"name":      tc.Name,
-						"arguments": "",
+				toolItem = &streamOutputItem{
+					item: &responseOutputItem{
+						Type:      itemType,
+						ID:        newFunctionCallID(),
+						Status:    "in_progress",
+						CallID:    tc.ID,
+						Name:      tc.Name,
+						Arguments: "",
+						Input:     "",
 					},
+					outputIdx: len(items),
+					toolIdx:   tc.Index,
+				}
+				items = append(items, toolItem)
+				if err := writeEvent("response.output_item.added", map[string]any{
+					"type": "response.output_item.added", "output_index": toolItem.outputIdx,
+					"item": toolItem.item,
 				}); err != nil {
 					return err
 				}
 			}
 			if tc.Name != "" {
-				fcName[idx] = tc.Name
+				toolItem.item.Name = tc.Name
 			}
 			if tc.ID != "" {
-				fcCallID[idx] = tc.ID
+				toolItem.item.CallID = tc.ID
 			}
 			if tc.Arguments != "" {
-				fcArgs[idx].WriteString(tc.Arguments)
+				// Accumulate in the appropriate field based on item type.
+				if toolItem.item.Type == "function_call" {
+					toolItem.item.Arguments += tc.Arguments
+				} else {
+					toolItem.item.Input += tc.Arguments
+				}
 				deltaEvent := "response.function_call_arguments.delta"
-				if tc.Type != "" && tc.Type != "function" {
+				if toolItem.item.Type != "function_call" {
 					deltaEvent = "response.custom_tool_call_input.delta"
 				}
 				if err := writeEvent(deltaEvent, map[string]any{
 					"type":         deltaEvent,
-					"item_id":      fcItemID[idx],
-					"output_index": fcOutputIndex[idx],
+					"item_id":      toolItem.item.ID,
+					"output_index": toolItem.outputIdx,
 					"delta":        tc.Arguments,
 				}); err != nil {
 					return err
@@ -1941,6 +1988,15 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 	// well-formed sequence.
 	if !itemAdded {
 		itemAdded = true
+		// Create and track message item at output index 0.
+		msgItem := &responseOutputItem{
+			Type:    "message",
+			ID:      msgID,
+			Status:  "in_progress",
+			Role:    "assistant",
+			Content: []responseOutputText{},
+		}
+		items = append(items, &streamOutputItem{item: msgItem, outputIdx: 0})
 		if err := writeEvent("response.created", map[string]any{
 			"type": "response.created", "response": createdObj,
 		}); err != nil {
@@ -1948,10 +2004,7 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		}
 		if err := writeEvent("response.output_item.added", map[string]any{
 			"type": "response.output_item.added", "output_index": 0,
-			"item": map[string]any{
-				"type": "message", "id": msgID, "status": "in_progress",
-				"role": "assistant", "content": []any{},
-			},
+			"item": msgItem,
 		}); err != nil {
 			return err
 		}
@@ -1980,92 +2033,124 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		full.WriteString(tail)
 		sent.WriteString(tail)
 	}
-	// Close the reasoning output item: summary done, then item done.
-	if reasoningAdded {
-		if err := writeEvent("response.reasoning_summary_text.done", map[string]any{
-			"type":          "response.reasoning_summary_text.done",
-			"item_id":       reasoningItemID,
-			"output_index":  reasoningIdx,
-			"summary_index": 0,
-		}); err != nil {
-			return err
-		}
-		if err := writeEvent("response.output_item.done", map[string]any{
-			"type":         "response.output_item.done",
-			"output_index": reasoningIdx,
-			"item": map[string]any{
-				"type":   "reasoning",
-				"id":     reasoningItemID,
-				"status": "completed",
-			},
-		}); err != nil {
-			return err
+	// Close reasoning items: summary done, then item done.
+	for _, it := range items {
+		if it.isReasoning {
+			it.item.Summary = []responseOutputSummary{{Type: "summary_text", Text: reasoningText.String()}}
+			it.item.Status = "completed"
+			if err := writeEvent("response.reasoning_summary_text.done", map[string]any{
+				"type":          "response.reasoning_summary_text.done",
+				"item_id":       it.item.ID,
+				"output_index":  it.outputIdx,
+				"summary_index": 0,
+			}); err != nil {
+				return err
+			}
+			if err := writeEvent("response.output_item.done", map[string]any{
+				"type":         "response.output_item.done",
+				"output_index": it.outputIdx,
+				"item":         it.item,
+			}); err != nil {
+				return err
+			}
 		}
 	}
+	// Close message text.
 	if err := writeEvent("response.output_text.done", map[string]any{
 		"type": "response.output_text.done", "item_id": msgID,
 		"output_index": 0, "content_index": 0, "text": full.String(),
 	}); err != nil {
 		return err
 	}
-	obj, assistant := buildResponsesObject(id, msgID, req, resp)
-	// The function_call item ids in the completed object must
-	// match the ids announced in response.output_item.added during
-	// the stream, or a client tracking items by id sees two
-	// different items for one call.
-	for idx, itemID := range fcItemID {
-		if oi := idx + 1; oi < len(obj.Output) {
-			obj.Output[oi].ID = itemID
-		}
-	}
-	// The streamed text is authoritative: a chunk engine's
-	// reassembled content and the deltas must agree, but the
-	// deltas are what the client actually received — use them.
-	if obj.Output != nil && len(obj.Output) > 0 {
-		if full.String() != "" {
-			obj.Output[0].Content = []responseOutputText{{Type: "output_text", Text: full.String(), Annotations: []any{}}}
-		}
-	}
-	for idx, tc := range resp.ToolCalls {
-		itemID, ok := fcItemID[idx]
-		if !ok {
-			itemID = newFunctionCallID()
-		}
-		outIdx, ok := fcOutputIndex[idx]
-		if !ok {
-			outIdx = len(obj.Output) - 1
-			if outIdx < 1 {
-				outIdx = 1
+	// Build the completed responses object from tracked items.
+	output := make([]responseOutputItem, len(items))
+	for i, it := range items {
+		// Finalize status.
+		it.item.Status = "completed"
+		// For message item, set content from streamed text.
+		if it.item.Type == "message" {
+			if full.String() != "" {
+				it.item.Content = []responseOutputText{{Type: "output_text", Text: full.String(), Annotations: []any{}}}
 			}
 		}
-		doneEvent := "response.function_call_arguments.done"
-		if tc.Type != "" && tc.Type != "function" {
-			doneEvent = "response.custom_tool_call_input.done"
+		// For custom tool items, ensure Input is used (Arguments empty).
+		if it.item.Type != "function_call" && it.item.Type != "message" && it.item.Type != "reasoning" {
+			it.item.Arguments = ""
 		}
-		if err := writeEvent(doneEvent, map[string]any{
-			"type":         doneEvent,
-			"item_id":      itemID,
-			"output_index": outIdx,
-			"arguments":    tc.Function.Arguments,
+		output[i] = *it.item
+	}
+	// Write tool call done events (arguments/input done + output_item.done).
+	for _, it := range items {
+		if it.item.Type == "message" || it.isReasoning {
+			continue
+		}
+		doneEvent := "response.function_call_arguments.done"
+		var donePayload map[string]any
+		if it.item.Type != "function_call" {
+			doneEvent = "response.custom_tool_call_input.done"
+			donePayload = map[string]any{
+				"type":         doneEvent,
+				"item_id":      it.item.ID,
+				"output_index": it.outputIdx,
+				"input":        it.item.Input,
+			}
+		} else {
+			donePayload = map[string]any{
+				"type":         doneEvent,
+				"item_id":      it.item.ID,
+				"output_index": it.outputIdx,
+				"arguments":    it.item.Arguments,
+			}
+		}
+		if err := writeEvent(doneEvent, donePayload); err != nil {
+			return err
+		}
+		// output_item.done for this tool.
+		if err := writeEvent("response.output_item.done", map[string]any{
+			"type":         "response.output_item.done",
+			"output_index": it.outputIdx,
+			"item":         it.item,
 		}); err != nil {
 			return err
 		}
-		// The matching function_call output item's done event:
-		// the item in the completed object, by output position.
-		if oi := idx + 1; oi < len(obj.Output) {
+	}
+	// Write message output_item.done (the message is at index 0).
+	for _, it := range items {
+		if it.item.Type == "message" {
 			if err := writeEvent("response.output_item.done", map[string]any{
-				"type": "response.output_item.done", "output_index": outIdx,
-				"item": obj.Output[oi],
+				"type":         "response.output_item.done",
+				"output_index": it.outputIdx,
+				"item":         it.item,
 			}); err != nil {
 				return err
 			}
+			break
 		}
 	}
-	if err := writeEvent("response.output_item.done", map[string]any{
-		"type": "response.output_item.done", "output_index": 0,
-		"item": obj.Output[0],
-	}); err != nil {
-		return err
+	// Build the final responses object.
+	assistant := provider.Message{Role: "assistant", Content: full.String()}
+	for _, it := range items {
+		if it.item.Type != "message" && it.item.Type != "reasoning" {
+			assistant.ToolCalls = append(assistant.ToolCalls, provider.ToolCall{
+				ID:       it.item.CallID,
+				Type:     it.item.Type,
+				Function: provider.ToolCallFunction{Name: it.item.Name, Arguments: it.item.Arguments},
+			})
+		}
+	}
+	obj := responsesResponse{
+		ID:                 id,
+		Object:             "response",
+		CreatedAt:          time.Now().Unix(),
+		Status:             "completed",
+		Model:              model,
+		Output:             output,
+		Usage:              responsesUsage(resp.Usage),
+		PreviousResponseID: nil,
+		Metadata:           req.Metadata,
+	}
+	if req.PreviousResponseID != "" {
+		obj.PreviousResponseID = &req.PreviousResponseID
 	}
 	if err := writeEventNow("response.completed", map[string]any{
 		"type": "response.completed", "response": obj,
