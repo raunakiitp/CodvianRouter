@@ -24,7 +24,7 @@
     "result": {
       "content": [
         {
-          "text": "{\"count\":1,\"entries\":[{\"id\":\"b0f63daefbb84751\",\"text\":\"prefers dark mode\",\"created_at\":\"2026-12-14T17:23:52.0285407Z\",\"matches\":1}]}",
+          "text": "{\"count\":1,\"entries\":[{\"id\":\"1892d11dcc4d0596\",\"text\":\"prefers dark mode\",\"created_at\":\"2026-12-16T11:17:12.2712348Z\",\"matches\":1}]}",
           "type": "text"
         }
       ],
@@ -32,9 +32,9 @@
         "count": 1,
         "entries": [
           {
-            "id": "b0f63daefbb84751",
+            "id": "1892d11dcc4d0596",
             "text": "prefers dark mode",
-            "created_at": "2026-12-14T17:23:52.0285407Z",
+            "created_at": "2026-12-16T11:17:12.2712348Z",
             "matches": 1
           }
         ]

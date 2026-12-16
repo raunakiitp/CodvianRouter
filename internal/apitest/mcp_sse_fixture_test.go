@@ -489,7 +489,7 @@ func mcpSSERecordSpecs() []mcpSSERecordSpec {
 					JSONLengths:    map[string]int{"result.tools": 124}},
 				HTTPStatus: 202,
 			},
-			notes: "tools/list over SSE announces all 122 tools (every name pinned, plus the count — a 25th tool fails even when every pinned name still matches); the list is unfiltered by caller scopes.",
+			notes: "tools/list over SSE announces all 124 tools (every name pinned, plus the count — a 25th tool fails even when every pinned name still matches); the list is unfiltered by caller scopes.",
 		},
 		{
 			name: "tools-call-router-status", method: "tools/call", key: "read",

@@ -1148,13 +1148,6 @@ type serverMCPSource struct {
 	// session, where ActiveCombo/SetActiveCombo fall back to
 	// the process-wide st.activeCombo.
 	combo mcp.ComboState
-	// agentSkills is the one cached AgentSkillStore instance for
-	// this process. Created lazily on first access so concurrent
-	// calls share a single store and the register race (two stores
-	// loading/saving the same file independently) cannot lose
-	// writes.
-	agentSkills     *mcp.AgentSkillStore
-	agentSkillsOnce sync.Once
 }
 
 // WithContext implements mcp.ContextSource: it returns a copy of
@@ -2903,8 +2896,8 @@ func (x *serverMCPSource) MCPAgentSkillStore() *mcp.AgentSkillStore {
 	if x.srv.cfg == nil || x.srv.cfg.DataDir == "" {
 		return nil
 	}
-	x.agentSkillsOnce.Do(func() {
-		x.agentSkills = mcp.NewAgentSkillStore(filepath.Join(x.srv.cfg.DataDir, "mcp", "agent-skills.json"))
+	x.srv.agentSkillsOnce.Do(func() {
+		x.srv.agentSkills = mcp.NewAgentSkillStore(filepath.Join(x.srv.cfg.DataDir, "mcp", "agent-skills.json"))
 	})
-	return x.agentSkills
+	return x.srv.agentSkills
 }

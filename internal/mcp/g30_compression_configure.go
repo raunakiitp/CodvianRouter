@@ -5,6 +5,12 @@
 // real tier from live state — never hardcoded, never fabricated.
 package mcp
 
+import (
+	"strings"
+
+	"github.com/raunakiitp/codvian-router/internal/compress"
+)
+
 // g30CompressionConfigure registers the compression tier field on the
 // server. The tier is set via compression_configure and read back by
 // compression_status / compression_tiers through getCompressionTier.
@@ -14,10 +20,19 @@ func g30CompressionConfigure(s *Server) {}
 // tier on the server. It is a genuine WRITE under ScopeManageCompression:
 // the caller names a tier and it is stored on the live server state.
 // A subsequent compression_tiers or compression_status call reports it.
+// Unknown tier names are refused (e.g. "banana" is rejected with a clear
+// error listing the valid tiers); only real tiers this build implements
+// are accepted.
 func toolCompressionConfigure(s *Server, args map[string]any) (map[string]any, string) {
 	name, msg := reqStringArg(args, "tier")
 	if msg != "" {
 		return nil, "tier: " + msg
+	}
+	// Validate against real tiers: lossless/lossy (lossless-first
+	// opt-ins) plus the named compression modes this build implements.
+	// Unknown names are refused — the server state is NOT modified.
+	if ok := isValidCompressionTier(name); !ok {
+		return nil, "tier: " + name + " is not a configured compression tier; valid tiers: lossless, lossy, " + strings.Join(compressModeNames(), ", ")
 	}
 	// Store the tier on the server's shared compression tier state,
 	// which survives the per-call server copy made by withIdentity
@@ -28,6 +43,29 @@ func toolCompressionConfigure(s *Server, args map[string]any) (map[string]any, s
 		"tier_name":       name,
 		"note":            "compression tier configured on this process; read back by compression_tiers",
 	}), ""
+}
+
+// isValidCompressionTier reports whether name is a real compression tier
+// this build implements: lossless/lossy lossless-first opt-ins, plus the
+// named engine modes (compress.ParseMode). Unknown names are refused,
+// never silently stored.
+func isValidCompressionTier(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return false
+	}
+	if n == "lossless" || n == "lossy" {
+		return true
+	}
+	if _, err := compress.ParseMode(n); err == nil {
+		return true
+	}
+	return false
+}
+
+// compressModeNames returns the slice of named mode names for error messages.
+func compressModeNames() []string {
+	return []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image", "lean-context"}
 }
 
 func toolCompressionStatus(s *Server, args map[string]any) (map[string]any, string) {

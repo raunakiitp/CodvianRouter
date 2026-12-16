@@ -235,8 +235,8 @@ func TestHandleMCPSelectorFeed(t *testing.T) {
 	if out.ToolCalls.ExecuteCalls != 1 || out.ToolCalls.ExecuteByTool["calc__echo"] != 1 {
 		t.Errorf("tool_calls = %+v, want 1 execute of calc__echo", out.ToolCalls)
 	}
-	if len(out.Tools) != 122 {
-		t.Errorf("stdio tools = %d, want 122", len(out.Tools))
+	if len(out.Tools) != 124 {
+		t.Errorf("stdio tools = %d, want 124", len(out.Tools))
 	}
 }
 

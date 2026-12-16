@@ -546,6 +546,16 @@ type Server struct {
 	// the ultra compression mode may use (G15). Nil (the default)
 	// keeps ultra heuristic-only.
 	compressionTier *compress.TierClient
+	// agentSkills is the one cached MCP AgentSkillStore for this
+	// process, plus the once that creates it. Both live on the
+	// Server, NOT on the MCP Source: serverMCPSource.WithContext
+	// copies the Source per request, and a sync.Once inside that
+	// copied struct is a lock copy (go vet copylocks). The store
+	// is process-wide by design — one instance serves every call,
+	// so concurrent register calls share it and cannot lose a
+	// write to the register race.
+	agentSkills     *mcp.AgentSkillStore
+	agentSkillsOnce sync.Once
 	// registeredMeth records the (path -> methods) pairs actually wired
 	// through register(), in registration order. The OPTIONS handler and
 	// the method-not-allowed guard consult it: the guard TABLE

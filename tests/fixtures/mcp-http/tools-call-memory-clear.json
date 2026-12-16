@@ -22,12 +22,12 @@
     "result": {
       "content": [
         {
-          "text": "{\"caller\":\"gk_07bcc75d7c1ff2b1\",\"cleared\":1,\"note\":\"Only the caller's own memories were deleted; other callers' memories are untouched.\",\"scope\":\"caller-only\"}",
+          "text": "{\"caller\":\"gk_c1f73c74fc4d1f4a\",\"cleared\":1,\"note\":\"Only the caller's own memories were deleted; other callers' memories are untouched.\",\"scope\":\"caller-only\"}",
           "type": "text"
         }
       ],
       "structuredContent": {
-        "caller": "gk_07bcc75d7c1ff2b1",
+        "caller": "gk_c1f73c74fc4d1f4a",
         "cleared": 1,
         "note": "Only the caller's own memories were deleted; other callers' memories are untouched.",
         "scope": "caller-only"

@@ -470,7 +470,7 @@ func mcpHTTPRecordSpecs() []mcpHTTPRecordSpec {
 			name: "tools-list", method: "tools/list", shape: "plain", key: "read",
 			request: `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 			assert:  ok(2, toolsListPaths, "result.tools"),
-			notes:   "tools/list over Streamable HTTP announces all 122 tools (every name pinned, not just the 3 built-ins); the list is unfiltered by caller scopes.",
+			notes:   "tools/list over Streamable HTTP announces all 124 tools (every name pinned, not just the 3 built-ins); the list is unfiltered by caller scopes.",
 		},
 		{
 			name: "tools-call-router-status", method: "tools/call", shape: "plain", key: "read",

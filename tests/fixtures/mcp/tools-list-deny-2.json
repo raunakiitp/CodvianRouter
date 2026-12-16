@@ -259,9 +259,17 @@
         },
         {
           "name": "compression_configure",
-          "description": "Read the live compression configuration from the server: whether a tier is configured, its name, and the lossless/lossy capability set.",
+          "description": "Configure the compression tier on this process: name a tier and it is stored on the live server state, reported by compression_tiers and compression_status. A genuine WRITE under mcp:manage:compression.",
           "inputSchema": {
-            "properties": {},
+            "properties": {
+              "tier": {
+                "description": "Compression tier name to configure (e.g. \"lossless\", \"lossy\", \"aggressive\")",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tier"
+            ],
             "type": "object"
           }
         },
@@ -275,7 +283,7 @@
         },
         {
           "name": "compression_tiers",
-          "description": "Available compression tiers: built-in lossless and lossy, plus the operator-configured tier when one is wired.",
+          "description": "Available compression tiers: built-in lossless and lossy, plus the operator-configured tier when one has been set via compression_configure.",
           "inputSchema": {
             "properties": {},
             "type": "object"
@@ -722,6 +730,38 @@
           "description": "The provider-adapter plugins and the provider id each adapts.",
           "inputSchema": {
             "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_disable",
+          "description": "Disable a registered plugin so its hooks are skipped. A real mutation of the live plugin registry; requires mcp:manage:ops.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Plugin name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_enable",
+          "description": "Enable a registered plugin so its hooks run again. A real mutation of the live plugin registry; requires mcp:manage:ops.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Plugin name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
             "type": "object"
           }
         },
@@ -1285,7 +1325,7 @@
         },
         {
           "name": "skills_run",
-          "description": "Resolve one skill to its live registration: enabled state, adapter target, and whether executing it would call a provider. Decision only — no provider call, no quota consumed.",
+          "description": "Actually execute one skill: record the execution in the live skill index (persisted mutation), and when the skill names an adapter target, run a real routing simulation through the backing Source. Decision and estimate only — no provider call, no quota consumed.",
           "inputSchema": {
             "properties": {
               "name": {
@@ -1750,12 +1790,12 @@
       "result.tools.6.name": "best_combo_for_task",
       "result.tools.7.inputSchema": null,
       "result.tools.7.name": "budget_forecasting",
-      "result.tools.95.inputSchema": null,
-      "result.tools.95.name": "tool_search"
+      "result.tools.97.inputSchema": null,
+      "result.tools.97.name": "tool_search"
     },
     "json_lengths": {
-      "result.tools": 120
+      "result.tools": 122
     }
   },
-  "notes": "tools/list with cache_stats and db_stats denied: 120 of the 122 tools remain and the survivors shift up in Tools() order. The denied tools leave no gap. The json_lengths pin (result.tools = 120) fails if a denied tool leaks back in or a survivor goes missing."
+  "notes": "tools/list with cache_stats and db_stats denied: 122 of the 124 tools remain and the survivors shift up in Tools() order. The denied tools leave no gap. The json_lengths pin (result.tools = 122) fails if a denied tool leaks back in or a survivor goes missing."
 }

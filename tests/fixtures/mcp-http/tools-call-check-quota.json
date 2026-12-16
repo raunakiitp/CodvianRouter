@@ -22,13 +22,13 @@
     "result": {
       "content": [
         {
-          "text": "{\"quota\":{\"key_id\":\"gk_e77d0504b738e539\",\"has_budget\":false,\"limit_usd\":0,\"spent_usd\":0.025500000000000002,\"at_limit\":false,\"unpriced_policy\":\"fail_closed\",\"active_window\":\"5h\",\"warning_reached\":false,\"daily\":{\"spent_usd\":0.025500000000000002,\"at_limit\":false},\"weekly\":{\"spent_usd\":0.025500000000000002,\"at_limit\":false},\"monthly\":{\"spent_usd\":0.025500000000000002,\"at_limit\":false}}}",
+          "text": "{\"quota\":{\"key_id\":\"gk_b62f6b8f19f82aa6\",\"has_budget\":false,\"limit_usd\":0,\"spent_usd\":0.025500000000000002,\"at_limit\":false,\"unpriced_policy\":\"fail_closed\",\"active_window\":\"5h\",\"warning_reached\":false,\"daily\":{\"spent_usd\":0.025500000000000002,\"at_limit\":false},\"weekly\":{\"spent_usd\":0.025500000000000002,\"at_limit\":false},\"monthly\":{\"spent_usd\":0.025500000000000002,\"at_limit\":false}}}",
           "type": "text"
         }
       ],
       "structuredContent": {
         "quota": {
-          "key_id": "gk_e77d0504b738e539",
+          "key_id": "gk_b62f6b8f19f82aa6",
           "has_budget": false,
           "limit_usd": 0,
           "spent_usd": 0.025500000000000002,
