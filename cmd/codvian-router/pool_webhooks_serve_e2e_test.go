@@ -1,7 +1,7 @@
 package main
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"io"
 	"net"
@@ -16,105 +16,227 @@ import (
 	"testing"
 	"time"
 
+	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/webhooks"
 )
 
-// TestProxyPoolServeE2E proves a real proxy-pool transition during serve
-// delivers the webhook to a real endpoint, with no MCP tool involved.
+// TestProxyPoolServeE2ELiveDispatcher is the behavioural guard for the
+// serve-mode G31 wiring and for the live-dispatcher requirement.
 //
-// It has two parts:
+// It runs the REAL production serve path (runServeWith with the same
+// openStack/server construction runServe uses, only the webhook client is
+// injectable so loopback captures are reachable — production correctly
+// refuses loopback through the SSRF-safe egress client) and drives it
+// end to end:
 //
-//  1. Boot smoke: the real `codvian-router serve` binary is built and run
+//  1. a real proxy pool goes down, then up; the serve-mode monitor must
+//     deliver proxy.pool.exhausted and proxy.set_aside(reason
+//     "recovered") to real subscribed endpoints. If the G31 wiring in
+//     runServe is commented out, no monitor runs and this test fails on
+//     the first wait — it is not a strings.Contains grep.
+//  2. DELETE /api/webhooks/ep-a through the HTTP API, then another
+//     pool transition: the surviving endpoint must receive it and the
+//     deleted endpoint must receive nothing. That proves the tracker is
+//     bound to the server's LIVE dispatcher and rebinds on rebuild, not
+//     to a startup snapshot.
 //
-// as a subprocess with a real config; the test dials its listening port
-// and speaks HTTP to it, proving the serve path boots and serves with the
-// G31 wiring in place.
-//
-//  2. Transition e2e: the serve-mode pool health monitor
-//
-// (proxyPoolHealthMonitor — the exact goroutine runServe starts for the
-// running HTTP server) is driven against a real local proxy (a CONNECT
-// tunnel to www.example.com:443). Flipping the proxy from healthy (200)
-// to unhealthy (500) and back produces proxy.pool.exhausted and
-// proxy.set_aside (reason "recovered") at a real httptest endpoint,
-// through the real WireProxyPoolHealth dispatcher. The test injects a
-// plain http.Client because production passes nil and gets the SSRF-safe
-// egress client, which refuses loopback destinations by design — the
-// same escape hatch internal/server webhook tests use
-// (srv.webhookClient = mock.Client()). Nothing in this test invokes an
-// MCP tool.
-func TestProxyPoolServeE2E(t *testing.T) {
-	// The monitor's pool check really dials through the proxy to a stable
-	// public endpoint (https://www.example.com/); skip without outbound
-	// network instead of failing an offline environment.
-	dialer := net.Dialer{Timeout: 3 * time.Second}
-	if _, err := dialer.DialContext(context.Background(), "tcp", "www.example.com:443"); err != nil {
-		t.Skipf("serve e2e needs outbound network to www.example.com:443: %v", err)
+// No outbound network, no fixed sleeps for correctness: events are
+// observed on channels with deadlines, and the only waits are quiet
+// windows derived from the monitor interval for the negative assertions.
+func TestProxyPoolServeE2ELiveDispatcher(t *testing.T) {
+	capA := newE2ECapture(t)
+	capB := newE2ECapture(t)
+
+	// The "proxy pool": an HTTP proxy that returns a switchable status
+	// for every request. The pool probes an http target through it, so
+	// the status is the pool health; no outbound traffic.
+	var flipMu sync.Mutex
+	flipStatus := http.StatusOK
+	flip := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flipMu.Lock()
+		code := flipStatus
+		flipMu.Unlock()
+		w.WriteHeader(code)
+	}))
+	defer flip.Close()
+	setFlip := func(code int) {
+		flipMu.Lock()
+		flipStatus = code
+		flipMu.Unlock()
 	}
 
-	// ---- Part 1: boot smoke — the real `serve` HTTP server must start ----
-	exe := filepath.Join(t.TempDir(), "codvian-router-e2e.exe")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", exe, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-
+	// Real serve config: one admin gateway key, two subscribed webhook
+	// endpoints, and the proxy pool supplied through the environment the
+	// production monitor reads.
 	dataDir := t.TempDir()
-	port := freePort(t)
-	cfg := filepath.Join(dataDir, "config.json")
-	cfgJSON, err := json.Marshal(map[string]any{
-		"version":  1,
-		"listen":   "127.0.0.1:" + strconv.Itoa(port),
-		"data_dir": dataDir,
-	})
+	key, raw, err := config.IssueKey("e2e-admin", []string{"admin"}, 0)
+	if err != nil {
+		t.Fatalf("issue admin key: %v", err)
+	}
+	cfg := config.DefaultConfig(dataDir)
+	cfg.Listen = "127.0.0.1:" + strconv.Itoa(freePort(t))
+	cfg.GatewayKeys = []config.GatewayKey{key}
+	cfg.Webhooks = []config.WebhookConfig{
+		{ID: "ep-a", URL: capA.url, Events: []string{webhooks.ProxySetAsideEvent, webhooks.ProxyPoolExhaustedEvent}},
+		{ID: "ep-b", URL: capB.url, Events: []string{webhooks.ProxySetAsideEvent, webhooks.ProxyPoolExhaustedEvent}},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	cfgPath := filepath.Join(dataDir, "config.json")
+	cfgJSON, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatalf("marshal config: %v", err)
 	}
-	if err := writeFile(cfg, string(cfgJSON)); err != nil {
+	if err := os.WriteFile(cfgPath, cfgJSON, 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
 
-	var sbuf, ebuf strings.Builder
-	srv := exec.Command(exe, "serve", "--config", cfg)
-	srv.Stdout = &sbuf
-	srv.Stderr = &ebuf
-	if err := srv.Start(); err != nil {
-		t.Fatalf("serve start: %v", err)
-	}
-	t.Cleanup(func() {
-		if srv.Process != nil {
-			_ = srv.Process.Kill()
-		}
-		_ = srv.Wait()
-	})
+	interval := 200 * time.Millisecond
+	t.Setenv("CODVIAN_PROXY_ENDPOINTS", flip.URL)
+	t.Setenv("CODVIAN_PROXY_PROBE_TARGET", "http://flip-probe.invalid/health")
+	t.Setenv("CODVIAN_PROXY_HEALTH_INTERVAL", interval.String())
 
-	// Wait until the server accepts connections.
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 2*time.Second); err == nil {
-			_ = conn.Close()
-			goto up
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatalf("serve did not listen on 127.0.0.1:%s\nstdout: %s\nstderr: %s", strconv.Itoa(port), sbuf.String(), ebuf.String())
-up:
-	// Speak HTTP to the running server (auth is ON, so any answer proves
-	// the HTTP layer is serving; a 401 without a gateway key is expected).
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://127.0.0.1:" + strconv.Itoa(port) + "/")
+	// Run the real serve path in a child process (the test binary itself,
+	// with the test-only plain-client seam) so teardown is a real process
+	// exit and the audit DB lock is released. The G31 wiring, monitor and
+	// live-dispatcher rebind are the production ones; only the webhook
+	// HTTP client is injectable so loopback captures are reachable.
+	exe, err := os.Executable()
 	if err != nil {
-		t.Fatalf("serve is not speaking HTTP: %v", err)
+		t.Fatalf("os.Executable: %v", err)
 	}
-	_ = resp.Body.Close()
-	if !strings.Contains(sbuf.String()+ebuf.String(), "listening on") {
-		t.Fatalf("serve did not reach the serving state:\nstdout: %s\nstderr: %s", sbuf.String(), ebuf.String())
+	cmd := exec.Command(exe, "-test.run=TestServeProcessHelper", "-test.v=false")
+	cmd.Env = append(os.Environ(),
+		"CODVIAN_TEST_SERVE_HELPER=1",
+		"CODVIAN_TEST_CONFIG="+cfgPath,
+	)
+	var childOut bytes.Buffer
+	cmd.Stdout = &childOut
+	cmd.Stderr = &childOut
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start serve helper: %v", err)
+	}
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- cmd.Wait() }()
+
+	base := "http://" + cfg.Listen
+	waitHTTP(t, base+"/healthz", raw, 200, 20*time.Second, "serve helper did not become ready")
+
+	// Steady state must be quiet: the pool is up and no transition has
+	// happened, so there must be no webhooks yet.
+	assertSilentFor(t, capA, 5*interval, "serve startup steady state")
+	assertSilentFor(t, capB, 5*interval, "serve startup steady state")
+
+	// Pool down -> exhausted at both endpoints.
+	setFlip(http.StatusInternalServerError)
+	excA := capA.waitEvent(t, webhooks.ProxyPoolExhaustedEvent, 10*time.Second)
+	excB := capB.waitEvent(t, webhooks.ProxyPoolExhaustedEvent, 10*time.Second)
+	if excA.Remaining != 0 || excB.Remaining != 0 {
+		t.Fatalf("exhausted remaining = %v/%v, want 0/0", excA.Remaining, excB.Remaining)
 	}
 
-	// ---- Part 2: transition e2e through the serve-mode monitor ----
-	// Real endpoint receiving the webhooks.
-	var mu sync.Mutex
-	var got []map[string]any
-	capture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// Pool up -> recovered (proxy.set_aside reason "recovered") at both.
+	setFlip(http.StatusOK)
+	if got := capA.waitEvent(t, webhooks.ProxySetAsideEvent, 10*time.Second); got.Reason != "recovered" {
+		t.Fatalf("recovery reason = %q, want recovered", got.Reason)
+	}
+	if got := capB.waitEvent(t, webhooks.ProxySetAsideEvent, 10*time.Second); got.Reason != "recovered" {
+		t.Fatalf("recovery reason = %q, want recovered", got.Reason)
+	}
+
+	// Delete ep-a through the real HTTP API.
+	resp, body := httpDo(t, base+"/api/webhooks/ep-a", http.MethodDelete, raw, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("delete ep-a status = %d, want 200: %s", resp.StatusCode, body)
+	}
+	resp, body = httpDo(t, base+"/api/webhooks", http.MethodGet, raw, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list after delete status = %d, want 200: %s", resp.StatusCode, body)
+	}
+	var list struct {
+		Webhooks []struct {
+			ID string `json:"id"`
+		} `json:"webhooks"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(list.Webhooks) != 1 || list.Webhooks[0].ID != "ep-b" {
+		t.Fatalf("webhooks after delete = %+v, want only ep-b", list.Webhooks)
+	}
+	aCountAfterDelete := capA.count()
+
+	// Another pool transition: the live dispatcher must deliver to the
+	// surviving ep-b and must NOT attempt the deleted ep-a.
+	setFlip(http.StatusInternalServerError)
+	capB.waitEvent(t, webhooks.ProxyPoolExhaustedEvent, 10*time.Second)
+	// A stale dispatcher would have delivered within one interval; wait a
+	// quiet window derived from the monitor interval, then assert no new
+	// delivery to the deleted endpoint.
+	assertSilentSince(t, capA, aCountAfterDelete, 5*interval, "after deleting ep-a")
+
+	// Recovery after deletion: ep-b gets it, ep-a stays silent.
+	setFlip(http.StatusOK)
+	if got := capB.waitEvent(t, webhooks.ProxySetAsideEvent, 10*time.Second); got.Reason != "recovered" {
+		t.Fatalf("post-delete recovery reason = %q, want recovered", got.Reason)
+	}
+	assertSilentSince(t, capA, aCountAfterDelete, 5*interval, "after deleting ep-a (recovery)")
+
+	// Shut the real serve path down cleanly.
+	resp, body = httpDo(t, base+"/admin/shutdown", http.MethodPost, raw, "")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("shutdown status = %d, want 202: %s", resp.StatusCode, body)
+	}
+	select {
+	case err := <-waitDone:
+		if err != nil {
+			t.Fatalf("serve helper exited: %v\n%s", err, childOut.String())
+		}
+	case <-time.After(15 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatalf("serve helper did not exit after /admin/shutdown\n%s", childOut.String())
+	}
+}
+
+// TestServeProcessHelper is the child process for the serve e2e: it runs
+// the real serve path with the test-only plain webhook client so loopback
+// captures are reachable. It exits when the parent posts /admin/shutdown.
+// When run directly (no CODVIAN_TEST_SERVE_HELPER) it skips.
+func TestServeProcessHelper(t *testing.T) {
+	if os.Getenv("CODVIAN_TEST_SERVE_HELPER") != "1" {
+		t.Skip("serve-process helper, spawned by TestProxyPoolServeE2ELiveDispatcher")
+	}
+	cfgPath := os.Getenv("CODVIAN_TEST_CONFIG")
+	if cfgPath == "" {
+		t.Fatal("CODVIAN_TEST_CONFIG not set")
+	}
+	code := runServeWith(options{configPath: cfgPath}, &http.Client{})
+	if code != 0 {
+		os.Exit(code)
+	}
+}
+
+// e2EEvent is one decoded webhook envelope.
+type e2EEvent struct {
+	Event     string
+	Reason    string
+	Remaining float64
+}
+
+// e2ECapture is a real HTTP webhook endpoint that records envelopes and
+// exposes them on a channel plus a count for negative assertions.
+type e2ECapture struct {
+	mu     sync.Mutex
+	url    string
+	events []e2EEvent
+	ch     chan e2EEvent
+}
+
+func newE2ECapture(t *testing.T) *e2ECapture {
+	t.Helper()
+	c := &e2ECapture{ch: make(chan e2EEvent, 256)}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -127,152 +249,120 @@ up:
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
-		mu.Lock()
-		got = append(got, map[string]any{"event": env.Event, "data": env.Data})
-		mu.Unlock()
+		ev := e2EEvent{Event: env.Event}
+		if reason, ok := env.Data["reason"].(string); ok {
+			ev.Reason = reason
+		}
+		if rem, ok := env.Data["remaining"].(float64); ok {
+			ev.Remaining = rem
+		}
+		c.mu.Lock()
+		c.events = append(c.events, ev)
+		c.mu.Unlock()
+		select {
+		case c.ch <- ev:
+		default:
+		}
 		w.WriteHeader(http.StatusAccepted)
 	}))
-	defer capture.Close()
+	t.Cleanup(srv.Close)
+	c.url = srv.URL
+	return c
+}
 
-	// Real local proxy: a CONNECT tunnel to a real upstream (example.com).
-	// 200 = up (healthy), 500 = down (unhealthy).
-	proxy := &tunnelProxy{code: 200}
-	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		proxy.mu.Lock()
-		code := proxy.code
-		proxy.mu.Unlock()
-		if r.Method != http.MethodConnect {
-			w.WriteHeader(code)
-			io.Copy(io.Discard, r.Body)
-			return
-		}
-		if code != 200 {
-			http.Error(w, "down", http.StatusInternalServerError)
-			return
-		}
-		backend, err := net.DialTimeout("tcp", "www.example.com:443", 5*time.Second)
-		if err != nil {
-			http.Error(w, "upstream unreachable", http.StatusBadGateway)
-			return
-		}
-		hijacker, ok := w.(http.Hijacker)
-		if !ok {
-			backend.Close()
-			http.Error(w, "internal", http.StatusInternalServerError)
-			return
-		}
-		conn, buf, err := hijacker.Hijack()
-		if err != nil {
-			backend.Close()
-			return
-		}
-		_, _ = conn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
-		go io.Copy(backend, io.MultiReader(buf, conn))
-		io.Copy(conn, backend)
-		conn.Close()
-		backend.Close()
-	}))
-	defer proxySrv.Close()
+func (c *e2ECapture) snapshot() []e2EEvent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]e2EEvent(nil), c.events...)
+}
 
-	// The serve-mode dispatcher and tracker: the same calls runServe makes.
-	d := webhooks.New([]webhooks.Endpoint{{
-		ID:     "ep-proxy",
-		URL:    capture.URL,
-		Events: []string{webhooks.ProxySetAsideEvent, webhooks.ProxyPoolExhaustedEvent},
-	}}, &http.Client{}, nil)
-	ph := webhooks.WireProxyPoolHealth(d)
-	webhooks.ProductionPoolHealth = ph
+func (c *e2ECapture) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.events)
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	origInterval := proxyProbeInterval
-	proxyProbeInterval = 2 * time.Second
-	defer func() { proxyProbeInterval = origInterval }()
-	go proxyPoolHealthMonitor(ctx, ph, proxySrv.URL)
-
-	receive := func(want string) map[string]any {
-		end := time.Now().Add(25 * time.Second)
-		for time.Now().Before(end) {
-			mu.Lock()
-			for _, g := range got {
-				if g["event"] == want {
-					data := g["data"].(map[string]any)
-					if data["pool_id"] == "default" {
-						mu.Unlock()
-						return g
-					}
-				}
+// waitEvent returns the next matching event, draining unrelated ones.
+func (c *e2ECapture) waitEvent(t *testing.T, want string, d time.Duration) e2EEvent {
+	t.Helper()
+	deadline := time.After(d)
+	for {
+		select {
+		case ev := <-c.ch:
+			if ev.Event == want {
+				return ev
 			}
-			mu.Unlock()
-			time.Sleep(10 * time.Millisecond)
+		case <-deadline:
+			t.Fatalf("timed out after %s waiting for %q; got %v", d, want, c.snapshot())
 		}
-		mu.Lock()
-		events := make([]string, 0, len(got))
-		for _, g := range got {
-			events = append(events, g["event"].(string))
-		}
-		mu.Unlock()
-		t.Fatalf("webhook %q was not received at the real endpoint; got %v", want, events)
-		return nil
-	}
-
-	// Steady state with the proxy up: initial probe is healthy, no
-	// transition, no webhook — steady state must not spam.
-	time.Sleep(3 * time.Second)
-	mu.Lock()
-	for _, g := range got {
-		if g["event"] == webhooks.ProxyPoolExhaustedEvent || g["event"] == webhooks.ProxySetAsideEvent {
-			mu.Unlock()
-			t.Fatalf("unexpected webhook in steady state: %+v", got)
-		}
-	}
-	mu.Unlock()
-
-	// Down: all proxies unhealthy -> proxy.pool.exhausted at the endpoint.
-	proxy.mu.Lock()
-	proxy.code = 500
-	proxy.mu.Unlock()
-	exhausted := receive(webhooks.ProxyPoolExhaustedEvent)
-	if remaining, ok := exhausted["data"].(map[string]any)["remaining"].(float64); !ok || remaining != 0.0 {
-		t.Fatalf("exhausted payload remaining = %v, want 0", exhausted["data"].(map[string]any)["remaining"])
-	}
-
-	// Up: pool recovers -> proxy.set_aside with reason "recovered".
-	proxy.mu.Lock()
-	proxy.code = 200
-	proxy.mu.Unlock()
-	recovered := receive(webhooks.ProxySetAsideEvent)
-	if data := recovered["data"].(map[string]any); data["reason"] != "recovered" {
-		t.Fatalf("recovery payload reason = %v, want recovered", data["reason"])
-	}
-
-	// Edge-triggered: exactly one of each, no re-fire in steady state.
-	time.Sleep(3 * time.Second)
-	mu.Lock()
-	var exhaustedN, setAsideN int
-	for _, g := range got {
-		switch g["event"] {
-		case webhooks.ProxyPoolExhaustedEvent:
-			exhaustedN++
-		case webhooks.ProxySetAsideEvent:
-			setAsideN++
-		}
-	}
-	mu.Unlock()
-	if exhaustedN != 1 || setAsideN != 1 {
-		t.Fatalf("expected exactly one exhausted and one set_aside webhook, got exhausted=%d set_aside=%d (%+v)", exhaustedN, setAsideN, got)
 	}
 }
 
-// tunnelProxy is a tiny HTTP CONNECT proxy for the e2e test: CONNECT
-// requests are tunneled to www.example.com:443 when code is 200 (proxy
-// up) and rejected with 500 when code is 500 (proxy down), so the pool
-// monitor's Check("") sees a healthy or unhealthy pool.
-type tunnelProxy struct {
-	mu   sync.Mutex
-	code int
+// assertSilentFor fails if any event arrives during d.
+func assertSilentFor(t *testing.T, c *e2ECapture, d time.Duration, why string) {
+	t.Helper()
+	before := c.count()
+	time.Sleep(d)
+	if after := c.count(); after != before {
+		t.Fatalf("%s: endpoint received %d new event(s) in %s: %v", why, after-before, d, c.snapshot()[before:])
+	}
 }
 
+// assertSilentSince fails if any event arrives after the given count
+// during a quiet window derived from the monitor interval.
+func assertSilentSince(t *testing.T, c *e2ECapture, since int, d time.Duration, why string) {
+	t.Helper()
+	time.Sleep(d)
+	if after := c.count(); after != since {
+		t.Fatalf("%s: endpoint received %d new event(s) after deletion: %v", why, after-since, c.snapshot()[since:])
+	}
+}
+
+// httpDo performs a live HTTP request against the running server.
+func httpDo(t *testing.T, url, method, token, body string) (*http.Response, []byte) {
+	t.Helper()
+	var rdr io.Reader
+	if body != "" {
+		rdr = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, url, rdr)
+	if err != nil {
+		t.Fatalf("build %s %s: %v", method, url, err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s %s body: %v", method, url, err)
+	}
+	return resp, raw
+}
+
+// waitHTTP polls url until it answers with wantStatus (or any response if
+// wantStatus <= 0) or the deadline passes.
+func waitHTTP(t *testing.T, url, token string, wantStatus int, d time.Duration, why string) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		resp, err := (&http.Client{Timeout: 2 * time.Second}).Get(url)
+		if err == nil {
+			resp.Body.Close()
+			if wantStatus <= 0 || resp.StatusCode == wantStatus {
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("%s: %s did not answer %d within %s", why, url, wantStatus, d)
+}
+
+// freePort returns a free TCP port on loopback.
 func freePort(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -285,8 +375,4 @@ func freePort(t *testing.T) int {
 		t.Fatalf("unexpected listener address type %T", ln.Addr())
 	}
 	return port.Port
-}
-
-func writeFile(path, content string) error {
-	return os.WriteFile(path, []byte(content), 0o600)
 }

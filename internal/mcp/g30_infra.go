@@ -48,6 +48,11 @@ type ProxyState struct {
 type ProxyPool struct {
 	mu      sync.Mutex
 	proxies []*ProxyState
+	// malformed counts entries in the spec that are not usable proxy
+	// URLs. They are kept in proxies with an empty URL and
+	// health=unhealthy so the misconfiguration is visible in
+	// proxy_list instead of being silently dropped.
+	malformed int
 }
 
 // NewProxyPool builds the pool from a comma-separated proxy URL
@@ -68,12 +73,60 @@ func NewProxyPool(spec string) *ProxyPool {
 		if err != nil || u.Scheme == "" || u.Host == "" {
 			st.Health = "unhealthy"
 			st.Error = "invalid proxy URL"
-		} else {
-			st.URL = u.Scheme + "://" + u.Host
+			p.malformed++
 			p.proxies = append(p.proxies, st)
+			continue
 		}
+		st.URL = u.Scheme + "://" + u.Host
+		p.proxies = append(p.proxies, st)
 	}
 	return p
+}
+
+// Malformed returns how many entries in the spec were not usable proxy
+// URLs (kept in the pool with an empty URL and health=unhealthy).
+func (p *ProxyPool) Malformed() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.malformed
+}
+
+// ValidEndpoints reports whether the spec yielded at least one usable
+// proxy URL. An empty spec or one whose entries are all malformed has
+// none; that is a configuration error, not an exhausted pool.
+func (p *ProxyPool) ValidEndpoints() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, st := range p.proxies {
+		if st.URL != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ConfigError reports a pool configuration problem that is not a health
+// result. It is non-nil when the pool has no usable endpoint at all:
+// either the spec is empty or every entry is malformed. Callers must
+// surface this as a configuration error and must not translate it into
+// "the pool is exhausted" — there is nothing to probe and no endpoint
+// that could be tried.
+func (p *ProxyPool) ConfigError() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.proxies) == 0 {
+		return fmt.Errorf("proxy pool has no endpoints (spec is empty)")
+	}
+	valid := 0
+	for _, st := range p.proxies {
+		if st.URL != "" {
+			valid++
+		}
+	}
+	if valid == 0 {
+		return fmt.Errorf("proxy pool has no valid endpoints: all %d entries are malformed", len(p.proxies))
+	}
+	return nil
 }
 
 // List returns the pool's current states (a copy).
@@ -157,6 +210,12 @@ func toolProxyCheck(s *Server, args map[string]any) (map[string]any, string) {
 		return nil, errMsg
 	}
 	target, _ := stringArg(args, "target")
+	// A pool with no usable endpoint is a configuration error, not a
+	// health result: report it honestly and do not record "exhausted"
+	// (there is no endpoint to probe and no request to fail over).
+	if err := p.ConfigError(); err != nil {
+		return nil, err.Error()
+	}
 	states, err := p.Check(target)
 	if err != nil {
 		return nil, err.Error()
@@ -170,11 +229,9 @@ func toolProxyCheck(s *Server, args map[string]any) (map[string]any, string) {
 	// Observe real pool transitions and deliver webhooks on them.
 	// All unhealthy -> exhausted. Some unhealthy -> set aside.
 	// All healthy -> recovered (emits only if the pool was degraded).
+	// A pool with zero valid endpoints is rejected above as a config
+	// error; it must never be recorded as exhausted here.
 	switch {
-	case len(states) == 0:
-		if s.proxyPoolHealth != nil {
-			s.proxyPoolHealth.MarkExhausted("default", 0)
-		}
 	case healthy == len(states):
 		if s.proxyPoolHealth != nil {
 			s.proxyPoolHealth.Recovered("default")

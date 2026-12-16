@@ -2377,13 +2377,21 @@ func runMCP(opts options) int {
 	return runMCPTo(opts, os.Stdin, os.Stdout)
 }
 
-// runMCPTo runs the MCP stdio server. Stdout is the protocol —
-// nothing human-readable may ever go there — so the startup line
-// goes to stderr. The config must already exist (run `init` or
-// `configure` first); without a registry there is no live state to
-// serve, and a server with no state is exactly what the MCP package
-// refuses to build.
+// runMCPTo runs the MCP stdio server with the production webhook client.
 func runMCPTo(opts options, in io.Reader, out io.Writer) int {
+	return runMCPToWithClient(opts, in, out, nil)
+}
+
+// runMCPToWithClient is runMCPTo with an injectable webhook HTTP client.
+// Production passes nil (SSRF-safe egress); the MCP e2e passes a plain
+// client so loopback captures are reachable. The G31 wiring lives in this
+// shared path, so removing it fails the behavioural MCP e2e.
+func runMCPToWithClient(opts options, in io.Reader, out io.Writer, client *http.Client) int {
+	// Stdout is the protocol — nothing human-readable may ever go there —
+	// so the startup line goes to stderr. The config must already exist
+	// (run `init` or `configure` first); without a registry there is no
+	// live state to serve, and a server with no state is exactly what
+	// the MCP package refuses to build.
 	reg, path, err := openRegistry(opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
@@ -2461,7 +2469,7 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 		for _, w := range cfg.Webhooks {
 			endpoints = append(endpoints, webhooks.Endpoint{ID: w.ID, URL: w.URL, Events: w.Events, Secret: w.Secret, Kind: w.Kind, Metadata: w.Metadata})
 		}
-		d := webhooks.New(endpoints, nil, log.New(os.Stderr, "codvian-router: ", log.LstdFlags))
+		d := webhooks.New(endpoints, client, log.New(os.Stderr, "codvian-router: ", log.LstdFlags))
 		ph := webhooks.WireProxyPoolHealth(d)
 		srv.WithProxyPoolHealth(ph)
 		webhooks.ProductionPoolHealth = ph
