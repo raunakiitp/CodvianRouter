@@ -516,6 +516,13 @@ func (st *mcpHTTPState) mcpServer() *mcp.Server {
 	s := st.srv
 	src := &serverMCPSource{srv: s, st: st}
 	ms := mcp.New(src, mcpServerVersion(s))
+	if s.memcons != nil {
+		// M13: the HTTP transport serves the same consolidation
+		// engine the server built from cfg.DataDir, so memory_add
+		// on this transport triggers a request-path pass and
+		// memory_search facts_only=true recalls the durable facts.
+		ms.WithMemoryConsolidator(s.memcons)
+	}
 	if s.guardrails != nil {
 		ms.WithGuardrail(s.guardrails)
 	}

@@ -563,6 +563,18 @@ type Server struct {
 	VideoStore *modality.Store
 	verifier   KeyVerifier
 	cfg        *config.Config // nil = no config loaded (settings export answers 503)
+	// memcons is the M13 memory-consolidation engine wired from
+	// cfg.DataDir in New and stopped in Close. Nil when there is no
+	// data dir or the facts file cannot be opened: consolidation is
+	// off, but raw memory_add/memory_search keep working exactly as
+	// before. The HTTP MCP transport attaches the same engine to its
+	// mcp.Server (mcp_http.go) so the tool path calls Request.
+	memcons *mcp.Consolidator
+	// memconsInterval is the periodic consolidation period:
+	// 0 = defaultMemoryConsolidationInterval, >0 = that period,
+	// <0 = periodic pass disabled (the memory_add request path
+	// still fires). Set by WithMemoryConsolidationInterval.
+	memconsInterval time.Duration
 	// oauth is the lazy OAuth 2.0 issuer (B3-07, oauth_api.go):
 	// created on first OAuth use from cfg.DataDir (in-memory
 	// only when cfg is nil or has no data dir). oauthMu guards
@@ -1095,6 +1107,51 @@ type Server struct {
 
 // Option configures a Server.
 type Option func(*Server)
+
+// WithMemoryConsolidationInterval sets the periodic memory-
+// consolidation pass period: 0 (or unset) uses the default
+// (5m), a positive value is used verbatim, and a negative value
+// disables the periodic pass. The memory_add request path still
+// consolidates immediately either way; disabling the periodic
+// pass only stops the background sweep of callers/changes that
+// did not arrive through a memory_add tool call.
+func WithMemoryConsolidationInterval(d time.Duration) Option {
+	return func(s *Server) { s.memconsInterval = d }
+}
+
+// wireMemoryConsolidation builds the M13 consolidator from the
+// server's data dir and starts it. It is called from New after the
+// options have run, so WithMemoryConsolidationInterval is already
+// applied. A nil cfg/data dir or an unusable facts file leaves
+// consolidation disabled with a log line; memory tools stay
+// functional on raw memory.
+func (s *Server) wireMemoryConsolidation() {
+	if s.cfg == nil || s.cfg.DataDir == "" {
+		return
+	}
+	interval := s.memconsInterval // 0 => NewConsolidator default; <0 => periodic off
+	c, err := mcp.NewConsolidator(
+		mcp.NewMemoryStore(filepath.Join(s.cfg.DataDir, "mcp", "memory.jsonl")),
+		filepath.Join(s.cfg.DataDir, "mcp", "memory-facts.jsonl"),
+		interval,
+	)
+	if err != nil {
+		s.logger.Printf("memcons: consolidation disabled (%v); raw memory still works", err)
+		return
+	}
+	s.memcons = c
+	c.Start()
+}
+
+// stopMemoryConsolidation stops the consolidation goroutines. Close
+// is idempotent and safe to call when consolidation was never
+// wired (nil).
+func (s *Server) stopMemoryConsolidation() {
+	if s.memcons != nil {
+		_ = s.memcons.Close()
+		s.memcons = nil
+	}
+}
 
 // WithKeyVerifier sets the gateway-key verifier.
 func WithKeyVerifier(v KeyVerifier) Option {
@@ -1886,6 +1943,14 @@ func New(engine Engine, opts ...Option) *Server {
 	for _, o := range opts {
 		o(s)
 	}
+	// M13 memory consolidation: wire the durable-facts store from the
+	// data dir and start the periodic pass before serving. No data
+	// dir, or a facts file that cannot be opened, leaves memcons nil:
+	// memory_add still stores raw memory and memory_search still
+	// returns it, just without automatic consolidation or facts_only
+	// recall. The failure is logged, never fatal — memory must not be
+	// taken down by a facts-store problem.
+	s.wireMemoryConsolidation()
 	// AK-2: mint the one-shot bootstrap token when bootstrap is
 	// pending (fresh install, or flipped back by revoke-all /
 	// config reset). main.go prints it to stdout at first boot.
@@ -5793,6 +5858,9 @@ func (s *Server) Close() error {
 	// P2-BG-003: stop all registered background workers first so no
 	// goroutine touches stores or other state after Close begins.
 	s.StopAllBackgroundWorkers()
+	// M13: stop the memory-consolidation worker/periodic loop before
+	// any store closes, so no pass writes facts after shutdown.
+	s.stopMemoryConsolidation()
 	s.ccrMu.Lock()
 	store := s.ccrStore
 	s.ccrStore = nil
