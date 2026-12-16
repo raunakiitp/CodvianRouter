@@ -42,6 +42,15 @@ func TestQuarantineListFormat(t *testing.T) {
 		t.Fatalf("validator rejected a real test: %v", err)
 	}
 
+	// An entry older than the max age is invalid even if the test exists.
+	stale := filepath.Join(t.TempDir(), "stale.list")
+	writeList(t, stale, []string{
+		"cmd/codvian-router|TestCLIDocsReadmeCountMatches|2020-01-01|proof: older than the max age",
+	})
+	if err := validateList(t, root, stale); err == nil {
+		t.Fatal("validator accepted an entry older than the max age")
+	}
+
 	bad := filepath.Join(t.TempDir(), "bad.list")
 	writeList(t, bad, []string{
 		"cmd/codvian-router|TestNonexistentQuarantineEntry|2026-12-15|this test does not exist",
@@ -50,6 +59,11 @@ func TestQuarantineListFormat(t *testing.T) {
 		t.Fatal("validator accepted a nonexistent test")
 	}
 }
+
+// quarantineMaxAgeDays is how long a quarantined test may stay on the
+// list without removal or re-investigation. The shell runner
+// (scripts/quarantine-run.sh) enforces the same limit.
+const quarantineMaxAgeDays = 180
 
 // validateList applies the same rules the CI quarantine job enforces.
 func validateList(t *testing.T, root string, path string) error {
@@ -80,8 +94,12 @@ func validateList(t *testing.T, root string, path string) error {
 		if !regexp.MustCompile(`^Test[A-Za-z0-9_]+$`).MatchString(test) {
 			return fmt.Errorf("line %d: test name must be a Go test function: %q", ln, test)
 		}
-		if _, err := time.Parse("2006-01-02", since); err != nil {
+		sinceTime, err := time.Parse("2006-01-02", since)
+		if err != nil {
 			return fmt.Errorf("line %d: since must be YYYY-MM-DD: %q", ln, since)
+		}
+		if age := int(time.Since(sinceTime).Hours() / 24); age > quarantineMaxAgeDays {
+			return fmt.Errorf("line %d: %s is %d days old (since %s), older than the %d-day max age", ln, test, age, since, quarantineMaxAgeDays)
 		}
 		key := pkg + "/" + test
 		if seen[key] {

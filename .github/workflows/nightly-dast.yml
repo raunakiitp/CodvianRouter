@@ -10,9 +10,10 @@
 #
 # PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
 # full 40-char commit SHA of a tagged release, with the version in a
-# comment; the runner is ubuntu-24.04; Go is pinned to 1.27.5.
-# ghcr.io/zaproxy/zaproxy:stable is the OWASP-published stable image tag;
-# the job is advisory so a tag refresh is low risk.
+# comment; the runner is ubuntu-24.04; Go is pinned to 1.27.5. The ZAP
+# image is pinned by version AND digest
+# (ghcr.io/zaproxy/zaproxy:2.16.1@sha256:7840969c7c9fead565bf9734b12f49f6886db90b1d35b1f74d79710bbd081dab);
+# a floating :stable tag is never used.
 name: nightly-dast
 
 on:
@@ -29,7 +30,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: write # artifact upload
+      contents: read # artifact upload needs no write scope
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,13 +55,20 @@ jobs:
         run: |
           set +e
           docker run --rm --network host -v "$PWD:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy:stable \
+            ghcr.io/zaproxy/zaproxy:2.16.1@sha256:7840969c7c9fead565bf9734b12f49f6886db90b1d35b1f74d79710bbd081dab \
             zap-baseline.py -t http://127.0.0.1:21080 \
             -r zap-report.html -j zap-report.json > zap-output.txt 2>&1
           rc=$?
           echo "ZAP baseline exit code: $rc"
           cat zap-output.txt
-          # Advisory by design: never fail CI on scan output (see job header).
+          # Advisory by design: ZAP findings never fail this job (see header).
+          # If the scan could not run at all, no reports were produced and
+          # this step fails; the upload step's if-no-files-found: error is
+          # a second guard.
+          if [ ! -f zap-report.json ] && [ ! -f zap-report.html ]; then
+            echo "ERROR: ZAP produced no reports; the scan could not run" >&2
+            exit 1
+          fi
           exit 0
       - name: Stop the router
         if: always()

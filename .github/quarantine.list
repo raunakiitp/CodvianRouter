@@ -10,7 +10,14 @@
 #     tolerated — that is what quarantine means;
 #   * an entry that passes 10x in a row is STALE and fails CI until it
 #     is removed — quarantine is never a silent, permanent advisory;
+#   * an entry older than 180 days (QUARANTINE_MAX_AGE_DAYS) fails CI
+#     until it is removed or re-justified;
 #   * malformed lines or tests that do not exist fail CI — no fake data.
+#
+# Isolation: the eight unit-shard jobs splice in
+# scripts/quarantine-skip.sh, so a listed test is skipped in every shard
+# and never runs there; the flaky-quarantine job is the only place a
+# listed test runs (10x in isolation).
 #
 # No entries yet: no flaky test has been observed in this tree. Add one
 # only with a linked investigation, never preemptively.

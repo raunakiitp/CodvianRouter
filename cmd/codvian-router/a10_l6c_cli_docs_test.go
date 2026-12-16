@@ -278,6 +278,49 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
+
+	// Packages with tests: the README's "N packages with tests" figure
+	// must equal the number of packages containing at least one
+	// *_test.go, so the headline cannot rot independently of the total.
+	readmeWithTests := readmePackagesWithTestsCount(text)
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmeWithTests != wantWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with test files", readmeWithTests, wantWithTests)
+	}
+}
+
+var readmePackagesWithTests = regexp.MustCompile(`\*\*(\d+) packages with tests\*\*`)
+
+func readmePackagesWithTestsCount(text string) int {
+	m := readmePackagesWithTests.FindStringSubmatch(text)
+	if m == nil {
+		return -1
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests returns the number of packages in the module
+// that contain at least one *_test.go file.
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f", "{{.Dir}}", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for _, dir := range strings.Fields(string(out)) {
+		matches, _ := filepath.Glob(filepath.Join(dir, "*_test.go"))
+		if len(matches) > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
