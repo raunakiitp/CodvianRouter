@@ -3038,6 +3038,11 @@ func openStack(opts options) (*stack, error) {
 	// it; RecordUsage reads it per call). Default false.
 	if cfg.Ledger != nil {
 		led.FlatRateAsZero = cfg.Ledger.FlatRateAsZero
+		// Traffic retention (G41 lane C3): configure router_traffic
+		// age and count caps from config. Open already pruned at
+		// defaults; this applies the operator's configured values
+		// and re-prunes if they differ.
+		led.SetTrafficRetention(cfg.Ledger.TrafficRetentionDays, cfg.Ledger.TrafficRetentionCount)
 	}
 
 	// Last-known-good provider/model pairs (M3 Phase C): restored

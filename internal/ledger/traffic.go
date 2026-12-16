@@ -99,6 +99,16 @@ var trafficContentRedactors = []*regexp.Regexp{
 	regexp.MustCompile(`glpat-[A-Za-z0-9_-]{20,}`),
 	// Slack tokens.
 	regexp.MustCompile(`xox[baprs]-[0-9A-Za-z-]{10,}`),
+	// xAI API keys.
+	regexp.MustCompile(`xai-[A-Za-z0-9]{16,}`),
+	// Groq API keys.
+	regexp.MustCompile(`gsk_[A-Za-z0-9]{16,}`),
+	// Hugging Face tokens.
+	regexp.MustCompile(`hf_[A-Za-z0-9]{16,}`),
+	// Bare JWTs: three base64url parts separated by dots.
+	regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`),
+	// URL userinfo passwords: "://user:pass@host" -> redact the "pass".
+	regexp.MustCompile(`://[^:@/]+:[^@/]+@`),
 }
 
 // redactContentSecrets replaces every secret-shaped match in s with

@@ -252,14 +252,6 @@ func (s *Server) setStreamDecisionHeaderFor(w http.ResponseWriter, reqModel stri
 		return
 	}
 	info, ok := s.lastDecisionFor(requestID)
-	gInfo, gOk := func() (router.RoutingInfo, bool) {
-		rep, ok2 := s.engine.(strategyReporter)
-		if !ok2 {
-			return router.RoutingInfo{}, false
-		}
-		return rep.LastRouting()
-	}()
-	s.logger.Printf("DEBUG stream header: requestID=%q lastDecisionFor ok=%v info=%+v global=%+v/%v", requestID, ok, info, gInfo, gOk)
 	if !ok {
 		return
 	}

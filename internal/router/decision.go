@@ -126,30 +126,40 @@ func (e *Engine) recordDecision(trace *routetrace.RouteTrace, contract *routetra
 	e.recordRoutingDecision(strategy, model, providerID, decisionReason(strategy, trace, contract, treeOrdered), e.regionStepForWinner(trace, providerID, servingModel), requestID)
 }
 
-// recordRoutingDecision fills in the serving provider of the most
-// recent request (called on success, and at stream commit) together
-// with the reason it was chosen. It only touches the record when it
-// belongs to the same strategy+model pair, so a concurrent request
-// cannot misattribute the winner. An empty reason leaves any
-// previously recorded reason untouched — a decision recorded at
-// stream commit keeps its reason when the stream's success path
+// recordRoutingDecision fills in the serving provider of the request
+// paired with the given request id (called on success, and at stream
+// commit) together with the reason it was chosen. If requestID is
+// non-empty, it updates the per-id record; if empty, it falls back to
+// the engine-global last record (legacy). In either case it only
+// updates when the record belongs to the same strategy+model pair, so a
+// concurrent request cannot misattribute the winner. An empty reason
+// leaves any previously recorded reason untouched — a decision recorded
+// at stream commit keeps its reason when the stream's success path
 // records the same provider again without one. The same rule holds
-// for regionStep (CHECKLIST 257): an empty step leaves a
-// previously recorded step untouched.
+// for regionStep (CHECKLIST 257): an empty step leaves a previously
+// recorded step untouched.
 func (e *Engine) recordRoutingDecision(strategy, model, providerID, reason, regionStep string, requestID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.lastRouting == nil || e.lastRouting.Strategy != strategy || e.lastRouting.Model != model {
+
+	var rec *RoutingInfo
+	if requestID != "" {
+		rec = e.lastRoutingByID[requestID]
+	} else {
+		rec = e.lastRouting
+	}
+	if rec == nil || rec.Strategy != strategy || rec.Model != model {
 		return
 	}
-	if requestID != "" && e.lastRouting.RequestID != requestID {
-		return
-	}
-	e.lastRouting.Provider = providerID
+	rec.Provider = providerID
 	if reason != "" {
-		e.lastRouting.Reason = reason
+		rec.Reason = reason
 	}
 	if regionStep != "" {
-		e.lastRouting.RegionStep = regionStep
+		rec.RegionStep = regionStep
 	}
+	// Keep the global lastRouting pointing to the most recently
+	// completed request's record, so LastRouting() works for
+	// non-paired callers (legacy).
+	e.lastRouting = rec
 }

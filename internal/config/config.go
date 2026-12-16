@@ -592,8 +592,13 @@ type LiteLLMConfig struct {
 // when true, a flat-rate (subscription / coding-plan /
 // cookie-web) provider's usage costs $0 in the ledger
 // instead of its per-token estimate. Default false.
+// TrafficRetentionDays is the router_traffic age retention window
+// in days (0 = default 7 days). TrafficRetentionCount is the
+// maximum number of router_traffic rows to keep (0 = unlimited).
 type LedgerConfig struct {
-	FlatRateAsZero bool `json:"flat_rate_as_zero,omitempty"`
+	FlatRateAsZero        bool `json:"flat_rate_as_zero,omitempty"`
+	TrafficRetentionDays  int  `json:"traffic_retention_days,omitempty"`
+	TrafficRetentionCount int  `json:"traffic_retention_count,omitempty"`
 }
 
 // MCPServerConfig is one operator-configured MCP server in the
