@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,13 +41,27 @@ import (
 // per (client, model): separate conversations for the same model require
 // separate clients, because the chat request carries no conversation id
 // the router could resume on. That limit is stated, not hidden.
+//
+// Fresh-conversation detection: the client fingerprints the full message
+// history (role + content) of each incoming request. If the last served
+// history is a prefix of the incoming history, the conversation continues
+// on the same agent; otherwise a new agent is created. This prevents
+// silently following up on a stale agent when the user starts a new chat.
 type cursorClient struct {
-	baseURL string
-	apiKey  string
-	http    *http.Client
+	baseURL    string
+	apiKey     string
+	http       *http.Client
+	customHTTP bool
 
 	mu     sync.Mutex
-	agents map[string]string // model -> last created cursor agent id
+	agents map[string]string              // model -> last created cursor agent id
+	convs  map[string]*cursorConversation // model -> conversation state (agentID + history)
+}
+
+type cursorConversation struct {
+	agentID string
+	history []Message
+	fp      string
 }
 
 // NewCursorClient builds a client for Cursor's Cloud Agents API at baseURL
@@ -59,7 +75,33 @@ func NewCursorClient(baseURL, apiKey string) (*cursorClient, error) {
 		apiKey:  apiKey,
 		http:    &http.Client{Timeout: 120 * time.Second},
 		agents:  map[string]string{},
+		convs:   map[string]*cursorConversation{},
 	}, nil
+}
+
+// newCursorClientWithTransport builds a cursorClient using an existing
+// http.Client (already configured with TFO/egress transport and auth headers
+// via WithAuthHeaders). This is the production factory path from NewClient.
+func newCursorClientWithTransport(baseURL, apiKey string, httpClient *http.Client, customHTTP bool) *cursorClient {
+	return &cursorClient{
+		baseURL:    strings.TrimRight(baseURL, "/"),
+		apiKey:     apiKey,
+		http:       httpClient,
+		customHTTP: customHTTP,
+		agents:     map[string]string{},
+		convs:      map[string]*cursorConversation{},
+	}
+}
+
+// attachPoolTransport swaps this client's transport for a warm pooled
+// one (see internal/provider/pool.go). It is a no-op for a client
+// built with a custom HTTP client (WithHTTPClient): the caller owns
+// that transport and the router must not replace it.
+func (c *cursorClient) attachPoolTransport(rt http.RoundTripper) {
+	if c.customHTTP {
+		return
+	}
+	c.http.Transport = rt
 }
 
 // Chat performs one non-streaming cursor completion: create the agent on
@@ -83,10 +125,51 @@ func (c *cursorClient) ListModels(context.Context) ([]string, error) {
 	return nil, nil
 }
 
-// TestKey has no standalone endpoint to hit on the agents surface: the key
-// is sent on every request and a failed request reports it honestly.
-func (c *cursorClient) TestKey(context.Context) error {
-	return nil
+// TestKey probes the authenticated agents-surface endpoint (GET /v1/agents)
+// to verify the API key. A 2xx response means the key is valid; 401/403
+// means the key is rejected; any other status (including 404 if the
+// endpoint doesn't exist) returns a typed "cannot verify" error rather
+// than unconditional nil, so the registry add path reports an honest result.
+func (c *cursorClient) TestKey(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/agents", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNoContent:
+		return nil
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("cursor: key rejected (%d)", resp.StatusCode)
+	default:
+		// Endpoint may not exist (404) or not implemented (405); cannot
+		// verify the key against the agents surface without inventing a
+		// request. Return a typed error so the registry records an honest
+		// failure instead of claiming the key is valid.
+		return &CursorKeyUnverifiableError{StatusCode: resp.StatusCode}
+	}
+}
+
+// CursorKeyUnverifiableError is returned by TestKey when the agents-surface
+// probe endpoint exists but cannot confirm key validity (e.g. 404/405).
+// It is NOT a valid key; the registry treats it as a test failure.
+type CursorKeyUnverifiableError struct {
+	StatusCode int
+}
+
+func (e *CursorKeyUnverifiableError) Error() string {
+	return fmt.Sprintf("cursor: cannot verify key (agents probe status %d)", e.StatusCode)
+}
+
+// IsCursorKeyUnverifiable reports whether err is a CursorKeyUnverifiableError.
+func IsCursorKeyUnverifiable(err error) bool {
+	_, ok := err.(*CursorKeyUnverifiableError)
+	return ok
 }
 
 func (c *cursorClient) chat(ctx context.Context, req ChatRequest, stream bool, onDelta func(string) error) (*ChatResponse, error) {
@@ -95,12 +178,43 @@ func (c *cursorClient) chat(ctx context.Context, req ChatRequest, stream bool, o
 		return nil, errors.New("cursor: the request must end with a user turn")
 	}
 
+	// Fingerprint the incoming conversation history to detect fresh
+	// conversations. The fingerprint covers the full message list (roles
+	// and content) so a divergence in system prompt, user turns, or
+	// assistant replies is detected. The last served history must be a
+	// prefix of the incoming history for a continuation; otherwise a new
+	// agent is created.
+	fp := fingerprintMessages(req.Messages)
+
 	c.mu.Lock()
-	agentID, have := c.agents[req.Model]
+	conv, haveConv := c.convs[req.Model]
+	var agentID string
+	var followUp bool
+	if haveConv {
+		// Check if the last served history is a prefix of the incoming history
+		if len(req.Messages) >= len(conv.history) && slicesEqual(req.Messages[:len(conv.history)], conv.history) {
+			agentID = conv.agentID
+			followUp = true
+		}
+	}
+	if !haveConv || !followUp {
+		// Fresh conversation: create a new agent
+		followUp = false
+		conv = &cursorConversation{
+			agentID: "",
+			history: req.Messages,
+			fp:      fp,
+		}
+		c.convs[req.Model] = conv
+	} else {
+		// Same conversation: update history to the new full history
+		conv.history = req.Messages
+		conv.fp = fp
+	}
 	c.mu.Unlock()
 
 	var runID string
-	if !have {
+	if !followUp {
 		// Turn 1 of this conversation: create the agent carrying the whole
 		// conversation as the prompt, through the registered pair's
 		// Request converter.
@@ -124,9 +238,10 @@ func (c *cursorClient) chat(ctx context.Context, req ChatRequest, stream bool, o
 			return nil, errors.New("cursor: create response named no agent")
 		}
 		c.mu.Lock()
+		conv.agentID = created.Agent.ID
 		c.agents[req.Model] = created.Agent.ID
-		c.mu.Unlock()
 		agentID = created.Agent.ID
+		c.mu.Unlock()
 		runID = created.Run.ID
 	} else {
 		// Follow-up turn: resume the agent and send only the new user
@@ -195,8 +310,13 @@ func reqMessages(msgs []Message) []wire.ChatMessage {
 }
 
 // wireMessageText wraps plain text as a JSON-string wire message.
+// It uses json.Marshal to properly escape quotes, newlines, backslashes, etc.
 func wireMessageText(text string) wire.ChatMessage {
-	return wire.ChatMessage{Role: "user", Content: json.RawMessage(`"` + text + `"`)}
+	encoded, err := json.Marshal(text)
+	if err != nil {
+		encoded = []byte(`""`)
+	}
+	return wire.ChatMessage{Role: "user", Content: json.RawMessage(encoded)}
 }
 
 // post JSON-encodes body, POSTs it to {baseURL}/v1/segment, and returns
@@ -261,4 +381,30 @@ func (c *cursorClient) runStream(ctx context.Context, agentID, runID, model stri
 		return nil, err
 	}
 	return &res, nil
+}
+
+// fingerprintMessages computes a SHA-256 fingerprint of the message list
+// (role + content). Tool calls are included in the content for completeness.
+func fingerprintMessages(msgs []Message) string {
+	h := sha256.New()
+	for _, m := range msgs {
+		h.Write([]byte(m.Role))
+		h.Write([]byte{0})
+		h.Write([]byte(m.Content))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// slicesEqual compares two message slices for exact equality.
+func slicesEqual(a, b []Message) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Role != b[i].Role || a[i].Content != b[i].Content {
+			return false
+		}
+	}
+	return true
 }

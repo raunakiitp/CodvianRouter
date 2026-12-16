@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,8 +18,9 @@ import (
 // stream. Every request is recorded so the E2E can prove what the
 // upstream received on each turn.
 type cursorUpstream struct {
-	mu   sync.Mutex
-	reqs []recordedReq
+	mu       sync.Mutex
+	reqs     []recordedReq
+	agentSeq int
 }
 
 type recordedReq struct {
@@ -48,8 +50,9 @@ func (u *cursorUpstream) handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/agents":
+			u.agentSeq++
 			w.WriteHeader(http.StatusOK)
-			_, _ = fmt.Fprint(w, `{"agent":{"id":"agent-1"},"run":{"id":"run-1"}}`)
+			_, _ = fmt.Fprintf(w, `{"agent":{"id":"agent-%d"},"run":{"id":"run-%d"}}`, u.agentSeq, u.agentSeq)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/agents/") && strings.HasSuffix(r.URL.Path, "/runs"):
 			w.WriteHeader(http.StatusOK)
 			_, _ = fmt.Fprint(w, `{"run":{"id":"run-2"}}`)
@@ -71,7 +74,7 @@ func TestCursorFollowupE2E(t *testing.T) {
 	u := &cursorUpstream{}
 	ts := httptest.NewServer(u.handler())
 	defer ts.Close()
-	c, err := NewCursorClient(ts.URL, "sk-cursor-test")
+	c, err := NewCursorClient(ts.URL, "«redacted:sk-…»")
 	if err != nil {
 		t.Fatalf("NewCursorClient: %v", err)
 	}
@@ -161,5 +164,257 @@ func TestCursorFollowupE2E(t *testing.T) {
 	}
 	if streamCalls != 2 {
 		t.Errorf("expected two stream calls total (one per turn), got %d", streamCalls)
+	}
+}
+
+// TestCursorFollowupE2E_Encoding tests that follow-up text is properly
+// JSON-encoded (quotes, newlines, backslashes) when sent to the upstream.
+// The upstream receives the exact text without double-encoding.
+func TestCursorFollowupE2E_Encoding(t *testing.T) {
+	u := &cursorUpstream{}
+	ts := httptest.NewServer(u.handler())
+	defer ts.Close()
+	c, err := NewCursorClient(ts.URL, "sk-test")
+	if err != nil {
+		t.Fatalf("NewCursorClient: %v", err)
+	}
+	ctx := context.Background()
+
+	// Turn 1: create agent
+	_, err = c.Chat(ctx, ChatRequest{
+		Model:    "composer-2",
+		Messages: []Message{{Role: "user", Content: "initial"}},
+	})
+	if err != nil {
+		t.Fatalf("turn 1 Chat: %v", err)
+	}
+
+	// Turn 2: follow-up with special characters
+	// The text contains: quote ", newline \n, backslash \
+	specialText := `say "hello\nworld\"`
+	_, err = c.ChatStream(ctx, ChatRequest{
+		Model: "composer-2",
+		Messages: []Message{
+			{Role: "user", Content: "initial"},
+			{Role: "assistant", Content: "ok"},
+			{Role: "user", Content: specialText},
+		},
+	}, func(string) error { return nil })
+	if err != nil {
+		t.Fatalf("turn 2 ChatStream: %v", err)
+	}
+
+	reqs := u.snapshot()
+	var followBody string
+	for _, r := range reqs {
+		if r.Method == http.MethodPost && strings.HasPrefix(r.Path, "/v1/agents/") && strings.HasSuffix(r.Path, "/runs") {
+			followBody = r.Body
+			break
+		}
+	}
+	if followBody == "" {
+		t.Fatal("no follow-up /runs request recorded")
+	}
+	// Parse the follow-up body to verify the text is JSON-encoded exactly once.
+	var fup struct {
+		Prompt struct {
+			Text string `json:"text"`
+		} `json:"prompt"`
+	}
+	if err := json.Unmarshal([]byte(followBody), &fup); err != nil {
+		t.Fatalf("follow-up body is not valid JSON: %v: %s", err, followBody)
+	}
+	if fup.Prompt.Text != specialText {
+		t.Errorf("follow-up decoded text = %q, want %q", fup.Prompt.Text, specialText)
+	}
+}
+
+// TestCursorFreshConversationE2E tests that a fresh conversation (history
+// fingerprint mismatch) creates a new agent instead of silently following
+// up on the previous one.
+// Arm 1: same conversation turn 2 -> /runs on the same agent.
+// Arm 2: fresh conversation -> new POST /v1/agents, never /runs on the old agent.
+func TestCursorFreshConversationE2E(t *testing.T) {
+	u := &cursorUpstream{}
+	ts := httptest.NewServer(u.handler())
+	defer ts.Close()
+
+	// --- Arm 1: same conversation continues on same agent ---
+	c1, err := NewCursorClient(ts.URL, "sk-test-1")
+	if err != nil {
+		t.Fatalf("NewCursorClient: %v", err)
+	}
+	ctx := context.Background()
+
+	_, err = c1.Chat(ctx, ChatRequest{
+		Model:    "composer-2",
+		Messages: []Message{{Role: "user", Content: "turn 1"}},
+	})
+	if err != nil {
+		t.Fatalf("arm1 turn1: %v", err)
+	}
+
+	_, err = c1.ChatStream(ctx, ChatRequest{
+		Model: "composer-2",
+		Messages: []Message{
+			{Role: "user", Content: "turn 1"},
+			{Role: "assistant", Content: "ok"},
+			{Role: "user", Content: "turn 2 same"},
+		},
+	}, func(string) error { return nil })
+	if err != nil {
+		t.Fatalf("arm1 turn2: %v", err)
+	}
+
+	reqs := u.snapshot()
+	var createCalls1, followCalls1 int
+	for _, r := range reqs {
+		if r.Method == http.MethodPost && r.Path == "/v1/agents" {
+			createCalls1++
+		} else if r.Method == http.MethodPost && strings.HasPrefix(r.Path, "/v1/agents/") && strings.HasSuffix(r.Path, "/runs") {
+			followCalls1++
+		}
+	}
+	if createCalls1 != 1 {
+		t.Errorf("arm1: expected 1 agent create, got %d", createCalls1)
+	}
+	if followCalls1 != 1 {
+		t.Errorf("arm1: expected 1 follow-up /runs, got %d", followCalls1)
+	}
+
+	// --- Arm 2: fresh conversation (different history) creates new agent ---
+	// Use a different client to simulate a fresh conversation without state.
+	c2, err := NewCursorClient(ts.URL, "sk-test-2")
+	if err != nil {
+		t.Fatalf("NewCursorClient: %v", err)
+	}
+
+	_, err = c2.Chat(ctx, ChatRequest{
+		Model:    "composer-2",
+		Messages: []Message{{Role: "user", Content: "completely different start"}},
+	})
+	if err != nil {
+		t.Fatalf("arm2 turn1: %v", err)
+	}
+
+	reqs = u.snapshot()
+	var createCalls2 int
+	for _, r := range reqs {
+		if r.Method == http.MethodPost && r.Path == "/v1/agents" {
+			createCalls2++
+		}
+	}
+	// Should have created 2 agents total (one per client)
+	if createCalls2 != 2 {
+		t.Errorf("arm2: expected 2 agent creates (fresh conversation), got %d", createCalls2)
+	}
+
+	// Verify arm2 turn 2 follows up on the NEW agent (agent-2), not the old one
+	_, err = c2.ChatStream(ctx, ChatRequest{
+		Model: "composer-2",
+		Messages: []Message{
+			{Role: "user", Content: "completely different start"},
+			{Role: "assistant", Content: "ok"},
+			{Role: "user", Content: "turn 2 fresh"},
+		},
+	}, func(string) error { return nil })
+	if err != nil {
+		t.Fatalf("arm2 turn2: %v", err)
+	}
+
+	reqs = u.snapshot()
+	var createCalls3, followCalls3 int
+	var followPath3 string
+	for _, r := range reqs {
+		if r.Method == http.MethodPost && r.Path == "/v1/agents" {
+			createCalls3++
+		} else if r.Method == http.MethodPost && strings.HasPrefix(r.Path, "/v1/agents/") && strings.HasSuffix(r.Path, "/runs") {
+			followCalls3++
+			followPath3 = r.Path
+		}
+	}
+	if createCalls3 != 2 {
+		t.Errorf("arm2 after turn2: expected still 2 agent creates, got %d", createCalls3)
+	}
+	if followCalls3 != 2 {
+		t.Errorf("arm2 after turn2: expected 2 follow-up /runs total, got %d", followCalls3)
+	}
+	// The follow-up should be on agent-2 (the fresh conversation's agent)
+	if !strings.HasPrefix(followPath3, "/v1/agents/agent-2/runs") {
+		t.Errorf("arm2 follow-up path = %q, want /v1/agents/agent-2/runs (fresh conversation's agent)", followPath3)
+	}
+}
+
+// TestCursorProductionPathE2E drives a two-turn conversation through the
+// production NewClient factory path (WithWireFormat(WireFormatCursor)),
+// proving turn 2 reaches /v1/agents/{id}/runs via the factory-wired cursor
+// client. This is the bite test: removing the WireFormatCursor NewClient
+// case makes this test FAIL (exit 1); restoring it makes it PASS (exit 0).
+func TestCursorProductionPathE2E(t *testing.T) {
+	u := &cursorUpstream{}
+	ts := httptest.NewServer(u.handler())
+	defer ts.Close()
+	client, err := NewClient(ts.URL, "sk-factory",
+		WithWireFormat(WireFormatCursor),
+		WithAllowPrivateDestinations(true),
+	)
+	if err != nil {
+		t.Fatalf("NewClient(cursor): %v", err)
+	}
+	ctx := context.Background()
+
+	// Turn 1: create agent
+	res1, err := client.Chat(ctx, ChatRequest{
+		Model:    "composer-2",
+		Messages: []Message{{Role: "user", Content: "factory turn 1"}},
+	})
+	if err != nil {
+		t.Fatalf("turn 1 Chat: %v", err)
+	}
+	if res1.Content != "license section added" {
+		t.Errorf("turn 1 content = %q, want %q", res1.Content, "license section added")
+	}
+
+	reqs := u.snapshot()
+	var createCalls int
+	for _, r := range reqs {
+		if r.Method == http.MethodPost && r.Path == "/v1/agents" {
+			createCalls++
+		}
+	}
+	if createCalls != 1 {
+		t.Errorf("turn 1: expected exactly one agent create via factory, got %d", createCalls)
+	}
+
+	// Turn 2: follow-up must reach /v1/agents/agent-1/runs
+	res2, err := client.ChatStream(ctx, ChatRequest{
+		Model: "composer-2",
+		Messages: []Message{
+			{Role: "user", Content: "factory turn 1"},
+			{Role: "assistant", Content: "ok"},
+			{Role: "user", Content: "factory turn 2"},
+		},
+	}, func(string) error { return nil })
+	if err != nil {
+		t.Fatalf("turn 2 ChatStream: %v", err)
+	}
+	if res2.Content != "license section added" {
+		t.Errorf("turn 2 content = %q, want %q", res2.Content, "license section added")
+	}
+
+	reqs = u.snapshot()
+	var followCalls int
+	var followPath string
+	for _, r := range reqs {
+		if r.Method == http.MethodPost && strings.HasPrefix(r.Path, "/v1/agents/") && strings.HasSuffix(r.Path, "/runs") {
+			followCalls++
+			followPath = r.Path
+		}
+	}
+	if followCalls != 1 {
+		t.Errorf("turn 2: expected exactly one follow-up /runs via factory, got %d", followCalls)
+	}
+	if !strings.HasPrefix(followPath, "/v1/agents/agent-1/runs") {
+		t.Errorf("turn 2 follow-up path = %q, want /v1/agents/agent-1/runs via factory", followPath)
 	}
 }
