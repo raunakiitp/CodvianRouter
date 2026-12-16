@@ -38,6 +38,12 @@ type fakeEngine struct {
 	streamErr error
 	failAfter int // return streamErr after this many deltas; -1 = never fail
 	blocked   chan struct{}
+	// streamGate parks the fake engine after its first delta when
+	// non-nil, so a test can require the first event to reach the
+	// client before the upstream completes. streamBlocked records
+	// that the upstream is still parked.
+	streamGate    chan struct{}
+	streamBlocked atomic.Bool
 }
 
 func (f *fakeEngine) Chat(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
@@ -60,8 +66,26 @@ func (f *fakeEngine) ChatStream(ctx context.Context, req provider.ChatRequest, o
 		if f.streamErr != nil && f.failAfter >= 0 && i == f.failAfter {
 			return nil, f.streamErr
 		}
+		if f.streamGate != nil && i == 0 {
+			// Record the parked state before the first event can be
+			// emitted, so a test reading event 1 cannot observe the
+			// upstream as already complete.
+			f.streamBlocked.Store(true)
+		}
 		if err := onDelta(d); err != nil {
+			if f.streamGate != nil && i == 0 {
+				f.streamBlocked.Store(false)
+			}
 			return nil, err
+		}
+		if f.streamGate != nil && i == 0 {
+			select {
+			case <-f.streamGate:
+			case <-time.After(20 * time.Second):
+				f.streamBlocked.Store(false)
+				return nil, errors.New("fake engine stream gate timed out")
+			}
+			f.streamBlocked.Store(false)
 		}
 	}
 	if f.streamErr != nil && f.failAfter >= 0 && f.failAfter == len(f.deltas) {
