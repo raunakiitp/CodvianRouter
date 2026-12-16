@@ -1,10 +1,8 @@
 package drr
 
 import (
-	"bytes"
 	"go/ast"
 	"go/parser"
-	"go/printer"
 	"go/token"
 	"math"
 	"os"
@@ -20,15 +18,6 @@ func drrRepoPath(rel string) string {
 		panic("runtime.Caller failed")
 	}
 	return filepath.Join(filepath.Dir(file), rel)
-}
-
-// exprString renders one expression back to source text.
-func exprString(fset *token.FileSet, e ast.Expr) string {
-	var b bytes.Buffer
-	if err := printer.Fprint(&b, fset, e); err != nil {
-		return "<unrenderable>"
-	}
-	return b.String()
 }
 
 // hasDRRRoundCall reports whether funcName's body in path calls drr.Round.
