@@ -953,7 +953,10 @@ an earlier row, and never back-filled with a guess.
   measured counts; historical rows are never rewritten with guessed
   numbers. The first row is labelled **main**, not a release, because
   the repository carries no release tags yet (`git tag | wc -l` is `0`);
-  a release row appears only once a real tag exists.
+  a release row appears only once a real tag exists. Rows are added
+  through a pull request — the release workflow commits to
+  `ci/growth-<tag>` and opens a PR against main that is merged with a
+  merge commit — never by pushing to main directly.
 
 ## Testing and CI
 
