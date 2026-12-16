@@ -22,28 +22,42 @@
 # appears in exactly one bucket (the planner refuses to emit a plan
 # that misses a file or places one twice).
 #
+# The density table (config/quality/mutation-density.json) is a
+# COMPLETE census: every non-test source file of every measured
+# package has a row, and a file with no mutants carries an explicit
+# 0. The planner refuses the plan when any source file is missing
+# from that table - it never median-fills a new file, because a
+# guessed mutant count silently shrinks the matrix and hides the
+# zero-mutant buckets that gremlins cannot report. A file with
+# density 0 is a KNOWN-zero file: it is priced at 0, is never
+# isolated by the unpriced-file rule, and must be packed into a
+# bucket that also contains mutant-bearing files of the same package.
+# A bucket whose summed density is 0 is refused (a bucket with no
+# mutants to measure is a broken job, not a cheap one).
+#
 # Env:
 #   MUTATION_BUCKET_MUTANTS  max mutants per bucket (default 200)
 #   MUTATION_BUCKET_COST_SECONDS
 #                            max MEASURED seconds of mutant work per
 #                            bucket (default 900)
-#   MUTATION_BUCKET_FILES    fallback file cap when no density table
-#                             exists or a file is missing from it
+#   MUTATION_BUCKET_FILES    retained for compatibility; the density
+#                            table is now mandatory and complete, so a
+#                            missing file is refused instead of being
+#                            capped
 #   MUTATION_BUDGET_SECONDS  floor for a job's measurement budget
 #   MUTATION_WORKERS         worker count for a light bucket
-#   MUTATION_DENSITY_FILE    density table path
+#   MUTATION_DENSITY_FILE    density table path (must be complete)
 #   MUTATION_COST_FILE       measured cost table path
 #   MUTATION_PLAN_VERBOSE    also print the per-file price table
-#                            (the per-bucket cost/budget table is
+#                            (the per-bucket allocation table is
 #                            always printed on stderr)
 #
-# The plan is GUARDED: it is emitted only when every file's price is
-# justified by the cost table (a row that observed NO mutant is the
-# absence of a measurement, not a price), when no file with no
-# measured price shares a bucket with another file, and when no
-# bucket costs more than its own budget. A plan that fails the guard
-# is REFUSED with a non-zero exit instead of becoming a matrix whose
-# buckets cannot fit their own budget.
+# The plan is GUARDED: it is emitted only when every source file has
+# an explicit density row, when every file with a positive density
+# and no measured price is alone in its bucket, when no bucket sums
+# to 0 mutants, and when no bucket costs more than its own budget. A
+# plan that fails the guard is REFUSED with a non-zero exit instead of
+# becoming a matrix whose buckets cannot fit their own budget.
 #
 # Usage: scripts/mutation-plan.sh [plan-out.json] [gh]
 #   with "gh" it prints the GitHub Actions step-output form:
@@ -71,16 +85,24 @@ workers_light = int(sys.argv[4]); density_path = sys.argv[5]; cost_path = sys.ar
 plan_out = sys.argv[7]; gh_out = sys.argv[8]
 packages = sys.argv[9:]
 
-density = {}
-if os.path.exists(density_path):
-    with open(density_path, encoding="utf-8") as f:
-        density = json.load(f).get("files", {})
+
+def refuse(message):
+    sys.stderr.write("mutation plan: REFUSED - %s\n" % message)
+    raise SystemExit(1)
+
+
+if not os.path.exists(density_path):
+    refuse("density table %s does not exist; every source file must carry an explicit density (no median fill)" % density_path)
+with open(density_path, encoding="utf-8") as f:
+    density = json.load(f).get("files", {})
+if not isinstance(density, dict):
+    refuse("density table %s does not contain a 'files' object" % density_path)
 
 # The measured per-file COST (seconds) table: the wall time the CI
 # bucket logs of run 49303626107 spent on that file's mutants. A row
 # is a PRICE only when it observed at least one mutant; a row with
-# mutants_observed == 0 records the ABSENCE of a measurement (the log
-# parser attributed no mutants to that file). A file with no price
+# mutants_observed == 0 records the ABSENCE of a measurement (the
+# log parser attributed no mutants to that file). A file with no price
 # falls back to the WORST measured per-mutant cost in the WHOLE table
 # times its mutant count, so an unmeasured file is never treated as
 # free and never packs into a cheap bucket at a fantasy cost.
@@ -93,18 +115,6 @@ if os.path.exists(cost_path):
 def pkg_dir(pkg):
     # ./internal/router -> internal/router (the density table key form)
     return pkg.strip("./")
-
-
-def weight(pkg, name):
-    """The measured mutant count of one file; a file missing from the
-    table gets the table MEDIAN, so a new file is never assumed free."""
-    key = pkg_dir(pkg) + "/" + name
-    if key in density:
-        return int(density[key])
-    known = sorted(density.values())
-    if known:
-        return max(1, known[len(known) // 2])
-    return per_files
 
 
 # The SLOWEST per-mutant cost measured on a hosted runner: the buckets
@@ -144,25 +154,22 @@ def measured_price(name):
     return float(total)
 
 
-def file_cost(pkg, name, mutants):
-    """The cost in seconds of one file's mutants, and whether that
-    cost is a MEASUREMENT.
+def price_for(name, mutants):
+    """(cost_seconds, priced, why) for one file.
 
-    The cost table is keyed by file name (the three measured packages
-    share no file name, so the bare name is unambiguous here). A row
-    is a price ONLY when it observed at least one mutant: a row with
-    mutants_observed == 0 records the ABSENCE of a measurement - the
-    log parser attributed no mutants to that file - so it is UNPRICED
-    even when it carries a non-zero total_seconds (the 0.001 s
-    sentinel of "nothing was measured here"). An unpriced file takes
-    the conservative path: the WORST measured per-mutant cost in the
-    whole table times its mutant count, so a file with no measurement
-    is never treated as free.
-    """
-    price = measured_price(name)
-    if price is not None:
-        return price, True
-    return WORST_PER_MUTANT * max(1, mutants), False
+    A file with density 0 is a KNOWN-zero file: its price is exactly
+    0 (there are no mutants to run), and it is priced - it is not an
+    unpriced guess. That is what lets it join a bucket with
+    mutant-bearing files instead of being isolated on a worst-case
+    guess. A file with a positive density takes its MEASURED price
+    when the cost table observed at least one mutant for it, and the
+    conservative worst-case floor otherwise."""
+    if mutants == 0:
+        return 0.0, True, "known-zero"
+    measured = measured_price(name)
+    if measured is not None:
+        return measured, True, "measured"
+    return WORST_PER_MUTANT * mutants, False, "worst-case"
 
 
 def budget_for(cost_seconds, workers):
@@ -177,42 +184,74 @@ def budget_for(cost_seconds, workers):
     return budget
 
 
+files_by_pkg = {}
+for pkg in packages:
+    d = pkg.strip("./")
+    files_by_pkg[pkg] = sorted(f for f in os.listdir(d) if f.endswith(".go") and not f.endswith("_test.go"))
+
+# The totality check: EVERY non-test source file of every measured
+# package must have an explicit row in the density table. A missing
+# row is refused outright - no median, no fallback - because the
+# density table is the census that decides which files are zero.
+missing = []
+weights = {}
+for pkg in packages:
+    for f in files_by_pkg[pkg]:
+        key = pkg_dir(pkg) + "/" + f
+        if key not in density:
+            missing.append(key)
+            continue
+        try:
+            w = int(density[key])
+        except (TypeError, ValueError):
+            refuse("%s: density entry is not an integer: %r" % (key, density[key]))
+        if w < 0:
+            refuse("%s: negative mutant count %d" % (key, w))
+        weights[key] = w
+if missing:
+    listed = ", ".join(missing[:20]) + (" ..." if len(missing) > 20 else "")
+    refuse("%d source file(s) in scope are absent from %s; the plan refuses to guess a density "
+           "(no median fill). Add an explicit row (0 when the file has no mutants): %s"
+           % (len(missing), density_path, listed))
+
 include = []
-union = []
 # The price of every planned file, with the mutant count it was priced
 # with, kept per package so the guard below can check each price
 # against the cost table it came from.
 planned = {}
+buckets_by_pkg = {}
+prices_by_pkg = {}
 for pkg in packages:
-    d = pkg
-    files = sorted(f for f in os.listdir(d) if f.endswith(".go") and not f.endswith("_test.go"))
-    weights = {f: weight(pkg, f) for f in files}
-    # The measured COST (seconds) of each file's mutants. The bucket
-    # target is in seconds, not in mutants: the mutant count alone put
-    # a 20-minute bucket next to a 60-minute one, and the long one is
-    # the bucket the hosted fleet kills.
-    costs = {f: file_cost(pkg, f, weights[f]) for f in files}
+    d = pkg.strip("./")
+    files = files_by_pkg[pkg]
+    prices = {f: price_for(f, weights[d + "/" + f]) for f in files}
+    prices_by_pkg[pkg] = prices
     for f in files:
-        planned[(pkg, f)] = (costs[f][0], costs[f][1], weights[f])
+        planned[(pkg, f)] = (prices[f][0], prices[f][1], weights[d + "/" + f])
     # Greedy packing in descending cost order; a bucket may hold at
     # most PER_COST_SECONDS of measured cost and at most per_mutants
     # mutants (the count bound keeps a cheap file's mutant count from
     # growing without limit). A file whose own cost exceeds the target
     # becomes a bucket of its own - a single file cannot be split
-    # further. A file with NO measured price is never packed with
-    # another file either: its cost is a worst-case GUESS, and a
-    # shared bucket blends that guess into a measured budget (a heavy
-    # unpriced file lands next to cheap files and blows the bucket's
-    # budget while the plan still claims to fit).
-    order = sorted(files, key=lambda f: (-costs[f][0], f))
+    # further. A file with NO measured price and a POSITIVE density is
+    # never packed with another file either: its cost is a worst-case
+    # GUESS, and a shared bucket blends that guess into a measured
+    # budget (a heavy unpriced file lands next to cheap files and
+    # blows the bucket's budget while the plan still claims to fit).
+    # A file with density 0 is priced at 0 and is NOT subject to that
+    # isolation: it is known to have no mutants, so it joins any
+    # bucket with room, in its own package.
+    pos = [f for f in files if weights[d + "/" + f] > 0]
+    zeros = [f for f in files if weights[d + "/" + f] == 0]
+    order = sorted(pos, key=lambda f: (-prices[f][0], f))
     buckets = []
     current = []
     current_cost = 0.0
     current_mutants = 0
     current_guessed = False
     for f in order:
-        c, priced = costs[f]
-        w = weights[f]
+        c, priced, _why = prices[f]
+        w = weights[d + "/" + f]
         if current and (current_guessed or not priced
                         or current_cost + c > per_cost
                         or current_mutants + w > per_mutants):
@@ -226,11 +265,38 @@ for pkg in packages:
             current_guessed = True
     if current:
         buckets.append(current)
-    buckets.sort(key=lambda b: b[0])
+    if not buckets:
+        refuse("package %s has no mutant-bearing file; every bucket would sum to 0 mutants" % pkg)
+    # Known-zero files join a bucket that also carries mutant-bearing
+    # files of the same package. They are appended to the largest such
+    # bucket (most mutants, then least cost) so the zero files stay
+    # together and the bucket count does not grow. If every bucket in
+    # the package is at the per-bucket caps, refuse rather than emit a
+    # zero-mutant bucket or an over-cap one.
+    for f in sorted(zeros):
+        candidates = [
+            b for b in buckets
+            if sum(prices[g][0] for g in b) < per_cost
+            and sum(weights[d + "/" + g] for g in b) < per_mutants
+        ]
+        if not candidates:
+            refuse("cannot absorb known-zero file %s/%s: every bucket in %s is at the "
+                   "per-bucket cost/mutant cap, and refusing rather than emitting a "
+                   "zero-mutant bucket" % (d, f, pkg))
+        target = max(candidates, key=lambda b: (
+            sum(weights[d + "/" + g] for g in b),
+            -sum(prices[g][0] for g in b),
+        ))
+        target.append(f)
+    buckets_by_pkg[pkg] = buckets
+
+for pkg in packages:
+    buckets = sorted(buckets_by_pkg[pkg], key=lambda b: b[0])
     for i, bucket in enumerate(buckets):
-        mutants = sum(weights[f] for f in bucket)
-        bucket_cost = sum(costs[f][0] for f in bucket)
-        others = [f for f in files if f not in bucket]
+        keys = [pkg.strip("./") + "/" + f for f in bucket]
+        mutants = sum(weights[k] for k in keys)
+        bucket_cost = sum(prices_by_pkg[pkg][f][0] for f in bucket)
+        others = [f for f in files_by_pkg[pkg] if f not in bucket]
         # A dense bucket gets more workers; the pace scales with them.
         # A bucket at the target size runs on the runner's full width
         # (4 workers): the slow buckets are the ones that got killed
@@ -270,49 +336,52 @@ for pkg in packages:
             "cost_seconds": round(bucket_cost, 3),
             "report": name,
         })
-        union.extend(bucket)
 
 # The scope check: every source file of every measured package is in
 # exactly one bucket.
 seen = set()
-for b in union:
-    if b in seen:
-        raise SystemExit("mutation plan: %s appears in two buckets" % b)
-    seen.add(b)
+for b in include:
+    for f in b["bucket"].split(","):
+        if f in seen:
+            raise SystemExit("mutation plan: %s appears in two buckets" % f)
+        seen.add(f)
 for pkg in packages:
-    for f in os.listdir(pkg):
-        if f.endswith(".go") and not f.endswith("_test.go") and f not in seen:
+    for f in files_by_pkg[pkg]:
+        if f not in seen:
             raise SystemExit("mutation plan: %s/%s is in no bucket" % (pkg, f))
 
-# The plan guard: the plan is published only when every price is
-# justified by the cost table, when no file with no measured price
-# shares a bucket with another file, and when no bucket costs more
-# than its own budget. A plan that fails these checks is REFUSED
-# (non-zero exit) instead of becoming a matrix whose buckets cannot
-# fit their own budget.
+# The plan guard: the plan is published only when (a) every source
+# file has an explicit density row (checked before planning, above),
+# (b) no file with a POSITIVE density and no measured price shares a
+# bucket with another file, (c) no bucket sums to 0 mutants - a
+# known-zero file must sit in a bucket that also carries mutant-bearing
+# files of its package, and (d) no bucket costs more than its own
+# budget. A plan that fails these checks is REFUSED (non-zero exit)
+# instead of becoming a matrix whose buckets cannot fit their own
+# budget.
 errors = []
-for (pkg, f), (price, _flag, mutants) in sorted(planned.items()):
-    # The guard re-derives the truth from the cost table; it never
-    # trusts the pricing path above.
-    measured = measured_price(f)
-    if measured is not None:
-        if abs(price - measured) > 1e-9:
-            errors.append("%s/%s is planned at %.3fs but its measured price is %.3fs"
-                          % (pkg, f, price, measured))
-    else:
-        floor = WORST_PER_MUTANT * max(1, mutants)
-        if price < floor - 1e-9:
-            errors.append("%s/%s has NO measured price but is planned at %.3fs, "
-                          "below the conservative floor %.3fs (the worst measured "
-                          "per-mutant cost times its mutant count)"
-                          % (pkg, f, price, floor))
 for job in include:
+    pkg = job["package"]
     bucket_files = job["bucket"].split(",")
-    if len(bucket_files) > 1:
-        for f in bucket_files:
-            if measured_price(f) is None:
-                errors.append("%s has no measured price but shares bucket %s with "
-                              "%d other file(s)" % (f, job["name"], len(bucket_files) - 1))
+    keys = [pkg_dir(pkg) + "/" + f for f in bucket_files]
+    bucket_mutants = sum(weights[k] for k in keys)
+    if bucket_mutants == 0:
+        errors.append("bucket %s sums to 0 mutants (known-zero files only); "
+                      "a bucket must carry at least one mutant" % job["name"])
+    for f in bucket_files:
+        w = weights[pkg_dir(pkg) + "/" + f]
+        if w == 0:
+            # A known-zero file is priced at 0 by construction and is
+            # allowed to share a bucket; it is not an unpriced guess.
+            continue
+        measured = measured_price(f)
+        expected = measured if measured is not None else WORST_PER_MUTANT * w
+        if abs(prices_by_pkg[pkg][f][0] - expected) > 1e-9:
+            errors.append("%s/%s is planned at %.3fs but its price is %.3fs"
+                          % (pkg, f, prices_by_pkg[pkg][f][0], expected))
+        if measured is None and len(bucket_files) != 1:
+            errors.append("%s has no measured price but shares bucket %s with "
+                          "%d other file(s)" % (f, job["name"], len(bucket_files) - 1))
     if job["cost_seconds"] > job["budget"] + 1e-9:
         errors.append("bucket %s costs %.1fs, more than its own budget %ds"
                       % (job["name"], job["cost_seconds"], job["budget"]))
@@ -324,8 +393,16 @@ if errors:
         sys.stderr.write("mutation plan: REFUSED - %s\n" % e)
     raise SystemExit(1)
 
-# The plan report (stderr): the per-bucket measured cost against the
-# budget every bucket has to fit, and the totals.
+# The plan report (stderr): the per-bucket allocation (id, files,
+# mutant sum, budget, workers), the measured cost against the budget
+# every bucket has to fit, and the totals.
+sys.stderr.write("== mutation plan: per-bucket allocation ==\n")
+sys.stderr.write("%-38s %-8s %-8s %-10s %-8s %s\n"
+                 % ("bucket", "files", "mutants", "budget(s)", "workers", "contents"))
+for job in include:
+    sys.stderr.write("%-38s %-8d %-8d %-10d %-8d %s\n"
+                     % (job["name"], len(job["bucket"].split(",")), job["mutants"],
+                        job["budget"], job["workers"], job["bucket"]))
 sys.stderr.write("== mutation plan: per-bucket measured cost vs budget ==\n")
 sys.stderr.write("%-40s %6s %8s %10s %10s %11s\n"
                  % ("bucket", "files", "mutants", "cost(s)", "budget(s)", "headroom(s)"))
@@ -353,10 +430,10 @@ if os.environ.get("MUTATION_PLAN_VERBOSE") == "1":
     for (pkg, f), (price, _flag, mutants) in sorted(planned.items()):
         sys.stderr.write("%-32s %-28s %8d %10.2f  %s\n"
                          % (pkg.strip("./"), f, mutants, price,
-                            "measured" if measured_price(f) is not None else "worst-case (unpriced)"))
-sys.stderr.write("plan guard: PASS - every price is justified by the cost table, "
-                 "every unpriced file is alone in its bucket, no bucket costs more "
-                 "than its budget\n")
+                            "measured" if measured_price(f) is not None else ("known-zero" if mutants == 0 else "worst-case (unpriced)")))
+sys.stderr.write("plan guard: PASS - every source file has an explicit density row, "
+                 "no bucket sums to 0 mutants, every unpriced mutant-bearing file is "
+                 "alone in its bucket, no bucket costs more than its budget\n")
 
 doc = {"include": include}
 if plan_out:
