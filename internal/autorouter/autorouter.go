@@ -28,8 +28,8 @@
 // unrelated prompts score below it).
 //
 // VIRTUAL MODELS: clients request "auto", "auto/fast", "auto/cheap",
-// "auto/coding", "auto/code" or "auto/reasoning". Each names a
-// candidate tier set and a fallback tier; the concrete model comes
+// "auto/coding", "auto/code", "auto/reasoning", "auto/rules", "auto/score",
+// "auto/decide". Each names a candidate tier set and a fallback tier; the concrete model comes
 // from TierModels (operator-configured, first entry wins) or
 // DefaultModel. When no concrete model can be resolved the
 // decision carries Model "" and Resolve reports ok=false — the
