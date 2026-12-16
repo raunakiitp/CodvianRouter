@@ -614,7 +614,13 @@ var tuiWrapReader = func(in io.Reader) *bufio.Reader { return bufio.NewReader(in
 // router state; when no key arrives within interval the loop ticks and
 // re-renders on a timer instead of blocking on readKey forever.
 func runTUIInteractive(in io.Reader, out io.Writer, gc *GatewayClient, interval time.Duration) int {
-	restore, err := enterRawMode(interval)
+	// Put the terminal the keys come from into raw mode, not
+	// necessarily os.Stdin: tests drive the loop through a PTY slave.
+	fd := os.Stdin.Fd()
+	if f, ok := in.(*os.File); ok {
+		fd = f.Fd()
+	}
+	restore, err := enterRawModeFD(fd, interval)
 	if err == nil {
 		defer func() { _ = restore() }()
 	}
@@ -635,11 +641,13 @@ func runTUIInteractive(in io.Reader, out io.Writer, gc *GatewayClient, interval 
 		}
 		k, err := tuiReadKey(input)
 		if err != nil {
+			// A real read error (the terminal closed, say) ends the
+			// loop; continuing would spin on the same error. EOF is a
+			// clean shutdown, anything else is a non-zero exit.
 			if err == io.EOF {
 				return 0
 			}
-			// A transient read error: keep showing the last frame.
-			continue
+			return 1
 		}
 		if k == "" {
 			// Timed-refresh tick: interval elapsed with no keypress,

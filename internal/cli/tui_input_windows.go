@@ -9,6 +9,7 @@ package cli
 import (
 	"bufio"
 	"io"
+	"os"
 	"strings"
 	"time"
 )
@@ -18,7 +19,15 @@ import (
 // blocks until a line arrives). The returned restore function does
 // nothing; interval is intentionally unused.
 func enterRawMode(interval time.Duration) (func() error, error) {
-	_ = interval
+	return enterRawModeFD(os.Stdin.Fd(), interval)
+}
+
+// enterRawModeFD is the Windows no-op: console input remains line
+// buffered and there is no timed-refresh tick on this path. The fd is
+// unused because there is no termios to set; interval is intentionally
+// unused as well.
+func enterRawModeFD(fd uintptr, interval time.Duration) (func() error, error) {
+	_, _ = fd, interval
 	return func() error { return nil }, nil
 }
 
