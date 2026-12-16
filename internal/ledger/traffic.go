@@ -109,6 +109,12 @@ var trafficContentRedactors = []*regexp.Regexp{
 	regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`),
 	// URL userinfo passwords: "://user:pass@host" -> redact the "pass".
 	regexp.MustCompile(`://[^:@/]+:[^@/]+@`),
+	// Email addresses: standard format with domain.
+	regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`),
+	// US phone numbers: (xxx) xxx-xxxx, xxx-xxx-xxxx, xxx.xxx.xxxx, xxxxxxxxxx.
+	regexp.MustCompile(`(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}`),
+	// US Social Security Numbers: xxx-xx-xxxx.
+	regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`),
 }
 
 // redactContentSecrets replaces every secret-shaped match in s with

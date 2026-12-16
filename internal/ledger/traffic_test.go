@@ -344,3 +344,52 @@ func TestTrafficBodyRedactsContentSecrets(t *testing.T) {
 		t.Fatalf("stored opaque body did not redact the inline secret: %s", stored2)
 	}
 }
+
+// TestTrafficBodyRedactsPII: email addresses, phone numbers, and SSNs
+// in free text are redacted before storage, while the rest of the body
+// survives verbatim.
+func TestTrafficBodyRedactsPII(t *testing.T) {
+	l, err := Open(t.TempDir() + "/pii.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"Contact me at john.doe@example.com or 555-123-4567. SSN: 123-45-6789"}]}`)
+	id, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", body, RouterDecision{Provider: "prov-a", Model: "gpt-4o", Strategy: "cheapest", Reason: "cheapest"})
+	if err != nil {
+		t.Fatalf("RecordTraffic: %v", err)
+	}
+	got, err := l.TrafficGet(context.Background(), id)
+	if err != nil {
+		t.Fatalf("TrafficGet: %v", err)
+	}
+	stored := string(got.RequestBody)
+	if strings.Contains(stored, "john.doe@example.com") {
+		t.Fatalf("stored body leaks email: %s", stored)
+	}
+	if strings.Contains(stored, "555-123-4567") {
+		t.Fatalf("stored body leaks phone: %s", stored)
+	}
+	if strings.Contains(stored, "123-45-6789") {
+		t.Fatalf("stored body leaks SSN: %s", stored)
+	}
+	if !strings.Contains(stored, "[redacted]") {
+		t.Fatalf("stored body did not redact PII: %s", stored)
+	}
+	if !strings.Contains(stored, "Contact me at") || !strings.Contains(stored, "or") || !strings.Contains(stored, "SSN:") {
+		t.Fatalf("stored body lost non-PII content: %s", stored)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(got.RequestBody, &decoded); err != nil {
+		t.Fatalf("stored body is not valid JSON: %v", err)
+	}
+	if decoded["model"] != "gpt-4o" {
+		t.Fatalf("stored body model = %v, want gpt-4o", decoded["model"])
+	}
+	if got.BodySize != len(body) {
+		t.Fatalf("BodySize = %d, want %d", got.BodySize, len(body))
+	}
+	if got.BodyTruncated {
+		t.Fatal("small body marked truncated")
+	}
+}
