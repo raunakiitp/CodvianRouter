@@ -2,6 +2,8 @@ module github.com/raunakiitp/codvian-router
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	github.com/chromedp/cdproto v0.160.12
 	github.com/chromedp/chromedp v0.24.6
