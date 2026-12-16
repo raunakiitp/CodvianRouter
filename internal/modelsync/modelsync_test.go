@@ -856,3 +856,93 @@ func TestSyncerShrinkStillRefusedAfterReload(t *testing.T) {
 		t.Errorf("second refusal left %d entries / %d prices, want 20/20 (last good kept)", len(st2.Entries), len(s2.SyncedPrices()))
 	}
 }
+
+// TestMatchProviderRouterAliases proves the sync-alias fix: router provider
+// ids keyed differently in the models.dev catalog (gemini -> google,
+// bedrock -> amazon-bedrock) still resolve to their catalog entries through
+// the documented alias. Exact catalog-ID / registry-ID matches still win,
+// and an unmatched provider syncs nothing.
+func TestMatchProviderRouterAliases(t *testing.T) {
+	cat := &Catalog{Providers: map[string]CatalogProvider{
+		"google":         {ID: "google", Models: map[string]CatalogModel{"gemini-2.5-flash-lite": {}}},
+		"amazon-bedrock": {ID: "amazon-bedrock", Models: map[string]CatalogModel{"amazon.nova-pro-v1:0": {}}},
+		"nvidia":         {ID: "nvidia", Models: map[string]CatalogModel{"nemotron-3.5-super-vl-120b-a12b": {}}},
+	}}
+	// Router id "gemini" is not a catalog key: the alias resolves it to "google".
+	got, ok := cat.matchProvider(LocalProvider{ID: "gemini", Models: []LocalModel{{ID: "gemini-2.5-flash-lite"}}})
+	if !ok {
+		t.Fatal("matchProvider(gemini) = not matched, want the google catalog entry")
+	}
+	if got.ID != "google" {
+		t.Fatalf("matchProvider(gemini).ID = %q, want google", got.ID)
+	}
+	// Router id "bedrock" is not a catalog key either: alias -> amazon-bedrock.
+	got, ok = cat.matchProvider(LocalProvider{ID: "bedrock", Models: []LocalModel{{ID: "amazon.nova-pro-v1:0"}}})
+	if !ok {
+		t.Fatal("matchProvider(bedrock) = not matched, want the amazon-bedrock catalog entry")
+	}
+	if got.ID != "amazon-bedrock" {
+		t.Fatalf("matchProvider(bedrock).ID = %q, want amazon-bedrock", got.ID)
+	}
+	// Matching aliases apply per provider: "nvidia" ids match on both sides.
+	got, ok = cat.matchProvider(LocalProvider{ID: "nvidia", Models: []LocalModel{{ID: "nemotron-3.5-super-vl-120b-a12b"}}})
+	if !ok || got.ID != "nvidia" {
+		t.Fatalf("matchProvider(nvidia) = (%v, %q), want matched nvidia", got, got.ID)
+	}
+	// Unknown provider still syncs nothing.
+	if _, ok := cat.matchProvider(LocalProvider{ID: "no-such-provider", Models: []LocalModel{{ID: "x"}}}); ok {
+		t.Error("matchProvider(no-such-provider) matched, want no match")
+	}
+}
+
+// TestPlanAppliesVideoOnlyCapabilityUpdates proves video (and audio) sync
+// reports land in the plan even when the feed reports nothing else for the
+// pair (no price, no window, no vision). Before the fix such updates were
+// dropped by Plan, so VideoKnown never landed for gemini/bedrock.
+func TestPlanAppliesVideoOnlyCapabilityUpdates(t *testing.T) {
+	cat := &Catalog{Providers: map[string]CatalogProvider{
+		"google": {
+			ID: "google",
+			Models: map[string]CatalogModel{
+				"gemini-2.5-flash-lite": {ID: "gemini-2.5-flash-lite", SupportsVideo: true, ModalitiesReported: true},
+			},
+		},
+	}}
+	// No CatalogID: the router id "gemini" can only resolve via the alias.
+	locals := []LocalProvider{{ID: "gemini", Models: []LocalModel{{ID: "gemini-2.5-flash-lite"}}}}
+	plan := Plan(cat, locals, func(string, string) bool { return false }, func(string, string) (int, bool) { return 0, false })
+	var got *Update
+	for i := range plan.Updates {
+		if plan.Updates[i].Provider == "gemini" && plan.Updates[i].Model == "gemini-2.5-flash-lite" {
+			got = &plan.Updates[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("plan.Updates = %+v, want a gemini/gemini-2.5-flash-lite video update (video-only sync report was dropped)", plan.Updates)
+	}
+	if !got.VideoReported || !got.Video {
+		t.Fatalf("update = %+v, want VideoReported=true Video=true", got)
+	}
+	if plan.Counts.VideosApplied != 1 {
+		t.Errorf("counts.VideosApplied = %d, want 1", plan.Counts.VideosApplied)
+	}
+}
+
+// TestPlanSkipsUnmatchedProvider proves an alias-less router provider that
+// models.dev keys differently syncs nothing: no updates, no phantom flags.
+func TestPlanSkipsUnmatchedProvider(t *testing.T) {
+	cat := &Catalog{Providers: map[string]CatalogProvider{
+		"google": {ID: "google", Models: map[string]CatalogModel{"gemini-2.5-flash-lite": {SupportsVideo: true, ModalitiesReported: true}}},
+	}}
+	locals := []LocalProvider{{ID: "gemini", Models: []LocalModel{{ID: "gemini-2.5-flash-lite"}}}} // no alias map: remove it first
+	oldAliases := modelsDevCatalogAliases
+	modelsDevCatalogAliases = map[string]string{}
+	defer func() { modelsDevCatalogAliases = oldAliases }()
+	plan := Plan(cat, locals, func(string, string) bool { return false }, func(string, string) (int, bool) { return 0, false })
+	if len(plan.Updates) != 0 {
+		t.Errorf("plan.Updates = %+v, want empty (unmatched provider syncs nothing)", plan.Updates)
+	}
+	if plan.Counts.MatchedPairs != 0 {
+		t.Errorf("counts.MatchedPairs = %d, want 0", plan.Counts.MatchedPairs)
+	}
+}

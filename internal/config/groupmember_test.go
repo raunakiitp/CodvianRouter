@@ -63,6 +63,7 @@ func TestParseGroupMember(t *testing.T) {
 func TestConfigRoutingGroupsEffortValidation(t *testing.T) {
 	base := func() *Config {
 		cfg := DefaultConfig(t.TempDir())
+		cfg.Bridges = nil
 		cfg.Providers = []ProviderConfig{
 			{ID: "prov-a", BaseURL: "http://127.0.0.1:9001"},
 			{ID: "prov-b", BaseURL: "http://127.0.0.1:9002"},
