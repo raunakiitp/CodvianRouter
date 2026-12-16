@@ -4,22 +4,5 @@
 # converted by git. Mark them as binary so git's autocrlf / LF
 # normalisation never touches them on any platform.
 *.tiktoken  binary
-
-# All source/config/text files must use LF line endings on all platforms.
-*.go        text eol=lf
-*.yml       text eol=lf
-*.yaml      text eol=lf
-*.md        text eol=lf
-*.txt       text eol=lf
-*.json      text eol=lf
-*.toml      text eol=lf
 *.sh        text eol=lf
-*.py        text eol=lf
-*.mod       text eol=lf
-*.sum       text eol=lf
 
-# Explicitly mark CRLF-stored files as binary so git never converts them.
-web/index.html          binary
-docs/**/*.md            binary
-tests/fixtures/**/*.json binary
-*.html                  binary
