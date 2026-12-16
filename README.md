@@ -956,7 +956,7 @@ an earlier row, and never back-filled with a guess.
   a release row appears only once a real tag exists.
 
 ## Testing and CI
-- **74 packages with tests** (of **76** packages), **6,419 test functions** (6419 `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **76 packages with tests** (of **76** packages), **6,421 test functions** (6421 standard `func TestX(t *testing.T)` functions; the 1 `TestMain` test driver is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - `cmd/codvian-router`'s `TestMain` opts its CLI tests into local loopback endpoints
   (`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`) because the SSRF guard rejects
