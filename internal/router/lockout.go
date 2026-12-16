@@ -217,7 +217,7 @@ var providerFamilyScopes = []providerFamilyScope{
 // names the single family scope every model of the provider shares.
 // Providers absent from the table keep the global name-suffix heuristic
 // FamilyOf(model) — the conservative rule that never widens a lock on
-// a guess — so the heuristic is retained for the 648 providers without
+// a guess — so the heuristic is retained for the 643 providers without
 // evidenced catalog family data.
 func familyScope(providerID, model string) string {
 	for _, e := range providerFamilyScopes {
