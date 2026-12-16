@@ -40,3 +40,25 @@ Selector labels.
 app.kubernetes.io/name: {{ include "codvian-router.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/*
+ServiceAccount to use: an explicit .Values.serviceAccount.name wins,
+otherwise the chart's generated ServiceAccount.
+*/}}
+{{- define "codvian-router.serviceAccountName" -}}
+{{- .Values.serviceAccount.name | default (include "codvian-router.fullname" .) -}}
+{{- end }}
+
+{{/*
+True when the PersistentVolumeClaim can be mounted by more than one pod
+at once. ReadWriteMany/ReadOnlyMany are shared; ReadWriteOnce and
+ReadWriteOncePod are single-pod. Used to decide the rolling-update
+strategy and whether an HPA may scale past one replica.
+*/}}
+{{- define "codvian-router.multiWriter" -}}
+{{- if and .Values.persistence.enabled (has "ReadWriteMany" .Values.persistence.accessModes) -}}
+true
+{{- else -}}
+false
+{{- end -}}
+{{- end }}

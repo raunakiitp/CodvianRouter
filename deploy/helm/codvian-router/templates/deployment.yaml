@@ -5,10 +5,19 @@ metadata:
   labels:
     {{- include "codvian-router.labels" . | nindent 4 }}
 spec:
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "codvian-router.selectorLabels" . | nindent 6 }}
+  {{- if and .Values.persistence.enabled (not (include "codvian-router.multiWriter" . | eq "true")) }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  {{- end }}
   template:
     metadata:
       {{- with .Values.podAnnotations }}
@@ -22,7 +31,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "codvian-router.fullname" . }}
+      serviceAccountName: {{ include "codvian-router.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
@@ -31,12 +40,14 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          # The router binds loopback by default (127.0.0.1:20128), which a
-          # service/proxy cannot reach from outside the container, so serve is
-          # started with an explicit non-loopback bind on the same port the
-          # Service publishes (20128).
           command: ["codvian-router"]
-          args: ["serve", "--listen", "0.0.0.0:20128"]
+          args:
+            - "serve"
+            - "--listen"
+            - "0.0.0.0:{{ .Values.service.port }}"
+            {{- if not .Values.persistence.enabled }}
+            - "--init"
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
@@ -61,25 +72,24 @@ spec:
             {{- toYaml .Values.readinessProbe | nindent 12 }}
           startupProbe:
             {{- toYaml .Values.startupProbe | nindent 12 }}
-          # State persists on the volume: the ledger, the vault master secret
-          # and the config file holding the gateway key created by `init`.
+          {{- if .Values.persistence.enabled }}
           volumeMounts:
             - name: codvian-router-data
               mountPath: /home/nonroot
-      initContainers:
-        # Init step: creates the config file and the first gateway key on the
-        # persisted volume. Idempotent — when a config already exists (pod
-        # restart) it reuses it and exits 0, so the key survives restarts.
-        - name: init-gateway-key
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["codvian-router", "init"]
-          env:
-            - name: HOME
-              value: /home/nonroot
-          volumeMounts:
-            - name: codvian-router-data
-              mountPath: /home/nonroot
+          {{- end }}
+          {{- if .Values.persistence.enabled }}
+          initContainers:
+            - name: init-gateway-key
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["codvian-router", "init", "--key-file", "/home/nonroot/.config/codvian-router/gateway-key"]
+              env:
+                - name: HOME
+                  value: /home/nonroot
+              volumeMounts:
+                - name: codvian-router-data
+                  mountPath: /home/nonroot
+          {{- end }}
       {{- if .Values.persistence.enabled }}
       volumes:
         - name: codvian-router-data

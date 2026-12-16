@@ -18,7 +18,6 @@
         version = "0.1.0";
         src = ./.;
         nativeBuildInputs = [ ];
-        CGO_ENABLED = "0";
         # go.mod: `go 1.26.0` with `toolchain go1.27.5` — build with Go 1.27
         # so the go directive and the pinned toolchain agree.
         go = pkgs.go_1_27;
@@ -27,7 +26,7 @@
         # prints the correct vendorHash — paste it here (replacing
         # pkgs.lib.fakeSha256). A flake whose build has not produced this
         # hash does not build.
-        vendorHash = pkgs.lib.fakeSha256;
+        vendorHash = "sha256-Bx+R28hi9659PsxS6F/0nCdCeZro8oT/KMnoS+hHCc4=";
       };
 
       devShells.${system}.default = pkgs.mkShell {

@@ -25,6 +25,9 @@ fullnameOverride: ""
 
 serviceAccount:
   create: true
+  # When set, the chart renders a ServiceAccount with this name and the
+  # Deployment uses it (instead of the fullname-generated account).
+  # With create=false this is the existing account the pods should run as.
   annotations: {}
   name: ""
 
@@ -68,6 +71,14 @@ resources: {}
   #   cpu: 100m
   #   memory: 256Mi
 
+# Autoscaling is only rendered when every replica shares one writable
+# volume: persistence.enabled=true with persistence.accessModes=
+# [ReadWriteMany] on a StorageClass that supports RWX. The default
+# ReadWriteOnce PVC cannot be mounted by multiple pods (the kubelet
+# rejects the extra pod with a multi-attach error), and
+# persistence=false would give each replica its own ephemeral gateway
+# key. The template fails on that combination instead of rendering a
+# Deployment that cannot schedule its extra pods.
 autoscaling:
   enabled: false
   minReplicas: 1
@@ -82,12 +93,22 @@ affinity: {}
 # Persistence: state must survive pod restarts. One PVC holds both the data
 # dir (ledger + vault master secret) and the config dir (gateway key created
 # by `init`) under /home/nonroot. Turn off only for ephemeral review stacks.
+# With persistence.enabled=false the chart mounts no volume at all and runs
+# the server with --init: the config + key are created in the container's
+# ephemeral filesystem and are lost on restart (the key is printed once to
+# the pod logs; every restart gets a new key). Use persistence.enabled=true
+# for a stable gateway key.
 persistence:
   enabled: true
   size: 1Gi
   storageClass: ""   # empty = the cluster's default StorageClass
-  # mounted at /home/nonroot, which covers both
-  # /home/nonroot/.local/share/codvian-router and /home/nonroot/.config/codvian-router
+  # PVC access modes. ReadWriteOnce (default) is single-pod: the Deployment
+  # uses strategy RollingUpdate/maxSurge 0/maxUnavailable 1 so a rolling
+  # update never has two pods on the volume, and autoscaling is refused.
+  # Use [ReadWriteMany] only with a StorageClass that actually supports RWX;
+  # that is the only mode in which autoscaling.enabled=true renders.
+  accessModes:
+    - ReadWriteOnce
 
 env:
   CODVIAN_WEBEXEC_NO_SANDBOX: "1"

@@ -12,6 +12,11 @@ spec:
     matchLabels:
       app.kubernetes.io/name: codvian-router
       app.kubernetes.io/instance: codvian-router
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   template:
     metadata:
       labels:
@@ -78,12 +83,17 @@ spec:
               mountPath: /home/nonroot
       initContainers:
         # Init step: creates the config file and the first gateway key on the
-        # persisted volume. Idempotent — when a config already exists (pod
-        # restart) it reuses it and exits 0, so the key survives restarts.
+        # persisted volume. Idempotent — when a config that already has keys
+        # exists (pod restart) it reuses it and exits 0, so the key survives
+        # restarts. The raw key is written once to
+        # /home/nonroot/.config/codvian-router/gateway-key (0600) and is
+        # retrieved with:
+        #   kubectl exec -n codvian-router deploy/codvian-router -c router \
+        #     -- cat /home/nonroot/.config/codvian-router/gateway-key
         - name: init-gateway-key
           image: codvian-router:local
           imagePullPolicy: IfNotPresent
-          command: ["codvian-router", "init"]
+          command: ["codvian-router", "init", "--key-file", "/home/nonroot/.config/codvian-router/gateway-key"]
           env:
             - name: HOME
               value: /home/nonroot
