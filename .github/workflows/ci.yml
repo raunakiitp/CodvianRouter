@@ -364,6 +364,8 @@ jobs:
         with:
           go-version: "1.27.5"
           cache: true
+      - name: Install Xvfb for Linux tray X11 runtime guard
+        run: sudo apt-get update -qq && sudo apt-get install -y xvfb
       - name: Unit tests — shard 8 of 8
         env:
           CODVIAN_WEBEXEC_NO_SANDBOX: "1"

@@ -438,13 +438,16 @@ func (c *x11Conn) createWindow(parent uint32, x, y, w, h, border uint16, class u
 }
 
 // changeProperty sets property on window to type CARDINAL, format 32,
-// mode replace, with the given 32-bit data. The header is 18 bytes
-// (4 + window + property + type + format + nunits), not 22.
+// mode replace, with the given 32-bit data. The ChangeProperty request
+// header is 24 bytes: opcode/mode/length (4), window (4), property (4),
+// type (4), format (1) + pad (3), and n-units as a 32-bit field at
+// offset 20, followed by the data at offset 24. The previous 20-byte
+// header made the server reject the request with BadLength, so
+// _NET_WM_ICON was never stored on the icon window.
 func (c *x11Conn) changeProperty(window, property, atype uint32, data []uint32) error {
 	nunit := len(data)
-	// ChangeProperty: opcode(1) mode(1) length(2) window(4) property(4)
-	// type(4) format(1) pad(1) data-length(2) data...
-	total := 20 + 4*nunit
+	const header = 24
+	total := header + 4*nunit
 	buf := make([]byte, total)
 	buf[0] = xOpChangeProperty
 	buf[1] = 0 // PropModeReplace
@@ -453,9 +456,9 @@ func (c *x11Conn) changeProperty(window, property, atype uint32, data []uint32) 
 	c.order.PutUint32(buf[8:], property)
 	c.order.PutUint32(buf[12:], atype)
 	buf[16] = 32
-	c.order.PutUint16(buf[18:], uint16(nunit))
+	c.order.PutUint32(buf[20:], uint32(nunit))
 	for i, v := range data {
-		c.order.PutUint32(buf[20+4*i:], v)
+		c.order.PutUint32(buf[24+4*i:], v)
 	}
 	return c.write(buf)
 }
@@ -560,7 +563,9 @@ func (c *x11Conn) queryPointer() (rootX, rootY int16, err error) {
 	return rootX, rootY, nil
 }
 
-// openFont opens a named font and returns its id.
+// openFont opens a named font and returns its id. OpenFont is a void
+// request: the server allocates the resource id and sends no reply, so
+// waiting for one blocked the event loop forever on the first click.
 func (c *x11Conn) openFont(name string) (uint32, error) {
 	nb := []byte(name)
 	// OpenFont: opcode(1) pad(1) length(2) fid(4) nbytes(2) pad(2)
@@ -572,21 +577,14 @@ func (c *x11Conn) openFont(name string) (uint32, error) {
 	buf := make([]byte, total)
 	buf[0] = xOpOpenFont
 	c.order.PutUint16(buf[2:], uint16(total/4))
-	c.order.PutUint32(buf[4:], c.nextID())
+	fid := c.nextID()
+	c.order.PutUint32(buf[4:], fid)
 	c.order.PutUint16(buf[8:], uint16(len(nb)))
 	copy(buf[12:], nb)
 	if err := c.write(buf); err != nil {
 		return 0, err
 	}
-	reply, err := c.reply()
-	if err != nil {
-		return 0, err
-	}
-	if reply[0] == 0 {
-		return 0, fmt.Errorf("tray: linux: OpenFont(%s) failed", name)
-	}
-	// OpenFont reply: the font id is the first 4 bytes of the reply data.
-	return c.order.Uint32(reply[8:12]), nil
+	return fid, nil
 }
 
 // createGC creates a graphics context for drawable with the given mask
@@ -1021,7 +1019,10 @@ func (t *linuxTray) loop(ctx context.Context) error {
 	}()
 	buf := make([]byte, 0, 64)
 	tmp := make([]byte, 32)
-	pollFd := unix.PollFd{Fd: int32(conn.fd), Events: unix.POLLIN}
+	// Poll on a slice that lives across iterations: polling a freshly
+	// allocated []unix.PollFd{pollFd} would update a copy, leave
+	// pollFd.Revents at 0, and the loop would never read events.
+	fds := []unix.PollFd{{Fd: int32(conn.fd), Events: unix.POLLIN}}
 	if os.Getenv("TRAY_X11_DEBUG") != "" {
 		fmt.Fprintf(os.Stderr, "x11: loop started\n")
 	}
@@ -1031,14 +1032,14 @@ func (t *linuxTray) loop(ctx context.Context) error {
 			return ctx.Err()
 		}
 		// Poll with 200ms timeout so we wake up for ctx cancellation.
-		if _, err := unix.Poll([]unix.PollFd{pollFd}, 200); err != nil {
+		if _, err := unix.Poll(fds, 200); err != nil {
 			if err == unix.EINTR {
 				continue
 			}
 			_ = t.sup.Stop()
 			return fmt.Errorf("tray: linux: poll: %w", err)
 		}
-		if pollFd.Revents == 0 {
+		if fds[0].Revents == 0 {
 			continue // timeout, check ctx again
 		}
 		n, err := unix.Read(conn.fd, tmp)
