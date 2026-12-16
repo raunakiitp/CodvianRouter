@@ -245,7 +245,9 @@ selectable through config (`routing.global_strategy`):
 | Speed | `fastest`, `latency-aware`, `sla-aware`, `headroom` |
 | Reliability | `most-reliable`, `priority`, `weighted`, `round-robin`, `p2c`, `least-used`, `lkgp` |
 | Shape / state | `context-optimized`, `cache-optimized`, `reset-aware`, `reset-window`, `expiry-first`, `sticky`, `random`, `strict-random` |
-| Composite | `auto`, `combo`, `fusion`, `pipeline`, `jev`, `nadir`, `auto/rules`, `auto/score` |
+| Composite | `auto`, `combo`, `fusion`, `pipeline`, `jev`, `nadir` |
+
+> **Note:** `auto/rules` and `auto/score` are **virtual models** (auto-router variants), not `routing.global_strategy` values. They appear in `GET /v1/models` and the dashboard auto-router picker. `auto/rules` maps to the `cost-saver` strategy; `auto/score` maps to the `balanced` strategy. Setting them in `routing.global_strategy` is rejected by `strategy.Parse` and silently falls back to `priority`.
 
 - **Combos** chain strategies (e.g. cheapest first, then fastest on
   failure) and are validated as a graph, not a list.
