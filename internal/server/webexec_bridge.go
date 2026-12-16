@@ -95,6 +95,38 @@ func (s *Server) WebExecImportSession(catalogID string, state *webexec.SessionSt
 	return s.WebExecSessionStore().Save(catalogID, state)
 }
 
+// InstallWebExecClientFactory wraps the registry's client factory so
+// WebCookie catalog origins (dispatch URLs and web origins) resolve to
+// webexec-backed clients through the server's session store, while
+// every other provider keeps the base factory untouched. Called once
+// in production after the Server exists (main.go), mirroring
+// InstallOAuthProviderResolver's ordering: the registry is built first,
+// the server second, then the bridge is installed.
+// Honesty: production wiring never sets the mock-contract flag, so a
+// provider whose web-session endpoint is not officially documented
+// refuses to execute live (webexec.ErrEndpointUndocumented) — no
+// invented URLs, ever.
+func InstallWebExecClientFactory(reg *provider.Registry, srv *Server) {
+	base := reg.ClientFactory()
+	reg.SetClientFactory(WebExecClientFactory(base, srv.WebExecSessionStore()))
+}
+
+// InstallWebExecClientFactoryFromConfig installs the WebExecClientFactory
+// wrapper on the registry before any upstream client is built, using
+// dataDir for the vault-backed session store. This is the openStack()
+// path where the *Server does not yet exist but the factory must be
+// installed before ClientFor/ClientForKey build the startup clients.
+func InstallWebExecClientFactoryFromConfig(reg *provider.Registry, dataDir string) {
+	base := reg.ClientFactory()
+	var vault *crypto.Vault
+	if dataDir != "" {
+		if v, err := crypto.New(dataDir); err == nil {
+			vault = v
+		}
+	}
+	reg.SetClientFactory(WebExecClientFactory(base, webexec.NewSessionStore(vault)))
+}
+
 // WebExecClientFactory wraps a base provider.ClientFactory. Web-cookie
 // providers reach it two ways, both resolved to a webexec-backed
 // provider.Client:

@@ -3349,6 +3349,16 @@ func openStack(opts options) (*stack, error) {
 	// is invalid is skipped with a warning — it must not take
 	// the whole gateway down. A single bad key in a pool skips
 	// only that key: the provider's other keys still register.
+	//
+	// Lane B5: install the WebExecClientFactory wrapper on the
+	// registry BEFORE any client is built, so WebCookie catalog
+	// origins (dispatch URLs and web origins) resolve to
+	// webexec-backed clients through the server's session store.
+	// Production wiring never sets the mock-contract flag, so a
+	// provider whose web-session endpoint is not officially
+	// documented refuses to execute live (webexec.ErrEndpointUndocumented).
+	server.InstallWebExecClientFactoryFromConfig(reg, cfg.DataDir)
+
 	clients := make(map[string]provider.Client)
 	for _, p := range reg.List() {
 		if !p.Enabled {
@@ -6400,6 +6410,13 @@ func runServe(opts options) int {
 	// client build; a missing connection surfaces as an honest error,
 	// never a fabricated header.
 	server.InstallOAuthProviderResolver(st.reg, srv)
+	// Lane B5: install the WebExecClientFactory wrapper on the registry
+	// after the Server exists (mirrors InstallOAuthProviderResolver's
+	// ordering: registry first, server second, bridge last). The factory
+	// was already installed before startup clients were built in
+	// openStack(); this re-installs it on top of whatever base is now
+	// set, keeping the two call sites consistent.
+	server.InstallWebExecClientFactory(st.reg, srv)
 	// Responses transcripts (CHECKLIST 315–316): restore the
 	// persisted store before serving — a restart resumes the
 	// pre-restart conversations instead of 404ing them.
