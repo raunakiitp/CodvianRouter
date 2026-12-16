@@ -149,9 +149,9 @@ jobs:
           ls -1 dist/
           test -f dist/config.yaml
           test -s dist/metadata.json
-          test -n "$(ls dist/codvian-router-*-linux_amd64.tar.gz 2>/dev/null)"
-          test -n "$(ls dist/codvian-router-desktop-*-linux_amd64.tar.gz 2>/dev/null)"
-          test -n "$(ls dist/codvian-router-*-windows_amd64.zip 2>/dev/null)"
+          test -n "$(ls dist/codvian-router_*_linux_amd64.tar.gz 2>/dev/null)"
+          test -n "$(ls dist/codvian-router-desktop_*_linux_amd64.tar.gz 2>/dev/null)"
+          test -n "$(ls dist/codvian-router_*_windows_amd64.zip 2>/dev/null)"
           echo "PASS: release-shaped artifacts built by .goreleaser.yml"
 
   # P2-TEST-04: TestB2RedisLiveSetGetSyncReopen is gated on
