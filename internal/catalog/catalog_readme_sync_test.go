@@ -11,10 +11,12 @@ import (
 )
 
 // TestReadmeCatalogSectionMatchesLiveCatalog is a docs-sync gate: every
-// number in README.md's "Provider catalog" table is re-measured from the
-// live catalog (internal/catalog.All()) and the test fails when they
-// drift, so a catalog fill that forgets README fails the build instead
-// of silently shipping stale counts.
+// number in README.md's "Provider catalog" table, the architecture
+// diagram's catalog-entry count, the base-URL split, and the two
+// metadata-only prose mentions are re-measured from the live catalog
+// (internal/catalog.All()) and the test fails when they drift, so a
+// catalog fill that forgets README fails the build instead of
+// silently shipping stale counts.
 func TestReadmeCatalogSectionMatchesLiveCatalog(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
 	if err != nil {
@@ -102,9 +104,58 @@ func TestReadmeCatalogSectionMatchesLiveCatalog(t *testing.T) {
 		}
 	}
 
+	// The architecture diagram's P3 node and the base-URL split are
+	// separate mentions of the same live numbers; pin them so a
+	// diagram-only or split-only edit cannot slip through.
+	diagramRe := regexp.MustCompile(`(?m)^\s*R --> P3\[Provider C / (\d[\d,]*) catalog entries\]`)
+	if m := diagramRe.FindStringSubmatch(text); m != nil {
+		got, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
+		if err != nil {
+			bad = append(bad, check{row: "Architecture diagram", what: "unparseable count " + m[1]})
+		} else if got != len(all) {
+			bad = append(bad, check{row: "Architecture diagram", got: got, want: len(all)})
+		}
+	} else {
+		bad = append(bad, check{row: "Architecture diagram", what: "P3 catalog-entry count not found"})
+	}
+
+	splitRe := regexp.MustCompile(`(?m)^\| With a base URL the router can call \| \*\*(\d[\d,]*)\*\* \((\d[\d,]*) routable \+ (\d[\d,]*) template-only\)`)
+	if m := splitRe.FindStringSubmatch(text); m != nil {
+		routable, err1 := strconv.Atoi(strings.ReplaceAll(m[2], ",", ""))
+		template, err2 := strconv.Atoi(strings.ReplaceAll(m[3], ",", ""))
+		if err1 != nil || err2 != nil {
+			bad = append(bad, check{row: "With a base URL split", what: "unparseable split"})
+		} else if routable != cov.Routable || template != cov.TemplateOnly {
+			bad = append(bad, check{row: "With a base URL split", what: fmt.Sprintf("README says %d routable + %d template-only, live catalog has %d + %d", routable, template, cov.Routable, cov.TemplateOnly)})
+		}
+	} else {
+		bad = append(bad, check{row: "With a base URL split", what: "split parenthetical not found"})
+	}
+
+	// The two prose mentions of the metadata-only count must agree with
+	// the table and the live catalog.
+	for _, pattern := range []string{
+		`\| Metadata only \| (\d[\d,]*) catalog entries without a base URL`,
+		`- (\d[\d,]*) catalog entries are metadata only`,
+	} {
+		m := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if m == nil {
+			bad = append(bad, check{row: "Metadata-only prose", what: "span not found (" + pattern + ")"})
+			continue
+		}
+		got, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
+		if err != nil {
+			bad = append(bad, check{row: "Metadata-only prose", what: "unparseable count " + m[1]})
+			continue
+		}
+		if got != cov.Total-cov.WithBaseURL {
+			bad = append(bad, check{row: "Metadata-only prose", got: got, want: cov.Total - cov.WithBaseURL})
+		}
+	}
+
 	if len(bad) > 0 {
 		var b strings.Builder
-		fmt.Fprintln(&b, "README.md Provider catalog table disagrees with the live catalog:")
+		fmt.Fprintln(&b, "README.md catalog figures disagree with the live catalog:")
 		for _, c := range bad {
 			if c.what != "" {
 				fmt.Fprintf(&b, "  - %s: %s\n", c.row, c.what)
