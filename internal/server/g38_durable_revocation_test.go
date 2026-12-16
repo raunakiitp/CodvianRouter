@@ -12,6 +12,9 @@
 package server
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -240,5 +243,75 @@ func TestRevokeSessionByJTINotFound(t *testing.T) {
 	}
 	if revoked {
 		t.Fatalf("RevokeSessionByJTI: expected revoked=false for unknown jti")
+	}
+}
+
+// adminScopeVerifier is a test ScopeVerifier that accepts one key and
+// grants it the admin scope, so operatorSessionRevokeAllowed passes.
+type adminScopeVerifier struct {
+	key string
+}
+
+func (v *adminScopeVerifier) VerifyKey(_ context.Context, key string) bool { return key == v.key }
+func (v *adminScopeVerifier) KeyID(_ context.Context, key string) (string, bool) {
+	return v.key, key == v.key
+}
+func (v *adminScopeVerifier) KeyScopes(_ context.Context, key string) ([]string, bool) {
+	return []string{"admin"}, key == v.key
+}
+
+// TestHandleOperatorSessionRevokeMapsStoreOutcomes probes the HTTP handler
+// translation of the persist-or-report revoke contract:
+//   - save failure  -> 500 "session revocation failed to persist"
+//   - unknown jti   -> 404 "no active operator session with that token id"
+//   - success       -> 200 {jti, revoked: true}
+func TestHandleOperatorSessionRevokeMapsStoreOutcomes(t *testing.T) {
+	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"))
+	srv.verifier = &adminScopeVerifier{key: "test-key-123"}
+
+	dst, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+
+	now := time.Now()
+	tok, _, err := dst.MintDashboardJWT("operator-1", now)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err := dst.parseDashboardJWT(tok, now)
+	if err != nil {
+		t.Fatalf("parse minted token: %v", err)
+	}
+	jti := claims.ID
+
+	makeReq := func(jtiVal string) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/dashboard/operator-sessions/x/revoke", nil)
+		req.Header.Set("Authorization", "Bearer test-key-123")
+		req.SetPathValue("jti", jtiVal)
+		return req
+	}
+
+	// 1. Save failure -> 500 (revocation not applied, error reported).
+	dst.stateFile = filepath.Join(t.TempDir(), "no-such-dir", dashJWTStateFile)
+	rec := httptest.NewRecorder()
+	srv.handleOperatorSessionRevoke(rec, makeReq(jti))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("save failure: status = %d, want 500; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Unknown jti -> 404 (save path works, nothing to revoke).
+	dst.stateFile = filepath.Join(t.TempDir(), dashJWTStateFile)
+	rec = httptest.NewRecorder()
+	srv.handleOperatorSessionRevoke(rec, makeReq("unknown-jti"))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown jti: status = %d, want 404; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Success -> 200 {jti, revoked: true}.
+	rec = httptest.NewRecorder()
+	srv.handleOperatorSessionRevoke(rec, makeReq(jti))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("success: status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 }
