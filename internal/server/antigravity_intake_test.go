@@ -2,8 +2,12 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,16 +116,25 @@ func TestAntigravityIntakeStreamNonFlusher(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	// doReq answers through httptest.ResponseRecorder: not a Flusher.
-	// This must not panic (the old assertion did).
-	rec := doReq(t, srv, http.MethodPost, "/v1/antigravity/chat/completions:streamGenerateContent", string(envBody), "test-key-123")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	// The fixture must genuinely lack http.Flusher: httptest.ResponseRecorder
+	// implements it, so it cannot serve as this fixture.
+	w := &nonFlusherWriter{}
+	if _, ok := any(w).(http.Flusher); ok {
+		t.Fatal("nonFlusherWriter implements http.Flusher; the test premise would be false")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/antigravity/chat/completions:streamGenerateContent", strings.NewReader(string(envBody)))
+	req.Header.Set("Authorization", "Bearer test-key-123")
+	// Call the stream entry directly: the server middleware chain may
+	// wrap the writer in a Flusher implementation, which would hide the
+	// fixture. The writer must reach the handler unchanged.
+	srv.handleAntigravityIntakeStream(w, req)
+	if w.status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.status, w.body.String())
 	}
 	// Every event that arrived (buffered, no flush) must be in Antigravity
 	// envelope shape: {"response": {...Gemini delta...}}.
 	var events []translate.AntigravityResponse
-	for _, line := range strings.Split(rec.Body.String(), "\n\n") {
+	for _, line := range strings.Split(w.body.String(), "\n\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "data: ") {
 			continue
@@ -157,24 +170,70 @@ func TestAntigravityIntakeStreamNonFlusher(t *testing.T) {
 	}
 }
 
+// nonFlusherWriter is an http.ResponseWriter that deliberately does not
+// implement http.Flusher. httptest.ResponseRecorder does implement it, so
+// it cannot be used to exercise the non-Flusher path.
+type nonFlusherWriter struct {
+	header http.Header
+	body   bytes.Buffer
+	status int
+}
+
+func (w *nonFlusherWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *nonFlusherWriter) WriteHeader(code int) { w.status = code }
+
+func (w *nonFlusherWriter) Write(p []byte) (int, error) { return w.body.Write(p) }
+
+// httptest.ResponseRecorder implements http.Flusher, so it is not a valid
+// fixture for the non-Flusher path; the runtime check above enforces it.
+var _ http.Flusher = (*httptest.ResponseRecorder)(nil)
+
 // TestAntigravityIntakeStreamFirstEventObserved drives a real HTTP
 // connection to the stream entry and blocks until the client has
-// received event 1, then continues to the end of the stream. The test
-// proves first-event delivery over the real connection: an httptest
-// recorder would buffer everything and the client would observe nothing
-// until the handler returns, so only a live writer with per-event flush
-// satisfies it. Every event is asserted in the Antigravity envelope
+// received event 1, then continues to the end of the stream. The fake
+// upstream is parked after its first delta, so event 1 must reach the
+// client before the upstream completes: a writer that buffers the
+// response (or a missing per-event flush) cannot make this test pass.
+// Every event is asserted in the Antigravity envelope
 // shape ({"response": {...Gemini delta...}}), not raw OpenAI chunks.
 func TestAntigravityIntakeStreamFirstEventObserved(t *testing.T) {
-	srv := newTestServer(t, &fakeEngine{
-		deltas:   []string{"Hel", "lo!"},
-		chatResp: provider.ChatResponse{Content: "Hello!", Model: "gemini-3.1-pro-low"},
-	})
+	// Park the upstream after its first delta until the client has
+	// observed event 1. If the response is buffered (or the per-event
+	// flush is missing), event 1 cannot arrive before the upstream
+	// completes and this test fails instead of passing.
+	gate := make(chan struct{})
+	gateReleased := false
+	releaseGate := func() {
+		if gateReleased {
+			return
+		}
+		close(gate)
+		gateReleased = true
+	}
+	defer releaseGate()
+
+	eng := &fakeEngine{
+		deltas:     []string{"Hel", "lo!"},
+		chatResp:   provider.ChatResponse{Content: "Hello!", Model: "gemini-3.1-pro-low"},
+		streamGate: gate,
+	}
+	srv := newTestServer(t, eng)
 	// A real server on a real TCP connection: this is what makes
 	// first-event-observed observable. httptest.NewRecorder cannot
 	// prove it (it buffers the whole response).
 	hs := httptest.NewServer(srv)
-	defer hs.Close()
+	defer func() {
+		// Release the parked upstream before closing the test server so
+		// Close cannot block on a handler still waiting for the gate.
+		releaseGate()
+		hs.Close()
+	}()
 
 	env := translate.AntigravityEnvelope{
 		Model: "gemini-3.1-pro-low",
@@ -193,9 +252,13 @@ func TestAntigravityIntakeStreamFirstEventObserved(t *testing.T) {
 		t.Fatalf("new request: %v", err)
 	}
 	req.Header.Set("Authorization", "Bearer test-key-123")
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
+		var timeoutErr net.Error
+		if errors.As(err, &timeoutErr) && timeoutErr.Timeout() {
+			t.Fatalf("first event not observed before upstream completed: no response within %s while the upstream was still parked after its first delta (the response was buffered or not flushed)", client.Timeout)
+		}
 		t.Fatalf("stream request: %v", err)
 	}
 	defer resp.Body.Close()
@@ -208,19 +271,16 @@ func TestAntigravityIntakeStreamFirstEventObserved(t *testing.T) {
 
 	reader := bufio.NewReader(resp.Body)
 
-	// BLOCK until the client has received event 1 over the real connection.
-	var event1 []byte
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			t.Fatalf("stream ended before event 1: %v", err)
-		}
-		line = strings.TrimRight(line, "\r\n")
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-		event1 = []byte(strings.TrimPrefix(line, "data: "))
-		break
+	// The upstream is parked after its first delta, so event 1 must be
+	// flushed to the client before the upstream completes. Read it with
+	// a deadline: a buffered response would otherwise block here until
+	// the upstream finishes.
+	event1, err := firstDataEvent(reader, 3*time.Second)
+	if err != nil {
+		t.Fatalf("first event not observed before upstream completed: the upstream was still blocked after its first delta, but no event arrived within 3s (the response was buffered or not flushed): %v", err)
+	}
+	if !eng.streamBlocked.Load() {
+		t.Fatalf("first event arrived after the upstream completed: event 1 was not flushed before the upstream finished")
 	}
 	var ev1 translate.AntigravityResponse
 	if err := json.Unmarshal(event1, &ev1); err != nil {
@@ -238,6 +298,9 @@ func TestAntigravityIntakeStreamFirstEventObserved(t *testing.T) {
 	if got.String() != "Hel" {
 		t.Errorf("event 1 content = %q, want %q", got.String(), "Hel")
 	}
+
+	// Release the parked upstream and read the rest of the stream.
+	releaseGate()
 
 	// Continue to the end of the stream: every remaining event must also
 	// be Antigravity-envelope shaped, and the stream reassembles to the
@@ -282,6 +345,43 @@ func TestAntigravityIntakeStreamFirstEventObserved(t *testing.T) {
 	}
 	if !finishSeen {
 		t.Error("no terminal STOP event seen: stream ended without finish reason")
+	}
+}
+
+// firstDataEvent reads the first non-empty SSE data event from r,
+// or fails after d. The read runs in a goroutine so a response that is
+// buffered until the handler returns cannot hang the test: the caller
+// turns the deadline into an explicit failure.
+func firstDataEvent(r *bufio.Reader, d time.Duration) ([]byte, error) {
+	type result struct {
+		data []byte
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				ch <- result{err: err}
+				return
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if !strings.HasPrefix(line, "data: ") {
+				continue
+			}
+			data := strings.TrimPrefix(line, "data: ")
+			if data == "" || data == "[DONE]" {
+				continue
+			}
+			ch <- result{data: []byte(data)}
+			return
+		}
+	}()
+	select {
+	case res := <-ch:
+		return res.data, res.err
+	case <-time.After(d):
+		return nil, fmt.Errorf("no event within %s", d)
 	}
 }
 
