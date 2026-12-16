@@ -120,6 +120,79 @@ func (l *Ledger) DueBankedResets(ctx context.Context, providerID, providerKeyID,
 	return out, nil
 }
 
+// DueBankedResetsForAccount returns the pending banks of the account
+// (the gateway key) whose reset instant has passed, across every
+// provider and provider key that banked one. The account is the unit
+// the budget gate enforces: the credit rides the account's rolling
+// window, so the gate has to be able to redeem the account's banks
+// without knowing which provider the next request will use.
+// A bank that was already redeemed is never returned: it is redeemed
+// exactly once.
+func (l *Ledger) DueBankedResetsForAccount(ctx context.Context, gatewayKeyID string, now time.Time) ([]BankedReset, error) {
+	if gatewayKeyID == "" {
+		return nil, nil
+	}
+	rows, err := l.rdb.QueryContext(ctx, `
+		SELECT provider_id, provider_key_id FROM banked_resets
+		WHERE gateway_key_id = ? AND redeemed_ms IS NULL AND reset_at_ms <= ?
+		ORDER BY provider_id, provider_key_id`,
+		gatewayKeyID, now.UnixMilli())
+	if err != nil {
+		return nil, fmt.Errorf("ledger: due banked resets for account: %w", err)
+	}
+	defer rows.Close()
+	out := []BankedReset{}
+	for rows.Next() {
+		var providerID, providerKeyID string
+		if err := rows.Scan(&providerID, &providerKeyID); err != nil {
+			return nil, fmt.Errorf("ledger: due banked resets for account: %w", err)
+		}
+		out = append(out, BankedReset{
+			ProviderID:    providerID,
+			ProviderKeyID: providerKeyID,
+			GatewayKeyID:  gatewayKeyID,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ledger: due banked resets for account: %w", err)
+	}
+	return out, nil
+}
+
+// RedeemDueBankedResetsForAccount redeems every due bank of the
+// account (the gateway key) and returns the total credited and
+// whether anything was credited. It is the account-level form of
+// RedeemBankedReset: the budget gate enforces the account, so when a
+// request is refused for its cap the account's due banks have to be
+// redeemed before that refusal — otherwise a reset that has already
+// passed is refused by the gate before the engine's pre-dial
+// redemption can run, and the account stays at its cap while a bank
+// it is owed sits unredeemed.
+//
+// A bank that is not due, or that belongs to another account, is never
+// touched. A read or write failure leaves the banks pending, so the
+// next request retries them.
+func (l *Ledger) RedeemDueBankedResetsForAccount(ctx context.Context, gatewayKeyID string, now time.Time) (claimedUSD float64, credited bool, err error) {
+	if gatewayKeyID == "" {
+		return 0, false, nil
+	}
+	banks, err := l.DueBankedResetsForAccount(ctx, gatewayKeyID, now)
+	if err != nil {
+		return claimedUSD, credited, err
+	}
+	for _, bank := range banks {
+		amount, didCredit, err := l.RedeemBankedReset(ctx, bank.ProviderID, bank.ProviderKeyID, bank.GatewayKeyID, now)
+		if err != nil {
+			return claimedUSD, credited, err
+		}
+		claimedUSD += amount
+		if didCredit {
+			credited = true
+		}
+	}
+	return claimedUSD, credited, nil
+}
+
 // RedeemBankedReset redeems the due banks of one (provider, provider
 // key, gateway key) triple: for every pending bank whose reset has
 // passed it claims what the reset gave the account back (the spend the
