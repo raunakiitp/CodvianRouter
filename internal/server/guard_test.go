@@ -81,10 +81,10 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/mcp/tools", "GET /api/mcp/audit/stats", "POST /api/mcp/restart",
 		"GET /dashboard/models", "POST /dashboard/models/refresh", "GET /dashboard/memstats", "GET /dashboard/catalog-audit", "GET /dashboard/logs",
 		"GET /dashboard/usage", "GET /dashboard/keys",
-		"POST /dashboard/auth/setup", "POST /dashboard/auth/login", "POST /dashboard/auth/logout", "POST /dashboard/auth/change", "GET /dashboard/auth/passkey/status", "POST /dashboard/auth/passkey/authenticate/begin", "POST /dashboard/auth/passkey/authenticate/finish", "POST /dashboard/auth/passkey/register/begin", "POST /dashboard/auth/passkey/register/finish",
+		"POST /dashboard/auth/setup", "POST /dashboard/auth/login", "POST /dashboard/auth/logout", "POST /dashboard/auth/change", "GET /dashboard/auth/passkey/status", "POST /dashboard/auth/passkey/authenticate/begin", "POST /dashboard/auth/passkey/authenticate/finish", "POST /dashboard/auth/passkey/register/begin", "POST /dashboard/auth/passkey/register/finish", "POST /dashboard/auth/passkey/revoke",
 		// PR #51 TOTP endpoints
 		"GET /dashboard/auth/totp/status", "POST /dashboard/auth/totp/enroll", "POST /dashboard/auth/totp/confirm",
-		"POST /dashboard/auth/totp/verify", "POST /dashboard/auth/totp/disable", "POST /dashboard/auth/totp/backup-codes",
+		"POST /dashboard/auth/totp/verify", "POST /dashboard/auth/totp/disable", "POST /dashboard/auth/totp/backup-codes", "POST /dashboard/auth/totp/rotate",
 		// PR #52 OAuth provider connections
 		"GET /dashboard/oauth/connect/{provider}", "GET /dashboard/oauth/callback/{provider}",
 		"GET /dashboard/oauth/connections", "POST /dashboard/oauth/disconnect/{provider}",
@@ -276,11 +276,12 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	// redirect: loopback-only, authenticated by the one-time PKCE
 	// state instead of a gateway key). POST /admin/provider/login
 	// became a real route in the same slice (tier unchanged).
+	// + 2 MANAGEMENT for the B17 TOTP rotate and passkey revoke routes.
 	counts := map[GuardTier]int{}
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 338 {
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 340 {
 		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/338: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
