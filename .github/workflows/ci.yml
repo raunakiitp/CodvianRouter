@@ -223,6 +223,11 @@ jobs:
   # only job that tolerates a missing secret, and it does so by SKIPPING
   # cleanly (printing "sonarqube skipped: SONAR_TOKEN absent"), never by
   # failing. Every other job is a hard gate.
+  #
+  # D10 (G42) additions: codeql, semgrep, scorecard and flaky-quarantine
+  # are appended at the end of this file — each is blocking unless marked
+  # advisory with a written reason in its job. nightly-dast.yml runs the
+  # OWASP ZAP baseline nightly (advisory).
   # ===================================================================
 
   # --- 8 sharded unit-test jobs (unit-shard-1..8). The package lists are
@@ -239,7 +244,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 1 of 8
-        run: go test -race -count=1 ./cmd/bench-compare ./cmd/codvian-bench ./cmd/codvian-router ./cmd/release-sbom ./internal/a2a ./internal/adaptive ./internal/apitest ./internal/autorouter ./internal/cache ./internal/growth ./internal/providerref ./internal/quality ./scripts ./scripts/qualitymetrics
+        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./cmd/bench-compare ./cmd/codvian-bench ./cmd/codvian-router ./cmd/release-sbom ./internal/a2a ./internal/adaptive ./internal/apitest ./internal/autorouter ./internal/cache ./internal/growth ./internal/providerref ./internal/quality ./scripts ./scripts/qualitymetrics
 
   unit-shard-2:
     runs-on: ubuntu-24.04
@@ -252,7 +257,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 2 of 8
-        run: go test -race -count=1 ./internal/capability ./internal/catalog ./internal/cataudit ./internal/chaos ./internal/coalescing ./internal/compress ./internal/compress/evalharness ./internal/config ./internal/costbench
+        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./internal/capability ./internal/catalog ./internal/cataudit ./internal/chaos ./internal/coalescing ./internal/compress ./internal/compress/evalharness ./internal/config ./internal/costbench
 
   unit-shard-3:
     runs-on: ubuntu-24.04
@@ -265,7 +270,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 3 of 8
-        run: go test -race -count=1 ./internal/crypto ./internal/degrade ./internal/egress ./internal/eval ./internal/feedback ./internal/files ./internal/gctune ./internal/guardrails ./internal/guardrails/redteam
+        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./internal/crypto ./internal/degrade ./internal/egress ./internal/eval ./internal/feedback ./internal/files ./internal/gctune ./internal/guardrails ./internal/guardrails/redteam ./internal/qa
 
   unit-shard-4:
     runs-on: ubuntu-24.04
@@ -278,7 +283,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 4 of 8
-        run: go test -race -count=1 ./internal/health ./internal/learned ./internal/ledger ./internal/mcp ./internal/mcptools ./internal/metrics ./internal/modality ./internal/modelsync
+        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./internal/health ./internal/learned ./internal/ledger ./internal/mcp ./internal/mcptools ./internal/metrics ./internal/modality ./internal/modelsync
 
   unit-shard-5:
     runs-on: ubuntu-24.04
@@ -291,7 +296,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 5 of 8
-        run: go test -race -count=1 ./internal/noauth ./internal/oauth ./internal/oauth/providers ./internal/observability ./internal/org ./internal/plugins ./internal/prebudget ./internal/provider
+        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./internal/noauth ./internal/oauth ./internal/oauth/providers ./internal/observability ./internal/org ./internal/plugins ./internal/prebudget ./internal/provider
 
   unit-shard-6:
     runs-on: ubuntu-24.04
@@ -304,7 +309,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 6 of 8
-        run: go test -race -count=1 ./internal/providerlogin ./internal/quota ./internal/readiness ./internal/reasoning ./internal/relay ./internal/release ./internal/responses ./internal/router
+        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./internal/providerlogin ./internal/quota ./internal/readiness ./internal/reasoning ./internal/relay ./internal/release ./internal/responses ./internal/router
 
   unit-shard-7:
     runs-on: ubuntu-24.04
@@ -317,7 +322,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 7 of 8
-        run: go test -race -count=1 ./internal/routetrace ./internal/scoring ./internal/server ./internal/sla ./internal/stage ./internal/strategy ./internal/strategytree ./internal/tokencount
+        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./internal/routetrace ./internal/scoring ./internal/server ./internal/sla ./internal/stage ./internal/strategy ./internal/strategytree ./internal/tokencount
 
   unit-shard-8:
     runs-on: ubuntu-24.04
@@ -332,7 +337,7 @@ jobs:
       - name: Unit tests — shard 8 of 8
         env:
           CODVIAN_WEBEXEC_NO_SANDBOX: "1"
-        run: go test -race -count=1 ./cmd/codvian-liveeval ./internal/cli ./internal/cli/gen_api_wrappers ./internal/evalharness ./internal/translate ./internal/translate/webtool ./internal/tray ./internal/webexec ./internal/webhooks ./internal/webhooks/integrations ./internal/wire ./web
+        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./cmd/codvian-liveeval ./internal/cli ./internal/cli/gen_api_wrappers ./internal/evalharness ./internal/translate ./internal/translate/webtool ./internal/tray ./internal/webexec ./internal/webhooks ./internal/webhooks/integrations ./internal/wire ./web
 
   # --- integration: real Redis + mock upstream, end-to-end request path.
   # Runs the live Redis persistence test (fails on skip) and then drives a
@@ -937,3 +942,170 @@ jobs:
 
       - name: Run the umbrella baseline check
         run: bash scripts/check-baseline.sh
+
+  # ===================================================================
+  # D10 (G42) — CI breadth: CodeQL, Semgrep, Scorecard, flaky-test
+  # quarantine. Blocking unless marked advisory with a reason written
+  # in the job; no silent advisories.
+  # ===================================================================
+
+  # --- codeql: standard GitHub CodeQL analysis for Go; BLOCKING.
+  # Uploads a SARIF to the security tab, so security-events: write. The
+  # full default query suite runs. The only removal is one documented
+  # false positive: internal/server/totp.go imports crypto/sha1 because
+  # RFC 6238 (TOTP) mandates HMAC-SHA-1 — a protocol requirement, not a
+  # weak-hash bug. CodeQL has no config-level suppression key, so the
+  # analysis exports SARIF, filter-sarif drops exactly that path+rule
+  # (pattern in .github/codeql/suppressions.txt), and the filtered SARIF
+  # is uploaded; every other alert is uploaded unchanged.
+  codeql:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Initialize CodeQL (Go, autobuild)
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: go
+          build-mode: autobuild
+          config-file: ./.github/codeql/codeql-config.yml
+      - name: Analyze (SARIF to file; no upload yet)
+        id: analyze
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          output: ${{ runner.temp }}/codeql-results
+          upload: "never"
+      - name: Locate the generated SARIF
+        id: sarif
+        run: |
+          shopt -s nullglob
+          files=(${{ steps.analyze.outputs.sarif-output }}/*.sarif)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "expected exactly one SARIF file, found ${#files[@]}" >&2
+            ls -la "${{ steps.analyze.outputs.sarif-output }}" >&2 || true
+            exit 1
+          fi
+          echo "path=${files[0]}" >> "$GITHUB_OUTPUT"
+      - name: Load CodeQL suppression patterns
+        id: suppression-patterns
+        run: |
+          {
+            echo "patterns<<__CODEQL_SUPPRESSION_EOF__"
+            cat .github/codeql/suppressions.txt
+            echo "__CODEQL_SUPPRESSION_EOF__"
+          } >> "$GITHUB_OUTPUT"
+      - name: Filter SARIF (RFC 6238 HMAC-SHA-1 false positive)
+        uses: advanced-security/filter-sarif@2da736ff05ef065cb2894ac6892e47b5eac2c3c0 # v1.1
+        with:
+          patterns: ${{ steps.suppression-patterns.outputs.patterns }}
+          input: ${{ steps.sarif.outputs.path }}
+          output: ${{ runner.temp }}/codeql-results/filtered.sarif
+      - name: Upload filtered SARIF
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results/filtered.sarif
+
+  # --- semgrep: repo-owned ruleset (semgrep/ci.yaml); BLOCKING.
+  # Targets world-writable file modes and deprecated weak ciphers — both
+  # provably absent from the tree today, so any finding is a regression
+  # and fails the job. No Semgrep cloud token: the scan runs locally.
+  semgrep:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Semgrep SAST scan (fail on findings)
+        uses: semgrep/semgrep-action@d84805b41d957ec12d8310e77a07912acb88999a # v0.48.0
+        with:
+          config: ./semgrep/ci.yaml
+
+  # --- scorecard: OSSF Scorecard; ADVISORY ON SCORES (reason below),
+  # but a tool error or a missing report FAILS the job.
+  # Scorecard is a posture heuristic, not a vulnerability gate: several
+  # checks depend on project shape (fuzzing, packaging, release
+  # provenance, CII badge) rather than code defects, so a low score does
+  # not fail CI. The action itself must not swallow errors: there is no
+  # continue-on-error, and the artifact upload fails when a report is
+  # missing, so an infrastructure/config failure surfaces as a red job.
+  # Results are written to scorecard.sarif/scorecard.json and uploaded
+  # as an artifact for review. The pinned action takes one
+  # results_file/results_format pair per run (and publish_results); it
+  # does not accept a comma-separated results_format list or a `results`
+  # input, so each format runs in its own step.
+  scorecard:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Run OSSF Scorecard (SARIF, no publishing)
+        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
+        with:
+          results_file: scorecard.sarif
+          results_format: sarif
+          publish_results: false
+      - name: Run OSSF Scorecard (JSON, no publishing)
+        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
+        with:
+          results_file: scorecard.json
+          results_format: json
+          publish_results: false
+      - name: Summarize scorecard results (advisory on scores; errors already failed the job)
+        run: |
+          echo "=== scorecard (posture check; scores do not block, tool errors do) ==="
+          if [ -f scorecard.json ]; then cat scorecard.json; else echo "scorecard.json not produced"; fi
+      - name: Upload scorecard reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: scorecard-reports
+          path: |
+            scorecard.sarif
+            scorecard.json
+          if-no-files-found: error
+
+  # --- flaky-quarantine: BLOCKING on quarantine-list hygiene.
+  # .github/quarantine.list names known-flaky tests; each is re-run 10x
+  # in isolation. Still flaky -> stays quarantined, job green. Stale
+  # (passed 10x) or older than the 180-day max age -> job FAILS until
+  # the entry is removed or re-justified, so quarantine can never be a
+  # silent permanent advisory. Malformed lines or nonexistent tests
+  # fail the job (no fake entries). The eight unit-shard jobs splice in
+  # scripts/quarantine-skip.sh, so a listed test never runs in a shard.
+  flaky-quarantine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Verify the shard exclusion expression (fails on a malformed list)
+        run: bash scripts/quarantine-skip.sh
+      - name: Validate .github/quarantine.list (format + every test exists + max age)
+        run: bash scripts/quarantine-run.sh --validate .github/quarantine.list
+      - name: Re-run each quarantined test 10x (flaky expected, stable/old = stale)
+        run: bash scripts/quarantine-run.sh --run .github/quarantine.list quarantine-report.txt
+      - name: Upload quarantine report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: quarantine-report
+          path: quarantine-report.txt
