@@ -8,26 +8,53 @@ import (
 )
 
 // knownOpenAISizes maps a recognised OpenAI image-generation size ("WxH")
-// to its aspect ratio.
+// to its aspect ratio. The set is the full documented size set: the
+// squares 1024x1024 / 512x512 / 256x256, the landscape/portrait
+// 1792x1024 / 1024x1792, and the 2:3 / 3:2 pair. "auto" is a supported
+// literal that is forwarded unchanged; it has no aspect ratio, so its
+// value is "" and AspectRatioForOpenAISize refuses it (no ratio mapping
+// in either direction).
 var knownOpenAISizes = map[string]string{
 	"1024x1024": "1:1",
 	"1792x1024": "16:9",
 	"1024x1792": "9:16",
+	"256x256":   "1:1",
+	"512x512":   "1:1",
+	"1024x1536": "2:3",
+	"1536x1024": "3:2",
+	"auto":      "",
 }
 
 // knownOpenAIRatios is the inverse of knownOpenAISizes: aspect ratio ->
-// canonical OpenAI size.
+// canonical OpenAI size. A ratio maps to its canonical size, not to
+// every size that shares it (1:1 stays 1024x1024 even though 256x256
+// and 512x512 are also 1:1).
 var knownOpenAIRatios = map[string]string{
 	"1:1":  "1024x1024",
 	"16:9": "1792x1024",
 	"9:16": "1024x1792",
+	"2:3":  "1024x1536",
+	"3:2":  "1536x1024",
 }
 
 // AspectRatioForOpenAISize maps a known OpenAI image-generation size to its
-// aspect ratio. Unknown sizes return ("", false).
+// aspect ratio. Unknown sizes, and the ratio-less literal "auto", return
+// ("", false).
 func AspectRatioForOpenAISize(size string) (ratio string, ok bool) {
 	ratio, ok = knownOpenAISizes[size]
-	return ratio, ok
+	if !ok || ratio == "" {
+		return "", false
+	}
+	return ratio, true
+}
+
+// IsSupportedOpenAISize reports whether size is a literal the gateway
+// supports and forwards unchanged: a canonical "WxH" size or "auto".
+// It is the shared predicate for the generations and edits paths, so
+// "auto" is accepted on both and never interpreted as a ratio.
+func IsSupportedOpenAISize(size string) bool {
+	_, ok := knownOpenAISizes[size]
+	return ok
 }
 
 // OpenAISizeForAspectRatio maps a known aspect ratio back to its canonical

@@ -461,7 +461,8 @@ func (s *Server) handleImages(w http.ResponseWriter, r *http.Request, op provide
 
 	// Map the upstream size back to the aspect ratio the client
 	// asked for ("1792x1024" -> "16:9") via AspectRatioForOpenAISize;
-	// an unknown or missing size passes through verbatim.
+	// an unknown, missing, or ratio-less ("auto") size passes through
+	// verbatim.
 	resp.Body = translateBackImageSize(resp.Body)
 
 	// Plugin post-response hooks: fail-open, on the delivered
@@ -667,19 +668,22 @@ func rewriteJSONModel(body []byte, model string) ([]byte, error) {
 // the canonical OpenAI "WxH" size the upstream request carries, and
 // reports whether the request can be honoured at all.
 //
-// A recognised aspect ratio ("16:9") maps to its canonical size via
-// OpenAISizeForAspectRatio; a canonical OpenAI size ("1024x1024") is
-// already the target form (AspectRatioForOpenAISize). A size that is
-// merely WELL-FORMED ("640x480") is NOT supported: the gateway maps
-// only the sizes it knows and passes on nothing it cannot honour —
-// the request is refused, never forwarded with a size the upstream
-// would reject. Anything that is not a size at all ("bogus") is
-// refused the same way.
+// A recognised aspect ratio ("16:9", "2:3", "3:2") maps to its
+// canonical size via OpenAISizeForAspectRatio; a canonical OpenAI size
+// ("1024x1024", "1024x1536", "1536x1024", "512x512", "256x256") or
+// the literal "auto" is already the target form and is forwarded
+// unchanged. A size that is merely WELL-FORMED ("640x480") is NOT
+// supported: the gateway maps only the sizes it knows and passes on
+// nothing it cannot honour — the request is refused, never forwarded
+// with a size the upstream would reject. Anything that is not a size
+// at all ("bogus") is refused the same way.
 func resolvedImageSize(requested string) (string, bool) {
+	// Ratios map to their canonical sizes first.
 	if mapped, ok := translate.OpenAISizeForAspectRatio(requested); ok {
 		return mapped, true
 	}
-	if _, ok := translate.AspectRatioForOpenAISize(requested); ok {
+	// Then check if it is a supported literal size (canonical WxH or "auto").
+	if translate.IsSupportedOpenAISize(requested) {
 		return requested, true
 	}
 	return "", false
