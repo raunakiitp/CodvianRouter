@@ -240,7 +240,12 @@ jobs:
           git config user.email "yadavraunak2004@gmail.com"
           git add README.md
           git commit -m "G50: append growth-table row for ${{ github.ref_name }}"
-          git push
+          # G50 detached-HEAD fix: a tag build checks out a commit, not
+          # a branch, so plain `git push` has no upstream and fails with
+          # "fatal: You are not currently on a branch". Push the commit
+          # to main explicitly; the tag commit is an ancestor of main,
+          # so this fast-forwards and the growth row lands.
+          git push origin HEAD:refs/heads/main
 
       # The published image's manifest digest, read from the
       # artifacts.json GoReleaser writes to dist/ (the Docker Image
