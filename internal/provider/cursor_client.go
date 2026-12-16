@@ -2,8 +2,6 @@ package provider
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,11 +40,12 @@ import (
 // separate clients, because the chat request carries no conversation id
 // the router could resume on. That limit is stated, not hidden.
 //
-// Fresh-conversation detection: the client fingerprints the full message
-// history (role + content) of each incoming request. If the last served
-// history is a prefix of the incoming history, the conversation continues
-// on the same agent; otherwise a new agent is created. This prevents
-// silently following up on a stale agent when the user starts a new chat.
+// Fresh-conversation detection: the client compares each incoming
+// request's message history exactly (role + content) against the history
+// it last served. If the served history is a prefix of the incoming
+// history, the conversation continues on the same agent; otherwise a new
+// agent is created. This prevents silently following up on a stale agent
+// when the user starts a new chat.
 type cursorClient struct {
 	baseURL    string
 	apiKey     string
@@ -61,7 +60,6 @@ type cursorClient struct {
 type cursorConversation struct {
 	agentID string
 	history []Message
-	fp      string
 }
 
 // NewCursorClient builds a client for Cursor's Cloud Agents API at baseURL
@@ -178,13 +176,12 @@ func (c *cursorClient) chat(ctx context.Context, req ChatRequest, stream bool, o
 		return nil, errors.New("cursor: the request must end with a user turn")
 	}
 
-	// Fingerprint the incoming conversation history to detect fresh
-	// conversations. The fingerprint covers the full message list (roles
-	// and content) so a divergence in system prompt, user turns, or
-	// assistant replies is detected. The last served history must be a
-	// prefix of the incoming history for a continuation; otherwise a new
+	// Compare the incoming conversation history against the last served
+	// history to detect fresh conversations. The comparison covers the full
+	// message list (roles and content) so a divergence in system prompt, user
+	// turns, or assistant replies is detected. The last served history must be
+	// a prefix of the incoming history for a continuation; otherwise a new
 	// agent is created.
-	fp := fingerprintMessages(req.Messages)
 
 	c.mu.Lock()
 	conv, haveConv := c.convs[req.Model]
@@ -203,13 +200,11 @@ func (c *cursorClient) chat(ctx context.Context, req ChatRequest, stream bool, o
 		conv = &cursorConversation{
 			agentID: "",
 			history: req.Messages,
-			fp:      fp,
 		}
 		c.convs[req.Model] = conv
 	} else {
 		// Same conversation: update history to the new full history
 		conv.history = req.Messages
-		conv.fp = fp
 	}
 	c.mu.Unlock()
 
@@ -381,19 +376,6 @@ func (c *cursorClient) runStream(ctx context.Context, agentID, runID, model stri
 		return nil, err
 	}
 	return &res, nil
-}
-
-// fingerprintMessages computes a SHA-256 fingerprint of the message list
-// (role + content). Tool calls are included in the content for completeness.
-func fingerprintMessages(msgs []Message) string {
-	h := sha256.New()
-	for _, m := range msgs {
-		h.Write([]byte(m.Role))
-		h.Write([]byte{0})
-		h.Write([]byte(m.Content))
-		h.Write([]byte{0})
-	}
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 // slicesEqual compares two message slices for exact equality.

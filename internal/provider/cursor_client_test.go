@@ -230,10 +230,13 @@ func TestCursorFollowupE2E_Encoding(t *testing.T) {
 }
 
 // TestCursorFreshConversationE2E tests that a fresh conversation (history
-// fingerprint mismatch) creates a new agent instead of silently following
-// up on the previous one.
+// that diverges from the history the client last served) creates a new agent
+// instead of silently following up on the previous one.
 // Arm 1: same conversation turn 2 -> /runs on the same agent.
-// Arm 2: fresh conversation -> new POST /v1/agents, never /runs on the old agent.
+// Arm 2: fresh client, new conversation -> new POST /v1/agents, never /runs
+// on the old agent.
+// Arm 3: SAME client as arm 1, divergent history (not a cold client) -> new
+// POST /v1/agents with no /runs on the old agent.
 func TestCursorFreshConversationE2E(t *testing.T) {
 	u := &cursorUpstream{}
 	ts := httptest.NewServer(u.handler())
@@ -342,6 +345,80 @@ func TestCursorFreshConversationE2E(t *testing.T) {
 	// The follow-up should be on agent-2 (the fresh conversation's agent)
 	if !strings.HasPrefix(followPath3, "/v1/agents/agent-2/runs") {
 		t.Errorf("arm2 follow-up path = %q, want /v1/agents/agent-2/runs (fresh conversation's agent)", followPath3)
+	}
+
+	// --- Arm 3: same client, divergent history (not a cold client) ---
+	// c1 already served arm 1's conversation on agent-1. Send a history that
+	// diverges from that served prefix (an added system prompt), so the
+	// continuation check must fail even though the client object is the same
+	// one that served agent-1 — a cold client is not needed to get a fresh
+	// conversation. The client must create a new agent and never replay
+	// /runs on agent-1.
+	counts := func() (creates, follows, oldAgentFollows int, lastFollowPath string) {
+		for _, r := range u.snapshot() {
+			switch {
+			case r.Method == http.MethodPost && r.Path == "/v1/agents":
+				creates++
+			case r.Method == http.MethodPost && strings.HasPrefix(r.Path, "/v1/agents/") && strings.HasSuffix(r.Path, "/runs"):
+				follows++
+				lastFollowPath = r.Path
+				if r.Path == "/v1/agents/agent-1/runs" {
+					oldAgentFollows++
+				}
+			}
+		}
+		return creates, follows, oldAgentFollows, lastFollowPath
+	}
+
+	createsBefore, followsBefore, oldBefore, _ := counts()
+
+	diverged := []Message{
+		{Role: "system", Content: "you are a different assistant"},
+		{Role: "user", Content: "turn 1"},
+		{Role: "assistant", Content: "ok"},
+		{Role: "user", Content: "turn 2 same"},
+		{Role: "user", Content: "turn 3 after divergence"},
+	}
+	if _, err := c1.ChatStream(ctx, ChatRequest{Model: "composer-2", Messages: diverged}, func(string) error { return nil }); err != nil {
+		t.Fatalf("arm3 turn1 (same client, divergent history): %v", err)
+	}
+
+	createsAfter, followsAfter, oldAfter, _ := counts()
+	if createsAfter != createsBefore+1 {
+		t.Errorf("arm3: expected exactly one new agent create for the divergent history, got %d creates (was %d)", createsAfter, createsBefore)
+	}
+	if followsAfter != followsBefore {
+		t.Errorf("arm3: expected no follow-up /runs for the divergent history, follows went %d -> %d", followsBefore, followsAfter)
+	}
+	if oldAfter != oldBefore {
+		t.Errorf("arm3: /runs on the old agent agent-1 went from %d to %d; a divergent history must not follow up on it", oldBefore, oldAfter)
+	}
+
+	// Turn 2 of the divergent conversation: the new agent is resumed, and the
+	// old agent still sees no /runs.
+	_, err = c1.ChatStream(ctx, ChatRequest{
+		Model: "composer-2",
+		Messages: append(append([]Message{}, diverged...),
+			Message{Role: "assistant", Content: "ok"},
+			Message{Role: "user", Content: "turn 4 after divergence"},
+		),
+	}, func(string) error { return nil })
+	if err != nil {
+		t.Fatalf("arm3 turn2 (continue the new agent): %v", err)
+	}
+
+	createsFinal, followsFinal, oldFinal, lastFollowPath := counts()
+	if createsFinal != createsAfter {
+		t.Errorf("arm3 turn2: expected no further agent create, creates went %d -> %d", createsAfter, createsFinal)
+	}
+	if followsFinal != followsAfter+1 {
+		t.Errorf("arm3 turn2: expected exactly one follow-up on the new agent, follows went %d -> %d", followsAfter, followsFinal)
+	}
+	if lastFollowPath != "/v1/agents/agent-3/runs" {
+		t.Errorf("arm3 turn2 follow-up path = %q, want /v1/agents/agent-3/runs (the new agent)", lastFollowPath)
+	}
+	if oldFinal != oldBefore {
+		t.Errorf("arm3: /runs on the old agent agent-1 changed from %d to %d; a divergent history must never follow up on it", oldBefore, oldFinal)
 	}
 }
 
