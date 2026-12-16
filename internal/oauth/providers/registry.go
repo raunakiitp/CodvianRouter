@@ -125,9 +125,11 @@ func init() {
 		DocsURL:     pasteImportDocsURL,
 		Reason:      "",
 	})
-	// The remaining 7 catalog OAuth providers have no publicly
-	// documented OAuth surface; the registry lists them with the
-	// reason so the refusal is explainable, never silent.
+	// The remaining 6 catalog OAuth providers (devin-desktop, devin-cli,
+	// codebuddy-cn, codebuddy-intl, muse-code, qoder) lack a publicly
+	// documented OAuth surface suitable for a third-party interactive flow;
+	// the registry lists them with the reason so the refusal is explainable,
+	// never silent.
 	for _, u := range unimplemented {
 		registerImportOnly(Info{
 			ID:          u.id,
