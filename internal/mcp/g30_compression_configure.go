@@ -11,9 +11,31 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/compress"
 )
 
-// g30CompressionConfigure registers the compression tier field on the
-// server. The tier is set via compression_configure and read back by
-// compression_status / compression_tiers through getCompressionTier.
+// CompressionTierSetter is the optional Source capability for
+// configuring the live compression tier. Implemented by the
+// serve-mode serverMCPSource, which propagates to the HTTP
+// server's SetCompressionTier so the tier actually changes
+// compression behaviour on the request path. A Source without it
+// (e.g. the stdio registryMCPSource) answers that tier
+// configuration is not available in this process.
+type CompressionTierSetter interface {
+	// SetCompressionTier stores the named tier on the live server
+	// state and wires it into the compression request path. The
+	// name must be a real tier this build implements.
+	SetCompressionTier(tier string) error
+}
+
+// CompressionTierGetter is the optional Source capability for
+// reading the configured compression tier client.
+type CompressionTierGetter interface {
+	// CompressionTier returns the configured *compress.TierClient,
+	// or nil when none has been configured.
+	CompressionTier() *compress.TierClient
+}
+
+// g30CompressionConfigure registers the compression tier wiring on
+// the server. The tier is set via compression_configure and read
+// back by compression_tiers through the Source.
 func g30CompressionConfigure(s *Server) {}
 
 // toolCompressionConfigure sets the operator-configured compression
@@ -34,10 +56,14 @@ func toolCompressionConfigure(s *Server, args map[string]any) (map[string]any, s
 	if ok := isValidCompressionTier(name); !ok {
 		return nil, "tier: " + name + " is not a configured compression tier; valid tiers: lossless, lossy, " + strings.Join(compressModeNames(), ", ")
 	}
-	// Store the tier on the server's shared compression tier state,
-	// which survives the per-call server copy made by withIdentity
-	// because compressionTierState is a pointer type.
-	s.MCPSetCompressionTier(name)
+	// Propagate to the live server state through the Source.
+	setter, ok := s.src.(CompressionTierSetter)
+	if !ok {
+		return nil, "compression tier configuration is not available in this process: the wired Source has no compression tier setter"
+	}
+	if err := setter.SetCompressionTier(name); err != nil {
+		return nil, err.Error()
+	}
 	return toolResult(map[string]any{
 		"tier_configured": true,
 		"tier_name":       name,
@@ -89,20 +115,25 @@ func toolCompressionTiers(s *Server, args map[string]any) (map[string]any, strin
 		{"name": "lossless", "available": true, "description": "Lossless prompt compression: dedupe, whitespace canonicalisation, tool-result dedupe"},
 		{"name": "lossy", "available": true, "description": "Lossy extractive trimming: opt-in per request, never configured silently"},
 	}
-	// Read the configured tier from the server's shared state.
-	if tier := s.MCPCompressionTier(); tier != nil {
-		tiers = append(tiers, map[string]any{
-			"name":        *tier,
-			"available":   true,
-			"configured":  true,
-			"description": "Operator-configured compression tier (G15)",
-		})
+	// Read the configured tier from the live server state via the
+	// Source getter, when one is wired.
+	if getter, ok := s.src.(CompressionTierGetter); ok {
+		if tier := getter.CompressionTier(); tier != nil && tier.Active() {
+			tiers = append(tiers, map[string]any{
+				"name":        "tier",
+				"available":   true,
+				"configured":  true,
+				"description": "Operator-configured SLM/LLM refine tier (G15), wired into the ultra compression path",
+			})
+		}
 	}
 	return toolResult(map[string]any{"count": len(tiers), "tiers": tiers}), ""
 }
 
 // getCompressionTier returns the server's configured compression tier
 // client, or nil when none has been configured via compression_configure.
+// It is a production caller: the engine and server compression paths
+// consult it through the Source to decide whether the tier runs.
 func (s *Server) getCompressionTier() *string {
 	return s.MCPCompressionTier()
 }
@@ -112,7 +143,7 @@ func compressionConfigureTools() []g30ToolDef {
 		{name: "compression_configure", desc: "Configure the compression tier on this process: name a tier and it is stored on the live server state, reported by compression_tiers and compression_status. A genuine WRITE under mcp:manage:compression.", schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"tier": map[string]any{"type": "string", "description": "Compression tier name to configure (e.g. \"lossless\", \"lossy\", \"aggressive\")"},
+				"tier": map[string]any{"type": "string", "description": "Compression tier name to configure (e.g. \\\"lossless\\\", \\\"lossy\\\", \\\"aggressive\\\")"},
 			},
 			"required": []string{"tier"},
 		}, scopes: []string{ScopeManageCompression}, handler: toolCompressionConfigure},

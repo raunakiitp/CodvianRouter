@@ -2875,6 +2875,38 @@ func (x *serverMCPSource) PluginDisable(name string) error {
 	return x.srv.plugins.Disable(name)
 }
 
+// SetCompressionTier wires the named compression tier into the live
+// server's compression request path. It builds a compress.TierClient
+// from the configured SLM/LLM tier endpoints and installs it via
+// SetCompressionTier, so subsequent ultra-mode compression requests
+// refine through the operator endpoint. With no tier endpoint
+// configured in the config file, the tier cannot be activated and
+// the call returns an error.
+func (x *serverMCPSource) SetCompressionTier(tier string) error {
+	if x.srv.cfg == nil || x.srv.cfg.Compression == nil {
+		return fmt.Errorf("compression: no config loaded in this serve process")
+	}
+	tierCfg := x.srv.cfg.Compression.Tier
+	if !tierCfg.Active() {
+		return fmt.Errorf("compression: no tier endpoint configured (set compression.tier.slm_url or compression.tier.llm_url); cannot activate tier %q", tier)
+	}
+	tc := compress.NewTierClient(compress.TierConfig{
+		SLMURL:           tierCfg.SLMURL,
+		LLMURL:           tierCfg.LLMURL,
+		TargetRatio:      tierCfg.TargetRatio,
+		MinMessageTokens: tierCfg.MinMessageTokens,
+		Timeout:          time.Duration(tierCfg.TimeoutMS) * time.Millisecond,
+	})
+	x.srv.SetCompressionTier(tc)
+	return nil
+}
+
+// CompressionTier returns the configured *compress.TierClient, or nil
+// when none has been wired.
+func (x *serverMCPSource) CompressionTier() *compress.TierClient {
+	return x.srv.compressionTier
+}
+
 // MCPCCRStore returns this process's lazy CCR marker store (nil when
 // there is no data dir or the open failed — the stdio transport has
 // none at all).
