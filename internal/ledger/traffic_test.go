@@ -277,6 +277,49 @@ func TestTrafficSetTrafficRetention(t *testing.T) {
 		t.Fatalf("TrafficRetentionDays = %d TrafficRetentionCount = %d, want 42 100", l.TrafficRetentionDays, l.TrafficRetentionCount)
 	}
 }
+// TestTrafficSetTrafficRetentionPrunes: calling SetTrafficRetention with a
+// count cap prunes immediately to that cap.
+func TestTrafficSetTrafficRetentionPrunes(t *testing.T) {
+	l, err := Open(t.TempDir() + "/retention-set-prune.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	// Insert 5 rows.
+	for i := 0; i < 5; i++ {
+		if _, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", []byte(`{"model":"gpt-4o"}`), RouterDecision{}); err != nil {
+			t.Fatalf("RecordTraffic: %v", err)
+		}
+	}
+	rows, err := l.TrafficList(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatalf("TrafficList: %v", err)
+	}
+	if len(rows) != 5 {
+		t.Fatalf("TrafficList = %d rows, want 5", len(rows))
+	}
+	// Set retention count to 2 - should prune immediately to 2 rows.
+	l.SetTrafficRetention(7, 2)
+	rows, err = l.TrafficList(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatalf("TrafficList: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("TrafficList = %d rows after SetTrafficRetention(7, 2), want 2", len(rows))
+	}
+	if rows[0].ID != 4 || rows[1].ID != 5 {
+		t.Fatalf("TrafficList ids = %v, want [4 5]", rows)
+	}
+	// Set retention count to 0 (unlimited) - should not prune further.
+	l.SetTrafficRetention(7, 0)
+	rows, err = l.TrafficList(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatalf("TrafficList: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("TrafficList = %d rows after SetTrafficRetention(7, 0), want 2 (no further pruning)", len(rows))
+	}
+}
 
 // TestTrafficBodyRedactsContentSecrets: a secret typed as free text inside
 // a message content (an API-key shape or a bearer token) is redacted before
