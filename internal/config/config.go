@@ -2107,10 +2107,19 @@ func validateVideoAllowlistEntry(i int, entry string, providerModels map[string]
 		if !providersConfigured {
 			return nil
 		}
+		// If the provider is not configured, allow the entry as
+		// future-proofing (the operator may add it later). The
+		// bridge's videoAllowed will simply not match it until the
+		// provider is configured and offers the model.
 		if _, ok := providerModels[provider]; !ok {
-			return fmt.Errorf("config: bridges.video_allowlist[%d] %q names provider %q that is not configured", i, entry, provider)
+			return nil
 		}
-		if !providerModels[provider][model] {
+		// Provider is configured: check both the split model and the
+		// full entry as model ID. Some providers (e.g., nvidia) use
+		// provider-prefixed model IDs like "nvidia/nemotron-...", so
+		// the entry "nvidia/nemotron-..." splits to model
+		// "nemotron-..." but the actual model ID is the full string.
+		if !providerModels[provider][model] && !providerModels[provider][entry] {
 			return fmt.Errorf("config: bridges.video_allowlist[%d] %q: provider %q does not offer model %q", i, entry, provider, model)
 		}
 		return nil

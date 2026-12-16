@@ -2029,13 +2029,15 @@ func TestValidateVideoAllowlist(t *testing.T) {
 	if err := emptyCfg.Validate(); err != nil {
 		t.Fatalf("allowlist with no providers configured rejected: %v", err)
 	}
-	// Unknown provider.
-	badProvider := newConfig(
+	// Unconfigured provider: allowed as future-proofing (the operator may
+	// add it later). The bridge's videoAllowed will simply not match it
+	// until the provider is configured and offers the model.
+	unconfiguredProvider := newConfig(
 		[]provider.ProviderConfig{providerWith("gemini", "gemini-2.5-flash-lite")},
 		[]string{"vertex/gemini-2.5-flash-lite"},
 	)
-	if err := badProvider.Validate(); err == nil {
-		t.Error("unknown provider in allowlist accepted; want an error")
+	if err := unconfiguredProvider.Validate(); err != nil {
+		t.Fatalf("unconfigured provider in allowlist rejected: %v", err)
 	}
 	// Known provider, unknown model.
 	badModel := newConfig(
