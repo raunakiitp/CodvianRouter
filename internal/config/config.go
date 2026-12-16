@@ -2622,16 +2622,16 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("config: routing.weighted_weights total (%v) is too small to normalise; use 0 for all (balanced) or weights that sum to a usable total", total)
 			}
 		}
-		// Chain per-target weights (M3 Phase C): each weight
-		// must be finite and >= 0 (negative, NaN or Inf is a
-		// load error naming the field), and a chain with
-		// all-zero weights is rejected — a draw over all-zero
-		// weights is meaningless (omit the chain, or give a
-		// target a positive weight; a single zero among
-		// Same rules as chainweights.ValidateWeights, applied here
-		// because config must not import internal/strategy (strategy
-		// imports router, router imports config). Both call sites
-		// share the one implementation in internal/chainweights.
+		// Chain per-target weights (M3 Phase C): validated by the
+		// single implementation in internal/chainweights
+		// (chainweights.ValidateWeights) — weights must be
+		// finite and >= 0, a chain may not be all-zero, and a
+		// chain key may not be empty. config delegates rather
+		// than restating the rules, so a load error carries the
+		// shared package's message (no "config: routing." prefix
+		// — see DECISIONS.md); config must not import
+		// internal/strategy here (strategy imports router, router
+		// imports config).
 		if err := chainweights.ValidateWeights(rc.ChainWeights); err != nil {
 			return err
 		}

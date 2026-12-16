@@ -317,7 +317,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 7 of 8
-        run: go test -race -count=1 ./internal/routetrace ./internal/scoring ./internal/server ./internal/sla ./internal/stage ./internal/strategy ./internal/strategytree ./internal/tokencount
+        run: go test -race -count=1 ./internal/chainweights ./internal/drr ./internal/handoff ./internal/routetrace ./internal/scoring ./internal/server ./internal/sla ./internal/stage ./internal/strategy ./internal/strategytree ./internal/tokencount
 
   unit-shard-8:
     runs-on: ubuntu-24.04

@@ -25,10 +25,9 @@
 //     (the promptCacheProviders map in internal/cache/cache.go,
 //     used by Prepare). Among targets with equal (or unknown) warmth, a marker-supporting
 //     target leads, because only there does the cacheable prefix get
-//     explicitly marked for reuse. The set here is a deliberate copy
-//     of that map, not an import of internal/cache (this ordering
-//     stays pure and dependency-free); if Prepare() gains a provider,
-//     this set must be updated in lockstep.
+//     explicitly marked for reuse. There is no local copy of the marker
+//     set: SupportsPromptCacheMarker delegates to
+//     cache.SupportsPromptCacheMarker, so the two can never drift.
 //  3. Fallback score (Score): the caller's existing default ranking
 //     for the target — e.g. the 5-factor balanced score wiring builds
 //     in toOrderingTargets. When warmth and marker support tie, the
