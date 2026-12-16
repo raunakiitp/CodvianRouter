@@ -909,12 +909,16 @@ jobs:
       - name: PR-policy gate (required template sections)
         run: bash scripts/check-pr-policy.sh "$RUNNER_TEMP/pr-body.md"
 
-  # G44: the pr-evidence gate blocks a pull request that changes production
-  # code for a reported issue but records no fix validation (no
+  # G44: the pr-evidence gate checks a pull request that changes production
+  # code for a reported issue and records no fix validation (no
   # failing-then-passing test and no documented live test with output).
-  # Exit 1 fails the check, so the merge is blocked; docs-only PRs, PRs with
-  # no linked issue, and PRs with no production change are exempt and print
-  # their reason. Runs only on pull_request events — a push has no PR body.
+  # Exit 1 fails the check, but this job is ADVISORY ONLY until a maintainer
+  # adds it to the branch-protection required checks (Settings → Branches →
+  # Branch protection rules → Require status checks to pass). The code cannot
+  # enforce that; it is a maintainer action. Docs-only PRs, PRs with no linked
+  # issue (unless they carry the 'evidence-override' label), and PRs with no
+  # production change are exempt and print their reason. Runs only on
+  # pull_request events — a push has no PR body.
   pr-evidence:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

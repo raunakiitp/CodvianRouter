@@ -10,8 +10,9 @@
 #
 # Decision table (see verdict()):
 #   - docs-only pull request ............ EXEMPT (no production code changed)
-#   - pull request with no linked issue .. EXEMPT (the rule is about fixes for
-#                                                   reported issues)
+#   - pull request with no linked issue .. FAIL (the rule is about fixes for
+#                                                   reported issues) unless the PR
+#                                                   carries the label "evidence-override"
 #   - linked issue, but no non-docs
 #     non-test production change ........ EXEMPT (nothing to validate)
 #   - linked issue + production change:
@@ -68,19 +69,48 @@ body_links_issue() {
   grep -Eq '#[0-9]+' <<<"$1"
 }
 
+# test_exists <test_name> — 0 when a test function with that name exists in
+# the repository (searched in *_test.go files). This fails closed: a stale or
+# non-existent test name is not evidence.
+test_exists() {
+  local test_name="$1"
+  # Search for Go test functions: func TestName(...)
+  if grep -r "func ${test_name}(" --include="*_test.go" . >/dev/null 2>&1; then
+    return 0
+  fi
+  # Also search for other language test patterns (best effort)
+  if grep -r "${test_name}" --include="*_test.py" --include="*_test.js" --include="*_test.ts" --include="*_test.sh" . >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
 # body_has_evidence <body> — 0 when the body records a validation that
 # satisfies the rule:
 #   (a) it names the failing-then-passing test (the rule tags it
 #       "failing-then-passing" and gives a test name — a Go TestXxx or a
-#       *_test.<ext> path), or
+#       *_test.<ext> path), AND that test exists in the repository, or
 #   (b) it documents a live test and pastes the log (a fenced code block or
 #       shell-prompt lines), which is what "commands and output pasted" means.
 # A bare claim is not evidence: prose alone matches neither branch.
 body_has_evidence() {
   local body="$1"
   if grep -qi 'failing-then-passing' <<<"$body"; then
-    if grep -Eq 'Test[A-Za-z0-9_]{2,}|[A-Za-z0-9_./-]+_test\.(go|py|ts|js|sh)' <<<"$body"; then
-      return 0
+    # Extract test name(s) — look for TestXxx or *_test.ext
+    local test_names
+    test_names=$(grep -oE 'Test[A-Za-z0-9_]{2,}|[A-Za-z0-9_./-]+_test\.(go|py|ts|js|sh)' <<<"$body" | sort -u)
+    if [ -n "$test_names" ]; then
+      local all_exist=yes
+      while IFS= read -r tn; do
+        [ -z "$tn" ] && continue
+        if ! test_exists "$tn"; then
+          echo "pr-evidence: test '$tn' referenced in body does not exist in the repository" >&2
+          all_exist=no
+        fi
+      done <<<"$test_names"
+      if [ "$all_exist" = yes ]; then
+        return 0
+      fi
     fi
   fi
   if grep -qi 'live test' <<<"$body"; then
@@ -91,17 +121,29 @@ body_has_evidence() {
   return 1
 }
 
-# verdict <linked_issue> <production_change> <docs_only> <has_evidence>
+# pr_has_override_label <slug> <pr> — 0 when the PR has the label "evidence-override".
+pr_has_override_label() {
+  local slug="$1" pr="$2"
+  local labels
+  labels=$(gh api "repos/$slug/issues/$pr/labels" --jq '.[].name' 2>/dev/null) || return 1
+  echo "$labels" | grep -qx 'evidence-override'
+}
+
+# verdict <linked_issue> <production_change> <docs_only> <has_evidence> <override_label>
 # Prints the decision and its reason; returns 0 for pass/exempt, 1 for fail.
 verdict() {
-  local linked_issue="$1" production="$2" docs_only="$3" evidence="$4"
+  local linked_issue="$1" production="$2" docs_only="$3" evidence="$4" override="$5"
   if [ "$docs_only" = yes ]; then
     echo "EXEMPT: docs-only pull request — no production code changed, so the fix-validation rule does not apply."
     return 0
   fi
   if [ "$linked_issue" != yes ]; then
-    echo "EXEMPT: no linked issue — the fix-validation rule applies to fixes for reported issues."
-    return 0
+    if [ "$override" = yes ]; then
+      echo "EXEMPT: no linked issue but PR has 'evidence-override' label."
+      return 0
+    fi
+    echo "FAIL: no linked issue — the fix-validation rule applies to fixes for reported issues. Add an issue link (e.g., Fixes #123) or the 'evidence-override' label."
+    return 1
   fi
   if [ "$production" != yes ]; then
     echo "EXEMPT: linked issue but no non-docs non-test production code changed."
@@ -118,7 +160,7 @@ verdict() {
 # check_pr <number> — live path: read the PR body + changed files from the
 # GitHub API (needs gh + GH_TOKEN in CI) and print the verdict.
 check_pr() {
-  local pr="$1" slug body files total=0 docs_only=yes production=no linked evidence rc=0
+  local pr="$1" slug body files total=0 docs_only=yes production=no linked evidence override rc=0
 
   slug="${GITHUB_REPOSITORY:-}"
   if [ -z "$slug" ]; then
@@ -153,15 +195,16 @@ check_pr() {
   done <<<"$files"
 
   if [ "$total" -eq 0 ]; then
-    echo "EXEMPT: no changed files in pull request #$pr."
-    return 0
+    echo "FAIL: empty files response for pull request #$pr (no changed files reported)." >&2
+    return 1
   fi
 
   if body_links_issue "$body"; then linked=yes; else linked=no; fi
   if body_has_evidence "$body"; then evidence=yes; else evidence=no; fi
+  if pr_has_override_label "$slug" "$pr"; then override=yes; else override=no; fi
 
-  echo "pr-evidence: pull request #$pr ($total changed file(s); docs_only=$docs_only production=$production linked_issue=$linked evidence=$evidence)"
-  verdict "$linked" "$production" "$docs_only" "$evidence" || rc=$?
+  echo "pr-evidence: pull request #$pr ($total changed file(s); docs_only=$docs_only production=$production linked_issue=$linked evidence=$evidence override=$override)"
+  verdict "$linked" "$production" "$docs_only" "$evidence" "$override" || rc=$?
   return "$rc"
 }
 
@@ -184,8 +227,8 @@ main() {
       ;;
     --fixture)
       case "${2:-}" in
-        pass) verdict yes yes no yes; return $? ;;
-        fail-no-test) verdict yes yes no no; return $? ;;
+        pass) verdict yes yes no yes no; return $? ;;
+        fail-no-test) verdict yes yes no no no; return $? ;;
         *) echo "$PROG: unknown fixture '${2:-}'" >&2; usage; return 2 ;;
       esac
       ;;

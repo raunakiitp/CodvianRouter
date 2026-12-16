@@ -81,8 +81,11 @@ run_step "scripts/check-commit-authors.sh (commit authorship gate)" bash scripts
 
 # G44: unit-test the pr-evidence gate's fixture + decision logic on every
 # push; the PR-level enforcement job (pr-evidence) in
-# .github/workflows/ci.yml blocks the merge when a production change for a
-# linked issue records no fix validation.
+# .github/workflows/ci.yml FAILS the check when a production change for a
+# linked issue records no fix validation, but the job is ADVISORY ONLY until a
+# maintainer adds it to the branch-protection required checks (Settings →
+# Branches → Branch protection rules → Require status checks to pass). The code
+# cannot enforce that; it is a maintainer action.
 run_step "scripts/check-pr-evidence.test.sh (pr-evidence unit test)" bash scripts/check-pr-evidence.test.sh
 
 # --- otel build tag (AUD-TEST-002): the tagged sources only compile with
