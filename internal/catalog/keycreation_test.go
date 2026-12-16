@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -76,18 +77,31 @@ func TestKeyCreationURLsAreNotFabricated(t *testing.T) {
 	}
 }
 
+// keyCreationFallbackExpectations hard-codes the expected KeyCreationFallback
+// for every api-key entry whose status is not simply "URL == Website".
+// It deliberately does not read keyCreationFallbackManual: a test that
+// derives its expectation from the same map the implementation uses can pass
+// when both are flipped together. The manual overrides (agentrouter, requesty)
+// are pinned true here, and a verified key page (openrouter) is pinned false
+// so it cannot be silently reclassified as a fallback.
+var keyCreationFallbackExpectations = map[string]bool{
+	"agentrouter": true,  // manual: URL differs from Website, key page not verified
+	"requesty":    true,  // manual: Next.js soft-404, not a key-creation page
+	"openrouter":  false, // verified key page (/settings/keys), not a docs root
+}
+
 // TestKeyCreationFallbackIsExplicitPerEntry proves the honesty-layer
 // invariant: every api-key provider that carries a KeyCreationURL has an
 // explicit KeyCreationFallback flag, and the flag always matches the
 // entry's actual status. A fallback (KeyCreationFallback=true) means the
 // URL is the provider's docs root (Website) or the entry was manually
-// reclassified (agentrouter). A verified key page (KeyCreationFallback=false)
-// means the URL is a docs-verified key-creation page, not a docs root.
-// The test fails if any fallback entry is not marked as a fallback, or
-// if any verified entry is marked as one.
+// reclassified (agentrouter, requesty). A verified key page
+// (KeyCreationFallback=false) means the URL is a docs-verified key-creation
+// page, not a docs root.
+// The test fails if any fallback entry is not marked as a fallback, if any
+// verified entry is marked as one, or if a hard-coded expectation above is
+// contradicted by the catalog.
 func TestKeyCreationFallbackIsExplicitPerEntry(t *testing.T) {
-	// keyCreationFallbackManual (catalog.go) lists entries whose URL differs
-	// from Website yet are not docs-verified key pages (agentrouter, requesty).
 	var misflagged []string
 	for _, p := range All() {
 		if p.Category != CategoryAPIKey || p.Retired {
@@ -101,13 +115,17 @@ func TestKeyCreationFallbackIsExplicitPerEntry(t *testing.T) {
 			continue // should not happen given TestEveryApiKeyProviderHasKeyCreationURL
 		}
 		website := strings.TrimSuffix(p.Website, "/")
-		expectedFallback := u == website || keyCreationFallbackManual[p.ID]
+		expectedFallback := u == website
+		if want, ok := keyCreationFallbackExpectations[p.ID]; ok {
+			expectedFallback = want
+		}
 		if p.KeyCreationFallback != expectedFallback {
-			misflagged = append(misflagged, p.ID)
+			misflagged = append(misflagged, fmt.Sprintf("%s (url=%q website=%q flag=%v want=%v)",
+				p.ID, p.KeyCreationURL, p.Website, p.KeyCreationFallback, expectedFallback))
 		}
 	}
 	if len(misflagged) > 0 {
-		t.Fatalf("KeyCreationFallback flag does not match entry status for %d provider(s): %s",
-			len(misflagged), strings.Join(misflagged, ", "))
+		t.Fatalf("KeyCreationFallback flag does not match entry status for %d provider(s):\n  %s",
+			len(misflagged), strings.Join(misflagged, "\n  "))
 	}
 }
