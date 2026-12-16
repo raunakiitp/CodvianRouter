@@ -17,14 +17,26 @@ internal/config/prices.go line 74
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `InputUSDPer1M` | `*float64` | `input_usd_per_1m` |  |
-| `OutputUSDPer1M` | `*float64` | `output_usd_per_1m` |  |
-| `CachedInputUSDPer1M` | `*float64` | `cached_input_usd_per_1m` |  |
-| `CacheWrite5mUSDPer1M` | `*float64` | `cache_write_5m_usd_per_1m` |  |
-| `CacheWrite1hUSDPer1M` | `*float64` | `cache_write_1h_usd_per_1m` |  |
-| `EndpointPrices` | `*ast.MapType` | `endpoint_prices` | EndpointPrices is the PER-ENDPOINT price dimension (G16, Area 11 cost row): the same mo... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `InputUSDPer1M` | `*float64` | `input_usd_per_1m` | zero value (omitted from the default JSON) |  |
+| `OutputUSDPer1M` | `*float64` | `output_usd_per_1m` | zero value (omitted from the default JSON) |  |
+| `CachedInputUSDPer1M` | `*float64` | `cached_input_usd_per_1m` | zero value (omitted from the default JSON) |  |
+| `CacheWrite5mUSDPer1M` | `*float64` | `cache_write_5m_usd_per_1m` | zero value (omitted from the default JSON) |  |
+| `CacheWrite1hUSDPer1M` | `*float64` | `cache_write_1h_usd_per_1m` | zero value (omitted from the default JSON) |  |
+| `EndpointPrices` | `map[string]ModelPrice` | `endpoint_prices` | zero value (omitted from the default JSON) | EndpointPrices is the PER-ENDPOINT price dimension (G16, Area 11 cost row): the same mo... |
+
+## Used by
+
+Referenced as a field type by:
+
+- [`Config.Prices`](../fields/Prices.md) — field `Prices`
+- [`ModelPrice.EndpointPrices`](ModelPrice.md) — field `EndpointPrices`
+- [`Config.ProviderPrices`](../fields/ProviderPrices.md) — field `ProviderPrices`
+
+## Validation
+
+Validated by `Validate()` — see [VALIDATION.md](../VALIDATION.md) for the rules.
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

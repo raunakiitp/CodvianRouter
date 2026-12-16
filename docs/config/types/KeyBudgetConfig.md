@@ -17,16 +17,22 @@ internal/config/config.go line 506
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `LimitUSD` | `float64` | `limit_usd` |  |
-| `UnpricedPolicy` | `string` | `unpriced_policy` |  |
-| `DailyLimitUSD` | `*float64` | `daily_limit_usd` |  |
-| `WeeklyLimitUSD` | `*float64` | `weekly_limit_usd` |  |
-| `MonthlyLimitUSD` | `*float64` | `monthly_limit_usd` |  |
-| `WarningThreshold` | `float64` | `warning_threshold` |  |
-| `ResetInterval` | `string` | `reset_interval` |  |
-| `ResetTime` | `string` | `reset_time` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `LimitUSD` | `float64` | `limit_usd` | zero value (omitted from the default JSON) |  |
+| `UnpricedPolicy` | `string` | `unpriced_policy` | zero value (omitted from the default JSON) |  |
+| `DailyLimitUSD` | `*float64` | `daily_limit_usd` | zero value (omitted from the default JSON) |  |
+| `WeeklyLimitUSD` | `*float64` | `weekly_limit_usd` | zero value (omitted from the default JSON) |  |
+| `MonthlyLimitUSD` | `*float64` | `monthly_limit_usd` | zero value (omitted from the default JSON) |  |
+| `WarningThreshold` | `float64` | `warning_threshold` | zero value (omitted from the default JSON) |  |
+| `ResetInterval` | `string` | `reset_interval` | zero value (omitted from the default JSON) |  |
+| `ResetTime` | `string` | `reset_time` | zero value (omitted from the default JSON) |  |
+
+## Used by
+
+Referenced as a field type by:
+
+- [`Config.KeyBudgets`](../fields/KeyBudgets.md) — field `KeyBudgets`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

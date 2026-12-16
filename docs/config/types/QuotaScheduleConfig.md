@@ -17,28 +17,28 @@ internal/config/quotaschedule.go line 16
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `ID` | `string` | `id` |  |
-| `PoolID` | `string` | `pool_id` |  |
-| `Label` | `string` | `label` |  |
-| `Days` | `[]int` | `days` |  |
-| `StartMinute` | `int` | `start_minute` |  |
-| `EndMinute` | `int` | `end_minute` |  |
-| `Timezone` | `string` | `timezone` |  |
-| `Mode` | `string` | `mode` |  |
-| `Reserves` | `[]ScheduleReserve` | `reserves` |  |
-| `BudgetValue` | `*float64` | `budget_value` |  |
-| `BudgetUnit` | `string` | `budget_unit` |  |
-| `BudgetWindow` | `string` | `budget_window` |  |
-| `Priority` | `int` | `priority` |  |
-| `Enabled` | `bool` | `enabled` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `ID` | `string` | `id` | zero value (omitted from the default JSON) |  |
+| `PoolID` | `string` | `pool_id` | zero value (omitted from the default JSON) |  |
+| `Label` | `string` | `label` | zero value (omitted from the default JSON) |  |
+| `Days` | `[]int` | `days` | zero value (omitted from the default JSON) |  |
+| `StartMinute` | `int` | `start_minute` | zero value (omitted from the default JSON) |  |
+| `EndMinute` | `int` | `end_minute` | zero value (omitted from the default JSON) |  |
+| `Timezone` | `string` | `timezone` | zero value (omitted from the default JSON) |  |
+| `Mode` | `string` | `mode` | zero value (omitted from the default JSON) |  |
+| `Reserves` | `[]ScheduleReserve` | `reserves` | zero value (omitted from the default JSON) |  |
+| `BudgetValue` | `*float64` | `budget_value` | zero value (omitted from the default JSON) |  |
+| `BudgetUnit` | `string` | `budget_unit` | zero value (omitted from the default JSON) |  |
+| `BudgetWindow` | `string` | `budget_window` | zero value (omitted from the default JSON) |  |
+| `Priority` | `int` | `priority` | zero value (omitted from the default JSON) |  |
+| `Enabled` | `bool` | `enabled` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.QuotaSchedules`](../index.md) — field `QuotaSchedules`
+- [`Config.QuotaSchedules`](../fields/QuotaSchedules.md) — field `QuotaSchedules`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

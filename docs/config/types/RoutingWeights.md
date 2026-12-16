@@ -17,19 +17,19 @@ internal/config/config.go line 1767
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Latency` | `float64` | `latency` |  |
-| `Success` | `float64` | `success` |  |
-| `Cost` | `float64` | `cost` |  |
-| `Quality` | `float64` | `quality` |  |
-| `Quota` | `float64` | `quota` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Latency` | `float64` | `latency` | zero value (omitted from the default JSON) |  |
+| `Success` | `float64` | `success` | zero value (omitted from the default JSON) |  |
+| `Cost` | `float64` | `cost` | zero value (omitted from the default JSON) |  |
+| `Quality` | `float64` | `quality` | zero value (omitted from the default JSON) |  |
+| `Quota` | `float64` | `quota` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`RoutingConfig.WeightedWeights`](../types/RoutingConfig.md) — field `WeightedWeights`
+- [`RoutingConfig.WeightedWeights`](RoutingConfig.md) — field `WeightedWeights`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

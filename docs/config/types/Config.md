@@ -17,50 +17,53 @@ internal/config/config.go line 68
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Version` | `int` | `version` |  |
-| `Listen` | `string` | `listen` |  |
-| `DataDir` | `string` | `data_dir` |  |
-| `GatewayKeys` | `[]GatewayKey` | `gateway_keys` |  |
-| `Providers` | `[]ProviderConfig` | `providers` |  |
-| `BudgetUSD` | `float64` | `budget_usd` |  |
-| `FailClosed` | `bool` | `fail_closed` |  |
-| `AllowClientVertexOverride` | `bool` | `allow_client_vertex_override` | AllowClientVertexOverride is the admin opt-in for client-supplied Vertex location/proje... |
-| `TelemetryEnabled` | `bool` | `telemetry_enabled` |  |
-| `TracingOTLPEndpoint` | `string` | `tracing_otlp_endpoint` | TracingOTLPEndpoint is the operator-configured OTLP/HTTP collector for request traces, ... |
-| `TracingOTLPHeaders` | `*ast.MapType` | `tracing_otlp_headers` |  |
-| `TracingOTLPTimeoutMs` | `int` | `tracing_otlp_timeout_ms` |  |
-| `A2AEnabled` | `bool` | `a2a_enabled` | A2AEnabled is the operator opt-in for the Agent-to-Agent endpoint (internal/a2a, M9.8):... |
-| `A2A` | `*A2AConfig` | `a2a` | A2A tunes A2A task retention (M9.8 follow-up, docs/design/a2a-retention-design.md §4).... |
-| `AutoRouter` | `AutoRouterConfig` | `auto_router` | AutoRouter tunes the local auto-router ("auto/*" virtual models). Omitted entirely mean... |
-| `Reasoning` | `*ReasoningConfig` | `reasoning` | Reasoning tunes reasoning-effort forwarding (CHECKLIST 285-286): the operator-declared ... |
-| `Guardrails` | `*GuardrailsConfig` | `guardrails` | Guardrails tunes the guardrail stage (internal/guardrails). Only the blocking toggles l... |
-| `Responses` | `*ResponsesConfig` | `responses` | Responses tunes the Responses API (/v1/responses, see docs/responses-api.md). Nil means... |
-| `Cache` | `*CacheConfig` | `cache` | Cache tunes cache persistence (M6.2, see internal/cache): the SQLite files the exact-ma... |
-| `Plugins` | `*PluginsConfig` | `plugins` | Plugins names the built-in plugins to run, in order (see internal/plugins, CHECKLIST 20... |
-| `Routing` | `*RoutingConfig` | `routing` | Routing tunes the routing-strategy family (see internal/strategy): the global strategy,... |
-| `Prices` | `*ast.MapType` | `prices` | Prices is the operator-configured MODEL-LEVEL price source (see prices.go): model ID ->... |
-| `ProviderPrices` | `*ast.MapType` | `provider_prices` | ProviderPrices is the operator-configured PER-PAIR price source (see prices.go): provid... |
-| `PriceFile` | `string` | `price_file` | PriceFile is the optional path to a local JSON price file: flat model ID -> price objec... |
-| `ModelsDev` | `*ModelsDevConfig` | `models_dev` | ModelsDev is the opt-in live price/context sync from models.dev (see internal/modelsync... |
-| `LiteLLM` | `*LiteLLMConfig` | `litellm` | LiteLLM is the opt-in live price/context sync from LiteLLM's public model cost map (B4-... |
-| `ArenaElo` | `*ArenaEloConfig` | `arena_elo` | ArenaElo is the operator's opt-in Arena ELO sync block (B2-14): the leaderboard sync fi... |
-| `Ledger` | `*LedgerConfig` | `ledger` | Ledger tunes the spend ledger's cost options. Nil means defaults: flat-rate providers p... |
-| `MCP` | `*MCPConfig` | `mcp` | MCP tunes the MCP selector mode (see internal/mcptools): which external MCP servers the... |
-| `Compression` | `*CompressionConfig` | `compression` | Compression tunes lossless-first prompt compression (see internal/compress, CHECKLIST 1... |
-| `Pools` | `*provider.PoolConfig` | `pools` | Pools tunes the warm HTTP/2 connection pools (see internal/provider/pool.go): one trans... |
-| `KeyBudgets` | `*ast.MapType` | `key_budgets` | KeyBudgets is the operator-configured rolling 5-hour USD cap per gateway key (see inter... |
-| `QuotaPools` | `[]QuotaPoolConfig` | `quota_pools` | QuotaPools is the operator-configured fair-share pools (M5.4, see quotapool.go): each p... |
-| `QuotaSchedules` | `[]QuotaScheduleConfig` | `quota_schedules` | QuotaSchedules is the operator-configured time-aware quota windows on the pools (M5.9, ... |
-| `WebhooksDurableQueue` | `bool` | `webhooks_durable_queue` | WebhooksDurableQueue enables the persistent outbound webhook delivery queue (A4 item 5)... |
-| `Webhooks` | `[]WebhookConfig` | `webhooks` | Webhooks is the operator-configured outbound webhook endpoints (M5.9, see quotaschedule... |
-| `TelegramBot` | `*TelegramBotConfig` | `telegram_bot` | TelegramBot is the explicit operator opt-in for the inbound Telegram chat bot (G32, see... |
-| `Teams` | `[]TeamConfig` | `teams` | Teams is the operator-configured cost centers (M5.12, see team.go): named groupings of ... |
-| `InternalBudgets` | `[]InternalBudgetConfig` | `internal_budgets` | InternalBudgets is the operator-configured caps on total spend (M5.11, see internalbudg... |
-| `Shortlist` | `[]string` | `shortlist` | Shortlist is the operator's curated model shortlist (CHECKLIST 199-200): model IDs pinn... |
-| `Bridges` | `*BridgesConfig` | `bridges` | Bridges tunes the modality bridges (B3-24): media-to-text describe/transcribe and the v... |
-| `Extensions` | `*ast.MapType` | `-` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Version` | `int` | `version` | 1 |  |
+| `Listen` | `string` | `listen` | "127.0.0.1:20128" |  |
+| `DataDir` | `string` | `data_dir` | platform default (see DefaultDataDir) |  |
+| `GatewayKeys` | `[]GatewayKey` | `gateway_keys` | nil (zero value) |  |
+| `Providers` | `[]ProviderConfig` | `providers` | nil (zero value) |  |
+| `BudgetUSD` | `float64` | `budget_usd` | 0 |  |
+| `FailClosed` | `bool` | `fail_closed` | true |  |
+| `AllowClientVertexOverride` | `bool` | `allow_client_vertex_override` | zero value (omitted from the default JSON) | AllowClientVertexOverride is the admin opt-in for client-supplied Vertex location/proje... |
+| `TelemetryEnabled` | `bool` | `telemetry_enabled` | false |  |
+| `TracingOTLPEndpoint` | `string` | `tracing_otlp_endpoint` | zero value (omitted from the default JSON) | TracingOTLPEndpoint is the operator-configured OTLP/HTTP collector for request traces, ... |
+| `TracingOTLPHeaders` | `map[string]string` | `tracing_otlp_headers` | zero value (omitted from the default JSON) |  |
+| `TracingOTLPTimeoutMs` | `int` | `tracing_otlp_timeout_ms` | zero value (omitted from the default JSON) |  |
+| `A2AEnabled` | `bool` | `a2a_enabled` | zero value (omitted from the default JSON) | A2AEnabled is the operator opt-in for the Agent-to-Agent endpoint (internal/a2a, M9.8):... |
+| `A2A` | [`*A2AConfig`](A2AConfig.md) | `a2a` | zero value (omitted from the default JSON) | A2A tunes A2A task retention (M9.8 follow-up, docs/design/a2a-retention-design.md §4).... |
+| `AutoRouter` | [`AutoRouterConfig`](AutoRouterConfig.md) | `auto_router` | {"default_tier": "reasoning", "threshold": 0.5} | AutoRouter tunes the local auto-router ("auto/*" virtual models). Omitted entirely mean... |
+| `Reasoning` | [`*ReasoningConfig`](ReasoningConfig.md) | `reasoning` | zero value (omitted from the default JSON) | Reasoning tunes reasoning-effort forwarding (CHECKLIST 285-286): the operator-declared ... |
+| `Guardrails` | [`*GuardrailsConfig`](GuardrailsConfig.md) | `guardrails` | zero value (omitted from the default JSON) | Guardrails tunes the guardrail stage (internal/guardrails). Only the blocking toggles l... |
+| `Responses` | [`*ResponsesConfig`](ResponsesConfig.md) | `responses` | zero value (omitted from the default JSON) | Responses tunes the Responses API (/v1/responses, see docs/responses-api.md). Nil means... |
+| `Cache` | [`*CacheConfig`](CacheConfig.md) | `cache` | zero value (omitted from the default JSON) | Cache tunes cache persistence (M6.2, see internal/cache): the SQLite files the exact-ma... |
+| `Plugins` | [`*PluginsConfig`](PluginsConfig.md) | `plugins` | zero value (omitted from the default JSON) | Plugins names the built-in plugins to run, in order (see internal/plugins, CHECKLIST 20... |
+| `Routing` | [`*RoutingConfig`](RoutingConfig.md) | `routing` | {"deadline_budget_ms": 300000} | Routing tunes the routing-strategy family (see internal/strategy): the global strategy,... |
+| `Prices` | `map[string]ModelPrice` | `prices` | zero value (omitted from the default JSON) | Prices is the operator-configured MODEL-LEVEL price source (see prices.go): model ID ->... |
+| `ProviderPrices` | `map[string]map[string]ModelPrice` | `provider_prices` | zero value (omitted from the default JSON) | ProviderPrices is the operator-configured PER-PAIR price source (see prices.go): provid... |
+| `PriceFile` | `string` | `price_file` | zero value (omitted from the default JSON) | PriceFile is the optional path to a local JSON price file: flat model ID -> price objec... |
+| `ModelsDev` | [`*ModelsDevConfig`](ModelsDevConfig.md) | `models_dev` | zero value (omitted from the default JSON) | ModelsDev is the opt-in live price/context sync from models.dev (see internal/modelsync... |
+| `LiteLLM` | [`*LiteLLMConfig`](LiteLLMConfig.md) | `litellm` | zero value (omitted from the default JSON) | LiteLLM is the opt-in live price/context sync from LiteLLM's public model cost map (B4-... |
+| `ArenaElo` | [`*ArenaEloConfig`](ArenaEloConfig.md) | `arena_elo` | zero value (omitted from the default JSON) | ArenaElo is the operator's opt-in Arena ELO sync block (B2-14): the leaderboard sync fi... |
+| `Ledger` | [`*LedgerConfig`](LedgerConfig.md) | `ledger` | zero value (omitted from the default JSON) | Ledger tunes the spend ledger's cost options. Nil means defaults: flat-rate providers p... |
+| `MCP` | [`*MCPConfig`](MCPConfig.md) | `mcp` | zero value (omitted from the default JSON) | MCP tunes the MCP selector mode (see internal/mcptools): which external MCP servers the... |
+| `Compression` | [`*CompressionConfig`](CompressionConfig.md) | `compression` | zero value (omitted from the default JSON) | Compression tunes lossless-first prompt compression (see internal/compress, CHECKLIST 1... |
+| `Pools` | [`*provider.PoolConfig`](PoolConfig.md) | `pools` | {"expected_latency_ms": 1000, "expected_rps": 20, "max_conns": 200, "min_conns": 2} | Pools tunes the warm HTTP/2 connection pools (see internal/provider/pool.go): one trans... |
+| `KeyBudgets` | `map[string]KeyBudgetConfig` | `key_budgets` | zero value (omitted from the default JSON) | KeyBudgets is the operator-configured rolling 5-hour USD cap per gateway key (see inter... |
+| `QuotaPools` | `[]QuotaPoolConfig` | `quota_pools` | zero value (omitted from the default JSON) | QuotaPools is the operator-configured fair-share pools (M5.4, see quotapool.go): each p... |
+| `QuotaSchedules` | `[]QuotaScheduleConfig` | `quota_schedules` | zero value (omitted from the default JSON) | QuotaSchedules is the operator-configured time-aware quota windows on the pools (M5.9, ... |
+| `WebhooksDurableQueue` | `bool` | `webhooks_durable_queue` | zero value (omitted from the default JSON) | WebhooksDurableQueue enables the persistent outbound webhook delivery queue (A4 item 5)... |
+| `Webhooks` | `[]WebhookConfig` | `webhooks` | zero value (omitted from the default JSON) | Webhooks is the operator-configured outbound webhook endpoints (M5.9, see quotaschedule... |
+| `TelegramBot` | [`*TelegramBotConfig`](TelegramBotConfig.md) | `telegram_bot` | zero value (omitted from the default JSON) | TelegramBot is the explicit operator opt-in for the inbound Telegram chat bot (G32, see... |
+| `Teams` | `[]TeamConfig` | `teams` | zero value (omitted from the default JSON) | Teams is the operator-configured cost centers (M5.12, see team.go): named groupings of ... |
+| `InternalBudgets` | `[]InternalBudgetConfig` | `internal_budgets` | zero value (omitted from the default JSON) | InternalBudgets is the operator-configured caps on total spend (M5.11, see internalbudg... |
+| `Shortlist` | `[]string` | `shortlist` | zero value (omitted from the default JSON) | Shortlist is the operator's curated model shortlist (CHECKLIST 199-200): model IDs pinn... |
+| `Bridges` | [`*BridgesConfig`](BridgesConfig.md) | `bridges` | zero value (omitted from the default JSON) | Bridges tunes the modality bridges (B3-24): media-to-text describe/transcribe and the v... |
+
+## Validation
+
+Validated by `Validate()` — see [VALIDATION.md](../VALIDATION.md) for the rules.
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

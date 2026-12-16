@@ -17,16 +17,16 @@ internal/config/config.go line 960
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Enabled` | `[]string` | `enabled` |  |
-| `CostCapUSD` | `*float64` | `cost_cap_usd_per_request` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | `[]string` | `enabled` | zero value (omitted from the default JSON) |  |
+| `CostCapUSD` | `*float64` | `cost_cap_usd_per_request` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Plugins`](../index.md) — field `Plugins`
+- [`Config.Plugins`](../fields/Plugins.md) — field `Plugins`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

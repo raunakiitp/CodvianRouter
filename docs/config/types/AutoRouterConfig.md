@@ -17,26 +17,26 @@ internal/config/config.go line 871
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Threshold` | `float64` | `threshold` | Threshold is the default confidence dial (0.5 when 0). Must be in (0, 1] when set. |
-| `Thresholds` | `*ast.MapType` | `thresholds` | Thresholds overrides Threshold per virtual model name ("auto/fast", ...). Each entry mu... |
-| `DefaultTier` | `string` | `default_tier` | DefaultTier is the fallback tier ("reasoning" when empty). |
-| `DefaultModel` | `string` | `default_model` | DefaultModel is the concrete model used when the picked tier has no TierModels entry. E... |
-| `TierModels` | `*ast.MapType` | `tier_models` | TierModels maps tier names to concrete model IDs. |
-| `IntentTiers` | `*ast.MapType` | `intent_tiers` | IntentTiers maps intent tier names ("fast", "balanced", "best") to their operator-defin... |
-| `FeedbackLearnedWeights` | `bool` | `feedback_learned_weights` | FeedbackLearnedWeights turns the Phase 2 feedback prototype on: per-tier score nudges l... |
-| `LearnedRouter` | `bool` | `learned_router` | LearnedRouter turns the learned auto-router on (see internal/learned, RouteLLM pattern)... |
-| `CodeAllow` | `[]string` | `code_allow` | CodeAllow / CodeExclude are the auto/code mode's pool allowlist / denylist (see interna... |
-| `CodeExclude` | `[]string` | `code_exclude` |  |
-| `CodeRequireCapabilities` | `[]string` | `code_require_capabilities` | CodeRequireCapabilities lists the capabilities every auto/code candidate must have (e.g... |
-| `CodeCapabilities` | `*ast.MapType` | `code_capabilities` | CodeCapabilities is the operator-declared per-model capability set for the auto/code po... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Threshold` | `float64` | `threshold` | 0.5 | Threshold is the default confidence dial (0.5 when 0). Must be in (0, 1] when set. |
+| `Thresholds` | `map[string]float64` | `thresholds` | zero value (omitted from the default JSON) | Thresholds overrides Threshold per virtual model name ("auto/fast", ...). Each entry mu... |
+| `DefaultTier` | `string` | `default_tier` | "reasoning" | DefaultTier is the fallback tier ("reasoning" when empty). |
+| `DefaultModel` | `string` | `default_model` | zero value (omitted from the default JSON) | DefaultModel is the concrete model used when the picked tier has no TierModels entry. E... |
+| `TierModels` | `map[string][]string` | `tier_models` | zero value (omitted from the default JSON) | TierModels maps tier names to concrete model IDs. |
+| `IntentTiers` | `map[string]IntentTierConfig` | `intent_tiers` | zero value (omitted from the default JSON) | IntentTiers maps intent tier names ("fast", "balanced", "best") to their operator-defin... |
+| `FeedbackLearnedWeights` | `bool` | `feedback_learned_weights` | zero value (omitted from the default JSON) | FeedbackLearnedWeights turns the Phase 2 feedback prototype on: per-tier score nudges l... |
+| `LearnedRouter` | `bool` | `learned_router` | zero value (omitted from the default JSON) | LearnedRouter turns the learned auto-router on (see internal/learned, RouteLLM pattern)... |
+| `CodeAllow` | `[]string` | `code_allow` | zero value (omitted from the default JSON) | CodeAllow / CodeExclude are the auto/code mode's pool allowlist / denylist (see interna... |
+| `CodeExclude` | `[]string` | `code_exclude` | zero value (omitted from the default JSON) |  |
+| `CodeRequireCapabilities` | `[]string` | `code_require_capabilities` | zero value (omitted from the default JSON) | CodeRequireCapabilities lists the capabilities every auto/code candidate must have (e.g... |
+| `CodeCapabilities` | `map[string][]string` | `code_capabilities` | zero value (omitted from the default JSON) | CodeCapabilities is the operator-declared per-model capability set for the auto/code po... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.AutoRouter`](../index.md) — field `AutoRouter`
+- [`Config.AutoRouter`](../fields/AutoRouter.md) — field `AutoRouter`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

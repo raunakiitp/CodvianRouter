@@ -17,16 +17,16 @@ internal/config/config.go line 1423
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Backend` | `string` | `backend` | Backend names the active decider backend: "" (or "in-process") is the local default wit... |
-| `URL` | `string` | `url` | URL is the decider endpoint for the network backends ("decider-url" / "decider-service"... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Backend` | `string` | `backend` | zero value (omitted from the default JSON) | Backend names the active decider backend: "" (or "in-process") is the local default wit... |
+| `URL` | `string` | `url` | zero value (omitted from the default JSON) | URL is the decider endpoint for the network backends ("decider-url" / "decider-service"... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`RoutingConfig.Decider`](../types/RoutingConfig.md) — field `Decider`
+- [`RoutingConfig.Decider`](RoutingConfig.md) — field `Decider`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

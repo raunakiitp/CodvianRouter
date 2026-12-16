@@ -17,16 +17,16 @@ internal/config/quotaschedule.go line 36
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Window` | `string` | `window` |  |
-| `Percent` | `float64` | `percent` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Window` | `string` | `window` | zero value (omitted from the default JSON) |  |
+| `Percent` | `float64` | `percent` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`QuotaScheduleConfig.Reserves`](../types/QuotaScheduleConfig.md) — field `Reserves`
+- [`QuotaScheduleConfig.Reserves`](QuotaScheduleConfig.md) — field `Reserves`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

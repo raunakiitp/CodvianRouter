@@ -17,20 +17,20 @@ internal/config/quotapool.go line 37
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `ID` | `string` | `id` |  |
-| `Name` | `string` | `name` |  |
-| `SaturationThreshold` | `float64` | `saturation_threshold` |  |
-| `AccountCount` | `int` | `account_count` |  |
-| `Dimensions` | `[]QuotaPoolDimensionConfig` | `dimensions` |  |
-| `Allocations` | `[]QuotaPoolAllocationConfig` | `allocations` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `ID` | `string` | `id` | zero value (omitted from the default JSON) |  |
+| `Name` | `string` | `name` | zero value (omitted from the default JSON) |  |
+| `SaturationThreshold` | `float64` | `saturation_threshold` | zero value (omitted from the default JSON) |  |
+| `AccountCount` | `int` | `account_count` | zero value (omitted from the default JSON) |  |
+| `Dimensions` | `[]QuotaPoolDimensionConfig` | `dimensions` | zero value (omitted from the default JSON) |  |
+| `Allocations` | `[]QuotaPoolAllocationConfig` | `allocations` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.QuotaPools`](../index.md) — field `QuotaPools`
+- [`Config.QuotaPools`](../fields/QuotaPools.md) — field `QuotaPools`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

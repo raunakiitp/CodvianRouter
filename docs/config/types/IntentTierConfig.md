@@ -17,10 +17,16 @@ internal/config/config.go line 943
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Model` | `string` | `model` |  |
-| `Effort` | `string` | `effort` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Model` | `string` | `model` | zero value (omitted from the default JSON) |  |
+| `Effort` | `string` | `effort` | zero value (omitted from the default JSON) |  |
+
+## Used by
+
+Referenced as a field type by:
+
+- [`AutoRouterConfig.IntentTiers`](AutoRouterConfig.md) — field `IntentTiers`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

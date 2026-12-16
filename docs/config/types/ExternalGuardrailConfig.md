@@ -17,19 +17,19 @@ internal/config/config.go line 1213
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Name` | `string` | `name` |  |
-| `Kind` | `string` | `kind` |  |
-| `Mode` | `string` | `mode` |  |
-| `Endpoint` | `string` | `endpoint` |  |
-| `TimeoutMs` | `int` | `timeout_ms` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Name` | `string` | `name` | zero value (omitted from the default JSON) |  |
+| `Kind` | `string` | `kind` | zero value (omitted from the default JSON) |  |
+| `Mode` | `string` | `mode` | zero value (omitted from the default JSON) |  |
+| `Endpoint` | `string` | `endpoint` | zero value (omitted from the default JSON) |  |
+| `TimeoutMs` | `int` | `timeout_ms` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`GuardrailsConfig.External`](../types/GuardrailsConfig.md) — field `External`
+- [`GuardrailsConfig.External`](GuardrailsConfig.md) — field `External`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

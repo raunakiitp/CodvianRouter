@@ -17,18 +17,18 @@ internal/config/config.go line 1171
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Mode` | `string` | `mode` | Mode is "off" (default), "monitor", "block" or "strict". Anything else is rejected at c... |
-| `Patterns` | `[]string` | `patterns` | Patterns is the operator-supplied case-insensitive substring list matched against User-... |
-| `OfficialClients` | `[]string` | `official_clients` | OfficialClients is an explicit allowlist of this product's own client identifiers (exac... |
-| `ThirdPartyClients` | `[]string` | `third_party_clients` | ThirdPartyClients is an explicit list of known third-party agent-client identifiers (ex... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Mode` | `string` | `mode` | zero value (omitted from the default JSON) | Mode is "off" (default), "monitor", "block" or "strict". Anything else is rejected at c... |
+| `Patterns` | `[]string` | `patterns` | zero value (omitted from the default JSON) | Patterns is the operator-supplied case-insensitive substring list matched against User-... |
+| `OfficialClients` | `[]string` | `official_clients` | zero value (omitted from the default JSON) | OfficialClients is an explicit allowlist of this product's own client identifiers (exac... |
+| `ThirdPartyClients` | `[]string` | `third_party_clients` | zero value (omitted from the default JSON) | ThirdPartyClients is an explicit list of known third-party agent-client identifiers (ex... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`GuardrailsConfig.AgentGuard`](../types/GuardrailsConfig.md) — field `AgentGuard`
+- [`GuardrailsConfig.AgentGuard`](GuardrailsConfig.md) — field `AgentGuard`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

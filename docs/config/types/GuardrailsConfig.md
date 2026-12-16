@@ -17,27 +17,27 @@ internal/config/config.go line 1115
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `BlockPII` | `bool` | `block_pii` |  |
-| `BlockSecrets` | `bool` | `block_secrets` |  |
-| `BlockInjection` | `bool` | `block_injection` |  |
-| `DisabledTypes` | `[]string` | `disabled_types` |  |
-| `External` | `[]ExternalGuardrailConfig` | `external` |  |
-| `CustomPatterns` | `[]CustomPatternConfig` | `custom_patterns` | CustomPatterns is the operator-configured custom regex patterns (B3-18): one entry per ... |
-| `RequestRewrite` | `bool` | `request_rewrite` | RequestRewrite redacts PII/secrets in the request in place before the provider is diall... |
-| `ResponseSanitization` | `bool` | `response_sanitization` | ResponseSanitization applies the store's response guard to delivered responses (B3-21/B... |
-| `ResponseGuardMode` | `string` | `response_guard_mode` | ResponseGuardMode is the response-sanitization mode: "redact" (default), "warn" or "blo... |
-| `ReversibleVault` | `bool` | `reversible_vault` | ReversibleVault mints reversible PII tokens in the request rewrite instead of dead plac... |
-| `VaultPruneTTLSeconds` | `int` | `vault_prune_ttl_seconds` | VaultPruneTTLSeconds is the retention for vault tokens: a token (and its sealed value) ... |
-| `VaultPruneIntervalSeconds` | `int` | `vault_prune_interval_seconds` | VaultPruneIntervalSeconds is how often the scheduled prune pass runs. 0 means the defau... |
-| `AgentGuard` | `AgentGuardConfig` | `agent_guard` | AgentGuardConfig tunes the A8.4 agent-identity guard (detects third-party AI coding too... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `BlockPII` | `bool` | `block_pii` | zero value (omitted from the default JSON) |  |
+| `BlockSecrets` | `bool` | `block_secrets` | zero value (omitted from the default JSON) |  |
+| `BlockInjection` | `bool` | `block_injection` | zero value (omitted from the default JSON) |  |
+| `DisabledTypes` | `[]string` | `disabled_types` | zero value (omitted from the default JSON) |  |
+| `External` | `[]ExternalGuardrailConfig` | `external` | zero value (omitted from the default JSON) |  |
+| `CustomPatterns` | `[]CustomPatternConfig` | `custom_patterns` | zero value (omitted from the default JSON) | CustomPatterns is the operator-configured custom regex patterns (B3-18): one entry per ... |
+| `RequestRewrite` | `bool` | `request_rewrite` | zero value (omitted from the default JSON) | RequestRewrite redacts PII/secrets in the request in place before the provider is diall... |
+| `ResponseSanitization` | `bool` | `response_sanitization` | zero value (omitted from the default JSON) | ResponseSanitization applies the store's response guard to delivered responses (B3-21/B... |
+| `ResponseGuardMode` | `string` | `response_guard_mode` | zero value (omitted from the default JSON) | ResponseGuardMode is the response-sanitization mode: "redact" (default), "warn" or "blo... |
+| `ReversibleVault` | `bool` | `reversible_vault` | zero value (omitted from the default JSON) | ReversibleVault mints reversible PII tokens in the request rewrite instead of dead plac... |
+| `VaultPruneTTLSeconds` | `int` | `vault_prune_ttl_seconds` | zero value (omitted from the default JSON) | VaultPruneTTLSeconds is the retention for vault tokens: a token (and its sealed value) ... |
+| `VaultPruneIntervalSeconds` | `int` | `vault_prune_interval_seconds` | zero value (omitted from the default JSON) | VaultPruneIntervalSeconds is how often the scheduled prune pass runs. 0 means the defau... |
+| `AgentGuard` | [`AgentGuardConfig`](AgentGuardConfig.md) | `agent_guard` | zero value (omitted from the default JSON) | AgentGuardConfig tunes the A8.4 agent-identity guard (detects third-party AI coding too... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Guardrails`](../index.md) — field `Guardrails`
+- [`Config.Guardrails`](../fields/Guardrails.md) — field `Guardrails`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

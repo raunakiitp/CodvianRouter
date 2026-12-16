@@ -17,16 +17,16 @@ internal/config/gatewaykey.go line 41
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Limit` | `int` | `limit` |  |
-| `WindowSeconds` | `int` | `window_seconds` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Limit` | `int` | `limit` | zero value (omitted from the default JSON) |  |
+| `WindowSeconds` | `int` | `window_seconds` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`GatewayKey.RateLimits`](../types/GatewayKey.md) — field `RateLimits`
+- [`GatewayKey.RateLimits`](GatewayKey.md) — field `RateLimits`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

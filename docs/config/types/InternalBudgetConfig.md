@@ -17,24 +17,24 @@ internal/config/internalbudget.go line 16
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `ID` | `string` | `id` |  |
-| `Scope` | `string` | `scope` |  |
-| `ProviderID` | `string` | `provider_id` |  |
-| `ModelID` | `string` | `model_id` |  |
-| `PoolID` | `string` | `pool_id` |  |
-| `Period` | `string` | `period` |  |
-| `LimitType` | `string` | `limit_type` |  |
-| `LimitValue` | `float64` | `limit_value` |  |
-| `WarningThreshold` | `float64` | `warning_threshold` |  |
-| `Enabled` | `bool` | `enabled` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `ID` | `string` | `id` | zero value (omitted from the default JSON) |  |
+| `Scope` | `string` | `scope` | zero value (omitted from the default JSON) |  |
+| `ProviderID` | `string` | `provider_id` | zero value (omitted from the default JSON) |  |
+| `ModelID` | `string` | `model_id` | zero value (omitted from the default JSON) |  |
+| `PoolID` | `string` | `pool_id` | zero value (omitted from the default JSON) |  |
+| `Period` | `string` | `period` | zero value (omitted from the default JSON) |  |
+| `LimitType` | `string` | `limit_type` | zero value (omitted from the default JSON) |  |
+| `LimitValue` | `float64` | `limit_value` | zero value (omitted from the default JSON) |  |
+| `WarningThreshold` | `float64` | `warning_threshold` | zero value (omitted from the default JSON) |  |
+| `Enabled` | `bool` | `enabled` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.InternalBudgets`](../index.md) — field `InternalBudgets`
+- [`Config.InternalBudgets`](../fields/InternalBudgets.md) — field `InternalBudgets`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

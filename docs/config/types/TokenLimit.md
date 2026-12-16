@@ -17,20 +17,20 @@ internal/config/gatewaykey.go line 55
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Scope` | `string` | `scope` |  |
-| `ScopeValue` | `string` | `scope_value` |  |
-| `Limit` | `int` | `limit` |  |
-| `ResetInterval` | `string` | `reset_interval` |  |
-| `ResetTime` | `string` | `reset_time` |  |
-| `Enabled` | `*bool` | `enabled` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Scope` | `string` | `scope` | zero value (omitted from the default JSON) |  |
+| `ScopeValue` | `string` | `scope_value` | zero value (omitted from the default JSON) |  |
+| `Limit` | `int` | `limit` | zero value (omitted from the default JSON) |  |
+| `ResetInterval` | `string` | `reset_interval` | zero value (omitted from the default JSON) |  |
+| `ResetTime` | `string` | `reset_time` | zero value (omitted from the default JSON) |  |
+| `Enabled` | `*bool` | `enabled` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`GatewayKey.TokenLimits`](../types/GatewayKey.md) — field `TokenLimits`
+- [`GatewayKey.TokenLimits`](GatewayKey.md) — field `TokenLimits`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

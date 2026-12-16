@@ -17,17 +17,17 @@ internal/config/forced_effort.go line 49
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Model` | `string` | `model` |  |
-| `Effort` | `string` | `effort` |  |
-| `AllowClientOverride` | `bool` | `allow_client_override` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Model` | `string` | `model` | zero value (omitted from the default JSON) |  |
+| `Effort` | `string` | `effort` | zero value (omitted from the default JSON) |  |
+| `AllowClientOverride` | `bool` | `allow_client_override` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`ReasoningConfig.ForcedEffort`](../types/ReasoningConfig.md) — field `ForcedEffort`
+- [`ReasoningConfig.ForcedEffort`](ReasoningConfig.md) — field `ForcedEffort`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

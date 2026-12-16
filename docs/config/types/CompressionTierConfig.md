@@ -17,19 +17,19 @@ internal/config/config.go line 794
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `SLMURL` | `string` | `slm_url` |  |
-| `LLMURL` | `string` | `llm_url` |  |
-| `TargetRatio` | `float64` | `target_ratio` |  |
-| `MinMessageTokens` | `int` | `min_message_tokens` |  |
-| `TimeoutMS` | `int` | `timeout_ms` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `SLMURL` | `string` | `slm_url` | zero value (omitted from the default JSON) |  |
+| `LLMURL` | `string` | `llm_url` | zero value (omitted from the default JSON) |  |
+| `TargetRatio` | `float64` | `target_ratio` | zero value (omitted from the default JSON) |  |
+| `MinMessageTokens` | `int` | `min_message_tokens` | zero value (omitted from the default JSON) |  |
+| `TimeoutMS` | `int` | `timeout_ms` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`CompressionConfig.Tier`](../types/CompressionConfig.md) — field `Tier`
+- [`CompressionConfig.Tier`](CompressionConfig.md) — field `Tier`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

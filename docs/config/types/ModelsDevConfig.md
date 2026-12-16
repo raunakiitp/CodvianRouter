@@ -17,18 +17,18 @@ internal/config/config.go line 530
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Enabled` | `bool` | `enabled` |  |
-| `URL` | `string` | `url` |  |
-| `IntervalMinutes` | `int` | `interval_minutes` |  |
-| `TimeoutSeconds` | `int` | `timeout_seconds` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | `bool` | `enabled` | zero value (omitted from the default JSON) |  |
+| `URL` | `string` | `url` | zero value (omitted from the default JSON) |  |
+| `IntervalMinutes` | `int` | `interval_minutes` | zero value (omitted from the default JSON) |  |
+| `TimeoutSeconds` | `int` | `timeout_seconds` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.ModelsDev`](../index.md) — field `ModelsDev`
+- [`Config.ModelsDev`](../fields/ModelsDev.md) — field `ModelsDev`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

@@ -17,17 +17,21 @@ internal/config/effort_budgets.go line 67
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Anthropic` | `*ast.MapType` | `anthropic` |  |
-| `Gemini` | `*ast.MapType` | `gemini` |  |
-| `Vertex` | `*ast.MapType` | `vertex` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Anthropic` | `map[string]int` | `anthropic` | zero value (omitted from the default JSON) |  |
+| `Gemini` | `map[string]int` | `gemini` | zero value (omitted from the default JSON) |  |
+| `Vertex` | `map[string]int` | `vertex` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`ReasoningConfig.EffortBudgets`](../types/ReasoningConfig.md) — field `EffortBudgets`
+- [`ReasoningConfig.EffortBudgets`](ReasoningConfig.md) — field `EffortBudgets`
+
+## Validation
+
+Validated by `Validate()` — see [VALIDATION.md](../VALIDATION.md) for the rules.
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

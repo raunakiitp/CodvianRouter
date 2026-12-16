@@ -17,17 +17,17 @@ internal/config/config.go line 1391
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Endpoint` | `string` | `endpoint` | Endpoint is the origin of a Nadir-compatible decision API (e.g. "https://api.getnadir.c... |
-| `TimeoutMs` | `int` | `timeout_ms` | TimeoutMs bounds one decision call in milliseconds. 0 (or absent) means the 2000 ms def... |
-| `CooldownMs` | `int` | `cooldown_ms` | CooldownMs is the failure-cooldown window for the decision endpoint in milliseconds (G5... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Endpoint` | `string` | `endpoint` | zero value (omitted from the default JSON) | Endpoint is the origin of a Nadir-compatible decision API (e.g. "https://api.getnadir.c... |
+| `TimeoutMs` | `int` | `timeout_ms` | zero value (omitted from the default JSON) | TimeoutMs bounds one decision call in milliseconds. 0 (or absent) means the 2000 ms def... |
+| `CooldownMs` | `int` | `cooldown_ms` | zero value (omitted from the default JSON) | CooldownMs is the failure-cooldown window for the decision endpoint in milliseconds (G5... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`RoutingConfig.Nadir`](../types/RoutingConfig.md) — field `Nadir`
+- [`RoutingConfig.Nadir`](RoutingConfig.md) — field `Nadir`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

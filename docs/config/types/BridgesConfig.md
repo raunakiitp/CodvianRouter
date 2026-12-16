@@ -17,19 +17,19 @@ internal/config/config.go line 464
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Enable` | `bool` | `enable` | Enable is the master switch for media-to-text bridging. False leaves the bridge in its ... |
-| `Describe` | `*BridgeModel` | `describe` | Describe enables picture/video -> text describe bridging. |
-| `Transcribe` | `*BridgeModel` | `transcribe` | Transcribe enables audio -> text transcribe bridging. |
-| `Video` | `bool` | `video` | Video enables the video bridge (extraction, contact sheet, drilldown) for video input. |
-| `Scope` | `string` | `scope` | Scope is the gateway-key scope required to use the bridge (e.g. "bridge"). Empty means ... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Enable` | `bool` | `enable` | zero value (omitted from the default JSON) | Enable is the master switch for media-to-text bridging. False leaves the bridge in its ... |
+| `Describe` | [`*BridgeModel`](BridgeModel.md) | `describe` | zero value (omitted from the default JSON) | Describe enables picture/video -> text describe bridging. |
+| `Transcribe` | [`*BridgeModel`](BridgeModel.md) | `transcribe` | zero value (omitted from the default JSON) | Transcribe enables audio -> text transcribe bridging. |
+| `Video` | `bool` | `video` | zero value (omitted from the default JSON) | Video enables the video bridge (extraction, contact sheet, drilldown) for video input. |
+| `Scope` | `string` | `scope` | zero value (omitted from the default JSON) | Scope is the gateway-key scope required to use the bridge (e.g. "bridge"). Empty means ... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Bridges`](../index.md) — field `Bridges`
+- [`Config.Bridges`](../fields/Bridges.md) — field `Bridges`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

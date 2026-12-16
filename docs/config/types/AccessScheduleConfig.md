@@ -17,19 +17,19 @@ internal/config/gatewaykey.go line 191
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Enabled` | `bool` | `enabled` |  |
-| `From` | `string` | `from` |  |
-| `Until` | `string` | `until` |  |
-| `Days` | `[]int` | `days` |  |
-| `TZ` | `string` | `tz` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | `bool` | `enabled` | zero value (omitted from the default JSON) |  |
+| `From` | `string` | `from` | zero value (omitted from the default JSON) |  |
+| `Until` | `string` | `until` | zero value (omitted from the default JSON) |  |
+| `Days` | `[]int` | `days` | zero value (omitted from the default JSON) |  |
+| `TZ` | `string` | `tz` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`GatewayKey.AccessSchedule`](../types/GatewayKey.md) — field `AccessSchedule`
+- [`GatewayKey.AccessSchedule`](GatewayKey.md) — field `AccessSchedule`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

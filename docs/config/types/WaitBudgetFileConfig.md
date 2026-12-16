@@ -17,18 +17,18 @@ internal/config/config.go line 1318
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Enabled` | `bool` | `enabled` |  |
-| `MaxWaitPerRetryMs` | `int64` | `max_wait_per_retry_ms` |  |
-| `MaxRetries` | `int` | `max_retries` |  |
-| `TotalBudgetMs` | `int64` | `total_budget_ms` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | `bool` | `enabled` | zero value (omitted from the default JSON) |  |
+| `MaxWaitPerRetryMs` | `int64` | `max_wait_per_retry_ms` | zero value (omitted from the default JSON) |  |
+| `MaxRetries` | `int` | `max_retries` | zero value (omitted from the default JSON) |  |
+| `TotalBudgetMs` | `int64` | `total_budget_ms` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`RoutingConfig.WaitBudgets`](../types/RoutingConfig.md) — field `WaitBudgets`
+- [`RoutingConfig.WaitBudgets`](RoutingConfig.md) — field `WaitBudgets`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

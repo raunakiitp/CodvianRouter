@@ -17,19 +17,19 @@ internal/config/config.go line 1199
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `ID` | `string` | `id` |  |
-| `Label` | `string` | `label` |  |
-| `Pattern` | `string` | `pattern` |  |
-| `Kind` | `string` | `kind` |  |
-| `Severity` | `int` | `severity` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `ID` | `string` | `id` | zero value (omitted from the default JSON) |  |
+| `Label` | `string` | `label` | zero value (omitted from the default JSON) |  |
+| `Pattern` | `string` | `pattern` | zero value (omitted from the default JSON) |  |
+| `Kind` | `string` | `kind` | zero value (omitted from the default JSON) |  |
+| `Severity` | `int` | `severity` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`GuardrailsConfig.CustomPatterns`](../types/GuardrailsConfig.md) — field `CustomPatterns`
+- [`GuardrailsConfig.CustomPatterns`](GuardrailsConfig.md) — field `CustomPatterns`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

@@ -17,18 +17,18 @@ internal/config/config.go line 1345
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `TargetP95Ms` | `*float64` | `target_p95_ms` | TargetP95Ms is the latency objective in milliseconds. Nil means the 2000 ms default (th... |
-| `MaxErrorRate` | `*float64` | `max_error_rate` | MaxErrorRate is the tolerated error fraction in [0, 1]. Nil means the 0.05 default (the... |
-| `MaxCostPer1M` | `*float64` | `max_cost_per_1m_tokens` | MaxCostPer1M caps the blended cost in USD per 1M tokens. Nil (or 0) means "no cap": cos... |
-| `HardConstraints` | `*bool` | `hard_constraints` | HardConstraints sorts by violation count first (fewest SLO breaches wins, score breaks ... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `TargetP95Ms` | `*float64` | `target_p95_ms` | zero value (omitted from the default JSON) | TargetP95Ms is the latency objective in milliseconds. Nil means the 2000 ms default (th... |
+| `MaxErrorRate` | `*float64` | `max_error_rate` | zero value (omitted from the default JSON) | MaxErrorRate is the tolerated error fraction in [0, 1]. Nil means the 0.05 default (the... |
+| `MaxCostPer1M` | `*float64` | `max_cost_per_1m_tokens` | zero value (omitted from the default JSON) | MaxCostPer1M caps the blended cost in USD per 1M tokens. Nil (or 0) means "no cap": cos... |
+| `HardConstraints` | `*bool` | `hard_constraints` | zero value (omitted from the default JSON) | HardConstraints sorts by violation count first (fewest SLO breaches wins, score breaks ... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`RoutingConfig.SLA`](../types/RoutingConfig.md) — field `SLA`
+- [`RoutingConfig.SLA`](RoutingConfig.md) — field `SLA`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

@@ -17,20 +17,20 @@ internal/config/quotaschedule.go line 46
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `ID` | `string` | `id` |  |
-| `URL` | `string` | `url` |  |
-| `Events` | `[]string` | `events` |  |
-| `Secret` | `string` | `secret` |  |
-| `Kind` | `string` | `kind` | Kind selects the delivery payload shape. "" (default) is the generic signed JSON envelo... |
-| `Metadata` | `*ast.MapType` | `metadata` | Metadata carries optional per-endpoint secrets for chat kinds. For telegram it holds a ... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `ID` | `string` | `id` | zero value (omitted from the default JSON) |  |
+| `URL` | `string` | `url` | zero value (omitted from the default JSON) |  |
+| `Events` | `[]string` | `events` | zero value (omitted from the default JSON) |  |
+| `Secret` | `string` | `secret` | zero value (omitted from the default JSON) |  |
+| `Kind` | `string` | `kind` | zero value (omitted from the default JSON) | Kind selects the delivery payload shape. "" (default) is the generic signed JSON envelo... |
+| `Metadata` | `map[string]string` | `metadata` | zero value (omitted from the default JSON) | Metadata carries optional per-endpoint secrets for chat kinds. For telegram it holds a ... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Webhooks`](../index.md) — field `Webhooks`
+- [`Config.Webhooks`](../fields/Webhooks.md) — field `Webhooks`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

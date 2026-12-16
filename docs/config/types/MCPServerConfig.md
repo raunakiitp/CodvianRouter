@@ -17,17 +17,17 @@ internal/config/config.go line 604
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Name` | `string` | `name` | Name identifies the server: it prefixes every tool it exposes (server__tool) and is wha... |
-| `Command` | `string` | `command` | Command is the executable to spawn; Args its arguments. |
-| `Args` | `[]string` | `args` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Name` | `string` | `name` | zero value (omitted from the default JSON) | Name identifies the server: it prefixes every tool it exposes (server__tool) and is wha... |
+| `Command` | `string` | `command` | zero value (omitted from the default JSON) | Command is the executable to spawn; Args its arguments. |
+| `Args` | `[]string` | `args` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`MCPConfig.Servers`](../types/MCPConfig.md) — field `Servers`
+- [`MCPConfig.Servers`](MCPConfig.md) — field `Servers`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

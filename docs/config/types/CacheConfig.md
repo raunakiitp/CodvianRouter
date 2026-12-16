@@ -17,21 +17,21 @@ internal/config/config.go line 988
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `ExactPath` | `string` | `exact_persist_path` | ExactPath is the SQLite file for the exact-match layer (layer 1). Empty means memory-only. |
-| `SemanticPath` | `string` | `semantic_persist_path` | SemanticPath is the SQLite file for the semantic layer (layer 3). Empty means memory-on... |
-| `RedisAddr` | `string` | `redis_addr` | RedisAddr is the Redis server address, host:port, for the semantic layer's Redis persis... |
-| `RedisPassword` | `string` | `redis_password` | RedisPassword is the AUTH password for the Redis server. Empty means no AUTH. |
-| `RedisDB` | `int` | `redis_db` | RedisDB is the Redis database index. 0 is the default. |
-| `RedisTLS` | `bool` | `redis_tls` | RedisTLS enables TLS to the Redis server (system roots, TLS 1.2+, ServerName from the a... |
-| `SemanticThreshold` | `float64` | `semantic_threshold` | SemanticThreshold is the operator-configured semantic similarity floor (M6.7): a stored... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `ExactPath` | `string` | `exact_persist_path` | zero value (omitted from the default JSON) | ExactPath is the SQLite file for the exact-match layer (layer 1). Empty means memory-only. |
+| `SemanticPath` | `string` | `semantic_persist_path` | zero value (omitted from the default JSON) | SemanticPath is the SQLite file for the semantic layer (layer 3). Empty means memory-on... |
+| `RedisAddr` | `string` | `redis_addr` | zero value (omitted from the default JSON) | RedisAddr is the Redis server address, host:port, for the semantic layer's Redis persis... |
+| `RedisPassword` | `string` | `redis_password` | zero value (omitted from the default JSON) | RedisPassword is the AUTH password for the Redis server. Empty means no AUTH. |
+| `RedisDB` | `int` | `redis_db` | zero value (omitted from the default JSON) | RedisDB is the Redis database index. 0 is the default. |
+| `RedisTLS` | `bool` | `redis_tls` | zero value (omitted from the default JSON) | RedisTLS enables TLS to the Redis server (system roots, TLS 1.2+, ServerName from the a... |
+| `SemanticThreshold` | `float64` | `semantic_threshold` | zero value (omitted from the default JSON) | SemanticThreshold is the operator-configured semantic similarity floor (M6.7): a stored... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Cache`](../index.md) — field `Cache`
+- [`Config.Cache`](../fields/Cache.md) — field `Cache`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

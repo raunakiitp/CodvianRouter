@@ -17,16 +17,16 @@ internal/config/config.go line 779
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `LosslessModels` | `[]string` | `lossless_models` |  |
-| `Tier` | `*CompressionTierConfig` | `tier` | Tier configures the optional SLM/LLM refine tier the ultra mode uses (internal/compress... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `LosslessModels` | `[]string` | `lossless_models` | zero value (omitted from the default JSON) |  |
+| `Tier` | [`*CompressionTierConfig`](CompressionTierConfig.md) | `tier` | zero value (omitted from the default JSON) | Tier configures the optional SLM/LLM refine tier the ultra mode uses (internal/compress... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Compression`](../index.md) — field `Compression`
+- [`Config.Compression`](../fields/Compression.md) — field `Compression`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

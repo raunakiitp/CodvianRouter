@@ -17,15 +17,15 @@ internal/config/config.go line 976
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `SessionTokenCap` | `int` | `session_token_cap` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `SessionTokenCap` | `int` | `session_token_cap` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Responses`](../index.md) — field `Responses`
+- [`Config.Responses`](../fields/Responses.md) — field `Responses`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

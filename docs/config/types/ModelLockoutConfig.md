@@ -17,19 +17,19 @@ internal/config/config.go line 1306
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Enabled` | `bool` | `enabled` |  |
-| `ErrorCodes` | `[]int` | `error_codes` |  |
-| `BaseCooldownMs` | `int64` | `base_cooldown_ms` |  |
-| `MaxCooldownMs` | `int64` | `max_cooldown_ms` |  |
-| `MaxSteps` | `int` | `max_steps` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | `bool` | `enabled` | zero value (omitted from the default JSON) |  |
+| `ErrorCodes` | `[]int` | `error_codes` | zero value (omitted from the default JSON) |  |
+| `BaseCooldownMs` | `int64` | `base_cooldown_ms` | zero value (omitted from the default JSON) |  |
+| `MaxCooldownMs` | `int64` | `max_cooldown_ms` | zero value (omitted from the default JSON) |  |
+| `MaxSteps` | `int` | `max_steps` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`RoutingConfig.ModelLockout`](../types/RoutingConfig.md) — field `ModelLockout`
+- [`RoutingConfig.ModelLockout`](RoutingConfig.md) — field `ModelLockout`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

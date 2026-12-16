@@ -13,40 +13,41 @@ internal/config/gatewaykey.go line 67
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `ID` | `string` | `id` |  |
-| `Name` | `string` | `name` |  |
-| `KeyHash` | `string` | `key_hash` |  |
-| `Scopes` | `[]string` | `scopes` |  |
-| `BudgetUSD` | `float64` | `budget_usd` |  |
-| `CreatedAt` | `time.Time` | `created_at` |  |
-| `ExpiresAt` | `*time.Time` | `expires_at` |  |
-| `RequestsPerMinute` | `int` | `requests_per_minute` |  |
-| `TokensPerMinute` | `int` | `tokens_per_minute` |  |
-| `RequestsPerDay` | `int` | `requests_per_day` |  |
-| `RateLimits` | `[]RateLimitRule` | `rate_limits` |  |
-| `TokenLimits` | `[]TokenLimit` | `token_limits` |  |
-| `DisabledGuardrails` | `[]string` | `disabled_guardrails` | DisabledGuardrails names guardrails this key may skip (A8.1): the caller-side personal-... |
-| `Disabled` | `bool` | `disabled` | Disabled is the per-key kill switch (M1.3): a disabled key never verifies — VerifyGat... |
-| `AllowUsageCommand` | `bool` | `allow_usage_command` | AllowUsageCommand gates GET /api/usage/om-usage (M5.7, the sector-typical allowUsageCom... |
-| `AccessSchedule` | `*AccessScheduleConfig` | `access_schedule` | AccessSchedule is the per-key allowed-hours window (M5.10, the sector-typical accessSch... |
-| `ThrottleDelayMs` | `int` | `throttle_delay_ms` | ThrottleDelayMs is the per-request artificial delay (M5.10, the sector-typical throttle... |
-| `MaxSessions` | `int` | `max_sessions` | MaxSessions is the concurrent in-flight request cap for the key (M5.10, the sector-typi... |
-| `IPAllowlist` | `[]string` | `ip_allowlist` | G15 Area 4 — per-key network + model policy (the sector baseline ApiKeyMetadata apiKe... |
-| `IPBlocklist` | `[]string` | `ip_blocklist` |  |
-| `ModelAccessMode` | `string` | `model_access_mode` | ModelAccessMode is "" or "all" (every model allowed unless blocked) or "restricted" (on... |
-| `AllowedModels` | `[]string` | `allowed_models` |  |
-| `BlockedModels` | `[]string` | `blocked_models` |  |
-| `AllowedEndpoints` | `[]string` | `allowed_endpoints` | AllowedEndpoints restricts which request paths the key may call (exact paths, or a trai... |
-| `KeyGroups` | `[]string` | `key_groups` | KeyGroups names the key groups this key belongs to (AK-1, GAP-TRACK §14): group IDs, r... |
-| `ForcedModel` | `string` | `forced_model` | ForcedModel pins the key to one model: a request naming any other model is refused with... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `ID` | `string` | `id` | zero value (omitted from the default JSON) |  |
+| `Name` | `string` | `name` | zero value (omitted from the default JSON) |  |
+| `KeyHash` | `string` | `key_hash` | zero value (omitted from the default JSON) |  |
+| `Scopes` | `[]string` | `scopes` | zero value (omitted from the default JSON) |  |
+| `BudgetUSD` | `float64` | `budget_usd` | zero value (omitted from the default JSON) |  |
+| `CreatedAt` | `time.Time` | `created_at` | zero value (omitted from the default JSON) |  |
+| `ExpiresAt` | `*time.Time` | `expires_at` | zero value (omitted from the default JSON) |  |
+| `RequestsPerMinute` | `int` | `requests_per_minute` | zero value (omitted from the default JSON) |  |
+| `TokensPerMinute` | `int` | `tokens_per_minute` | zero value (omitted from the default JSON) |  |
+| `RequestsPerDay` | `int` | `requests_per_day` | zero value (omitted from the default JSON) |  |
+| `RateLimits` | `[]RateLimitRule` | `rate_limits` | zero value (omitted from the default JSON) |  |
+| `TokenLimits` | `[]TokenLimit` | `token_limits` | zero value (omitted from the default JSON) |  |
+| `Guardrails` | `[]string` | `guardrails` | zero value (omitted from the default JSON) | Guardrails names the guardrails that must guard this key's requests (CHECKLIST 245, Lit... |
+| `DisabledGuardrails` | `[]string` | `disabled_guardrails` | zero value (omitted from the default JSON) | DisabledGuardrails names guardrails this key may skip (A8.1): the caller-side personal-... |
+| `Disabled` | `bool` | `disabled` | zero value (omitted from the default JSON) | Disabled is the per-key kill switch (M1.3): a disabled key never verifies — VerifyGat... |
+| `AllowUsageCommand` | `bool` | `allow_usage_command` | zero value (omitted from the default JSON) | AllowUsageCommand gates GET /api/usage/om-usage (M5.7, the sector-typical allowUsageCom... |
+| `AccessSchedule` | [`*AccessScheduleConfig`](AccessScheduleConfig.md) | `access_schedule` | zero value (omitted from the default JSON) | AccessSchedule is the per-key allowed-hours window (M5.10, the sector-typical accessSch... |
+| `ThrottleDelayMs` | `int` | `throttle_delay_ms` | zero value (omitted from the default JSON) | ThrottleDelayMs is the per-request artificial delay (M5.10, the sector-typical throttle... |
+| `MaxSessions` | `int` | `max_sessions` | zero value (omitted from the default JSON) | MaxSessions is the concurrent in-flight request cap for the key (M5.10, the sector-typi... |
+| `IPAllowlist` | `[]string` | `ip_allowlist` | zero value (omitted from the default JSON) | G15 Area 4 — per-key network + model policy (the sector baseline ApiKeyMetadata apiKe... |
+| `IPBlocklist` | `[]string` | `ip_blocklist` | zero value (omitted from the default JSON) |  |
+| `ModelAccessMode` | `string` | `model_access_mode` | zero value (omitted from the default JSON) | ModelAccessMode is "" or "all" (every model allowed unless blocked) or "restricted" (on... |
+| `AllowedModels` | `[]string` | `allowed_models` | zero value (omitted from the default JSON) |  |
+| `BlockedModels` | `[]string` | `blocked_models` | zero value (omitted from the default JSON) |  |
+| `AllowedEndpoints` | `[]string` | `allowed_endpoints` | zero value (omitted from the default JSON) | AllowedEndpoints restricts which request paths the key may call (exact paths, or a trai... |
+| `KeyGroups` | `[]string` | `key_groups` | zero value (omitted from the default JSON) | KeyGroups names the key groups this key belongs to (AK-1, GAP-TRACK §14): group IDs, r... |
+| `ForcedModel` | `string` | `forced_model` | zero value (omitted from the default JSON) | ForcedModel pins the key to one model: a request naming any other model is refused with... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.GatewayKeys`](../index.md) — field `GatewayKeys`
+- [`Config.GatewayKeys`](../fields/GatewayKeys.md) — field `GatewayKeys`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

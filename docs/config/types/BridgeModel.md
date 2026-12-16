@@ -17,18 +17,18 @@ internal/config/config.go line 486
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Enabled` | `bool` | `enabled` |  |
-| `Model` | `string` | `model` |  |
-| `Provider` | `string` | `provider` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | `bool` | `enabled` | zero value (omitted from the default JSON) |  |
+| `Model` | `string` | `model` | zero value (omitted from the default JSON) |  |
+| `Provider` | `string` | `provider` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`BridgesConfig.Describe`](../types/BridgesConfig.md) — field `Describe`
-- [`BridgesConfig.Transcribe`](../types/BridgesConfig.md) — field `Transcribe`
+- [`BridgesConfig.Describe`](BridgesConfig.md) — field `Describe`
+- [`BridgesConfig.Transcribe`](BridgesConfig.md) — field `Transcribe`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

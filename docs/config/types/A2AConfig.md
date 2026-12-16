@@ -17,17 +17,17 @@ internal/config/config.go line 1044
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `RetentionDays` | `int` | `retention_days` | RetentionDays is the terminal-task retention window in days. 0/absent = 7. Negative is ... |
-| `MaxTasksPerKey` | `int` | `max_tasks_per_key` | MaxTasksPerKey is the per-key task cap. 0/absent = 1000. Negative is rejected by Valida... |
-| `PruneEnabled` | `*bool` | `prune_enabled` | PruneEnabled turns the prune job on/off. Nil/absent = true (pruning is ON whenever A2A ... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `RetentionDays` | `int` | `retention_days` | zero value (omitted from the default JSON) | RetentionDays is the terminal-task retention window in days. 0/absent = 7. Negative is ... |
+| `MaxTasksPerKey` | `int` | `max_tasks_per_key` | zero value (omitted from the default JSON) | MaxTasksPerKey is the per-key task cap. 0/absent = 1000. Negative is rejected by Valida... |
+| `PruneEnabled` | `*bool` | `prune_enabled` | zero value (omitted from the default JSON) | PruneEnabled turns the prune job on/off. Nil/absent = true (pruning is ON whenever A2A ... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.A2A`](../index.md) — field `A2A`
+- [`Config.A2A`](../fields/A2A.md) — field `A2A`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

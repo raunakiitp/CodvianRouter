@@ -17,19 +17,23 @@ internal/config/telegrambot.go line 38
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Enabled` | `bool` | `enabled` | Enabled turns the inbound bot on. Off by default: when false (or when the whole block i... |
-| `WebhookSecret` | `string` | `webhook_secret` | WebhookSecret is the shared secret Telegram echoes in the X-Telegram-Bot-Api-Secret-Tok... |
-| `BotToken` | `string` | `bot_token` | BotToken is the Bot API token the gateway uses to send the model's reply back to the ch... |
-| `Model` | `string` | `model` | Model is the model id every inbound chat message is routed to through the normal chat p... |
-| `BotAPIBaseURL` | `string` | `bot_api_base_url` | BotAPIBaseURL overrides the Bot API origin replies are sent to. Optional; empty means D... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | `bool` | `enabled` | zero value (omitted from the default JSON) | Enabled turns the inbound bot on. Off by default: when false (or when the whole block i... |
+| `WebhookSecret` | `string` | `webhook_secret` | zero value (omitted from the default JSON) | WebhookSecret is the shared secret Telegram echoes in the X-Telegram-Bot-Api-Secret-Tok... |
+| `BotToken` | `string` | `bot_token` | zero value (omitted from the default JSON) | BotToken is the Bot API token the gateway uses to send the model's reply back to the ch... |
+| `Model` | `string` | `model` | zero value (omitted from the default JSON) | Model is the model id every inbound chat message is routed to through the normal chat p... |
+| `BotAPIBaseURL` | `string` | `bot_api_base_url` | zero value (omitted from the default JSON) | BotAPIBaseURL overrides the Bot API origin replies are sent to. Optional; empty means D... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.TelegramBot`](../index.md) — field `TelegramBot`
+- [`Config.TelegramBot`](../fields/TelegramBot.md) — field `TelegramBot`
+
+## Validation
+
+Validated by `Validate()` — see [VALIDATION.md](../VALIDATION.md) for the rules.
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

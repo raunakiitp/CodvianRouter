@@ -17,19 +17,19 @@ internal/config/config.go line 650
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Mode` | `string` | `mode` |  |
-| `MaxIterations` | `int` | `max_iterations` |  |
-| `Servers` | `[]MCPServerConfig` | `servers` |  |
-| `Controls` | `*mcptools.Controls` | `controls` |  |
-| `CompressDescriptions` | `bool` | `compress_descriptions` | CompressDescriptions is the A5-C4 switch: announce the tool catalog with lossless descr... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Mode` | `string` | `mode` | zero value (omitted from the default JSON) |  |
+| `MaxIterations` | `int` | `max_iterations` | zero value (omitted from the default JSON) |  |
+| `Servers` | `[]MCPServerConfig` | `servers` | zero value (omitted from the default JSON) |  |
+| `Controls` | [`*mcptools.Controls`](Controls.md) | `controls` | zero value (omitted from the default JSON) |  |
+| `CompressDescriptions` | `bool` | `compress_descriptions` | zero value (omitted from the default JSON) | CompressDescriptions is the A5-C4 switch: announce the tool catalog with lossless descr... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.MCP`](../index.md) — field `MCP`
+- [`Config.MCP`](../fields/MCP.md) — field `MCP`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

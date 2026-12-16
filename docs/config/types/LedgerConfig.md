@@ -17,15 +17,15 @@ internal/config/config.go line 595
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `FlatRateAsZero` | `bool` | `flat_rate_as_zero` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `FlatRateAsZero` | `bool` | `flat_rate_as_zero` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Ledger`](../index.md) — field `Ledger`
+- [`Config.Ledger`](../fields/Ledger.md) — field `Ledger`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

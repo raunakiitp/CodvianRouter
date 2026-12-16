@@ -17,16 +17,16 @@ internal/config/effort_budgets.go line 44
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `EffortBudgets` | `*EffortBudgetTable` | `effort_budgets` | EffortBudgets is the operator-declared effort→budget table (see EffortBudgetTable). N... |
-| `ForcedEffort` | `[]ForcedEffortPolicy` | `forced_effort` | ForcedEffort is the operator-declared forced-reasoning policy (CHECKLIST 311-312, see f... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `EffortBudgets` | [`*EffortBudgetTable`](EffortBudgetTable.md) | `effort_budgets` | zero value (omitted from the default JSON) | EffortBudgets is the operator-declared effort→budget table (see EffortBudgetTable). N... |
+| `ForcedEffort` | `[]ForcedEffortPolicy` | `forced_effort` | zero value (omitted from the default JSON) | ForcedEffort is the operator-declared forced-reasoning policy (CHECKLIST 311-312, see f... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Reasoning`](../index.md) — field `Reasoning`
+- [`Config.Reasoning`](../fields/Reasoning.md) — field `Reasoning`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

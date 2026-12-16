@@ -17,21 +17,21 @@ internal/config/team.go line 8
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `ID` | `string` | `id` |  |
-| `Name` | `string` | `name` |  |
-| `Description` | `string` | `description` |  |
-| `Status` | `string` | `status` |  |
-| `MaxBudgetUSD` | `*float64` | `max_budget_usd` |  |
-| `BudgetDuration` | `string` | `budget_duration` |  |
-| `Members` | `[]string` | `members` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `ID` | `string` | `id` | zero value (omitted from the default JSON) |  |
+| `Name` | `string` | `name` | zero value (omitted from the default JSON) |  |
+| `Description` | `string` | `description` | zero value (omitted from the default JSON) |  |
+| `Status` | `string` | `status` | zero value (omitted from the default JSON) |  |
+| `MaxBudgetUSD` | `*float64` | `max_budget_usd` | zero value (omitted from the default JSON) |  |
+| `BudgetDuration` | `string` | `budget_duration` | zero value (omitted from the default JSON) |  |
+| `Members` | `[]string` | `members` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`Config.Teams`](../index.md) — field `Teams`
+- [`Config.Teams`](../fields/Teams.md) — field `Teams`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

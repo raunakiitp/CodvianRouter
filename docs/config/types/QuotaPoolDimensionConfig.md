@@ -17,17 +17,17 @@ internal/config/quotapool.go line 13
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Unit` | `string` | `unit` |  |
-| `Window` | `string` | `window` |  |
-| `Limit` | `float64` | `limit` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Unit` | `string` | `unit` | zero value (omitted from the default JSON) |  |
+| `Window` | `string` | `window` | zero value (omitted from the default JSON) |  |
+| `Limit` | `float64` | `limit` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`QuotaPoolConfig.Dimensions`](../types/QuotaPoolConfig.md) — field `Dimensions`
+- [`QuotaPoolConfig.Dimensions`](QuotaPoolConfig.md) — field `Dimensions`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

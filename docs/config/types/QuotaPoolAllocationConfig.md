@@ -17,19 +17,19 @@ internal/config/quotapool.go line 23
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `KeyID` | `string` | `key_id` |  |
-| `Weight` | `float64` | `weight` |  |
-| `CapValue` | `*float64` | `cap_value` |  |
-| `CapUnit` | `string` | `cap_unit` |  |
-| `Policy` | `string` | `policy` |  |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `KeyID` | `string` | `key_id` | zero value (omitted from the default JSON) |  |
+| `Weight` | `float64` | `weight` | zero value (omitted from the default JSON) |  |
+| `CapValue` | `*float64` | `cap_value` | zero value (omitted from the default JSON) |  |
+| `CapUnit` | `string` | `cap_unit` | zero value (omitted from the default JSON) |  |
+| `Policy` | `string` | `policy` | zero value (omitted from the default JSON) |  |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`QuotaPoolConfig.Allocations`](../types/QuotaPoolConfig.md) — field `Allocations`
+- [`QuotaPoolConfig.Allocations`](QuotaPoolConfig.md) — field `Allocations`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*

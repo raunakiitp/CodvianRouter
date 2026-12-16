@@ -17,18 +17,18 @@ internal/config/config.go line 1748
 
 ## Fields
 
-| Field | Type | JSON | Description |
-| --- | --- | --- | --- |
-| `Disabled` | `bool` | `disabled` | Disabled turns the whole predicate off. |
-| `ForbiddenSubstrings` | `[]string` | `forbidden_substrings` | ForbiddenSubstrings fails the body when any of them appears in the response content. |
-| `RequiredSubstrings` | `[]string` | `required_substrings` | RequiredSubstrings fails the body when any of them is missing from the response content. |
-| `MinContentLength` | `int` | `min_content_length` | MinContentLength fails the body when the response content is shorter than this. 0 disab... |
+| Field | Type | JSON | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Disabled` | `bool` | `disabled` | zero value (omitted from the default JSON) | Disabled turns the whole predicate off. |
+| `ForbiddenSubstrings` | `[]string` | `forbidden_substrings` | zero value (omitted from the default JSON) | ForbiddenSubstrings fails the body when any of them appears in the response content. |
+| `RequiredSubstrings` | `[]string` | `required_substrings` | zero value (omitted from the default JSON) | RequiredSubstrings fails the body when any of them is missing from the response content. |
+| `MinContentLength` | `int` | `min_content_length` | zero value (omitted from the default JSON) | MinContentLength fails the body when the response content is shorter than this. 0 disab... |
 
 ## Used by
 
 Referenced as a field type by:
 
-- [`RoutingConfig.ResponseValidation`](../types/RoutingConfig.md) — field `ResponseValidation`
+- [`RoutingConfig.ResponseValidation`](RoutingConfig.md) — field `ResponseValidation`
 
 ---
 *Generated page. Regenerate with `go run scripts/gen-config-docs.go`. Not hand-edited.*
