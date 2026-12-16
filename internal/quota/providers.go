@@ -166,7 +166,16 @@ func (f *httpFetcher) Provider() string { return f.provider }
 // A transport error, a non-200 status or an unreadable body is an
 // ERROR, never a reading with a zero quota: a failed check must not
 // look like an exhausted allowance.
+//
+// If the spec requires a credential (Header != "") but no apiKey is
+// configured, the fetch fails closed immediately — we never make an
+// anonymous request to a credential-requiring endpoint, because its
+// response could be a public/default figure that would be misattributed
+// as the operator's quota.
 func (f *httpFetcher) Fetch(ctx context.Context) (Reading, error) {
+	if f.header != "" && f.apiKey == "" {
+		return Reading{}, fmt.Errorf("quota: %s: no credential configured for the documented usage endpoint (spec requires %s header)", f.provider, f.header)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
 	if err != nil {
 		return Reading{}, fmt.Errorf("quota: %s: build request for %s: %w", f.provider, f.url, err)

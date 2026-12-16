@@ -29,6 +29,11 @@ import (
 // read with (the operator's own key, unsealed by the caller); a nil
 // keyFor builds key-less fetchers, which is what a provider whose
 // endpoint needs no credential gets.
+//
+// The spec lookup uses the provider's CatalogID when available
+// (catalog-added providers have a generated registry ID but carry
+// the catalog ID in CatalogID). Config-loaded providers without a
+// CatalogID fall back to their ID.
 func buildQuotaFetchers(providers []*provider.Provider, keyFor func(*provider.Provider) string) map[string]quota.Fetcher {
 	out := make(map[string]quota.Fetcher)
 	for _, p := range providers {
@@ -39,7 +44,11 @@ func buildQuotaFetchers(providers []*provider.Provider, keyFor func(*provider.Pr
 		if keyFor != nil {
 			key = keyFor(p)
 		}
-		if f := quota.NewFetcher(p.ID, p.BaseURL, key, nil); f != nil {
+		specID := p.CatalogID
+		if specID == "" {
+			specID = p.ID
+		}
+		if f := quota.NewFetcher(specID, p.BaseURL, key, nil); f != nil {
 			out[p.ID] = f
 		}
 	}

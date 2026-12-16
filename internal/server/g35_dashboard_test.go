@@ -832,6 +832,42 @@ func TestG35MediaProvidersViewLiveState(t *testing.T) {
 	}
 }
 
+// TestG35MediaProvidersViewLiveStateRealRegistry proves the CatalogID
+// join arm works with production-shaped providers (ID=prov_xxx,
+// CatalogID=catalog_id) — the real shape produced by the registry.
+// This replaces the canned fake-lister fixture (which used catalog IDs
+// as IDs) with a fixture that matches production shape.
+func TestG35MediaProvidersViewLiveStateRealRegistry(t *testing.T) {
+	// Production-shaped providers: registry ID is generated (prov_xxx),
+	// CatalogID carries the catalog entry ID. The join must use CatalogID.
+	lister := g35FakeProviderLister{
+		{ID: "prov_deepgram", Name: "Deepgram", Verification: "verified", Enabled: true, CatalogID: "deepgram"},
+		{ID: "prov_perplexity", Name: "Perplexity Search", Verification: "verified", Enabled: true, CatalogID: "perplexity-search"},
+	}
+	srv := newTestServer(t, &fakeEngine{}, WithDashboardProviders(lister))
+	feed := g35GetFeed(t, srv, "/dashboard/media-providers")
+	provs, ok := feed["providers"].([]any)
+	if !ok {
+		t.Fatal("providers missing from media-providers feed")
+	}
+	byCatalogID := map[string]map[string]any{}
+	for _, p := range provs {
+		m, _ := p.(map[string]any)
+		byCatalogID[m["id"].(string)] = m
+	}
+	// The feed's ID is the catalog ID. Both should be connected via CatalogID join.
+	for _, catID := range []string{"deepgram", "perplexity-search"} {
+		m, ok := byCatalogID[catID]
+		if !ok {
+			t.Errorf("media-providers feed missing catalog provider %q", catID)
+			continue
+		}
+		if m["connected"] != true {
+			t.Errorf("media-providers %s connected = %v, want true (CatalogID join)", catID, m["connected"])
+		}
+	}
+}
+
 // TestG35DashboardViewsMethodNotAllowed: every D9 view answers 405 to
 // non-GET methods — the method guard on each new surface is exercised.
 func TestG35DashboardViewsMethodNotAllowed(t *testing.T) {

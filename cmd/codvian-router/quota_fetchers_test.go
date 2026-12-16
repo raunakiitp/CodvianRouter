@@ -50,7 +50,7 @@ var quotaCallSiteProviders = []struct {
 }
 
 func TestBuildQuotaFetchersWiresEveryDocumentedProvider(t *testing.T) {
-	providers := make([]*provider.Provider, 0, len(quotaCallSiteProviders)+1)
+	providers := make([]*provider.Provider, 0, len(quotaCallSiteProviders)+2)
 	for _, tc := range quotaCallSiteProviders {
 		providers = append(providers, &provider.Provider{
 			ID:      tc.id,
@@ -65,6 +65,15 @@ func TestBuildQuotaFetchersWiresEveryDocumentedProvider(t *testing.T) {
 		BaseURL: "https://example.test/v1",
 		Enabled: true,
 	})
+	// A catalog-added provider: registry ID is generated (prov_xxx),
+	// CatalogID carries the catalog entry ID. The fetcher must be
+	// built by looking up the spec via CatalogID.
+	providers = append(providers, &provider.Provider{
+		ID:        "prov_catalogadded",
+		CatalogID: "xkiro",
+		BaseURL:   "https://api.xkiro.com/v1",
+		Enabled:   true,
+	})
 
 	fetchers := buildQuotaFetchers(providers, func(*provider.Provider) string { return "sk-test" })
 	for _, tc := range quotaCallSiteProviders {
@@ -78,6 +87,13 @@ func TestBuildQuotaFetchersWiresEveryDocumentedProvider(t *testing.T) {
 				t.Errorf("fetcher provider = %q, want %q", f.Provider(), tc.id)
 			}
 		})
+	}
+	// The catalog-added provider: map key is its registry ID,
+	// fetcher's Provider() is the catalog ID.
+	if f, ok := fetchers["prov_catalogadded"]; !ok {
+		t.Fatal("buildQuotaFetchers built no fetcher for catalog-added provider with CatalogID=xkiro")
+	} else if f.Provider() != "xkiro" {
+		t.Errorf("catalog-added fetcher Provider() = %q, want %q", f.Provider(), "xkiro")
 	}
 	if _, ok := fetchers["some-provider-without-a-documented-endpoint"]; ok {
 		t.Error("buildQuotaFetchers built a fetcher for a provider with no documented usage endpoint")
