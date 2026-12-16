@@ -3380,7 +3380,8 @@ func isStrategyName(s string) bool {
 		"lkgp", "context-optimized", "cache-optimized", "context-relay",
 		"cost-optimized", "eco", "ship-fast", "cost-saver", "quality-first",
 		"offline-friendly", "reliability-first", "chaos-mode", "cascade", "fusion",
-		"zero-spend", "zerospend":
+		"zero-spend", "zerospend",
+		"auto", "budget-aware", "jev", "latency-aware", "nadir", "pipeline", "sla-aware":
 		return true
 	default:
 		return false

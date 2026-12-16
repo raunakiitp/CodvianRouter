@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -165,6 +166,7 @@ func b18Fixtures(t *testing.T, eng *router.Engine) (*Server, string, string, str
 	t.Helper()
 	cfg := config.DefaultConfig(t.TempDir())
 	cfg.Routing.GlobalStrategy = "priority"
+	cfg.A2AEnabled = true
 
 	adminKey, adminRaw, err := config.IssueKey("b18-admin", []string{"admin"}, 0)
 	if err != nil {
@@ -266,6 +268,132 @@ func TestB18KeyRoutingOverrideAnthropicRelay(t *testing.T) {
 	srv, adminRaw, overrideRaw, plainRaw, overrideKeyID, _ := b18Fixtures(t, b18Engine())
 	b18StoreOverride(t, srv, overrideKeyID, adminRaw)
 	b18AssertServed(t, srv, "/v1/relay/chat/completions", overrideRaw, plainRaw)
+}
+
+// TestB18KeyRoutingOverrideMessages: POST /v1/messages (Anthropic dialect)
+// must apply per-key routing overrides via relay.go/handleMessagesTranslated.
+func TestB18KeyRoutingOverrideMessages(t *testing.T) {
+	srv, adminRaw, overrideRaw, plainRaw, overrideKeyID, _ := b18Fixtures(t, b18Engine())
+	b18StoreOverride(t, srv, overrideKeyID, adminRaw)
+
+	// POST /v1/messages with an Anthropic-shaped body.
+	body := `{"model":"b18-model","messages":[{"role":"user","content":"hello"}]}`
+	rec := doReq(t, srv, http.MethodPost, "/v1/messages", body, overrideRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("override key /v1/messages = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var anthropicResp struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &anthropicResp); err != nil {
+		t.Fatalf("decode /v1/messages response: %v", err)
+	}
+	var got string
+	for _, block := range anthropicResp.Content {
+		if block.Type == "text" {
+			got += block.Text
+		}
+	}
+	if got = strings.TrimSpace(got); got != "served-by-second" {
+		t.Fatalf("override key /v1/messages served %q, want the cheapest-strategy target", got)
+	}
+
+	rec = doReq(t, srv, http.MethodPost, "/v1/messages", body, plainRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain key /v1/messages = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &anthropicResp); err != nil {
+		t.Fatalf("decode /v1/messages response: %v", err)
+	}
+	got = ""
+	for _, block := range anthropicResp.Content {
+		if block.Type == "text" {
+			got += block.Text
+		}
+	}
+	if got = strings.TrimSpace(got); got != "served-by-first" {
+		t.Fatalf("plain key /v1/messages served %q, want the unchanged priority target", got)
+	}
+}
+
+// TestB18KeyRoutingOverrideA2A: POST /a2a message/send must apply
+// per-key routing overrides via a2a.go/a2aAdmit.
+func TestB18KeyRoutingOverrideA2A(t *testing.T) {
+	srv, adminRaw, overrideRaw, plainRaw, overrideKeyID, _ := b18Fixtures(t, b18Engine())
+	b18StoreOverride(t, srv, overrideKeyID, adminRaw)
+
+	// A2A message/send naming b18-model, served-by-second for the
+	// override key (cheapest reverses the chain).
+	params := fmt.Sprintf(`{"messages":[{"role":"user","content":"hello"}],"model":"%s"}`, b18Model)
+	body := a2aSendBody("message/send", params)
+
+	rec := doReq(t, srv, http.MethodPost, "/a2a", body, overrideRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("override key a2a = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("POST /a2a response is not JSON (status %d): %v: %s", rec.Code, err, rec.Body.String())
+	}
+	res, ok := out["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("envelope has no result: %v", out)
+	}
+	task, ok := res["task"].(map[string]any)
+	if !ok {
+		t.Fatalf("task not in result: %v", res)
+	}
+	status, _ := task["state"].(string)
+	if status != "completed" {
+		t.Fatalf("override key task state = %q, want completed", status)
+	}
+	// The result carries the router's ChatResponse; the content
+	// identifies which target served the request.
+	raw, err := json.Marshal(task["result"])
+	if err != nil {
+		t.Fatalf("marshal task result: %v", err)
+	}
+	var resp provider.ChatResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("decode task result: %v", err)
+	}
+	if got := strings.TrimSpace(resp.Content); got != "served-by-second" {
+		t.Fatalf("override key a2a served %q, want the cheapest-strategy target", got)
+	}
+
+	// Plain key stays on priority: served-by-first.
+	rec = doReq(t, srv, http.MethodPost, "/a2a", body, plainRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain key a2a = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("POST /a2a response is not JSON (status %d): %v: %s", rec.Code, err, rec.Body.String())
+	}
+	res, ok = out["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("envelope has no result: %v", out)
+	}
+	task, ok = res["task"].(map[string]any)
+	if !ok {
+		t.Fatalf("task not in result: %v", res)
+	}
+	status, _ = task["state"].(string)
+	if status != "completed" {
+		t.Fatalf("plain key task state = %q, want completed", status)
+	}
+	raw, err = json.Marshal(task["result"])
+	if err != nil {
+		t.Fatalf("marshal task result: %v", err)
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("decode task result: %v", err)
+	}
+	if got := strings.TrimSpace(resp.Content); got != "served-by-first" {
+		t.Fatalf("plain key a2a served %q, want the unchanged priority target", got)
+	}
 }
 
 // TestB18KeyRoutingOverrideResponses: POST /v1/responses translates to the
@@ -676,6 +804,8 @@ func TestB18KeyRoutingOverrideCallSitePresent(t *testing.T) {
 		{"gemini_native.go", "geminiGenerate"},
 		{"legacy_completions.go", "handleLegacyCompletions"},
 		{"batches.go", "runBatchWorker"},
+		{"relay.go", "handleMessagesTranslated"},
+		{"a2a.go", "a2aAdmit"},
 	}
 
 	for _, site := range sites {

@@ -1105,10 +1105,6 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 
 	chat = responsesChatRequest(req, inputMsgs, base, pin)
 	chat.CallerID = s.callerKeyID(r)
-	// Per-key routing overrides (B18): the authenticated key's stored
-	// model-to-strategy override applies to this Responses request,
-	// before guardrails, budgets and the engine see it.
-	s.applyKeyRoutingOverrides(&chat)
 	// No replay of delivered tool calls (CHECKLIST 243, LiteLLM
 	// #51683): the fallback request excludes assistant tool
 	// calls the user already saw with no result attached — a
@@ -1137,6 +1133,10 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ctx = newCtx
 	}
+	// Per-key routing overrides (B18): apply the authenticated
+	// key's stored model-to-strategy override to this request only.
+	// After plugins so a model rewrite is honoured.
+	s.applyKeyRoutingOverrides(&chat)
 	// Per-key access schedule (M5.10): a key outside its allowed
 	// hours is refused with a 403 here, before any budget is
 	// touched.

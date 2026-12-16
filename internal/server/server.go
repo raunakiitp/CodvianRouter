@@ -6101,13 +6101,6 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	// (B3-24): a key without the required bridge scope gets the
 	// legacy reroute/unbridged path, never a silent transform.
 	req.KeyScopes = s.keyScopes(r)
-	// Per-key routing overrides (B18): apply the authenticated
-	// key's stored model-to-strategy override to this request only.
-	// The call is deliberately here, after the model is final and
-	// before every routing/policy gate, so the engine receives the
-	// effective strategy and another key on this same endpoint keeps
-	// the global/per-chain strategy.
-	s.applyKeyRoutingOverrides(&req)
 	// B4-19 Idempotency-Key (billing safety):
 	// retries after a timeout must not double-charge. The claim
 	// runs here — after decode/validation, before every gate —
@@ -6195,6 +6188,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ctx = newCtx
 	}
+	// Per-key routing overrides (B18): apply the authenticated
+	// key's stored model-to-strategy override to this request only.
+	// After plugins so a model rewrite is honoured.
+	s.applyKeyRoutingOverrides(&req)
 	// Lossless-first compression (CHECKLIST 183): after
 	// guardrails (which saw the original prompt) and before
 	// every budget gate, so the pre-send prompt-cost checks

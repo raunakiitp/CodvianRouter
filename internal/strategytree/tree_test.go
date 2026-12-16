@@ -150,12 +150,12 @@ func TestLeafPath(t *testing.T) {
 }
 
 func TestIsValidStrategy(t *testing.T) {
-	for _, s := range []string{"priority", "code", "balanced", "cheapest", "cheap", "fastest", "fast", "most-reliable", "reliable", "least-latency", "latency", "weighted", " Cheapest "} {
+	for _, s := range []string{"priority", "code", "balanced", "cheapest", "cheap", "fastest", "fast", "most-reliable", "reliable", "least-latency", "latency", "weighted", " Cheapest ", "auto", "budget-aware", "jev", "nadir", "pipeline"} {
 		if !IsValidStrategy(s) {
 			t.Fatalf("IsValidStrategy(%q) = false, want true", s)
 		}
 	}
-	for _, s := range []string{"", "weird", "auto"} {
+	for _, s := range []string{"", "weird"} {
 		if IsValidStrategy(s) {
 			t.Fatalf("IsValidStrategy(%q) = true, want false", s)
 		}

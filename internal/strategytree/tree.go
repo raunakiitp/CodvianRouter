@@ -101,6 +101,7 @@ var validStrategies = map[string]bool{
 	"ship-fast": true, "cost-saver": true, "quality-first": true,
 	"offline-friendly": true, "reliability-first": true, "chaos-mode": true, "fusion": true,
 	"sla": true, "sla-aware": true,
+	"auto": true, "budget-aware": true, "jev": true, "nadir": true, "pipeline": true,
 }
 
 // IsValidStrategy reports whether s names a known strategy
@@ -218,6 +219,7 @@ var canonicalStrategies = map[string]string{
 	"weighted": "weighted",
 	"fusion":   "fusion",
 	"sla":      "sla-aware", "sla-aware": "sla-aware",
+	"auto": "auto", "budget-aware": "budget-aware", "jev": "jev", "nadir": "nadir", "pipeline": "pipeline",
 }
 
 // CanonicalStrategy returns the canonical name for a strategy
