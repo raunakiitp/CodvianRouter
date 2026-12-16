@@ -51,6 +51,13 @@ type cursorClient struct {
 	apiKey     string
 	http       *http.Client
 	customHTTP bool
+	// authHeaders, when non-nil, are the exact auth headers resolved by
+	// the catalog for this client (nil means the legacy Bearer default).
+	authHeaders map[string]string
+	// providerID and httpAdapter are set by the registry via setHTTPAdapter
+	// (CHECKLIST 201); ad-hoc clients carry "" and nil.
+	providerID  string
+	httpAdapter HTTPAdapterFunc
 
 	mu     sync.Mutex
 	agents map[string]string              // model -> last created cursor agent id
@@ -63,7 +70,8 @@ type cursorConversation struct {
 }
 
 // NewCursorClient builds a client for Cursor's Cloud Agents API at baseURL
-// (e.g. https://api.cursor.com). apiKey is sent as Bearer on every request.
+// (e.g. https://api.cursor.com). apiKey is sent as Bearer on every request
+// unless authHeaders are supplied via newCursorClientWithTransport.
 func NewCursorClient(baseURL, apiKey string) (*cursorClient, error) {
 	if strings.TrimSpace(baseURL) == "" {
 		return nil, errors.New("cursor: base URL is required")
@@ -80,15 +88,55 @@ func NewCursorClient(baseURL, apiKey string) (*cursorClient, error) {
 // newCursorClientWithTransport builds a cursorClient using an existing
 // http.Client (already configured with TFO/egress transport and auth headers
 // via WithAuthHeaders). This is the production factory path from NewClient.
-func newCursorClientWithTransport(baseURL, apiKey string, httpClient *http.Client, customHTTP bool) *cursorClient {
+func newCursorClientWithTransport(baseURL, apiKey string, httpClient *http.Client, customHTTP bool, authHeaders map[string]string) *cursorClient {
 	return &cursorClient{
-		baseURL:    strings.TrimRight(baseURL, "/"),
-		apiKey:     apiKey,
-		http:       httpClient,
-		customHTTP: customHTTP,
-		agents:     map[string]string{},
-		convs:      map[string]*cursorConversation{},
+		baseURL:     strings.TrimRight(baseURL, "/"),
+		apiKey:      apiKey,
+		http:        httpClient,
+		customHTTP:  customHTTP,
+		authHeaders: authHeaders,
+		agents:      map[string]string{},
+		convs:       map[string]*cursorConversation{},
 	}
+}
+
+// setHTTPAdapter attaches the plugin provider-adapter hook to this client
+// (registry only, CHECKLIST 201). The adapter rewrites each outgoing
+// request after auth headers are applied; an error fails closed.
+func (c *cursorClient) setHTTPAdapter(providerID string, fn HTTPAdapterFunc) {
+	c.providerID = providerID
+	c.httpAdapter = fn
+}
+
+// applyAuth sets the exact auth headers on req: the catalog-resolved
+// authHeaders when non-nil (no Bearer default), otherwise the legacy
+// Authorization: Bearer apiKey.
+func (c *cursorClient) applyAuth(req *http.Request) {
+	if c.authHeaders != nil {
+		for k, v := range c.authHeaders {
+			req.Header.Set(k, v)
+		}
+		return
+	}
+	if c.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	}
+}
+
+// adapted clones req through the httpAdapter when one is installed, failing
+// closed on error (the unadapted request is never sent).
+func (c *cursorClient) adapted(ctx context.Context, req *http.Request) (*http.Request, error) {
+	if c.httpAdapter == nil {
+		return req, nil
+	}
+	adapted, err := c.httpAdapter(ctx, c.providerID, req)
+	if err != nil {
+		return nil, err
+	}
+	if adapted == nil {
+		return nil, errors.New("cursor: provider adapter returned a nil request")
+	}
+	return adapted, nil
 }
 
 // attachPoolTransport swaps this client's transport for a warm pooled
@@ -115,12 +163,44 @@ func (c *cursorClient) ChatStream(ctx context.Context, req ChatRequest, onDelta 
 	return c.chat(ctx, req, true, onDelta)
 }
 
-// ListModels reports no models: Cursor's documented surface has no
-// OpenAI-shaped model list (/v1/models does not exist there), so the
-// client advertises nothing instead of inventing models. The router
-// advertises models through its own catalog.
-func (c *cursorClient) ListModels(context.Context) ([]string, error) {
-	return nil, nil
+// ListModels returns the model IDs from GET /v1/models (items[].id).
+// Cursor's Cloud Agents API lists the models the key can use; the router
+// also advertises models through its own catalog, but this surface is
+// real and the client must not pretend it does not exist.
+func (c *cursorClient) ListModels(ctx context.Context) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	c.applyAuth(req)
+	req, err = c.adapted(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		out, _ := io.ReadAll(resp.Body)
+		return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: string(out)}
+	}
+	var m struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+		return nil, fmt.Errorf("cursor: decode models list: %w", err)
+	}
+	out := make([]string, 0, len(m.Data))
+	for _, d := range m.Data {
+		if d.ID != "" {
+			out = append(out, d.ID)
+		}
+	}
+	return out, nil
 }
 
 // TestKey probes the authenticated agents-surface endpoint (GET /v1/agents)
@@ -133,7 +213,7 @@ func (c *cursorClient) TestKey(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	c.applyAuth(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -223,13 +303,28 @@ func (c *cursorClient) chat(ctx context.Context, req ChatRequest, stream bool, o
 		createBody := create
 		resp, err := c.post(ctx, "agents", createBody)
 		if err != nil {
+			// Failed create: drop the half-baked conversation so a retry
+			// re-creates the agent instead of following up on an empty id
+			// (POST /v1/agents//runs). Never leave a conv with agentID="".
+			c.mu.Lock()
+			delete(c.convs, req.Model)
+			delete(c.agents, req.Model)
+			c.mu.Unlock()
 			return nil, err
 		}
 		var created translate.CursorAgentCreateResponse
 		if err := json.Unmarshal(resp, &created); err != nil {
+			c.mu.Lock()
+			delete(c.convs, req.Model)
+			delete(c.agents, req.Model)
+			c.mu.Unlock()
 			return nil, fmt.Errorf("cursor: decode create response: %w", err)
 		}
 		if created.Agent.ID == "" {
+			c.mu.Lock()
+			delete(c.convs, req.Model)
+			delete(c.agents, req.Model)
+			c.mu.Unlock()
 			return nil, errors.New("cursor: create response named no agent")
 		}
 		c.mu.Lock()
@@ -242,6 +337,9 @@ func (c *cursorClient) chat(ctx context.Context, req ChatRequest, stream bool, o
 		// Follow-up turn: resume the agent and send only the new user
 		// turn through the pair's Followup converter -- this pair's
 		// production caller.
+		if agentID == "" {
+			return nil, errors.New("cursor: no agent to follow up on")
+		}
 		follow, err := translate.TranslateFollowup(translate.FormatOpenAI, translate.FormatCursor, wire.ChatCompletionRequest{
 			Model:    req.Model,
 			Messages: []wire.ChatMessage{{Role: "user", Content: wireMessageText(last).Content}},
@@ -326,7 +424,11 @@ func (c *cursorClient) post(ctx context.Context, segment string, body any) ([]by
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	c.applyAuth(req)
+	req, err = c.adapted(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
@@ -351,7 +453,11 @@ func (c *cursorClient) runStream(ctx context.Context, agentID, runID, model stri
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	c.applyAuth(req)
+	req, err = c.adapted(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err

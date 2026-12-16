@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // cursorUpstream is a fake Cursor Cloud Agents API: it records every
@@ -27,12 +29,17 @@ type recordedReq struct {
 	Method string
 	Path   string
 	Body   string
+	// Headers of interest recorded per request so the E2E can prove auth
+	// headers and adapter-added headers reach the upstream on every path.
+	Authz      string
+	XCursorKey string
+	XAdapter   string
 }
 
-func (u *cursorUpstream) record(method, path, body string) {
+func (u *cursorUpstream) record(method, path, body, authz, xCursorKey, xAdapter string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.reqs = append(u.reqs, recordedReq{method, path, body})
+	u.reqs = append(u.reqs, recordedReq{method, path, body, authz, xCursorKey, xAdapter})
 }
 
 func (u *cursorUpstream) snapshot() []recordedReq {
@@ -46,9 +53,13 @@ func (u *cursorUpstream) snapshot() []recordedReq {
 func (u *cursorUpstream) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		u.record(r.Method, r.URL.Path, string(body))
+		u.record(r.Method, r.URL.Path, string(body),
+			r.Header.Get("Authorization"), r.Header.Get("X-Cursor-Key"), r.Header.Get("X-Adapter"))
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprint(w, `{"data":[{"id":"composer-2"},{"id":"composer-1"}]}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/agents":
 			u.agentSeq++
 			w.WriteHeader(http.StatusOK)
@@ -493,5 +504,247 @@ func TestCursorProductionPathE2E(t *testing.T) {
 	}
 	if !strings.HasPrefix(followPath, "/v1/agents/agent-1/runs") {
 		t.Errorf("turn 2 follow-up path = %q, want /v1/agents/agent-1/runs via factory", followPath)
+	}
+}
+
+// TestCursorListModelsE2E proves ListModels hits GET /v1/models and returns
+// items[].id (guardian item #1). Neutralise: blank the ListModels body or
+// make /v1/models 404 -> the test fails; restore -> passes.
+func TestCursorListModelsE2E(t *testing.T) {
+	u := &cursorUpstream{}
+	ts := httptest.NewServer(u.handler())
+	defer ts.Close()
+	c, err := NewCursorClient(ts.URL, "sk-test")
+	if err != nil {
+		t.Fatalf("NewCursorClient: %v", err)
+	}
+	ctx := context.Background()
+	models, err := c.ListModels(ctx)
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 2 || models[0] != "composer-2" || models[1] != "composer-1" {
+		t.Errorf("ListModels = %v, want [composer-2 composer-1]", models)
+	}
+	reqs := u.snapshot()
+	var modelCalls int
+	for _, r := range reqs {
+		if r.Method == http.MethodGet && r.Path == "/v1/models" {
+			modelCalls++
+		}
+	}
+	if modelCalls != 1 {
+		t.Errorf("expected exactly one GET /v1/models, got %d", modelCalls)
+	}
+}
+
+// TestCursorAuthHeadersE2E proves authHeaders are forwarded on all three
+// cursor paths (create /v1/agents, follow-up /v1/agents/{id}/runs, stream)
+// and on ListModels (guardian item #2). Neutralise: drop applyAuth from a
+// path -> its request lacks X-Cursor-Key and this test fails; restore -> passes.
+func TestCursorAuthHeadersE2E(t *testing.T) {
+	u := &cursorUpstream{}
+	ts := httptest.NewServer(u.handler())
+	defer ts.Close()
+	c := &cursorClient{
+		baseURL:     strings.TrimRight(ts.URL, "/"),
+		apiKey:      "sk-test",
+		http:        &http.Client{Timeout: 120 * time.Second},
+		authHeaders: map[string]string{"X-Cursor-Key": "token-123"},
+		agents:      map[string]string{},
+		convs:       map[string]*cursorConversation{},
+	}
+	ctx := context.Background()
+
+	// ListModels path.
+	if _, err := c.ListModels(ctx); err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	// Turn 1: create path.
+	if _, err := c.Chat(ctx, ChatRequest{
+		Model:    "composer-2",
+		Messages: []Message{{Role: "user", Content: "create me"}},
+	}); err != nil {
+		t.Fatalf("turn 1 Chat: %v", err)
+	}
+	// Turn 2: follow-up (runs) + stream paths.
+	if _, err := c.ChatStream(ctx, ChatRequest{
+		Model: "composer-2",
+		Messages: []Message{
+			{Role: "user", Content: "create me"},
+			{Role: "assistant", Content: "ok"},
+			{Role: "user", Content: "follow up"},
+		},
+	}, func(string) error { return nil }); err != nil {
+		t.Fatalf("turn 2 ChatStream: %v", err)
+	}
+
+	reqs := u.snapshot()
+	var models, create, runs, stream int
+	for _, r := range reqs {
+		switch {
+		case r.Method == http.MethodGet && r.Path == "/v1/models":
+			models++
+		case r.Method == http.MethodPost && r.Path == "/v1/agents":
+			create++
+		case r.Method == http.MethodPost && strings.HasPrefix(r.Path, "/v1/agents/") && strings.HasSuffix(r.Path, "/runs"):
+			runs++
+		case r.Method == http.MethodGet && strings.HasSuffix(r.Path, "/stream"):
+			stream++
+		}
+		if r.XCursorKey != "token-123" {
+			t.Errorf("%s %s: X-Cursor-Key = %q, want token-123 (authHeaders not forwarded)", r.Method, r.Path, r.XCursorKey)
+		}
+		if r.Method == http.MethodPost && r.Path == "/v1/agents" && strings.Contains(r.Body, "Authorization") {
+			t.Errorf("%s %s: body leaked Authorization header into JSON body: %s", r.Method, r.Path, r.Body)
+		}
+	}
+	if models != 1 || create != 1 || runs != 1 || stream != 2 {
+		t.Errorf("path counts: models=%d create=%d runs=%d stream=%d, want 1 1 1 2", models, create, runs, stream)
+	}
+}
+
+// TestCursorSetHTTPAdapterE2E proves setHTTPAdapter rewrites outgoing
+// requests on every cursor path (guardian item #3). Neutralise: drop the
+// adapted() call from post/runStream -> X-Adapter missing and this test
+// fails; restore -> passes.
+func TestCursorSetHTTPAdapterE2E(t *testing.T) {
+	u := &cursorUpstream{}
+	ts := httptest.NewServer(u.handler())
+	defer ts.Close()
+	c := &cursorClient{
+		baseURL:    strings.TrimRight(ts.URL, "/"),
+		apiKey:     "sk-test",
+		http:       &http.Client{Timeout: 120 * time.Second},
+		providerID: "cursor",
+		httpAdapter: func(ctx context.Context, providerID string, req *http.Request) (*http.Request, error) {
+			if providerID != "cursor" {
+				return nil, errors.New("cursor adapter: wrong provider id")
+			}
+			req.Header.Set("X-Adapter", "applied")
+			return req, nil
+		},
+		agents: map[string]string{},
+		convs:  map[string]*cursorConversation{},
+	}
+	ctx := context.Background()
+	if _, err := c.ListModels(ctx); err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if _, err := c.Chat(ctx, ChatRequest{
+		Model:    "composer-2",
+		Messages: []Message{{Role: "user", Content: "create me"}},
+	}); err != nil {
+		t.Fatalf("turn 1 Chat: %v", err)
+	}
+	if _, err := c.ChatStream(ctx, ChatRequest{
+		Model: "composer-2",
+		Messages: []Message{
+			{Role: "user", Content: "create me"},
+			{Role: "assistant", Content: "ok"},
+			{Role: "user", Content: "follow up"},
+		},
+	}, func(string) error { return nil }); err != nil {
+		t.Fatalf("turn 2 ChatStream: %v", err)
+	}
+	reqs := u.snapshot()
+	var paths int
+	for _, r := range reqs {
+		if r.XAdapter != "applied" {
+			t.Errorf("%s %s: X-Adapter = %q, want applied (adapter not wired)", r.Method, r.Path, r.XAdapter)
+		}
+		if r.Method == http.MethodGet && r.Path == "/v1/models" ||
+			(r.Method == http.MethodPost && (r.Path == "/v1/agents" || strings.HasSuffix(r.Path, "/runs"))) ||
+			(r.Method == http.MethodGet && strings.HasSuffix(r.Path, "/stream")) {
+			paths++
+		}
+	}
+	if paths != 5 {
+		t.Errorf("expected 5 cursor-path requests (models, agents, runs, 2x stream), got %d", paths)
+	}
+}
+
+// TestCursorFailedCreateRecoveryE2E proves a failed agent create does not
+// wedge retries into POST /v1/agents//runs (guardian item #4). The first
+// create fails (upstream 500); a retry of the same turn must re-create the
+// agent (two POST /v1/agents total) and never POST /v1/agents//runs with an
+// empty id. Neutralise: remove the empty-agentID guard -> the retry hits
+// /v1/agents//runs (404 here) and this test fails; restore -> passes.
+func TestCursorFailedCreateRecoveryE2E(t *testing.T) {
+	ctx := context.Background()
+	type failUpstream struct {
+		mu          sync.Mutex
+		createCalls int
+		paths       []string
+	}
+	fu := &failUpstream{}
+	fsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fu.mu.Lock()
+		fu.createCalls++
+		fu.paths = append(fu.paths, r.URL.Path)
+		n := fu.createCalls
+		fu.mu.Unlock()
+		body, _ := io.ReadAll(r.Body)
+		_ = body
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/agents" && n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = fmt.Fprint(w, `{"error":"create failed"}`)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/agents" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprint(w, `{"agent":{"id":"agent-recovered"},"run":{"id":"run-1"}}`)
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/agents/") && strings.HasSuffix(r.URL.Path, "/runs") {
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprint(w, `{"run":{"id":"run-2"}}`)
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "event: result\ndata: {\"runId\":\"run-2\",\"status\":\"FINISHED\",\"text\":\"done\"}\n\n")
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer fsrv.Close()
+
+	fc, err := NewCursorClient(fsrv.URL, "sk-test")
+	if err != nil {
+		t.Fatalf("NewCursorClient: %v", err)
+	}
+
+	// First call: create fails -> error returned, no /runs call.
+	if _, err := fc.Chat(ctx, ChatRequest{
+		Model:    "composer-2",
+		Messages: []Message{{Role: "user", Content: "turn 1"}},
+	}); err == nil {
+		t.Fatal("expected create failure to surface")
+	}
+
+	// Retry the same turn: must re-create the agent (createCalls -> 2) and
+	// then follow up on the recovered agent, never POST /v1/agents//runs.
+	if _, err := fc.Chat(ctx, ChatRequest{
+		Model:    "composer-2",
+		Messages: []Message{{Role: "user", Content: "turn 1"}},
+	}); err != nil {
+		t.Fatalf("retry Chat: %v", err)
+	}
+
+	var createCalls int
+	for _, p := range fu.paths {
+		if p == "/v1/agents" {
+			createCalls++
+		}
+	}
+	if createCalls != 2 {
+		t.Errorf("expected exactly 2 agent creates (failed + recovered), got %d", createCalls)
+	}
+	for _, p := range fu.paths {
+		if p == "/v1/agents//runs" {
+			t.Errorf("retry followed up on an empty agent id: POST %s (wedge not recovered)", p)
+		}
 	}
 }
