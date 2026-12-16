@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -80,8 +82,10 @@ func rotateBodyAtStep(t *testing.T, curSecret, newSecret string, pw string, step
 // at step N+1. Stale is stale — the store rejects it, exactly as it must —
 // so the helper re-mints the codes for the new step and sends the request
 // again. It retries ONLY when the step actually advanced while the request
-// was in flight; every other failure (wrong password, wrong confirm code,
-// save failure) is returned to the caller untouched.
+// was in flight AND the rejection is the stale-code signature (403 with the
+// TOTP code-rejection message). Every other failure — wrong password, wrong
+// confirm code, a 500 save failure, any other non-200 — is returned to the
+// caller untouched, so a real failure is never masked by a retry.
 func postRotate(t *testing.T, srv *Server, body func(step uint64) string, cookie *http.Cookie, adminKey string) *httptest.ResponseRecorder {
 	t.Helper()
 	var cookies []*http.Cookie
@@ -96,18 +100,39 @@ func postRotate(t *testing.T, srv *Server, body func(step uint64) string, cookie
 		if rec.Code == http.StatusOK {
 			return rec
 		}
-		if uint64(time.Now().Unix()/totpInterval) == step {
+		nextStep := uint64(time.Now().Unix() / totpInterval)
+		if nextStep == step {
 			// The step did not advance while the request was in flight:
 			// the failure is genuine, not a stale-code artefact.
 			return rec
 		}
-		// The step advanced mid-request: the codes were stale by the time
-		// the handler validated them. Drop the replay cache (the handler
-		// may have consumed the current code before the confirm code
-		// failed) and retry with codes minted for the new step.
+		// The step advanced, but only a stale-code rejection is
+		// step-boundary. A 500 (save failure) or any other non-200 is a
+		// genuine failure: return it instead of re-sending and hiding it.
+		if !isStaleStepRotateResponse(rec) {
+			return rec
+		}
+		// The step advanced mid-request and the codes were stale by the
+		// time the handler validated them. Drop the replay cache (the
+		// handler may have consumed the current code before the confirm
+		// code failed) and retry with codes minted for the new step.
 		clearUsedCodes(t, srv)
 	}
 	return rec
+}
+
+// isStaleStepRotateResponse reports whether rec is the signature of a TOTP
+// code that was minted for a step that has since passed: the handler
+// answers 403 with one of the code-rejection messages. It deliberately
+// excludes 500s (persistence failures) and every other status, so the
+// retry loop never re-sends a request that failed for a real reason.
+func isStaleStepRotateResponse(rec *httptest.ResponseRecorder) bool {
+	if rec == nil || rec.Code != http.StatusForbidden {
+		return false
+	}
+	body := rec.Body.String()
+	return strings.Contains(body, "invalid TOTP or backup code") ||
+		strings.Contains(body, "invalid confirmation code for new secret")
 }
 
 // ----- TOTP rotate: POST /dashboard/auth/totp/rotate -----
@@ -304,6 +329,19 @@ func TestTotpRotateBiteProof(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("rotate with broken persistence = %d, want 500 (body %q)", rec.Code, rec.Body.String())
 	}
+
+	// The SAME server (not just the restarted one) must still have the old
+	// secret: a 500 must not leave the new secret live in memory. Without
+	// the rollback this assertion fails first.
+	clearUsedCodes(t, srv)
+	if rec := verifyTOTPWithFreshCode(t, srv, adminKey, secret2); rec.Code != http.StatusOK {
+		t.Fatalf("old secret stopped verifying on the same server after a failed rotate: secret2 = %d (body %q) — rollback missing", rec.Code, rec.Body.String())
+	}
+	if rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+		dashJSONBody(t, map[string]string{"code": totpCodeForStep(t, secret3, uint64(time.Now().Unix()/30))}), adminKey, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("new secret was live on the same server after a failed rotate: secret3 = %d (body %q) — rollback missing", rec.Code, rec.Body.String())
+	}
+
 	srv2 := newTestServer(t, &fakeEngine{}, WithConfig(srv.cfg))
 	clearUsedCodes(t, srv2)
 	if rec := verifyTOTPWithFreshCode(t, srv2, adminKey, secret2); rec.Code != http.StatusOK {
@@ -315,13 +353,14 @@ func TestTotpRotateBiteProof(t *testing.T) {
 		t.Fatalf("secret3 persisted despite neutralised save = %d (body %q)", rec.Code, rec.Body.String())
 	}
 
-	// Restore the writable target: rotation from the now-current secret
-	// proceeds for real.
+	// Restore the writable target. After the rolled-back 2->3 rotate the
+	// store's current secret is still secret2, so rotate from it for real
+	// (the old test rotated from secret3, which no longer exists).
 	secret4 := totpNextSecret(t)
 	st.file = orig
 	clearUsedCodes(t, srv)
 	rec = postRotate(t, srv, func(step uint64) string {
-		return rotateBodyAtStep(t, secret3, secret4, pw, step)
+		return rotateBodyAtStep(t, secret2, secret4, pw, step)
 	}, cookie, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rotate after restore = %d, want 200 (body %q)", rec.Code, rec.Body.String())
@@ -331,7 +370,7 @@ func TestTotpRotateBiteProof(t *testing.T) {
 		t.Fatalf("rotated secret does not verify after restore = %d (body %q)", rec.Code, rec.Body.String())
 	}
 	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
-		dashJSONBody(t, map[string]string{"code": totpCodeForStep(t, secret3, uint64(time.Now().Unix()/30))}), adminKey, "")
+		dashJSONBody(t, map[string]string{"code": totpCodeForStep(t, secret2, uint64(time.Now().Unix()/30))}), adminKey, "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("previous secret still verifies after rotate = %d (body %q)", rec.Code, rec.Body.String())
 	}
@@ -700,4 +739,328 @@ func TestTotpRotateAndRevokeAudit(t *testing.T) {
 	if !revokeSeen {
 		t.Fatalf("audit log has no passkey_revoke ok entry; log was %q", log)
 	}
+}
+
+// ----- save-failure rollback probes -----
+
+// TestTotpRotateSaveFailureRollbackProbe is the executable proof for
+// persist-first-with-rollback in TOTP Rotate. It injects a 500 on save
+// (the production persistence target is repointed at a directory that
+// does not exist, which fails on both OSes), then asserts:
+//
+//  1. the SAME server still verifies the old secret and rejects the new
+//     one — a 500 must not leave the new secret live in memory;
+//  2. the 500 was audited as a refused totp_rotate;
+//  3. after a restart the on-disk state is still the old secret and the
+//     new one is absent.
+//
+// Removing the rollback in totpStore.Rotate makes assertion (1) fail.
+func TestTotpRotateSaveFailureRollbackProbe(t *testing.T) {
+	dataDir := t.TempDir()
+	srv, adminKey, _ := newDashAuthServer(t, dataDir)
+	pw := dashJWTTestPassword
+	dashSetupPassword(t, srv, adminKey, pw)
+
+	secret1, _ := enableTOTP(t, srv)
+	clearUsedCodes(t, srv)
+	cookie := totpSessionCookie(t, srv, adminKey, pw, secret1)
+
+	// Establish secret2 as the current secret, for real.
+	secret2 := totpNextSecret(t)
+	clearUsedCodes(t, srv)
+	if rec := postRotate(t, srv, func(step uint64) string {
+		return rotateBodyAtStep(t, secret1, secret2, pw, step)
+	}, cookie, ""); rec.Code != http.StatusOK {
+		t.Fatalf("rotate 1->2 = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// Inject the save failure on the live server.
+	st, err := srv.totpStoreFor()
+	if err != nil {
+		t.Fatalf("totpStoreFor: %v", err)
+	}
+	breakTotpSave(t, st)
+
+	secret3 := totpNextSecret(t)
+	clearUsedCodes(t, srv)
+	rec := postRotate(t, srv, func(step uint64) string {
+		return rotateBodyAtStep(t, secret2, secret3, pw, step)
+	}, cookie, "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("rotate 2->3 with broken persistence = %d, want 500 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// (a) Same server, before any restart: the old secret must still
+	// verify and the new one must not.
+	clearUsedCodes(t, srv)
+	if rec := verifyTOTPWithFreshCode(t, srv, adminKey, secret2); rec.Code != http.StatusOK {
+		t.Fatalf("PROBE: old secret2 does not verify on the same server after a failed rotate: %d (body %q)", rec.Code, rec.Body.String())
+	}
+	if rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/verify",
+		dashJSONBody(t, map[string]string{"code": totpCodeForStep(t, secret3, uint64(time.Now().Unix()/30))}), adminKey, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("PROBE: new secret3 is live on the same server after a failed rotate: %d (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// (b) The 500 is an audited refusal.
+	assertRotateRefusalAudited(t, dataDir, http.StatusInternalServerError, "could not rotate TOTP secret")
+
+	// (c) Restart: the on-disk state is still secret2; secret3 is absent.
+	srv2 := newTestServer(t, &fakeEngine{}, WithConfig(srv.cfg))
+	clearUsedCodes(t, srv2)
+	if rec := verifyTOTPWithFreshCode(t, srv2, adminKey, secret2); rec.Code != http.StatusOK {
+		t.Fatalf("PROBE: after restart old secret2 does not verify: %d (body %q)", rec.Code, rec.Body.String())
+	}
+	if rec := dashReq(t, srv2, http.MethodPost, "/dashboard/auth/totp/verify",
+		dashJSONBody(t, map[string]string{"code": totpCodeForStep(t, secret3, uint64(time.Now().Unix()/30))}), adminKey, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("PROBE: after restart new secret3 is live: %d (body %q)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestPasskeyRevokeSaveFailureRollbackProbe is the executable proof for
+// persist-first-with-rollback in passkey DeleteCredential. It injects a
+// 500 on save, then asserts the revoked credential is still present and
+// still listed for authentication on the same server and after a restart.
+// Removing the rollback in passkeyStore.DeleteCredential makes these
+// assertions fail.
+func TestPasskeyRevokeSaveFailureRollbackProbe(t *testing.T) {
+	srv, adminKey, _ := newPasskeyTestServer(t, passkeyModeOn)
+	pw := dashJWTTestPassword
+	dashSetupPassword(t, srv, adminKey, pw)
+
+	bobID := pkCredentialID(mustRegisterCredential(t, srv, "bob", adminKey))
+	st, err := srv.getPasskeyStore()
+	if err != nil {
+		t.Fatalf("getPasskeyStore: %v", err)
+	}
+
+	// Inject the save failure, then attempt a real revocation.
+	breakPasskeySave(t, st)
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/passkey/revoke",
+		dashJSONBody(t, map[string]string{"credential_id": bobID}), adminKey, "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("revoke with broken persistence = %d, want 500 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// (a) Same server: the credential is still there and still
+	// authenticatable.
+	if _, ok := st.GetCredential(bobID); !ok {
+		t.Fatal("PROBE: bob's credential disappeared from memory after a failed revoke (rollback missing)")
+	}
+	if _, _, allow := pkAuthBegin(t, srv, "bob", adminKey); !credentialListed(allow, bobID) {
+		t.Fatal("PROBE: bob's credential missing from authenticate/begin on the same server after a failed revoke (rollback missing)")
+	}
+
+	// (b) Restart: still on disk.
+	srv2 := newTestServer(t, &fakeEngine{}, WithConfig(srv.cfg))
+	st2, err := srv2.getPasskeyStore()
+	if err != nil {
+		t.Fatalf("getPasskeyStore: %v", err)
+	}
+	if _, ok := st2.GetCredential(bobID); !ok {
+		t.Fatal("PROBE: bob's credential disappeared from disk after a failed revoke (rollback missing)")
+	}
+	if _, _, allow := pkAuthBegin(t, srv2, "bob", adminKey); !credentialListed(allow, bobID) {
+		t.Fatal("PROBE: bob's credential missing from authenticate/begin after restart (rollback missing)")
+	}
+
+	// Persistence is writable again on the fresh server: revoke for real.
+	rec = dashReq(t, srv2, http.MethodPost, "/dashboard/auth/passkey/revoke",
+		dashJSONBody(t, map[string]string{"credential_id": bobID}), adminKey, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke with writable persistence = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if _, ok := st2.GetCredential(bobID); ok {
+		t.Fatal("bob's credential still present after a successful revoke")
+	}
+}
+
+// credentialListed reports whether id appears in an authenticate/begin
+// allow-list.
+func credentialListed(allow []map[string]any, id string) bool {
+	for _, desc := range allow {
+		if desc["id"] == id {
+			return true
+		}
+	}
+	return false
+}
+
+// assertRotateRefusalAudited checks the login audit log contains a
+// refused totp_rotate entry with the given status and detail substring.
+func assertRotateRefusalAudited(t *testing.T, dataDir string, status int, detailSubstr string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dataDir, dashLoginAuditFile))
+	if err != nil {
+		t.Fatalf("read login audit: %v", err)
+	}
+	want := fmt.Sprintf(`"status":%d`, status)
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, `"event":"totp_rotate"`) &&
+			strings.Contains(line, `"result":"failure"`) &&
+			strings.Contains(line, want) &&
+			strings.Contains(line, detailSubstr) {
+			return
+		}
+	}
+	t.Fatalf("no refused totp_rotate audit entry (status %d, %q); log was:\n%s", status, detailSubstr, raw)
+}
+
+// TestTotpRotateRefusalsAreAudited writes an audit entry on every refused
+// rotate path: 401 no credential, 400 missing new_secret, 403 bad
+// password, 403 missing current code, 403 wrong current code, and 403
+// invalid confirmation code.
+func TestTotpRotateRefusalsAreAudited(t *testing.T) {
+	srv, adminKey, dataDir := newPasskeyTestServer(t, passkeyModeOn)
+	pw := dashJWTTestPassword
+	dashSetupPassword(t, srv, adminKey, pw)
+
+	secret1, _ := enableTOTP(t, srv)
+	clearUsedCodes(t, srv)
+	cookie := totpSessionCookie(t, srv, adminKey, pw, secret1)
+
+	// Establish secret2 as current, for real.
+	secret2 := totpNextSecret(t)
+	clearUsedCodes(t, srv)
+	if rec := postRotate(t, srv, func(step uint64) string {
+		return rotateBodyAtStep(t, secret1, secret2, pw, step)
+	}, cookie, ""); rec.Code != http.StatusOK {
+		t.Fatalf("rotate 1->2 = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	step := uint64(time.Now().Unix() / totpInterval)
+	bodyWith := func(newSecret, password, totpCode, confirmCode string) string {
+		return dashJSONBody(t, map[string]string{
+			"new_secret":   newSecret,
+			"password":     password,
+			"totp_code":    totpCode,
+			"confirm_code": confirmCode,
+		})
+	}
+
+	// 401: no credential at all.
+	rec := dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
+		bodyWith(secret2, "", "", ""), "", "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("rotate with no credential = %d, want 401 (body %q)", rec.Code, rec.Body.String())
+	}
+	assertRotateRefusalAudited(t, dataDir, http.StatusUnauthorized, "authentication required")
+
+	// 400: admin key but no new_secret.
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
+		dashJSONBody(t, map[string]string{"password": pw, "totp_code": "123456", "confirm_code": "654321"}), adminKey, "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("rotate without new_secret = %d, want 400 (body %q)", rec.Code, rec.Body.String())
+	}
+	assertRotateRefusalAudited(t, dataDir, http.StatusBadRequest, "new_secret is required")
+
+	// 403: admin key with an invalid confirmation code.
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
+		bodyWith(secret2, "", "", "000000"), adminKey, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("rotate with invalid confirm code = %d, want 403 (body %q)", rec.Code, rec.Body.String())
+	}
+	assertRotateRefusalAudited(t, dataDir, http.StatusForbidden, "invalid confirmation code for new secret")
+
+	// 403: session with a wrong password (codes are irrelevant here).
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
+		bodyWith(secret2, "wrong-password", totpCodeForStep(t, secret2, step), totpCodeForStep(t, secret2, step)), "", "", cookie)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("rotate with wrong password = %d, want 403 (body %q)", rec.Code, rec.Body.String())
+	}
+	assertRotateRefusalAudited(t, dataDir, http.StatusForbidden, "current password is required")
+
+	// 403: session with a valid password but no current TOTP/backup code.
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
+		bodyWith(secret2, pw, "", totpCodeForStep(t, secret2, step)), "", "", cookie)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("rotate without current code = %d, want 403 (body %q)", rec.Code, rec.Body.String())
+	}
+	assertRotateRefusalAudited(t, dataDir, http.StatusForbidden, "TOTP code or backup code is required")
+
+	// 403: session with a valid password but a current code from a
+	// different (inactive) secret.
+	wrongSecret := totpNextSecret(t)
+	rec = dashReq(t, srv, http.MethodPost, "/dashboard/auth/totp/rotate",
+		bodyWith(secret2, pw, totpCodeForStep(t, wrongSecret, step), totpCodeForStep(t, secret2, step)), "", "", cookie)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("rotate with wrong current code = %d, want 403 (body %q)", rec.Code, rec.Body.String())
+	}
+	assertRotateRefusalAudited(t, dataDir, http.StatusForbidden, "invalid TOTP or backup code")
+}
+
+// TestTotpLoadVersion0Migrates proves a persisted version-0 TOTP state is
+// migrated on load instead of being discarded: after rewriting the sealed
+// state at version 0 and restarting, the enrolled secret still verifies
+// and the migrated state is persisted at version 1.
+func TestTotpLoadVersion0Migrates(t *testing.T) {
+	dir := t.TempDir()
+	srv, adminKey, _ := newDashAuthServer(t, dir)
+	pw := dashJWTTestPassword
+	dashSetupPassword(t, srv, adminKey, pw)
+	secret1, _ := enableTOTP(t, srv)
+
+	st, err := srv.totpStoreFor()
+	if err != nil {
+		t.Fatalf("totpStoreFor: %v", err)
+	}
+	if st.vault == nil {
+		t.Fatal("test server has no vault; cannot write a sealed legacy state")
+	}
+	path := filepath.Join(dir, totpAuthFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read TOTP state: %v", err)
+	}
+	plain, err := st.vault.Unseal(string(raw))
+	if err != nil {
+		t.Fatalf("unseal TOTP state: %v", err)
+	}
+	var legacy totpState
+	if err := json.Unmarshal(plain, &legacy); err != nil {
+		t.Fatalf("unmarshal TOTP state: %v", err)
+	}
+	legacy.Version = 0
+	sealed, err := st.vault.Seal(mustJSON(t, legacy))
+	if err != nil {
+		t.Fatalf("re-seal legacy state: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(sealed), 0o600); err != nil {
+		t.Fatalf("write legacy TOTP state: %v", err)
+	}
+
+	// Restart: the version-0 state must be migrated, not discarded.
+	srv2 := newTestServer(t, &fakeEngine{}, WithConfig(srv.cfg))
+	clearUsedCodes(t, srv2)
+	if rec := verifyTOTPWithFreshCode(t, srv2, adminKey, secret1); rec.Code != http.StatusOK {
+		t.Fatalf("version-0 TOTP state was discarded on load: secret1 = %d (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// The migration is persisted at v1, so the next load is a normal v1
+	// load and the secret still works.
+	raw2, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read migrated TOTP state: %v", err)
+	}
+	plain2, err := st.vault.Unseal(string(raw2))
+	if err != nil {
+		t.Fatalf("unseal migrated TOTP state: %v", err)
+	}
+	if !strings.Contains(string(plain2), `"version":1`) {
+		t.Fatalf("migrated TOTP state was not persisted at version 1: %s", plain2)
+	}
+	srv3 := newTestServer(t, &fakeEngine{}, WithConfig(srv.cfg))
+	clearUsedCodes(t, srv3)
+	if rec := verifyTOTPWithFreshCode(t, srv3, adminKey, secret1); rec.Code != http.StatusOK {
+		t.Fatalf("secret1 does not verify after the migration was persisted: %d (body %q)", rec.Code, rec.Body.String())
+	}
+}
+
+// mustJSON marshals v or fails the test.
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return raw
 }
