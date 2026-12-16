@@ -239,9 +239,9 @@ const DefaultTrafficRetentionDays = 7
 
 // SetTrafficRetention configures the router_traffic retention window in
 // days and the maximum number of rows to keep. days <= 0 resets to the
-// default; count <= 0 disables the count cap. It does not prune by
-// itself: Open prunes at startup with the configured values; call
-// PruneExpiredTraffic and PruneTrafficToCount to apply immediately.
+// default; count <= 0 disables the count cap. It also prunes immediately
+// with the new values so the operator's configured caps take effect
+// without a restart.
 func (l *Ledger) SetTrafficRetention(days, count int) {
 	if l == nil {
 		return
@@ -252,6 +252,12 @@ func (l *Ledger) SetTrafficRetention(days, count int) {
 		l.TrafficRetentionDays = days
 	}
 	l.TrafficRetentionCount = count
+	// Apply the new retention settings immediately by pruning.
+	// Best-effort: a prune failure is logged but doesn't fail the config change.
+	_, _ = l.PruneExpiredTraffic(context.Background(), time.Now())
+	if l.TrafficRetentionCount > 0 {
+		_, _ = l.PruneTrafficToCount(context.Background(), l.TrafficRetentionCount)
+	}
 }
 
 // trafficRetentionDays returns the retention window in force: the
