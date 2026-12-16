@@ -72,10 +72,18 @@ func (l *Ledger) ListLogExportDestinations(ctx context.Context) ([]LogExportDest
 }
 
 // DeleteLogExportDestination removes one destination by id.
+// Returns sql.ErrNoRows if the destination does not exist.
 func (l *Ledger) DeleteLogExportDestination(ctx context.Context, id string) error {
-	_, err := l.db.ExecContext(ctx, `DELETE FROM log_export_destinations WHERE id = ?`, id)
+	res, err := l.db.ExecContext(ctx, `DELETE FROM log_export_destinations WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("ledger: delete log export destination: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("ledger: delete log export destination: %w", err)
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
 	}
 	return nil
 }

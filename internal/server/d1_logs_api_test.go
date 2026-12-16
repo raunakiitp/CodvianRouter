@@ -246,10 +246,10 @@ func TestD1LogsDestinationsUnknown(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("patch unknown: status = %d, want 404: %s", rec.Code, rec.Body.String())
 	}
-	// DELETE of an unknown id is a no-op 200 (no row existed to remove).
+	// DELETE of an unknown id returns 404 (not found).
 	rec = d1lgCall(t, srv, http.MethodDelete, "/api/logs/destinations/no-such-dest-xyz", "", "test-key-123")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("delete unknown: status = %d, want 200: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("delete unknown: status = %d, want 404: %s", rec.Code, rec.Body.String())
 	}
 }
 

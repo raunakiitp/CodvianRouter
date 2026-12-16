@@ -268,7 +268,7 @@ func (s *Server) handleLogsDestinationsCreate(w http.ResponseWriter, r *http.Req
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	if err := s.ledger.SetLogExportDestination(r.Context(), d); err != nil {
-		writeError(w, http.StatusConflict, "destination "+id+" already exists")
+		writeServerError(w, http.StatusInternalServerError, "could not save log export destination")
 		return
 	}
 	// Return the raw secret exactly once.
@@ -319,7 +319,11 @@ func (s *Server) handleLogsDestinationByID(w http.ResponseWriter, r *http.Reques
 		s.handleLogsDestinationPatch(w, r, id)
 	case http.MethodDelete:
 		if err := s.ledger.DeleteLogExportDestination(r.Context(), id); err != nil {
-			writeError(w, http.StatusInternalServerError, "could not delete log export destination")
+			if errors.Is(err, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "destination not found: "+id)
+				return
+			}
+			writeServerError(w, http.StatusInternalServerError, "could not delete log export destination")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

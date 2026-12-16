@@ -106,7 +106,8 @@ type GatewayKey struct {
 	// Leased is the exclusive-lease flag (Lane D1): a leased key can
 	// only be used by its lessee; other keys in the same key pool are
 	// refused while the lease is held. Cleared by POST /admin/keys/{id}
-	// (enable) or on lease expiry.
+	// (enable). Leases do not expire automatically; they must be
+	// explicitly released by an operator.
 	Leased bool `json:"leased,omitempty"`
 	// AllowUsageCommand gates GET /api/usage/om-usage (M5.7,
 	// the sector-typical allowUsageCommand): the terminal-friendly

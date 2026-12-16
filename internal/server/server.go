@@ -6925,6 +6925,21 @@ func (s *Server) handleWebSocketChat(w http.ResponseWriter, r *http.Request) {
 	if reservationID != "" {
 		defer s.settleReservation(reservationID)
 	}
+	// Pool gates (quota pools, key pools, quota schedules, internal budgets)
+	// Must run BEFORE the WebSocket upgrade so refusals carry HTTP status.
+	// Mirrors handleChatCompletions gate order.
+	if refused := s.checkQuotaPools(w, r); refused {
+		return
+	}
+	if refused := s.checkKeyPools(w, r); refused {
+		return
+	}
+	if refused := s.checkQuotaSchedules(w, r); refused {
+		return
+	}
+	if refused := s.checkInternalBudgets(w, r, req.Model); refused {
+		return
+	}
 	// Upgrade connection
 	up := s.wsUpgrader()
 	conn, err := up.Upgrade(w, r, nil)

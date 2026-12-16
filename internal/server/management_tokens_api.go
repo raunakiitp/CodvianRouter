@@ -18,6 +18,13 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/ledger"
 )
 
+// defaultMTBudgetUSD is the default rolling 5-hour spend cap for management
+// tokens on data-plane routes. Management tokens are primarily for admin
+// access; if they are used on data-plane (chat, embeddings, etc.) they must
+// be spend-capped. The default is conservative ($10 / 5h) and can be
+// overridden via POST /dashboard/key-budgets for the "mt:<id>" key ID.
+const defaultMTBudgetUSD = 10.0
+
 // handleAPIManagementTokens serves GET /admin/management-tokens (list, 200)
 // and POST /admin/management-tokens (create, 201).
 func (s *Server) handleAPIManagementTokens(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +99,22 @@ func (s *Server) handleAPIManagementTokensCreate(w http.ResponseWriter, r *http.
 		writeServerError(w, http.StatusInternalServerError, "could not save management token")
 		return
 	}
+	// Create a default spend budget for this management token so it is
+	// capped on data-plane routes (chat, embeddings, images, etc.). The
+	// budget key is "mt:" + token ID, matching the KeyID assigned in
+	// resolvePrincipal. This default can be overridden via the key-budgets
+	// API using that key ID.
+	mtBudgetKey := "mt:" + tokID
+	if err := s.ledger.SetKeyBudgetConfig(r.Context(), ledger.KeyBudget{
+		KeyID:          mtBudgetKey,
+		LimitUSD:       defaultMTBudgetUSD,
+		UnpricedPolicy: ledger.UnpricedFailClosed,
+	}); err != nil {
+		// Non-fatal: log but don't fail the token creation. The token
+		// will be uncapped on data-plane (same as before this fix) but
+		// the admin can set a budget manually.
+		s.logger.Printf("management token: failed to create default budget for %s: %v", mtBudgetKey, err)
+	}
 	// Return the raw token exactly once.
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id":         tok.ID,
@@ -145,6 +168,9 @@ func (s *Server) handleAPIManagementTokenDelete(w http.ResponseWriter, r *http.R
 		writeServerError(w, http.StatusInternalServerError, "could not delete management token")
 		return
 	}
+	// Also delete the associated budget row (key ID is "mt:" + token ID)
+	mtBudgetKey := "mt:" + id
+	_ = s.ledger.DeleteKeyBudget(r.Context(), mtBudgetKey)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
