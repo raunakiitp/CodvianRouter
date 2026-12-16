@@ -11,7 +11,7 @@ package quota
 // route their own client ships):
 //
 //	moonshot      GET https://api.moonshot.ai/v1/users/me/balance
-//	novita        GET https://api.novita.ai/v3/user/balance
+//	novita        GET https://api.novita.ai/openapi/v1/billing/balance/detail
 //	deepinfra     GET https://api.deepinfra.com/payment/checklist
 //	stepfun       GET https://api.stepfun.com/v1/accounts
 //	zai           GET https://api.z.ai/api/monitor/usage/quota/limit
@@ -69,6 +69,13 @@ func (d *decimal) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// parseDecimalString parses a decimal published as a string (several
+// providers publish balances that way). A malformed value is an
+// error, never a zero.
+func parseDecimalString(raw string) (float64, error) {
+	return strconv.ParseFloat(strings.TrimSpace(raw), 64)
+}
+
 // balanceReading builds a spendable-credit reading. A balance carries
 // no provider-published limit, so its fraction stays unknown.
 func balanceReading(amount float64, unit Unit) Reading {
@@ -117,10 +124,11 @@ func liveSpecs() map[string]Spec {
 		},
 		"novita": {
 			Provider: "novita",
-			URL:      "https://api.novita.ai/v3/user/balance",
+			URL:      "https://api.novita.ai/openapi/v1/billing/balance/detail",
 			Header:   "Authorization", Prefix: "Bearer ",
 			TTL: BalanceTTL, StaleTTL: BalanceStaleTTL,
-			Parse: parseNovitaBalance,
+			Parse:  parseNovitaBalance,
+			DocURL: "https://docs.novita.ai/api-reference/basic-get-user-balance",
 		},
 		"deepinfra": {
 			Provider: "deepinfra",

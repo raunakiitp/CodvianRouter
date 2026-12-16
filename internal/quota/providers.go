@@ -43,6 +43,13 @@ type Spec struct {
 	// remainder of a window as carrying into the next one. Only then
 	// does the cache redeem a banked remainder into the new window.
 	Rollover bool
+	// DocURL is the provider's OWN documentation page that states the
+	// usage / quota / balance endpoint this spec reads. It is the
+	// citation a fetcher is allowed to exist on: a provider with no
+	// documented endpoint has no fetcher. It is set for every spec
+	// added by the quota-breadth rule; the earlier specs predate the
+	// field and are being backfilled.
+	DocURL string
 }
 
 // The shipped TTLs. A quota reading is only a routing hint, so the
@@ -124,6 +131,13 @@ func Specs() map[string]Spec {
 	for id, spec := range liveSpecs() {
 		specs[id] = spec
 	}
+	// The second breadth wave: the providers whose OWN documentation
+	// states a usage / quota / balance endpoint (see
+	// providers_live_breadth.go). Every one of those specs carries
+	// the documentation URL it is enabled on.
+	for id, spec := range liveBreadthSpecs() {
+		specs[id] = spec
+	}
 	return specs
 }
 
@@ -152,7 +166,16 @@ func (f *httpFetcher) Provider() string { return f.provider }
 // A transport error, a non-200 status or an unreadable body is an
 // ERROR, never a reading with a zero quota: a failed check must not
 // look like an exhausted allowance.
+//
+// If the spec requires a credential (Header != "") but no apiKey is
+// configured, the fetch fails closed immediately — we never make an
+// anonymous request to a credential-requiring endpoint, because its
+// response could be a public/default figure that would be misattributed
+// as the operator's quota.
 func (f *httpFetcher) Fetch(ctx context.Context) (Reading, error) {
+	if f.header != "" && f.apiKey == "" {
+		return Reading{}, fmt.Errorf("quota: %s: no credential configured for the documented usage endpoint (spec requires %s header)", f.provider, f.header)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
 	if err != nil {
 		return Reading{}, fmt.Errorf("quota: %s: build request for %s: %w", f.provider, f.url, err)
@@ -204,6 +227,35 @@ func NewFetcher(providerID, baseURL, apiKey string, client *http.Client) Fetcher
 		if endpoint == "" {
 			return nil
 		}
+	}
+	return &httpFetcher{
+		provider: spec.Provider,
+		url:      endpoint,
+		header:   spec.Header,
+		prefix:   spec.Prefix,
+		apiKey:   apiKey,
+		spec:     spec,
+		client:   client,
+	}
+}
+
+// NewFetcherAt builds the live quota fetcher for one provider but
+// pins the ENDPOINT to the given URL, keeping the shipped auth
+// header, parser, TTLs and source.
+//
+// It exists for the end-to-end quota tests: they run the REAL
+// shipped parser against a local server instead of the provider's
+// published host, so the test never depends on the network. The
+// endpoint a provider is actually read from is fixed by its spec
+// (NewFetcher); this constructor never changes what production
+// reads.
+func NewFetcherAt(providerID, endpoint, apiKey string, client *http.Client) Fetcher {
+	spec, ok := SpecFor(providerID)
+	if !ok {
+		return nil
+	}
+	if strings.TrimSpace(endpoint) == "" {
+		return nil
 	}
 	return &httpFetcher{
 		provider: spec.Provider,

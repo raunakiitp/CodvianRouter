@@ -79,8 +79,8 @@ func AgentCardHandler(skills []a2a.SkillDescriptor, baseURL, version string) htt
 			Description:        "Local-first LLM router with an Agent-to-Agent task interface for routing requests across configured providers.",
 			URL:                baseURL + "/a2a",
 			Version:            version,
-			DefaultInputModes:  []string{"text"},
-			DefaultOutputModes: []string{"text"},
+			DefaultInputModes:  agentCardDefaultInputModes,
+			DefaultOutputModes: agentCardDefaultOutputModes,
 			Capabilities: agentCardCapabilities{
 				Streaming:         true,
 				PushNotifications: false,

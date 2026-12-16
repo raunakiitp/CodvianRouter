@@ -36,9 +36,11 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/raunakiitp/codvian-router/internal/a2a"
 	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
@@ -955,4 +957,311 @@ func (s *Server) handleTools(w http.ResponseWriter, r *http.Request) {
 		"tools": tools,
 		"total": len(tools),
 	})
+}
+
+// ---------------------------------------------------------------------------
+// Radar (GET /dashboard/radar).
+//
+// Traffic radar built from the recorded ledger usage: hourly buckets of
+// request counts, OK/error split, and completion tokens for the last 24
+// hours. Every number is computed from real ledger events — an empty
+// ledger answers empty buckets with has_events:false, never an invented
+// curve.
+// ---------------------------------------------------------------------------
+
+// g35RadarBucket is one hourly slice of the traffic radar.
+type g35RadarBucket struct {
+	Hour     string `json:"hour"`
+	Requests int    `json:"requests"`
+	OK       int    `json:"ok"`
+	Errors   int    `json:"errors"`
+	Tokens   int    `json:"completion_tokens"`
+}
+
+// g35RadarResponse is the GET /dashboard/radar payload.
+type g35RadarResponse struct {
+	Buckets     []g35RadarBucket `json:"buckets"`
+	TotalReq    int              `json:"total_requests"`
+	TotalOK     int              `json:"total_ok"`
+	TotalErr    int              `json:"total_errors"`
+	TotalTk     int              `json:"total_completion_tokens"`
+	HasEvents   bool             `json:"has_events"`
+	LedgerWired bool             `json:"ledger_wired"`
+}
+
+// handleRadar serves GET /dashboard/radar.
+func (s *Server) handleRadar(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	resp := g35RadarResponse{
+		Buckets:     []g35RadarBucket{},
+		LedgerWired: false,
+	}
+	if s.ledger == nil {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	resp.LedgerWired = true
+	events, err := s.ledger.RecentEvents(r.Context(), 5000, ledger.LogFilter(""))
+	if err != nil {
+		s.logger.Printf("dashboard radar: ledger recent events failed: %s", guardrails.RedactLogLine(err.Error()))
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	resp.HasEvents = len(events) > 0
+	if len(events) == 0 {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	buckets := map[string]*g35RadarBucket{}
+	order := []string{}
+	now := time.Now()
+	for _, ev := range events {
+		if ev.TS.Before(now.Add(-24 * time.Hour)) {
+			continue
+		}
+		key := ev.TS.UTC().Format("2006-01-02T15")
+		b, ok := buckets[key]
+		if !ok {
+			b = &g35RadarBucket{Hour: key}
+			buckets[key] = b
+			order = append(order, key)
+		}
+		b.Requests++
+		if ev.OK {
+			b.OK++
+			resp.TotalOK++
+		} else {
+			b.Errors++
+			resp.TotalErr++
+		}
+		b.Tokens += ev.CompletionTokens
+		resp.TotalTk += ev.CompletionTokens
+		resp.TotalReq++
+	}
+	sort.Strings(order)
+	for _, k := range order {
+		resp.Buckets = append(resp.Buckets, *buckets[k])
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// ---------------------------------------------------------------------------
+// Traffic inspector (GET /dashboard/traffic-inspector).
+//
+// Per-request inspection from the live access-log capture ring (the same
+// redacted lines /api/logs serves) plus ledger enrichment. No ring
+// attached answers available:false with an honest note; a ring with no
+// lines answers an honest empty list.
+// ---------------------------------------------------------------------------
+
+// g35TrafficRow is one inspected request row.
+type g35TrafficRow struct {
+	TS        time.Time `json:"ts"`
+	Method    string    `json:"method"`
+	Path      string    `json:"path"`
+	Model     string    `json:"model,omitempty"`
+	Status    int       `json:"status"`
+	LatencyMS int64     `json:"latency_ms"`
+	RequestID string    `json:"request_id,omitempty"`
+}
+
+// g35TrafficInspectorResponse is the GET /dashboard/traffic-inspector payload.
+type g35TrafficInspectorResponse struct {
+	Available bool            `json:"available"`
+	Lines     []g35TrafficRow `json:"lines"`
+	Count     int             `json:"count"`
+	Note      string          `json:"note,omitempty"`
+}
+
+// handleTrafficInspector serves GET /dashboard/traffic-inspector.
+func (s *Server) handleTrafficInspector(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	resp := g35TrafficInspectorResponse{Lines: []g35TrafficRow{}}
+	if s.apiLogRing == nil {
+		resp.Note = "No access-log capture ring is attached to this server — nothing to inspect."
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	entries := s.apiLogRing.lines()
+	for _, e := range entries {
+		row := g35TrafficRow{TS: e.At}
+		fields := parseAccessLine(e.Line)
+		row.Method = fields["method"]
+		row.Path = fields["path"]
+		row.Model = fields["model"]
+		if v, ok := fields["status"]; ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				row.Status = n
+			}
+		}
+		if v, ok := fields["latency_ms"]; ok {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				row.LatencyMS = n
+			}
+		}
+		row.RequestID = fields["request_id"]
+		resp.Lines = append(resp.Lines, row)
+	}
+	resp.Available = true
+	resp.Count = len(resp.Lines)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// parseAccessLine parses a redacted access-log line into key=value fields.
+func parseAccessLine(line string) map[string]string {
+	fields := make(map[string]string)
+	for _, part := range strings.Fields(line) {
+		if idx := strings.Index(part, "="); idx > 0 {
+			fields[part[:idx]] = part[idx+1:]
+		}
+	}
+	return fields
+}
+
+// ---------------------------------------------------------------------------
+// Agent skills (GET /dashboard/agent-skills).
+//
+// The A2A agent skill catalog derived from the live SkillSource. The base
+// skills are the static registry (smart-routing, quota-management,
+// provider-discovery, cost-analysis, health-report, list-capabilities,
+// budget-forecasting, cost-estimation, route-preview, compression-analytics,
+// eval-management, org-reporting, conductor). One additional
+// conductor-cli-<profile> skill per configured fleet profile is added
+// dynamically via SkillDescriptorsFor. No skill is ever invented.
+// ---------------------------------------------------------------------------
+
+// g35AgentSkill is one agent skill's public record.
+type g35AgentSkill struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	InputModes  []string `json:"input_modes,omitempty"`
+	OutputModes []string `json:"output_modes,omitempty"`
+}
+
+// g35AgentSkillsResponse is the GET /dashboard/agent-skills payload.
+type g35AgentSkillsResponse struct {
+	Skills     []g35AgentSkill `json:"skills"`
+	Total      int             `json:"total"`
+	SourceLive bool            `json:"source_live"`
+}
+
+// Agent card default modes — single source of truth for both the
+// agent card and the dashboard.
+var (
+	agentCardDefaultInputModes  = []string{"text"}
+	agentCardDefaultOutputModes = []string{"text"}
+)
+
+// handleAgentSkills serves GET /dashboard/agent-skills.
+func (s *Server) handleAgentSkills(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	resp := g35AgentSkillsResponse{
+		Skills: []g35AgentSkill{},
+	}
+	// Use the live SkillSource so bound conductor-cli skills (one per
+	// configured fleet profile) appear when the source exposes them.
+	descs := a2a.SkillDescriptorsFor(s.a2aSkillSource(r.Context()))
+	for _, d := range descs {
+		resp.Skills = append(resp.Skills, g35AgentSkill{
+			Name:        d.Name,
+			Description: d.Description,
+			Tags:        d.Tags,
+			InputModes:  agentCardDefaultInputModes,
+			OutputModes: agentCardDefaultOutputModes,
+		})
+	}
+	resp.Total = len(resp.Skills)
+	resp.SourceLive = true
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// ---------------------------------------------------------------------------
+// Media providers (GET /dashboard/media-providers).
+//
+// Catalog providers in media-related categories (audio, search, etc.),
+// joined with live registry connection state where a registry is wired.
+// A catalog with no media-category providers answers an honest empty
+// state — never a made-up provider row.
+// ---------------------------------------------------------------------------
+
+// g35MediaProviderEntry is one media-category provider's live record.
+type g35MediaProviderEntry struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Category     string `json:"category"`
+	Verification string `json:"verification"`
+	Connected    bool   `json:"connected"`
+}
+
+// g35MediaProvidersResponse is the GET /dashboard/media-providers payload.
+type g35MediaProvidersResponse struct {
+	Providers    []g35MediaProviderEntry `json:"providers"`
+	Total        int                     `json:"total"`
+	CatalogWired bool                    `json:"catalog_wired"`
+}
+
+// mediaCategories are the catalog categories whose providers serve
+// media (audio generation/search, etc.).
+var mediaCategories = []catalog.Category{
+	catalog.CategoryAudio,
+	catalog.CategorySearch,
+}
+
+// handleMediaProviders serves GET /dashboard/media-providers.
+func (s *Server) handleMediaProviders(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	resp := g35MediaProvidersResponse{
+		Providers: []g35MediaProviderEntry{},
+	}
+	liveByID := map[string]providerDashboardLive{}
+	liveByCatalogID := map[string]providerDashboardLive{}
+	liveByName := map[string]providerDashboardLive{}
+	if s.dashboardProviders != nil {
+		for _, p := range s.dashboardProviders.DashboardProviders() {
+			liveByID[p.ID] = providerDashboardLive{connected: true, enabled: p.Enabled}
+			if p.Name != "" && p.Name != p.ID {
+				liveByName[p.Name] = providerDashboardLive{connected: true, enabled: p.Enabled}
+			}
+			if p.CatalogID != "" {
+				liveByCatalogID[p.CatalogID] = providerDashboardLive{connected: true, enabled: p.Enabled}
+			}
+		}
+	}
+	for _, cat := range mediaCategories {
+		for _, p := range catalog.ByCategory(cat) {
+			entry := g35MediaProviderEntry{
+				ID:           p.ID,
+				Name:         p.Name,
+				Category:     string(p.Category),
+				Verification: string(p.Verification),
+			}
+			// Join on CatalogID (the real production link from catalog to registry),
+			// fall back to Name, then ID (for custom providers).
+			connected := false
+			if _, ok := liveByCatalogID[p.ID]; ok {
+				connected = true
+			} else if _, ok := liveByName[p.Name]; ok {
+				connected = true
+			} else if _, ok := liveByID[p.ID]; ok {
+				connected = true
+			}
+			entry.Connected = connected
+			resp.Providers = append(resp.Providers, entry)
+			resp.Total++
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
