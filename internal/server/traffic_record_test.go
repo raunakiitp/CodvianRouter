@@ -10,12 +10,24 @@
 //     (recordTrafficForReplay in handleChatCompletions) is wired: a served
 //     request lands a redacted, bounded row in the ledger. See the bite
 //     proof below.
+//   - TestTrafficStreamRecordsAndReplays: a served STREAM is recorded by the
+//     production call site in handleChatStream (the recording call site is not
+//     chat-only) and replays to the same decision.
+//   - TestTrafficReplayIsolation: replay must not overwrite the live
+//     request's paired decision. A live request with request ID "live-1"
+//     records its routing decision. Replaying that request with its own
+//     request ID "replay-<id>" must not evict or overwrite the live
+//     request's entry in the engine's id index. LastRoutingFor("live-1")
+//     must still return the original provider after the replay.
 package server
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -51,6 +63,25 @@ func newReplayTestServer(t *testing.T) (*Server, *ledger.Ledger) {
 }
 
 const replayChatBody = `{"model":"gpt-4o","messages":[{"role":"user","content":"hello, world"}],"stream":false}`
+
+// doReqWithContext is like doReq but uses a custom context (e.g., with a
+// request ID for replay isolation testing).
+func doReqWithContext(t *testing.T, srv *Server, ctx context.Context, method, path, body, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	var rdr io.Reader
+	if body != "" {
+		rdr = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, rdr)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	req = req.WithContext(ctx)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	srv.FlushAccessLog()
+	return rec
+}
 
 // TestTrafficRecordReplayDiffsDecision: a served request is recorded with
 // its redacted bounded body and router decision; replaying that recorded
@@ -205,5 +236,98 @@ func TestTrafficStreamRecordsAndReplays(t *testing.T) {
 	}
 	if replayed.Provider != "prov-a" || replayed.Model != "gpt-4o" {
 		t.Fatalf("replayed decision = %+v, want prov-a/gpt-4o", replayed)
+	}
+}
+
+// TestTrafficReplayIsolation: replay must not overwrite the live
+// request's paired decision. A live request records its routing
+// decision. Replaying that request with its own request ID
+// "replay-<id>" must not evict or overwrite the live request's
+// entry in the engine's id index. LastRoutingFor(liveReqID) must
+// still return the original provider after the replay.
+func TestTrafficReplayIsolation(t *testing.T) {
+	srv, l := newReplayTestServer(t)
+
+	// Make a live request.
+	rec := doReq(t, srv, http.MethodPost, "/v1/chat/completions", replayChatBody, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chat = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	wantDecisionHeader(t, rec, "provider=prov-a; model=gpt-4o; strategy=cheapest; reason=cheapest")
+
+	// Get the recorded traffic row.
+	rows, err := l.TrafficList(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatalf("TrafficList: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("TrafficList = %d rows, want 1", len(rows))
+	}
+	rt := rows[0]
+
+	// Get the live request's request ID from the engine's global last routing.
+	rep, ok := srv.engine.(strategyReporter)
+	if !ok {
+		t.Fatal("engine does not implement strategyReporter")
+	}
+	liveInfo, ok := rep.LastRouting()
+	if !ok {
+		t.Fatal("LastRouting not found before replay")
+	}
+	liveReqID := liveInfo.RequestID
+	if liveReqID == "" {
+		t.Fatal("live request ID is empty")
+	}
+	if liveInfo.Provider != "prov-a" {
+		t.Fatalf("live decision provider = %q, want prov-a", liveInfo.Provider)
+	}
+
+	// Verify the live request's paired decision is accessible via LastRoutingFor.
+	liveInfoPaired, ok := rep.LastRoutingFor(liveReqID)
+	if !ok {
+		t.Fatalf("LastRoutingFor(%q) not found before replay", liveReqID)
+	}
+	if liveInfoPaired.Provider != "prov-a" {
+		t.Fatalf("live paired decision provider = %q, want prov-a", liveInfoPaired.Provider)
+	}
+
+	// Replay the recorded request.
+	replayed, diff, err := srv.ReplayTraffic(context.Background(), &rt)
+	if err != nil {
+		t.Fatalf("ReplayTraffic: %v", err)
+	}
+	if diff != "" {
+		t.Fatalf("replayed decision differs from the recorded decision: %s", diff)
+	}
+	if replayed.Provider != "prov-a" {
+		t.Fatalf("replayed decision provider = %q, want prov-a", replayed.Provider)
+	}
+
+	// CRITICAL: The live request's paired decision must still be intact.
+	liveInfoAfter, ok := rep.LastRoutingFor(liveReqID)
+	if !ok {
+		t.Fatalf("LastRoutingFor(%q) LOST after replay — replay overwrote the live record!", liveReqID)
+	}
+	if liveInfoAfter.Provider != "prov-a" {
+		t.Fatalf("live decision provider after replay = %q, want prov-a (replay corrupted live record)", liveInfoAfter.Provider)
+	}
+
+	// Also verify the replay's own decision is stored separately.
+	replayReqID := fmt.Sprintf("replay-%d", rt.ID)
+	replayInfo, ok := rep.LastRoutingFor(replayReqID)
+	if !ok {
+		t.Fatalf("LastRoutingFor(%q) not found after replay — replay decision not stored", replayReqID)
+	}
+	if replayInfo.Provider != "prov-a" {
+		t.Fatalf("replay decision provider = %q, want prov-a", replayInfo.Provider)
+	}
+
+	// And verify the global LastRouting now returns the replay's decision.
+	globalAfter, ok := rep.LastRouting()
+	if !ok {
+		t.Fatal("LastRouting not found after replay")
+	}
+	if globalAfter.RequestID != replayReqID {
+		t.Fatalf("global LastRouting RequestID = %q, want %q", globalAfter.RequestID, replayReqID)
 	}
 }
