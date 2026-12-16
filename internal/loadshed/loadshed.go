@@ -175,14 +175,16 @@ type HostProber struct {
 	cpuSample time.Duration
 }
 
-// Probe reads the host signal. A read error returns a zero signal plus the
-// error — the shedder fails open on it (admit) rather than shedding on a
-// signal it cannot trust.
+// Probe reads the host signal. On hosts without /proc (Windows) it
+// returns an error rather than fabricating a zero signal — a
+// fabricated {0,0} would silently enable load shedding with no real
+// pressure data, which is dishonest. The shedder fails open on any
+// prober error, so the absence of a real signal never sheds traffic.
 func (h *HostProber) Probe() (Signal, error) {
-	// Windows has no /proc: report measurable zeros instead of -1 so the
-	// signal is present and pressure decisions stay deterministic.
+	// Windows has no /proc: report an error so the signal is honestly
+	// unavailable. The shedder fails open on error.
 	if runtime.GOOS == "windows" {
-		return Signal{CPU: 0, Memory: 0}, nil
+		return Signal{}, errors.New("loadshed: host signal not available on Windows")
 	}
 	sig := Signal{CPU: -1, Memory: -1}
 	if cpu, err := hostCPUBusy(h.cpuSample); err == nil {
@@ -226,11 +228,24 @@ func readProcStat() (cpuTimes, error) {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := sc.Text()
-		if len(line) < 5 || line[:5] != "cpu " {
+		// Tolerate "cpu " (aggregate) or "cpu	" or "cpuN " (per-core) lines.
+		// The aggregate "cpu " line is the first; we accept any line that
+		// starts with "cpu" followed by whitespace. The Sscanf below will
+		// skip leading whitespace, so the exact prefix separator doesn't
+		// matter as long as "cpu" is present.
+		if len(line) < 4 || line[:4] != "cpu" {
 			continue
 		}
+		if len(line) == 4 || line[4] != ' ' && line[4] != '	' {
+			continue // "cpufoo" not a cpu line
+		}
 		var c cpuTimes
-		if _, err := fmt.Sscanf(line[5:], "%d %d %d %d %d %d %d %d",
+		// Parse from the first whitespace after "cpu".
+		offset := 4
+		for offset < len(line) && (line[offset] == ' ' || line[offset] == '	') {
+			offset++
+		}
+		if _, err := fmt.Sscanf(line[offset:], "%d %d %d %d %d %d %d %d",
 			&c.user, &c.nice, &c.system, &c.idle, &c.iowait, &c.irq, &c.softirq, &c.steal); err != nil {
 			return cpuTimes{}, err
 		}

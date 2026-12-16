@@ -2,6 +2,7 @@ package loadshed
 
 import (
 	"errors"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,12 +84,19 @@ func TestMayAdmitUnmeasuredSignalNeverSheds(t *testing.T) {
 // with the real host reader in production.
 var _ Prober = (*HostProber)(nil)
 
-// TestHostProberProbeReturnsSignalOnThisHost: the host signal must be present
+// TestHostProberSignalsPresentOnThisHost: the host signal must be present
 // (measurable) on the host the router runs on — an unmeasurable -1 would
-// silently disable load shedding. On this host (Windows, no /proc) the signal
-// reports honest zeros, never -1.
+// silently disable load shedding. On this host (Windows, no /proc) the
+// signal honestly reports an error (no fabricated {0,0}); on Linux the
+// signal reports real CPU/memory in [0,1].
 func TestHostProberSignalsPresentOnThisHost(t *testing.T) {
 	sig, err := (&HostProber{}).Probe()
+	if runtime.GOOS == "windows" {
+		if err == nil {
+			t.Fatalf("Probe: expected error on Windows, got signal %+v", sig)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("Probe: %v, want a usable signal on this host", err)
 	}

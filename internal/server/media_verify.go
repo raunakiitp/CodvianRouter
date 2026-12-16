@@ -90,7 +90,6 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/cache"
 	"github.com/raunakiitp/codvian-router/internal/ocr"
 	"github.com/raunakiitp/codvian-router/internal/provider"
-	"github.com/raunakiitp/codvian-router/internal/quota"
 	"github.com/raunakiitp/codvian-router/internal/router"
 )
 
@@ -429,9 +428,73 @@ var mediaOCRSpec = mediaSpec{
 	},
 }
 
+// splitOCRBody separates a gateway OCR body into the parts the
+// upstream must receive: the provider-native document object (returned
+// exactly as the client sent it, never re-wrapped), the model, any extra
+// documented top-level options, and the complete upstream body
+// (model + document + extras with gateway-only fields stripped). The
+// gateway never rebuilds the document, so provider-native document
+// shapes (url/base64/file_id) and extra options reach the upstream in
+// both the sync and async paths.
+func splitOCRBody(body []byte) (document json.RawMessage, model string, extra, upstream json.RawMessage) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		// Not a JSON object: the spec parse already rejected it; forward
+		// verbatim rather than guess.
+		return nil, "", nil, json.RawMessage(body)
+	}
+	get := func(k string) json.RawMessage {
+		v, ok := fields[k]
+		if !ok {
+			return nil
+		}
+		return v
+	}
+	document = get("document")
+	model = ""
+	if m := get("model"); len(m) > 0 {
+		_ = json.Unmarshal(m, &model)
+	}
+	extraMap := make(map[string]json.RawMessage, len(fields))
+	upstreamMap := make(map[string]json.RawMessage, len(fields))
+	for k, v := range fields {
+		switch k {
+		case "provider", "async":
+			continue // gateway-only: never reaches the upstream
+		case "model", "document":
+			upstreamMap[k] = v
+		default:
+			extraMap[k] = v
+			upstreamMap[k] = v
+		}
+	}
+	extra, _ = json.Marshal(extraMap)
+	upstream, _ = json.Marshal(upstreamMap)
+	return document, model, extra, upstream
+}
+
+// pageRecorder is the quota service's native-unit (pages) meter: it
+// charges the pages an OCR job actually processed. *quota.Service
+// implements it; a nil or non-implementing service meters nothing.
+type pageRecorder interface {
+	RecordPages(ctx context.Context, providerID string, pages int) error
+}
+
+// recordOCRPages meters the pages the upstream actually processed. A
+// non-positive count is a no-op (the upstream reported none); a missing
+// quota service or recorder meters nothing rather than inventing pages.
+func (s *Server) recordOCRPages(ctx context.Context, providerID string, pages int) {
+	if s.quotaService == nil || pages <= 0 {
+		return
+	}
+	if rec, ok := s.quotaService.(pageRecorder); ok {
+		_ = rec.RecordPages(ctx, providerID, pages)
+	}
+}
+
 // mediaVideoCreateSpec: Runway text-to-video task create. Model
-// required; promptText extracted leniently for the guardrail scan
-// (it is optional for some Runway models, so its absence is not a
+// required; promptText extracted leniently for the guardrail scan (it
+// is optional for some Runway models, so its absence is not a
 // gateway error — the upstream validates per model). Runway
 // requires X-Runway-Version: 2024-11-06 on every request
 // (docs.dev.runwayml.com).
@@ -826,15 +889,12 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 	}
 	defer s.exitKeySession(sessionKey)
 
-	// Parse the OCR request's model + document once: the async branch and
-	// the sync upstream body both build {model, document} from it.
-	var docBody struct {
-		Model    string          `json:"model"`
-		Document json.RawMessage `json:"document"`
-	}
-	_ = json.Unmarshal(body, &docBody)
-
-	// `async` is a gateway-only field: stripped from the upstream payload.
+	// Split the OCR body into the upstream parts once: the
+	// provider-native document object (never re-wrapped), the model, any
+	// extra documented options, and the full upstream body with
+	// gateway-only fields stripped. The async branch and the sync engine
+	// call both use these parts, so options reach the upstream in both.
+	ocrDoc, ocrModel, ocrExtra, ocrUpstream := splitOCRBody(body)
 	async := false
 	if spec.name == "ocr" {
 		var asyncBody struct {
@@ -858,26 +918,22 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 	}
 	if spec.method == http.MethodGet {
 		mediaReq.Body = nil
-	} else {
-		// The upstream body: for OCR the gateway-only fields
-		// (`provider`, `async`) are stripped — the upstream receives
-		// {model, document} exactly as documented. Every other surface
+	} else if spec.name == "ocr" {
+		// The upstream body: model + the verbatim document + extra
+		// options, with `provider`/`async` stripped. Every other surface
 		// forwards the request body verbatim.
-		if spec.name == "ocr" {
-			upstream, _ := json.Marshal(map[string]any{"model": docBody.Model, "document": docBody.Document})
-			mediaReq.Body = upstream
-		} else {
-			mediaReq.Body = json.RawMessage(body)
-		}
+		mediaReq.Body = ocrUpstream
+	} else {
+		mediaReq.Body = json.RawMessage(body)
 	}
 
 	// (3) Native-unit quota: OCR is metered in pages. Before dialling,
-	// enforce the caller's live UnitPages allowance for the provider —
-	// a spent pages quota is refused before any provider hit. No live
-	// pages reading (no fetcher, or a different unit) means no gate.
+	// enforce the caller's live UnitPages allowance for the provider,
+	// net of the pages already consumed by completed OCR jobs — a spent
+	// pages quota is refused before any provider hit. No live pages
+	// reading (no fetcher, or a different unit) means no gate.
 	if spec.name == "ocr" && s.quotaService != nil {
-		if reading, err := s.quotaService.ReadingFor(ctx, providerID); err == nil &&
-			reading.Unit == quota.UnitPages && reading.Remaining <= 0 {
+		if remaining, ok := s.quotaService.PagesRemaining(ctx, providerID); ok && remaining <= 0 {
 			meta := s.responseMeta(ctx, bookReq, nil, handlerStart)
 			s.writeResponseHeaders(w, ctx, meta)
 			s.recordTelemetry(ctx, meta, http.StatusTooManyRequests)
@@ -902,8 +958,12 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 		jobStart := time.Now()
 		jobID, err := s.ocrRunner.Submit(ctx, s.callerKeyID(r), ocr.Request{
 			Provider: providerID,
-			Model:    model,
-			Document: json.RawMessage(mediaReq.Body),
+			Model:    ocrModel,
+			// The provider-native document object, never the whole
+			// {model, document} envelope (that would double-wrap it in
+			// the executor), plus any extra documented options.
+			Document: ocrDoc,
+			Extra:    ocrExtra,
 		})
 		if err != nil {
 			meta := s.responseMeta(ctx, bookReq, nil, jobStart)
@@ -959,6 +1019,14 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 		s.recordTelemetry(ctx, meta, http.StatusBadGateway)
 		writeServerError(w, http.StatusBadGateway, badRespErr.Error())
 		return
+	}
+	// OCR is metered in pages: charge the pages the upstream actually
+	// processed (usage_info.pages_processed) to the provider's UnitPages
+	// allowance so the next request is gated on the real consumption.
+	if spec.name == "ocr" {
+		if pages := ocr.PagesProcessed(resp.Body); pages > 0 {
+			s.recordOCRPages(ctx, providerID, pages)
+		}
 	}
 	// G13: name a cached search answer so a client (or a log
 	// reader) can tell a cache serve from a fresh upstream call.

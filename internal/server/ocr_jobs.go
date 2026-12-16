@@ -20,13 +20,20 @@ type engineOCRExecutor struct {
 }
 
 func (e engineOCRExecutor) ExecuteOCR(ctx context.Context, req ocr.Request) (*ocr.Result, error) {
+	// Build the upstream body from the provider-native document object
+	// plus any extra options — never from an already-enveloped body
+	// (that would double-wrap: {"model","document"} as the document).
+	upstreamBody, err := ocr.RequestBody(req)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := e.ee.MediaPassthrough(ctx, provider.MediaPassthroughRequest{
 		ProviderID: req.Provider,
 		Model:      req.Model,
 		Endpoint:   provider.EndpointOCR,
 		Method:     http.MethodPost,
 		Path:       "ocr",
-		Body:       req.Document,
+		Body:       upstreamBody,
 	})
 	if err != nil {
 		return nil, err
@@ -56,7 +63,8 @@ func (e engineOCRExecutor) ExecuteOCR(ctx context.Context, req ocr.Request) (*oc
 			out.Pages = append(out.Pages, ocr.Page{Index: p.Index, Markdown: p.Markdown})
 		}
 		out.Text = out.Concatenate()
-		out.PagesProcessed = parsed.UsageInfo.PagesProcessed
+		out.PagesProcessed = ocr.PagesProcessed(resp.Body)
+		out.PromptTokens, out.CompletionTokens = ocr.ParseUsage(resp.Body)
 	}
 	return out, nil
 }

@@ -59,15 +59,27 @@ type Page struct {
 
 // Result is one OCR execution's outcome: the provider's pages, the
 // concatenated text, the number of pages the upstream actually
-// processed (pages_processed, when the provider reports it), and the
-// upstream response verbatim (Raw) so nothing is lost in translation.
+// processed (pages_processed, when the provider reports it), the
+// token usage the upstream reported alongside the result (when it
+// reports any), the execution latency, and the upstream response
+// verbatim (Raw) so nothing is lost in translation.
 type Result struct {
-	ProviderID     string          `json:"provider_id"`
-	Model          string          `json:"model"`
-	Pages          []Page          `json:"pages"`
-	Text           string          `json:"text"`
-	PagesProcessed int             `json:"pages_processed,omitempty"`
-	Raw            json.RawMessage `json:"-"`
+	ProviderID     string `json:"provider_id"`
+	Model          string `json:"model"`
+	Pages          []Page `json:"pages"`
+	Text           string `json:"text"`
+	PagesProcessed int    `json:"pages_processed,omitempty"`
+	// PromptTokens/CompletionTokens are the upstream's reported token
+	// counts when it reports them (some OCR responses carry an
+	// OpenAI-style usage object). They are recorded in the ledger so a
+	// priced OCR call costs the real amount; zero means the upstream
+	// reported none — never invented.
+	PromptTokens     int `json:"-"`
+	CompletionTokens int `json:"-"`
+	// LatencyMS is the execution's wall-clock duration, recorded on the
+	// ledger row.
+	LatencyMS int64           `json:"-"`
+	Raw       json.RawMessage `json:"-"`
 }
 
 // Concatenate joins the pages' markdown into a single text block, with a
@@ -94,6 +106,11 @@ type Request struct {
 	// Document is the provider-native document object. It is sent
 	// verbatim; the gateway never decodes or rebuilds it.
 	Document json.RawMessage
+	// Extra holds any additional provider-native OCR options beyond
+	// model/document (a provider's documented OCR switches). They are
+	// merged into the upstream body next to model and document, and the
+	// gateway never interprets them. Empty means no extra options.
+	Extra json.RawMessage
 }
 
 // Job is one recorded OCR job. Status moves accepted -> running ->
@@ -177,6 +194,72 @@ func (r *Registry) Lookup(providerID string) (Executor, bool) {
 	return exec, ok
 }
 
+// RequestBody builds the provider-native OCR body from a request:
+// model, document, then any Extra options merged on top (an Extra key
+// wins, so a caller can override a defaulted field explicitly). The
+// gateway never invents a field: a key the upstream does not know is
+// passed through and the upstream validates it.
+func RequestBody(req Request) (json.RawMessage, error) {
+	body := map[string]any{}
+	if strings.TrimSpace(req.Model) != "" {
+		body["model"] = req.Model
+	}
+	if len(req.Document) > 0 && string(req.Document) != "null" {
+		body["document"] = json.RawMessage(req.Document)
+	}
+	if len(req.Extra) > 0 && string(req.Extra) != "null" {
+		var extra map[string]json.RawMessage
+		if err := json.Unmarshal(req.Extra, &extra); err != nil {
+			return nil, fmt.Errorf("ocr: marshal extra options: %w", err)
+		}
+		for k, v := range extra {
+			body[k] = v
+		}
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("ocr: marshal request: %w", err)
+	}
+	return payload, nil
+}
+
+// ParseUsage reads the token usage an upstream may report alongside
+// its pages — an OpenAI-style usage object or token fields inside
+// usage_info. Zeros mean the upstream reported none; the caller records
+// no tokens rather than inventing a count.
+func ParseUsage(raw json.RawMessage) (prompt, completion int) {
+	if len(raw) == 0 {
+		return 0, 0
+	}
+	var probe struct {
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+		} `json:"usage"`
+		UsageInfo struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+		} `json:"usage_info"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return 0, 0
+	}
+	p, c := probe.Usage.PromptTokens, probe.Usage.CompletionTokens
+	if p == 0 && c == 0 {
+		p, c = probe.UsageInfo.PromptTokens, probe.UsageInfo.CompletionTokens
+	}
+	if p == 0 && c == 0 {
+		// Some upstreams report only a total; keep the split honest by
+		// leaving it unknown rather than guessing a split.
+		if probe.Usage.TotalTokens > 0 || probe.UsageInfo.TotalTokens > 0 {
+			return 0, 0
+		}
+	}
+	return p, c
+}
+
 // Mistral is a real executor for the Mistral OCR API: POST {BaseURL}/ocr
 // with a Bearer token, parsing the provider's real {pages, model}
 // response. BaseURL is the provider's catalog base (e.g.
@@ -198,11 +281,11 @@ func (m *Mistral) ExecuteOCR(ctx context.Context, req Request) (*Result, error) 
 	if len(req.Document) == 0 || string(req.Document) == "null" {
 		return nil, errors.New("ocr: document is required")
 	}
-	body := map[string]any{"model": req.Model, "document": json.RawMessage(req.Document)}
-	payload, err := json.Marshal(body)
+	body, err := RequestBody(req)
 	if err != nil {
-		return nil, fmt.Errorf("ocr: marshal mistral request: %w", err)
+		return nil, err
 	}
+	payload := body
 	url := strings.TrimRight(m.BaseURL, "/") + "/ocr"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
@@ -252,13 +335,16 @@ func (m *Mistral) ExecuteOCR(ctx context.Context, req Request) (*Result, error) 
 		text += p.Markdown + "\n\n---\n\n"
 	}
 	text = strings.TrimSpace(text)
+	promptTokens, completionTokens := ParseUsage(raw)
 	return &Result{
-		ProviderID:     "mistral",
-		Model:          req.Model,
-		Pages:          pages,
-		Text:           text,
-		PagesProcessed: parsed.UsageInfo.PagesProcessed,
-		Raw:            raw,
+		ProviderID:       "mistral",
+		Model:            req.Model,
+		Pages:            pages,
+		Text:             text,
+		PagesProcessed:   parsed.UsageInfo.PagesProcessed,
+		PromptTokens:     promptTokens,
+		CompletionTokens: completionTokens,
+		Raw:              raw,
 	}, nil
 }
 
@@ -372,8 +458,29 @@ type Runner struct {
 	ledger      *ledger.Ledger
 	prices      ledger.Prices
 
+	// pageRecorder, when set, charges the pages an OCR job actually
+	// processed to the provider's UnitPages allowance (see the quota
+	// package) when the job succeeds. Without it the gateway still
+	// serves OCR but does not meter native pages, so the quota gate
+	// would never refuse a spent allowance.
+	pageRecorder PageRecorder
+
 	mu          sync.Mutex
 	providerJob map[string]string // our job id -> provider-side job id (async executors only)
+}
+
+// PageRecorder records the pages an OCR job actually processed against
+// the provider's native-unit allowance. The gateway wires it to the
+// quota service so pages_processed is counted, not just parsed.
+type PageRecorder interface {
+	RecordPages(ctx context.Context, providerID string, pages int) error
+}
+
+// pageRecorderFunc adapts a function to PageRecorder.
+type pageRecorderFunc func(ctx context.Context, providerID string, pages int) error
+
+func (f pageRecorderFunc) RecordPages(ctx context.Context, providerID string, pages int) error {
+	return f(ctx, providerID, pages)
 }
 
 // RunnerOption configures a Runner.
@@ -389,6 +496,40 @@ func WithExecTimeout(d time.Duration) RunnerOption {
 // in the ledger, charged at the given prices.
 func WithLedger(l *ledger.Ledger, prices ledger.Prices) RunnerOption {
 	return func(r *Runner) { r.ledger = l; r.prices = prices }
+}
+
+// WithPageRecorder charges the pages a job actually processed to the
+// provider's UnitPages allowance when it succeeds. Without it the OCR
+// runner does not meter native pages and the quota gate cannot refuse a
+// spent allowance.
+func WithPageRecorder(rec PageRecorder) RunnerOption {
+	return func(r *Runner) { r.pageRecorder = rec }
+}
+
+// SetPageRecorder attaches (or clears, with nil) the page recorder. The
+// server calls this when it is built with a quota service so the runner
+// meters pages regardless of which constructor wired it.
+func (r *Runner) SetPageRecorder(rec PageRecorder) {
+	r.mu.Lock()
+	r.pageRecorder = rec
+	r.mu.Unlock()
+}
+
+// recordPages charges pages to the provider's UnitPages allowance. A
+// non-positive count is a no-op (the upstream reported no pages_processed
+// — never invent a charge); a recorder error is logged by the caller's
+// decision and never fails the job.
+func (r *Runner) recordPages(providerID string, pages int) {
+	if r == nil || pages <= 0 {
+		return
+	}
+	r.mu.Lock()
+	rec := r.pageRecorder
+	r.mu.Unlock()
+	if rec == nil {
+		return
+	}
+	_ = rec.RecordPages(context.Background(), providerID, pages)
 }
 
 // NewRunner returns a runner that executes with exec and stores jobs in
@@ -464,35 +605,64 @@ func (r *Runner) Submit(ctx context.Context, keyID string, req Request) (string,
 		j.Status = JobStatusRunning
 		_ = r.store.Update(j) // emit "running": work has started
 
+		execStart := time.Now()
 		res, err := r.exec.ExecuteOCR(execCtx, req)
-		j.UpdatedAt = time.Now()
 		if err != nil {
+			j.UpdatedAt = time.Now()
 			j.Status = JobStatusFailed
 			j.Error = err.Error()
-		} else {
-			j.Status = JobStatusSucceeded
-			j.Result = res
-			r.recordSpend(keyID, req, res)
+			_ = r.store.Update(j)
+			return
 		}
+		if res == nil {
+			j.UpdatedAt = time.Now()
+			j.Status = JobStatusFailed
+			j.Error = "ocr: executor returned no result"
+			_ = r.store.Update(j)
+			return
+		}
+		res.LatencyMS = time.Since(execStart).Milliseconds()
+		if res.ProviderID == "" {
+			res.ProviderID = req.Provider
+		}
+		if res.Model == "" {
+			res.Model = req.Model
+		}
+		j.UpdatedAt = time.Now()
+		j.Status = JobStatusSucceeded
+		j.Result = res
+		// Meter the pages the upstream actually processed, then
+		// record the real spend (tokens/cost the upstream reported,
+		// attributed to the creating key).
+		r.recordPages(req.Provider, res.PagesProcessed)
+		r.recordSpend(keyID, req, res)
 		_ = r.store.Update(j)
 	}()
 	return job.ID, nil
 }
 
 // recordSpend attributes a successful OCR job's spend to the creating key
-// in the ledger. OCR responses carry no token usage, so the row records
-// the attempt with zero tokens and the real cost where priced; the key
-// attribution is the point: async spend shows up under the creating key.
+// in the ledger with the real cost. OCR responses often carry no token
+// usage, so a provider that reports none records zero tokens — and a
+// zero-token row legitimately costs $0 — but when the upstream does
+// report usage (or a flat rate applies) the ledger prices the real cost
+// and it is the row's cost. The key attribution is the point: async
+// spend shows up under the creating key.
 func (r *Runner) recordSpend(keyID string, req Request, res *Result) {
 	if r.ledger == nil {
 		return
 	}
 	_, err := r.ledger.RecordUsage(context.Background(), ledger.Usage{
-		GatewayKeyID: keyID,
-		Provider:     req.Provider,
-		Model:        req.Model,
-		Endpoint:     string(provider.EndpointOCR),
-		OK:           true,
+		GatewayKeyID:     keyID,
+		Provider:         req.Provider,
+		Model:            req.Model,
+		Endpoint:         string(provider.EndpointOCR),
+		PromptTokens:     res.PromptTokens,
+		CompletionTokens: res.CompletionTokens,
+		TotalTokens:      res.PromptTokens + res.CompletionTokens,
+		SplitKnown:       res.PromptTokens > 0 || res.CompletionTokens > 0,
+		OK:               true,
+		LatencyMS:        res.LatencyMS,
 	}, r.prices)
 	if err != nil {
 		// Never fail a finished job because the ledger write failed.
@@ -500,41 +670,89 @@ func (r *Runner) recordSpend(keyID string, req Request, res *Result) {
 	}
 }
 
+// PagesProcessed extracts the page count an upstream reported in
+// usage_info.pages_processed (or a top-level pages_processed). Zero
+// means the upstream reported none — never invented.
+func PagesProcessed(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var probe struct {
+		PagesProcessed int `json:"pages_processed"`
+		UsageInfo      struct {
+			PagesProcessed int `json:"pages_processed"`
+		} `json:"usage_info"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return 0
+	}
+	if probe.UsageInfo.PagesProcessed > 0 {
+		return probe.UsageInfo.PagesProcessed
+	}
+	return probe.PagesProcessed
+}
+
 // Poll returns the job's current state. A job is readable only by the key
 // that created it: a different key (or no key, when the job has one) gets
 // "not found" — a job's existence is never revealed to another caller.
 // A not-yet-terminal job reports its status (accepted/running) with no
 // result. For provider-polled jobs the provider's own state is fetched
-// first.
+// first, and the completion is recorded once: the stored job keeps its
+// creating key and provenance, its pages are metered, and its real spend
+// is attributed to the creating key — never re-recorded on a later poll.
 func (r *Runner) Poll(jobID, keyID string) (Job, bool) {
 	if r == nil || r.store == nil {
 		return Job{}, false
 	}
-	if ae, ok := r.exec.(AsyncExecutor); ok {
-		r.mu.Lock()
-		providerJobID, ok := r.providerJob[jobID]
-		r.mu.Unlock()
-		if ok && providerJobID != "" {
-			res, err := ae.PollOCR(context.Background(), providerJobID)
-			if err == nil {
-				j := Job{ID: jobID, Status: JobStatusSucceeded, Result: res}
-				_ = r.store.Update(j)
-				return j, true
-			}
-			// Still running provider-side: report running, not terminal.
-			j, _ := r.store.Get(jobID)
-			j.Status = JobStatusRunning
-			return j, true
-		}
-	}
-	j, ok := r.store.Get(jobID)
+	stored, ok := r.store.Get(jobID)
 	if !ok {
 		return Job{}, false
 	}
-	if j.KeyID != "" && j.KeyID != keyID {
+	if stored.KeyID != "" && stored.KeyID != keyID {
 		return Job{}, false
 	}
-	return j, true
+	if stored.Status == JobStatusSucceeded || stored.Status == JobStatusFailed {
+		// Terminal: a poll is a read, not another execution. Re-running
+		// the provider poll here would double-charge pages and spend.
+		return stored, true
+	}
+	if ae, ok := r.exec.(AsyncExecutor); ok {
+		r.mu.Lock()
+		providerJobID := r.providerJob[jobID]
+		r.mu.Unlock()
+		if providerJobID != "" {
+			res, err := ae.PollOCR(context.Background(), providerJobID)
+			if err == nil {
+				if res == nil {
+					return Job{}, false
+				}
+				if res.ProviderID == "" {
+					res.ProviderID = stored.Provider
+				}
+				if res.Model == "" {
+					res.Model = stored.Model
+				}
+				// Preserve the creating key and provenance: the job is
+				// the same job, only its outcome is now terminal.
+				stored.Status = JobStatusSucceeded
+				stored.Result = res
+				stored.Error = ""
+				stored.UpdatedAt = time.Now()
+				r.recordPages(stored.Provider, res.PagesProcessed)
+				r.recordSpend(stored.KeyID, Request{Provider: stored.Provider, Model: stored.Model}, res)
+				_ = r.store.Update(stored)
+				return stored, true
+			}
+			// Still running provider-side: report running, not terminal.
+			if stored.Status != JobStatusRunning {
+				stored.Status = JobStatusRunning
+				stored.UpdatedAt = time.Now()
+				_ = r.store.Update(stored)
+			}
+			return stored, true
+		}
+	}
+	return stored, true
 }
 
 // DefaultExecTimeout is the default execution bound for an OCR job: long

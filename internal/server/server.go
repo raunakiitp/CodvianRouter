@@ -1941,6 +1941,15 @@ func New(engine Engine, opts ...Option) *Server {
 			s.ocrRunner = ocr.NewRunner(engineOCRExecutor{ee: ee}, ocr.NewMemoryStore(1000, time.Hour))
 		}
 	}
+	// Native-unit metering: when a quota service is present, the runner
+	// charges the pages each job actually processed to the provider's
+	// UnitPages allowance, so the pre-call gate refuses a spent quota
+	// instead of only checking the live reading.
+	if s.quotaService != nil {
+		if rec, ok := s.quotaService.(pageRecorder); ok && s.ocrRunner != nil {
+			s.ocrRunner.SetPageRecorder(rec)
+		}
+	}
 	// AK-2: mint the one-shot bootstrap token when bootstrap is
 	// pending (fresh install, or flipped back by revoke-all /
 	// config reset). main.go prints it to stdout at first boot.
@@ -2065,6 +2074,11 @@ func New(engine Engine, opts ...Option) *Server {
 	// Both unauthenticated and loopback-safe like /healthz: neither
 	// returns anything but a status word and check names.
 	s.register(mux, "GET", "/readyz", s.handleReadyz)
+	// /v1/health/models exposes per-model empty-turn health: counts,
+	// consecutive streaks, and an unhealthy flag when the streak
+	// exceeds the internal threshold. Management tier; gateway key
+	// required.
+	s.register(mux, "GET", "/v1/health/models", s.handleHealthModels)
 	s.register(mux, "GET", "/dashboard", s.handleDashboard)
 	s.register(mux, "POST", "/dashboard/auth/setup", s.handleDashAuthSetup)
 	s.register(mux, "POST", "/dashboard/auth/login", s.handleDashAuthLogin)
@@ -3265,7 +3279,50 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
-// handleDashboard serves the approved static dashboard UI (embedded
+const emptyTurnUnhealthyThreshold = 5
+
+// noteEmptyTurnUnhealthy records a health event when a model's
+// consecutive empty-turn streak crosses the unhealthy threshold. The
+// event is logged for operator visibility; a more elaborate eventing
+// system could be plugged in here.
+func (s *Server) noteEmptyTurnUnhealthy(model string) {
+	log.Printf("health: model %q unhealthy (empty-turn streak >= %d)", model, emptyTurnUnhealthyThreshold)
+}
+
+// handleHealthModels serves GET /v1/health/models — per-model empty-turn
+// health: lifetime count, consecutive streak, and an unhealthy flag
+// when the streak crosses the internal threshold. Management tier;
+// gateway key required.
+func (s *Server) handleHealthModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	type modelHealth struct {
+		Count     int  `json:"count"`
+		Streak    int  `json:"streak"`
+		Unhealthy bool `json:"unhealthy"`
+		Threshold int  `json:"threshold"`
+	}
+	counts := s.emptyTurns.Counts()
+	streaks := s.emptyTurns.Streaks()
+	threshold := emptyTurnUnhealthyThreshold
+	health := make(map[string]modelHealth, len(counts))
+	for m, c := range counts {
+		strk := streaks[m]
+		health[m] = modelHealth{
+			Count:     c,
+			Streak:    strk,
+			Unhealthy: strk >= threshold,
+			Threshold: threshold,
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"threshold": threshold,
+		"models":    health,
+	})
+}
+
 // from the web package). It is intentionally NOT auth-gated: the page
 // is static UI whose only live data comes from GET /dashboard/providers
 // (provider facts, no keys — see handleDashboardProviders), and the
@@ -6611,9 +6668,19 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	meta := s.responseMeta(ctx, req, resp, start)
 	// (5) Empty-turn health signal: a turn that produced no usable
 	// content (no text, no tool calls) is empty for its model even when
-	// the provider itself is up.
+	// the provider itself is up. The counter tracks both a lifetime
+	// total and a consecutive streak; a streak that crosses the
+	// unhealthy threshold marks the model as unhealthy for the health
+	// endpoint and adds a response header so clients can observe it.
 	if resp.Content == "" && len(resp.ToolCalls) == 0 {
 		s.emptyTurns.Add(model)
+		if s.emptyTurns.Decision(model, emptyTurnUnhealthyThreshold) {
+			w.Header().Set("X-Codvian-Empty-Turns", strconv.Itoa(s.emptyTurns.Count(model)))
+			w.Header().Set("X-Codvian-Model-Unhealthy", "true")
+			s.noteEmptyTurnUnhealthy(model)
+		}
+	} else {
+		s.emptyTurns.NoteSuccess(model)
 	}
 	s.writeResponseHeaders(w, ctx, meta)
 	s.recordTelemetry(ctx, meta, http.StatusOK)

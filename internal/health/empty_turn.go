@@ -21,6 +21,7 @@ import (
 type EmptyTurnCounter struct {
 	mu          sync.Mutex
 	counts      map[string]int
+	streaks     map[string]int
 	maxPerModel int // cap per model so one runaway model cannot grow memory without bound
 }
 
@@ -32,10 +33,11 @@ func NewEmptyTurnCounter(maxPerModel int) *EmptyTurnCounter {
 	if maxPerModel <= 0 {
 		maxPerModel = 1000
 	}
-	return &EmptyTurnCounter{counts: map[string]int{}, maxPerModel: maxPerModel}
+	return &EmptyTurnCounter{counts: map[string]int{}, streaks: map[string]int{}, maxPerModel: maxPerModel}
 }
 
-// Add records one empty turn for model.
+// Add records one empty turn for model and increments its consecutive
+// streak.
 func (c *EmptyTurnCounter) Add(model string) {
 	if strings.TrimSpace(model) == "" {
 		return
@@ -45,12 +47,31 @@ func (c *EmptyTurnCounter) Add(model string) {
 	if c.counts == nil {
 		c.counts = map[string]int{}
 	}
+	if c.streaks == nil {
+		c.streaks = map[string]int{}
+	}
 	if _, ok := c.counts[model]; !ok {
 		if len(c.counts) >= c.maxPerModel {
 			return // at capacity: do not track new models
 		}
 	}
 	c.counts[model]++
+	c.streaks[model]++
+}
+
+// NoteSuccess records a non-empty (successful) turn for model: it
+// resets the consecutive empty-turn streak to zero. The total count
+// is not reset — it remains a cumulative lifetime counter.
+func (c *EmptyTurnCounter) NoteSuccess(model string) {
+	if strings.TrimSpace(model) == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.streaks == nil {
+		c.streaks = map[string]int{}
+	}
+	c.streaks[model] = 0
 }
 
 // Count returns the number of empty turns recorded for model.
@@ -58,6 +79,26 @@ func (c *EmptyTurnCounter) Count(model string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.counts[model]
+}
+
+// Streak returns the current consecutive empty-turn streak for model.
+func (c *EmptyTurnCounter) Streak(model string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.streaks[model]
+}
+
+// Decision returns whether the model's empty-turn streak has reached
+// the given threshold and is therefore considered unhealthy. A zero
+// threshold means no decision (always false). The streak is the
+// consecutive empty turns since the last non-empty turn.
+func (c *EmptyTurnCounter) Decision(model string, threshold int) bool {
+	if threshold <= 0 {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.streaks[model] >= threshold
 }
 
 // Counts returns a copy of all model -> empty-turn counts.
@@ -71,9 +112,21 @@ func (c *EmptyTurnCounter) Counts() map[string]int {
 	return out
 }
 
-// Reset clears all counts (tests and operator reset).
+// Streaks returns a copy of all model -> consecutive empty-turn streaks.
+func (c *EmptyTurnCounter) Streaks() map[string]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[string]int, len(c.streaks))
+	for m, n := range c.streaks {
+		out[m] = n
+	}
+	return out
+}
+
+// Reset clears all counts and streaks (tests and operator reset).
 func (c *EmptyTurnCounter) Reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.counts = map[string]int{}
+	c.streaks = map[string]int{}
 }
