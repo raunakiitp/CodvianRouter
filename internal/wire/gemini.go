@@ -1022,6 +1022,76 @@ func ConvertGeminiResponse(resp *GeminiResponse) (*ChatCompletionResponse, error
 	}, nil
 }
 
+// ConvertChatCompletionToGemini converts an OpenAI chat-completion
+// response back into a Gemini GenerateContentResponse. It is the
+// reverse of ConvertGeminiResponse: text/content becomes a text part,
+// tool calls become functionCall parts, finish reason is mapped, and
+// usage is mapped to usageMetadata. Fields with no Gemini equivalent
+// (e.g. id, object, created) are omitted.
+// Responses with no choices return an *UnrepresentableError.
+func ConvertChatCompletionToGemini(resp *ChatCompletionResponse) (*GeminiResponse, error) {
+	if resp == nil {
+		return nil, unrep("chat completion response is nil")
+	}
+	if len(resp.Choices) == 0 {
+		return nil, unrep("chat completion response has no choices")
+	}
+	choice := resp.Choices[0]
+	var parts []GeminiPart
+	if choice.Message.Content != nil {
+		var content string
+		if err := json.Unmarshal(choice.Message.Content, &content); err == nil {
+			parts = append(parts, GeminiPart{Text: content})
+		} else {
+			parts = append(parts, GeminiPart{Text: string(choice.Message.Content)})
+		}
+	}
+	for _, tc := range choice.Message.ToolCalls {
+		args := strings.TrimSpace(tc.Function.Arguments)
+		if args == "" {
+			args = "{}"
+		}
+		parts = append(parts, GeminiPart{FunctionCall: &GeminiFunctionCall{
+			Name: tc.Function.Name,
+			Args: json.RawMessage(args),
+		}})
+	}
+	finishReason := ""
+	switch choice.FinishReason {
+	case "stop":
+		finishReason = "STOP"
+	case "length":
+		finishReason = "MAX_TOKENS"
+	case "tool_calls":
+		finishReason = "TOOL_CALLS"
+	case "content_filter":
+		finishReason = "SAFETY"
+	}
+	cand := GeminiCandidate{FinishReason: finishReason}
+	if len(parts) > 0 {
+		cand.Content = &GeminiContent{Role: "model", Parts: parts}
+	}
+	var usage *GeminiUsageMetadata
+	if resp.Usage != (Usage{}) {
+		total := resp.Usage.TotalTokens
+		if total == 0 {
+			total = resp.Usage.PromptTokens + resp.Usage.CompletionTokens
+		}
+		usage = &GeminiUsageMetadata{
+			PromptTokenCount:        resp.Usage.PromptTokens,
+			CandidatesTokenCount:    resp.Usage.CompletionTokens,
+			TotalTokenCount:         total,
+			CachedContentTokenCount: resp.Usage.CachedTokens,
+			ThoughtsTokenCount:      resp.Usage.ReasoningTokens,
+		}
+	}
+	return &GeminiResponse{
+		Candidates:    []GeminiCandidate{cand},
+		UsageMetadata: usage,
+		ModelVersion:  resp.Model,
+	}, nil
+}
+
 // ---------------------------------------------------------------------------
 // Streaming: Gemini SSE -> OpenAI chat-completion chunks.
 // ---------------------------------------------------------------------------

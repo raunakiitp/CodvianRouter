@@ -373,6 +373,25 @@ func ConvertAntigravityResponse(resp *AntigravityResponse) (*wire.ChatCompletion
 	return wire.ConvertGeminiResponse(resp.Response)
 }
 
+// ConvertOpenAIResponseToAntigravity translates a canonical OpenAI
+// chat-completion response back into the Antigravity envelope shape:
+// the OpenAI response is converted to a Gemini GenerateContentResponse
+// via wire.ConvertChatCompletionToGemini and wrapped as
+// {"response": {...Gemini response...}}. This is the server-edge
+// back-translation direction: the canonical response must be returned
+// to the Antigravity client in Antigravity shape, not copied in OpenAI
+// shape.
+func ConvertOpenAIResponseToAntigravity(resp *wire.ChatCompletionResponse) (*AntigravityResponse, error) {
+	if resp == nil {
+		return nil, unrep("chat completion response is nil")
+	}
+	gemini, err := wire.ConvertChatCompletionToGemini(resp)
+	if err != nil {
+		return nil, err
+	}
+	return &AntigravityResponse{Response: gemini}, nil
+}
+
 // ---------------------------------------------------------------------------
 // Error mapping: Antigravity provider error -> OpenAI client shape.
 //
