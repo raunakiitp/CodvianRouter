@@ -170,7 +170,6 @@ func (s *Server) handleAntigravityIntakeStream(w http.ResponseWriter, r *http.Re
 	aw := &antigravityStreamWriter{
 		ResponseWriter: w,
 		flusher:        flusher,
-		emitted:        false,
 	}
 	s.handleChatCompletions(aw, inner)
 }
@@ -181,7 +180,20 @@ func (s *Server) handleAntigravityIntakeStream(w http.ResponseWriter, r *http.Re
 type antigravityStreamWriter struct {
 	http.ResponseWriter
 	flusher http.Flusher
-	emitted bool
+	// pending holds the incomplete tail of an SSE event: a Write can
+	// split "data: {...}\n\n" anywhere, so an event whose terminating
+	// blank line has not arrived yet stays buffered here and is
+	// completed by the next Write. Without it a split event is
+	// silently dropped.
+	pending string
+	// wroteHeader is true once a status has reached the real writer;
+	// a second WriteHeader is a no-op (net/http semantics).
+	wroteHeader bool
+	// passthrough is true when the canonical status was not 200. The
+	// status and body are then forwarded unchanged: a 402 budget
+	// refusal must stay a 402 with its own error body, never be
+	// rewritten to 200 + SSE.
+	passthrough bool
 }
 
 // Header delegates to the real ResponseWriter so handleChatStream can
@@ -190,97 +202,157 @@ func (aw *antigravityStreamWriter) Header() http.Header {
 	return aw.ResponseWriter.Header()
 }
 
-// WriteHeader captures the status and writes the SSE preamble to the
-// real writer before any body data flows.
+// Unwrap exposes the embedded ResponseWriter so http.ResponseController
+// and middleware can reach the real writer's Flush/SetWriteDeadline.
+func (aw *antigravityStreamWriter) Unwrap() http.ResponseWriter {
+	return aw.ResponseWriter
+}
+
+// WriteHeader forwards the canonical status honestly. A 200 gets the
+// SSE preamble; any other status is a pre-stream refusal (budget,
+// guardrail, upstream error) and passes through unchanged, with its own
+// body and without SSE headers.
 func (aw *antigravityStreamWriter) WriteHeader(code int) {
-	if aw.emitted {
+	if aw.wroteHeader {
 		return
 	}
-	aw.emitted = true
+	aw.wroteHeader = true
+	if code != http.StatusOK {
+		aw.passthrough = true
+		aw.ResponseWriter.WriteHeader(code)
+		return
+	}
+	aw.writeSSEHeaders()
+	aw.ResponseWriter.WriteHeader(http.StatusOK)
+}
+
+// writeSSEHeaders sets the streaming headers on the real writer.
+func (aw *antigravityStreamWriter) writeSSEHeaders() {
 	h := aw.ResponseWriter.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("Connection", "keep-alive")
 	h.Set("X-Accel-Buffering", "no")
-	aw.ResponseWriter.WriteHeader(http.StatusOK)
 }
 
 // Write intercepts body writes from handleChatStream. OpenAI SSE
-// events arrive as "data: {...}\n\n" lines. We translate each to
-// Antigravity SSE envelope form and flush immediately.
+// events arrive as "data: {...}\n\n" writes that may be split across
+// any byte boundary; only complete events are translated, the trailing
+// fragment is kept in pending for the next call.
 func (aw *antigravityStreamWriter) Write(p []byte) (int, error) {
-	content := string(p)
-	// Process each SSE data event in the buffered chunk.
-	for _, line := range strings.Split(content, "\n\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "data: ") {
-			continue
+	// A refused stream forwards its body verbatim: it is the
+	// canonical error JSON, not SSE.
+	if aw.passthrough {
+		return aw.ResponseWriter.Write(p)
+	}
+	if !aw.wroteHeader {
+		aw.WriteHeader(http.StatusOK)
+	}
+	aw.pending += string(p)
+	for {
+		idx := strings.Index(aw.pending, "\n\n")
+		if idx < 0 {
+			break
 		}
-		data := strings.TrimPrefix(line, "data: ")
-		if data == "" || data == "[DONE]" {
-			continue
-		}
-		// Parse the OpenAI chunk.
-		var chunk wire.ChatChunk
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			continue
-		}
-		// Translate to Antigravity SSE envelope.
-		antigravityResp := translate.AntigravityResponse{}
-		for _, choice := range chunk.Choices {
-			cand := wire.GeminiCandidate{}
-			if choice.Delta.Content != "" {
-				cand.Content = &wire.GeminiContent{
-					Role:  "model",
-					Parts: []wire.GeminiPart{{Text: choice.Delta.Content}},
-				}
-			}
-			for _, tc := range choice.Delta.ToolCalls {
-				args := strings.TrimSpace(tc.Function.Arguments)
-				if args == "" {
-					args = "{}"
-				}
-				cand.Content = &wire.GeminiContent{
-					Role: "model",
-					Parts: []wire.GeminiPart{{
-						FunctionCall: &wire.GeminiFunctionCall{
-							Name: tc.Function.Name,
-							Args: json.RawMessage(args),
-						},
-					}},
-				}
-			}
-			if choice.FinishReason != nil && *choice.FinishReason != "" {
-				switch *choice.FinishReason {
-				case "stop":
-					cand.FinishReason = "STOP"
-				case "length":
-					cand.FinishReason = "MAX_TOKENS"
-				case "tool_calls":
-					cand.FinishReason = "TOOL_CALLS"
-				case "content_filter":
-					cand.FinishReason = "SAFETY"
-				}
-			}
-			antigravityResp.Response = &wire.GeminiResponse{
-				Candidates:   []wire.GeminiCandidate{cand},
-				ModelVersion: chunk.Model,
-			}
-		}
-		if antigravityResp.Response == nil {
-			continue
-		}
-		raw, err := json.Marshal(antigravityResp)
-		if err != nil {
-			continue
-		}
-		out := "data: " + string(raw) + "\n\n"
-		if _, err := aw.ResponseWriter.Write([]byte(out)); err != nil {
+		event := aw.pending[:idx]
+		aw.pending = aw.pending[idx+2:]
+		if err := aw.emit(event); err != nil {
 			return 0, err
-		}
-		if aw.flusher != nil {
-			aw.flusher.Flush()
 		}
 	}
 	return len(p), nil
+}
+
+// emit translates one complete SSE event (without its terminating blank
+// line) into an Antigravity envelope and writes it through with a flush.
+// Non-data events (comments, [DONE]) emit nothing.
+func (aw *antigravityStreamWriter) emit(event string) error {
+	event = strings.TrimSpace(event)
+	if !strings.HasPrefix(event, "data: ") {
+		return nil
+	}
+	data := strings.TrimPrefix(event, "data: ")
+	if data == "" || data == "[DONE]" {
+		return nil
+	}
+	var chunk wire.ChatChunk
+	if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+		return nil
+	}
+	env := aw.translateChunk(chunk)
+	if env == nil {
+		return nil
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return nil
+	}
+	if _, err := aw.ResponseWriter.Write([]byte("data: " + string(raw) + "\n\n")); err != nil {
+		return err
+	}
+	if aw.flusher != nil {
+		aw.flusher.Flush()
+	}
+	return nil
+}
+
+// translateChunk maps one canonical chunk onto an Antigravity envelope.
+// Parts accumulate: a chunk carrying text and tool calls yields one
+// candidate holding all of them, so a later tool call never overwrites
+// earlier text. chunk.Usage (the terminal usage chunk) maps onto
+// usageMetadata.
+func (aw *antigravityStreamWriter) translateChunk(chunk wire.ChatChunk) *translate.AntigravityResponse {
+	var resp *wire.GeminiResponse
+	if chunk.Usage != nil {
+		resp = &wire.GeminiResponse{UsageMetadata: &wire.GeminiUsageMetadata{
+			PromptTokenCount:        chunk.Usage.PromptTokens,
+			CandidatesTokenCount:    chunk.Usage.CompletionTokens,
+			TotalTokenCount:         chunk.Usage.TotalTokens,
+			CachedContentTokenCount: chunk.Usage.CachedTokens,
+			ThoughtsTokenCount:      chunk.Usage.ReasoningTokens,
+		}}
+	}
+	for _, choice := range chunk.Choices {
+		if resp == nil {
+			resp = &wire.GeminiResponse{}
+		}
+		cand := wire.GeminiCandidate{}
+		var parts []wire.GeminiPart
+		if choice.Delta.Content != "" {
+			parts = append(parts, wire.GeminiPart{Text: choice.Delta.Content})
+		}
+		for _, tc := range choice.Delta.ToolCalls {
+			args := strings.TrimSpace(tc.Function.Arguments)
+			if args == "" {
+				args = "{}"
+			}
+			parts = append(parts, wire.GeminiPart{
+				FunctionCall: &wire.GeminiFunctionCall{
+					Name: tc.Function.Name,
+					Args: json.RawMessage(args),
+				},
+			})
+		}
+		if len(parts) > 0 {
+			cand.Content = &wire.GeminiContent{Role: "model", Parts: parts}
+		}
+		if choice.FinishReason != nil && *choice.FinishReason != "" {
+			switch *choice.FinishReason {
+			case "stop":
+				cand.FinishReason = "STOP"
+			case "length":
+				cand.FinishReason = "MAX_TOKENS"
+			case "tool_calls":
+				cand.FinishReason = "TOOL_CALLS"
+			case "content_filter":
+				cand.FinishReason = "SAFETY"
+			}
+		}
+		resp.Candidates = append(resp.Candidates, cand)
+		resp.ModelVersion = chunk.Model
+	}
+	if resp == nil {
+		return nil
+	}
+	return &translate.AntigravityResponse{Response: resp}
 }
