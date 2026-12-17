@@ -247,7 +247,7 @@ selectable through config (`routing.global_strategy`):
 | Shape / state | `context-optimized`, `cache-optimized`, `reset-aware`, `reset-window`, `expiry-first`, `sticky`, `random`, `strict-random` |
 | Composite | `auto`, `combo`, `fusion`, `pipeline`, `jev`, `nadir` |
 
-> **Note:** `auto/rules` and `auto/score` are **virtual models** (auto-router variants), not `routing.global_strategy` values. They appear in `GET /v1/models` and the dashboard auto-router picker. `auto/rules` maps to the `cost-saver` strategy; `auto/score` maps to the `balanced` strategy. Setting them in `routing.global_strategy` is rejected by `strategy.Parse` and silently falls back to `priority`.
+> **Note:** `auto/rules` and `auto/score` are **virtual models** (auto-router variants), not `routing.global_strategy` values. They appear in `GET /v1/models` and the dashboard auto-router picker. `auto/rules` maps to the `cost-saver` strategy; `auto/score` maps to the `balanced` strategy. Setting them in `routing.global_strategy` is rejected by `strategy.Parse` and logs a warning naming the unknown strategy before falling back to `priority`.
 
 - **Combos** chain strategies (e.g. cheapest first, then fastest on
   failure) and are validated as a graph, not a list.
@@ -977,7 +977,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **75 packages with tests** (of **76** packages), **6,411 test functions** (6411 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **75 packages with tests** (of **76** packages), **6,411 test functions** (6,411 standard-signature `func TestX(t *testing.T)` functions; plus one separate `TestMain` test driver, which is not a standard-signature test and is excluded from this figure),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
