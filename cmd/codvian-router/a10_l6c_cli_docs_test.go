@@ -278,6 +278,19 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
+
+	// Packages-with-tests count: the number of packages that contain at
+	// least one _test.go file. This figure rots silently because no other
+	// gate reads it, so it is pinned here — a 75 -> 73 (or 75 -> 74) edit
+	// must fail this test.
+	readmeWithTests := readmePackagesWithTestsCount(text)
+	if readmeWithTests < 0 {
+		t.Fatalf("README.md does not state the packages-with-tests count as **N packages with tests**")
+	}
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmeWithTests != wantWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d", readmeWithTests, wantWithTests)
+	}
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
@@ -349,6 +362,48 @@ func readmePackageCount(text string) int {
 		return -1
 	}
 	return n
+}
+
+var cliReadmeWithTests = regexp.MustCompile(`\*\*(\d+) packages with tests\*\*`)
+
+// readmePackagesWithTestsCount parses the "**N packages with tests**"
+// figure from README.md.
+func readmePackagesWithTestsCount(text string) int {
+	m := cliReadmeWithTests.FindStringSubmatch(text)
+	if m == nil {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests returns the number of packages (from `go list
+// ./...`) whose directory contains at least one _test.go file.
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f", "{{.Dir}}", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	withTests := 0
+	for _, dir := range strings.Fields(string(out)) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), "_test.go") {
+				withTests++
+				break
+			}
+		}
+	}
+	return withTests
 }
 
 func isStandardTestFunc(line string) bool {

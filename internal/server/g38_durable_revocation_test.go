@@ -12,6 +12,9 @@
 package server
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,5 +89,229 @@ func TestRevocationCorruptStateFileFailsClosed(t *testing.T) {
 	// would resurrect the revoked token.
 	if _, err := newDashAuthStore(dir); err == nil {
 		t.Fatalf("corrupt state file: rebuild succeeded; want fail-closed error")
+	}
+}
+
+// TestRevokeTokenSaveFailureIsReportedAndNotDone: when the persisted
+// revocation record cannot be written, RevokeToken reports the save
+// error and does not report the revocation as done — nothing changes
+// in memory, the token stays valid, and a restart from disk never sees
+// a revocation that never persisted.
+func TestRevokeTokenSaveFailureIsReportedAndNotDone(t *testing.T) {
+	dir := t.TempDir()
+	st, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("newDashAuthStore: %v", err)
+	}
+	tok, _, err := st.MintDashboardJWT("operator-1", time.Now())
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err := st.parseDashboardJWT(tok, time.Now())
+	if err != nil {
+		t.Fatalf("parse minted token: %v", err)
+	}
+	// Point the state file at a missing directory: persistence fails.
+	st.stateFile = filepath.Join(dir, "no-such-dir", dashJWTStateFile)
+
+	if err := st.RevokeToken(claims.ID, tok); err == nil {
+		t.Fatalf("RevokeToken: expected the save error to be reported, got nil")
+	}
+
+	st.mu.Lock()
+	if _, revoked := st.revoked[claims.ID]; revoked {
+		t.Fatalf("RevokeToken: jti recorded as revoked although the save failed")
+	}
+	bound, live := st.tokens[tok]
+	st.mu.Unlock()
+	if !live || bound != "operator-1" {
+		t.Fatalf("RevokeToken: live token index changed although the save failed")
+	}
+
+	// A restart from disk sees no revocation record: the state file was
+	// never written, so the rebuilt store knows nothing of the revoke.
+	st2, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("rebuild after failed save: %v", err)
+	}
+	if _, err := st2.parseDashboardJWT(tok, time.Now()); err != nil {
+		t.Fatalf("restarted store rejects a token whose revocation never persisted: %v", err)
+	}
+}
+
+// TestRevokeOperatorTokensSaveFailureIsReportedAndNotDone: the same
+// persist-or-report contract for the operator-wide revoke path — on
+// save failure the error is returned, no jti is recorded as revoked,
+// and the live token index is untouched.
+func TestRevokeOperatorTokensSaveFailureIsReportedAndNotDone(t *testing.T) {
+	dir := t.TempDir()
+	st, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("newDashAuthStore: %v", err)
+	}
+	tok, _, err := st.MintDashboardJWT("bob", time.Now())
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err := st.parseDashboardJWT(tok, time.Now())
+	if err != nil {
+		t.Fatalf("parse minted token: %v", err)
+	}
+	st.stateFile = filepath.Join(dir, "no-such-dir", dashJWTStateFile)
+
+	if err := st.RevokeOperatorTokens("bob"); err == nil {
+		t.Fatalf("RevokeOperatorTokens: expected the save error to be reported, got nil")
+	}
+
+	st.mu.Lock()
+	if _, revoked := st.revoked[claims.ID]; revoked {
+		t.Fatalf("RevokeOperatorTokens: jti recorded as revoked although the save failed")
+	}
+	bound, live := st.tokens[tok]
+	st.mu.Unlock()
+	if !live || bound != "bob" {
+		t.Fatalf("RevokeOperatorTokens: live token index changed although the save failed")
+	}
+}
+
+// TestRevokeSessionByJTISaveFailureIsReportedAndNotDone: the same
+// persist-or-report contract for the per-session revoke path — on
+// save failure the error is returned, no jti is recorded as revoked,
+// and the live session/token indices are untouched.
+func TestRevokeSessionByJTISaveFailureIsReportedAndNotDone(t *testing.T) {
+	dir := t.TempDir()
+	st, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("newDashAuthStore: %v", err)
+	}
+	tok, _, err := st.MintDashboardJWT("operator-1", time.Now())
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err := st.parseDashboardJWT(tok, time.Now())
+	if err != nil {
+		t.Fatalf("parse minted token: %v", err)
+	}
+	// Point the state file at a missing directory: persistence fails.
+	st.stateFile = filepath.Join(dir, "no-such-dir", dashJWTStateFile)
+
+	revoked, err := st.RevokeSessionByJTI(claims.ID, time.Now())
+	if err == nil {
+		t.Fatalf("RevokeSessionByJTI: expected the save error to be reported, got nil")
+	}
+	if revoked {
+		t.Fatalf("RevokeSessionByJTI: reported revoked=true although the save failed")
+	}
+
+	st.mu.Lock()
+	if _, revoked := st.revoked[claims.ID]; revoked {
+		t.Fatalf("RevokeSessionByJTI: jti recorded as revoked although the save failed")
+	}
+	bound, live := st.tokens[tok]
+	st.mu.Unlock()
+	if !live || bound != "operator-1" {
+		t.Fatalf("RevokeSessionByJTI: live token index changed although the save failed")
+	}
+	// Session list should also be unchanged
+	st.mu.Lock()
+	if _, ok := st.sessions[claims.ID]; !ok {
+		t.Fatalf("RevokeSessionByJTI: session removed from list although the save failed")
+	}
+	st.mu.Unlock()
+
+	// A restart from disk sees no revocation record: the state file was
+	// never written, so the rebuilt store knows nothing of the revoke.
+	st2, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("rebuild after failed save: %v", err)
+	}
+	if _, err := st2.parseDashboardJWT(tok, time.Now()); err != nil {
+		t.Fatalf("restarted store rejects a token whose revocation never persisted: %v", err)
+	}
+}
+
+// TestRevokeSessionByJTINotFound returns (false, nil) for unknown jti.
+func TestRevokeSessionByJTINotFound(t *testing.T) {
+	dir := t.TempDir()
+	st, err := newDashAuthStore(dir)
+	if err != nil {
+		t.Fatalf("newDashAuthStore: %v", err)
+	}
+	revoked, err := st.RevokeSessionByJTI("unknown-jti", time.Now())
+	if err != nil {
+		t.Fatalf("RevokeSessionByJTI: unexpected error for unknown jti: %v", err)
+	}
+	if revoked {
+		t.Fatalf("RevokeSessionByJTI: expected revoked=false for unknown jti")
+	}
+}
+
+// adminScopeVerifier is a test ScopeVerifier that accepts one key and
+// grants it the admin scope, so operatorSessionRevokeAllowed passes.
+type adminScopeVerifier struct {
+	key string
+}
+
+func (v *adminScopeVerifier) VerifyKey(_ context.Context, key string) bool { return key == v.key }
+func (v *adminScopeVerifier) KeyID(_ context.Context, key string) (string, bool) {
+	return v.key, key == v.key
+}
+func (v *adminScopeVerifier) KeyScopes(_ context.Context, key string) ([]string, bool) {
+	return []string{"admin"}, key == v.key
+}
+
+// TestHandleOperatorSessionRevokeMapsStoreOutcomes probes the HTTP handler
+// translation of the persist-or-report revoke contract:
+//   - save failure  -> 500 "session revocation failed to persist"
+//   - unknown jti   -> 404 "no active operator session with that token id"
+//   - success       -> 200 {jti, revoked: true}
+func TestHandleOperatorSessionRevokeMapsStoreOutcomes(t *testing.T) {
+	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"))
+	srv.verifier = &adminScopeVerifier{key: "test-key-123"}
+
+	dst, err := srv.dashboardAuth()
+	if err != nil {
+		t.Fatalf("dashboardAuth: %v", err)
+	}
+
+	now := time.Now()
+	tok, _, err := dst.MintDashboardJWT("operator-1", now)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err := dst.parseDashboardJWT(tok, now)
+	if err != nil {
+		t.Fatalf("parse minted token: %v", err)
+	}
+	jti := claims.ID
+
+	makeReq := func(jtiVal string) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/dashboard/operator-sessions/x/revoke", nil)
+		req.Header.Set("Authorization", "Bearer test-key-123")
+		req.SetPathValue("jti", jtiVal)
+		return req
+	}
+
+	// 1. Save failure -> 500 (revocation not applied, error reported).
+	dst.stateFile = filepath.Join(t.TempDir(), "no-such-dir", dashJWTStateFile)
+	rec := httptest.NewRecorder()
+	srv.handleOperatorSessionRevoke(rec, makeReq(jti))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("save failure: status = %d, want 500; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Unknown jti -> 404 (save path works, nothing to revoke).
+	dst.stateFile = filepath.Join(t.TempDir(), dashJWTStateFile)
+	rec = httptest.NewRecorder()
+	srv.handleOperatorSessionRevoke(rec, makeReq("unknown-jti"))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown jti: status = %d, want 404; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Success -> 200 {jti, revoked: true}.
+	rec = httptest.NewRecorder()
+	srv.handleOperatorSessionRevoke(rec, makeReq(jti))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("success: status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 }
