@@ -3376,12 +3376,12 @@ func isStrategyName(s string) bool {
 	case "priority", "balanced", "cheapest", "cheap", "fastest", "fast",
 		"most-reliable", "reliable", "least-latency", "latency", "weighted", "custom-weights", "custom", "code",
 		"round-robin", "random", "strict-random", "fill-first", "least-used", "p2c",
-		"quota-weighted", "headroom", "expiry-first", "reset-aware", "reset-window",
+		"quota-weighted", "quota-share", "headroom", "expiry-first", "reset-aware", "reset-window",
 		"lkgp", "context-optimized", "cache-optimized", "context-relay",
 		"cost-optimized", "eco", "ship-fast", "cost-saver", "quality-first",
 		"offline-friendly", "reliability-first", "chaos-mode", "cascade", "fusion",
 		"zero-spend", "zerospend",
-		"auto", "budget-aware", "jev", "latency-aware", "nadir", "pipeline", "sla-aware":
+		"auto", "budget", "budget-aware", "jev", "latency-aware", "nadir", "pipeline", "sla", "sla-aware":
 		return true
 	default:
 		return false
