@@ -125,31 +125,43 @@ func TestG11BreakerHalfOpenProbeAfterReload(t *testing.T) {
 	path := filepath.Join(dir, "breakers.json")
 	fail500 := &provider.UpstreamError{StatusCode: 500, Retryable: true, Body: "boom"}
 	cfg := Config{HedgeDelay: -1, BreakerOpenFor: 50 * time.Millisecond, BreakerStorePath: path}
-	eng1 := NewEngine(map[string]provider.Client{"a": errClient(fail500)}, nil, cfg)
+
+	// One clock for every engine: the reload must read the same timeline
+	// the failures were written on. The open window is only 50 ms, and
+	// breakerStateOf reports OPEN only inside it, so a wall-clock sleep
+	// (or a store write burst that load stretches past 50 ms on Windows)
+	// can swallow the whole window before the first poll reads it and
+	// leave the test observing HALF_OPEN forever. The fake clock only
+	// moves when this test moves it, so the wait is deterministic.
+	clk, _, seam := newFakeClockSeam()
+	driveFakeClock(t, clk)
+	newEngine := func() *Engine {
+		eng := NewEngine(map[string]provider.Client{"a": errClient(fail500)}, nil, cfg)
+		eng.clock = seam
+		return eng
+	}
+	eng1 := newEngine()
+	defer eng1.Stop()
 	for i := 0; i < 12; i++ {
-		_, _, _ = eng1.ChatWithChain(ctx, chainFor("a"), coolReq("m"))
-	}
-	// The breaker's OPEN transition can land a scheduling beat after the
-	// request returns on a loaded runner (observed as DEGRADED here on
-	// the nightly compat matrix). Wait for OPEN with a bounded,
-	// event-driven poll instead of asserting the instant the loop ends;
-	// the assertion still fails if OPEN is never reached.
-	deadline := time.Now().Add(2 * time.Second)
-	var st1 BreakerStatus
-	for {
-		st1 = breakerStatesByID(eng1)["a"]
-		if st1.State == BreakerOpen {
-			break
+		if _, _, err := eng1.ChatWithChain(ctx, chainFor("a"), coolReq("m")); err == nil {
+			t.Fatalf("request %d: want failure, got nil", i+1)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("breaker before restart = %v, want OPEN within 2s", st1.State)
-		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	// Let the open window (BreakerOpenFor: 50ms) elapse, then restart:
-	// the restored breaker must offer exactly one half-open probe.
-	time.Sleep(80 * time.Millisecond)
-	eng2 := NewEngine(map[string]provider.Client{"a": errClient(fail500)}, nil, cfg)
+	// The breaker tripped synchronously on the last failure and is still
+	// inside its open window (the fake clock has not advanced).
+	if st := breakerStatesByID(eng1)["a"]; st.State != BreakerOpen {
+		t.Fatalf("breaker after 12 failures = %v (openedAt %v, clock %v), want OPEN (observed state)", st.State, st.OpenedAt, clk.now())
+	}
+
+	// Persist, then let the open window elapse on the fake clock — no
+	// wall-clock sleep, no race against a 50 ms window.
+	eng1.saveBreakerStore()
+	clk.advance(60 * time.Millisecond)
+
+	// "Restart": a fresh engine on the same store path, same clock. The
+	// restored breaker must offer exactly one half-open probe.
+	eng2 := newEngine()
+	defer eng2.Stop()
 	if !eng2.breakerAllow("a") {
 		t.Fatalf("reloaded breaker: want the half-open probe admitted")
 	}

@@ -89,6 +89,13 @@ the PR or state file that records it. Newest first.
   [docs/live-eval-runs.md](docs/live-eval-runs.md), empty by design until
   the operator opens the gate.
   ([#358](https://github.com/raunakiitp/CodvianRouter/pull/358))
+- **2026-12-15 — Auto-router rule-based variants (`auto/rules`, `auto/score`).**
+  `auto/rules` selects the cheapest-priced model via the `cost-saver`
+  strategy; `auto/score` runs the explicit 16-factor ranker with the
+  `balanced` strategy and attaches the winning model's `Score16` and top
+  factor. Both are selectable as virtual models and appear in
+  `GET /v1/models` and the dashboard auto-router picker.
+  ([#437](https://github.com/raunakiitp/CodvianRouter/pull/437))
 - **2026-12-10 — Toolchain security bump.** Go 1.27.5 and
   golang.org/x/net 0.64.0 clear GO-2026-7052.
   ([#371](https://github.com/raunakiitp/CodvianRouter/pull/371))
@@ -238,7 +245,9 @@ selectable through config (`routing.global_strategy`):
 | Speed | `fastest`, `latency-aware`, `sla-aware`, `headroom` |
 | Reliability | `most-reliable`, `priority`, `weighted`, `round-robin`, `p2c`, `least-used`, `lkgp` |
 | Shape / state | `context-optimized`, `cache-optimized`, `reset-aware`, `reset-window`, `expiry-first`, `sticky`, `random`, `strict-random` |
-| Composite | `auto`, `combo`, `fusion`, `pipeline`, `jev`, `nadir`, plus the auto-router variants |
+| Composite | `auto`, `combo`, `fusion`, `pipeline`, `jev`, `nadir` |
+
+> **Note:** `auto/rules` and `auto/score` are **virtual models** (auto-router variants), not `routing.global_strategy` values. They appear in `GET /v1/models` and the dashboard auto-router picker. `auto/rules` maps to the `cost-saver` strategy; `auto/score` maps to the `balanced` strategy. Setting them in `routing.global_strategy` is rejected by `strategy.Parse` and logs a warning naming the unknown strategy before falling back to `priority`.
 
 - **Combos** chain strategies (e.g. cheapest first, then fastest on
   failure) and are validated as a graph, not a list.
@@ -253,6 +262,17 @@ selectable through config (`routing.global_strategy`):
 - **Decision telemetry**: every attempt records which candidates were
   considered and why the others were excluded (cooldown, capability,
   budget, quota), so a routing decision can be explained after the fact.
+- **`auto/rules` (rule-based, cost-saver)**: selects the cheapest-priced
+  model from the full catalog pool using the `cost-saver` strategy.
+  Use when you want a deterministic, hard rule — the cheapest model
+  wins regardless of latency, quality or other signals. The decision
+  note states the rule and the winning price.
+- **`auto/score` (explicit 16-factor scored ranking)**: runs the
+  explicit 16-factor ranker (`Score16` under `DefaultWeights16`) over
+  the full catalog pool with the `balanced` strategy. The winning
+  model's `Score16` and top contributing factor are included in the
+  decision note. Use when you want the full scored ranking with
+  visibility into why that model won.
 
 Routing behaviour is pinned by tests across `internal/router`,
 `internal/autorouter` and `internal/strategy` (see
@@ -957,7 +977,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **74 packages with tests** (of **76** packages), **6,409 test functions** (6409 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **75 packages with tests** (of **76** packages), **6,411 test functions** (6,411 standard-signature `func TestX(t *testing.T)` functions; plus one separate `TestMain` test driver, which is not a standard-signature test and is excluded from this figure),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
