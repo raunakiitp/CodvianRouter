@@ -277,6 +277,7 @@ func TestTrafficSetTrafficRetention(t *testing.T) {
 		t.Fatalf("TrafficRetentionDays = %d TrafficRetentionCount = %d, want 42 100", l.TrafficRetentionDays, l.TrafficRetentionCount)
 	}
 }
+
 // TestTrafficSetTrafficRetentionPrunes: calling SetTrafficRetention with a
 // count cap prunes immediately to that cap.
 func TestTrafficSetTrafficRetentionPrunes(t *testing.T) {

@@ -66,22 +66,6 @@ const replayChatBody = `{"model":"gpt-4o","messages":[{"role":"user","content":"
 
 // doReqWithContext is like doReq but uses a custom context (e.g., with a
 // request ID for replay isolation testing).
-func doReqWithContext(t *testing.T, srv *Server, ctx context.Context, method, path, body, key string) *httptest.ResponseRecorder {
-	t.Helper()
-	var rdr io.Reader
-	if body != "" {
-		rdr = strings.NewReader(body)
-	}
-	req := httptest.NewRequest(method, path, rdr)
-	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	req = req.WithContext(ctx)
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	srv.FlushAccessLog()
-	return rec
-}
 
 // TestTrafficRecordReplayDiffsDecision: a served request is recorded with
 // its redacted bounded body and router decision; replaying that recorded
