@@ -319,6 +319,137 @@ func TestB18KeyRoutingOverrideMessages(t *testing.T) {
 	}
 }
 
+// b18VerbatimEngine is a real router engine with a two-provider chain
+// so the "cheapest" strategy can reverse the order. The relay resolver
+// will provide a single-attempt target (verbatim path).
+func b18VerbatimEngine() *router.Engine {
+	return router.NewEngine(map[string]provider.Client{
+		"p-first":  &b18StaticClient{content: "served-by-first"},
+		"p-second": &b18StaticClient{content: "served-by-second"},
+	}, nil, router.Config{
+		Strategy: "priority",
+		ChainFor: func(model string) []router.Attempt {
+			return []router.Attempt{
+				{ProviderID: "p-first", Model: model},
+				{ProviderID: "p-second", Model: model},
+			}
+		},
+		StrategyHook: func(name string) func([]router.Attempt) []router.Attempt {
+			return func(chain []router.Attempt) []router.Attempt {
+				if name != "cheapest" {
+					return chain
+				}
+				out := append([]router.Attempt(nil), chain...)
+				for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+					out[i], out[j] = out[j], out[i]
+				}
+				return out
+			}
+		},
+	})
+}
+
+// TestB18KeyRoutingOverrideMessagesVerbatim: POST /v1/messages with a
+// single-attempt relay target (verbatim path) must still honour per-key
+// routing overrides by forcing translation through the engine.
+func TestB18KeyRoutingOverrideMessagesVerbatim(t *testing.T) {
+	eng := b18VerbatimEngine()
+
+	// Mock Anthropic server that returns "served-by-first" (simulating
+	// the p-first provider). The verbatim path will forward to this.
+	anth := &anthropicMock{jsonBody: `{"type":"message","role":"assistant","content":[{"type":"text","text":"served-by-first"}],"model":"b18-model","stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5}}`}
+	anthSrv := httptest.NewServer(anth.handler(t))
+	t.Cleanup(anthSrv.Close)
+
+	// Relay resolver with a single-attempt anthropic target.
+	resolver := &fakeRelayResolver{targets: map[string]*relayTarget{
+		"b18-model": {
+			ProviderID: "p-first", ProviderName: "Anthropic", WireFormat: "anthropic",
+			BaseURL: anthSrv.URL, AuthHeaders: map[string]string{"x-api-key": "sk-ant-test"},
+			UpstreamModel: "b18-model", Attempts: 1,
+		},
+	}}
+
+	cfg := config.DefaultConfig(t.TempDir())
+	cfg.Routing.GlobalStrategy = "priority"
+	cfg.A2AEnabled = true
+
+	adminKey, adminRaw, err := config.IssueKey("b18-admin", []string{"admin"}, 0)
+	if err != nil {
+		t.Fatalf("issue admin key: %v", err)
+	}
+	overrideKey, overrideRaw, err := config.IssueKey("b18-override", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatalf("issue override key: %v", err)
+	}
+	plainKey, plainRaw, err := config.IssueKey("b18-plain", []string{"chat"}, 0)
+	if err != nil {
+		t.Fatalf("issue plain key: %v", err)
+	}
+	for _, key := range []config.GatewayKey{adminKey, overrideKey, plainKey} {
+		if err := cfg.AddGatewayKey(key); err != nil {
+			t.Fatalf("add gateway key %s: %v", key.ID, err)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	srv := newTestServer(t, eng,
+		WithConfig(cfg),
+		WithConfigPersist(func() error { return cfg.Save(path) }),
+		WithRelayResolver(resolver),
+	)
+
+	// Store override on the override key.
+	b18StoreOverride(t, srv, overrideKey.ID, adminRaw)
+
+	// POST /v1/messages with an Anthropic-shaped body. The single-attempt
+	// target would normally select the verbatim path, but the per-key
+	// override forces translation so the engine applies the "cheapest"
+	// strategy, which reverses the chain (p-second serves).
+	body := `{"model":"b18-model","messages":[{"role":"user","content":"hello"}]}`
+	rec := doReq(t, srv, http.MethodPost, "/v1/messages", body, overrideRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("override key /v1/messages verbatim = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var anthropicResp struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &anthropicResp); err != nil {
+		t.Fatalf("decode /v1/messages response: %v", err)
+	}
+	var got string
+	for _, block := range anthropicResp.Content {
+		if block.Type == "text" {
+			got += block.Text
+		}
+	}
+	if got = strings.TrimSpace(got); got != "served-by-second" {
+		t.Fatalf("override key /v1/messages verbatim served %q, want the cheapest-strategy target (override forced translation)", got)
+	}
+
+	// Plain key without override: no translation forced, verbatim path
+	// serves p-first via the mock.
+	rec = doReq(t, srv, http.MethodPost, "/v1/messages", body, plainRaw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain key /v1/messages verbatim = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &anthropicResp); err != nil {
+		t.Fatalf("decode /v1/messages response: %v", err)
+	}
+	got = ""
+	for _, block := range anthropicResp.Content {
+		if block.Type == "text" {
+			got += block.Text
+		}
+	}
+	if got = strings.TrimSpace(got); got != "served-by-first" {
+		t.Fatalf("plain key /v1/messages verbatim served %q, want the priority target (verbatim)", got)
+	}
+}
+
 // TestB18KeyRoutingOverrideA2A: POST /a2a message/send must apply
 // per-key routing overrides via a2a.go/a2aAdmit.
 func TestB18KeyRoutingOverrideA2A(t *testing.T) {
@@ -805,6 +936,7 @@ func TestB18KeyRoutingOverrideCallSitePresent(t *testing.T) {
 		{"legacy_completions.go", "handleLegacyCompletions"},
 		{"batches.go", "runBatchWorker"},
 		{"relay.go", "handleMessagesTranslated"},
+		{"relay.go", "handleMessages"},
 		{"a2a.go", "a2aAdmit"},
 	}
 
