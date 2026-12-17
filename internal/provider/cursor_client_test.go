@@ -59,7 +59,7 @@ func (u *cursorUpstream) handler() http.Handler {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
 			w.WriteHeader(http.StatusOK)
-			_, _ = fmt.Fprint(w, `{"data":[{"id":"composer-2"},{"id":"composer-1"}]}`)
+			_, _ = fmt.Fprint(w, `{"items":[{"id":"composer-2"},{"id":"composer-1"}]}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/agents":
 			u.agentSeq++
 			w.WriteHeader(http.StatusOK)
@@ -535,6 +535,28 @@ func TestCursorListModelsE2E(t *testing.T) {
 	}
 	if modelCalls != 1 {
 		t.Errorf("expected exactly one GET /v1/models, got %d", modelCalls)
+	}
+}
+
+// TestCursorListModelsItemsFirstE2E is the bite test for guardian item #1:
+// it mocks Cursor's documented items[].id shape and asserts ListModels
+// returns both ids. If production code reverts to data-only parsing, this
+// test FAILS (exit 1); restore items-first parsing -> exit 0.
+func TestCursorListModelsItemsFirstE2E(t *testing.T) {
+	u := &cursorUpstream{}
+	ts := httptest.NewServer(u.handler())
+	defer ts.Close()
+	c, err := NewCursorClient(ts.URL, "sk-test")
+	if err != nil {
+		t.Fatalf("NewCursorClient: %v", err)
+	}
+	ctx := context.Background()
+	models, err := c.ListModels(ctx)
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 2 || models[0] != "composer-2" || models[1] != "composer-1" {
+		t.Errorf("ListModels = %v, want [composer-2 composer-1]", models)
 	}
 }
 

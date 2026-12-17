@@ -187,6 +187,11 @@ func (c *cursorClient) ListModels(ctx context.Context) ([]string, error) {
 		return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: string(out)}
 	}
 	var m struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+		// data[] is accepted only as a fallback; items[] is parsed first
+		// so Cursor's documented shape is honoured.
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
@@ -194,10 +199,17 @@ func (c *cursorClient) ListModels(ctx context.Context) ([]string, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
 		return nil, fmt.Errorf("cursor: decode models list: %w", err)
 	}
-	out := make([]string, 0, len(m.Data))
-	for _, d := range m.Data {
+	out := make([]string, 0, len(m.Items))
+	for _, d := range m.Items {
 		if d.ID != "" {
 			out = append(out, d.ID)
+		}
+	}
+	if len(out) == 0 {
+		for _, d := range m.Data {
+			if d.ID != "" {
+				out = append(out, d.ID)
+			}
 		}
 	}
 	return out, nil
