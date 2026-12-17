@@ -936,7 +936,7 @@ an earlier row, and never back-filled with a guess.
 
 | Release | Providers | Models | Strategies | Routes |
 |---|---|---|---|---|
-| main (2026-12-12) | 648 | 3688 | 41 | 435 |
+| main (2026-12-12) | 648 | 3688 | 41 | 436 |
 
 - **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
 - **Models** — distinct model ids in the catalog's model data (the same

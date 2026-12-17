@@ -15,36 +15,6 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/router"
 )
 
-// obsMockEngine implements server.Engine plus every observability
-// accessor, so the feed's interface probing can be exercised with
-// known live values.
-type obsMockEngine struct {
-	ttftStats      []router.TTFTStat
-	lastRelay      *router.RelayStatus
-	compression    uint64
-	ledgerAttempts uint64
-	sessionLimits  bool
-}
-
-func (m obsMockEngine) Chat(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
-	return &provider.ChatResponse{Content: "ok"}, nil
-}
-
-func (m obsMockEngine) ChatStream(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
-	return &provider.ChatResponse{Content: "ok"}, nil
-}
-
-func (m obsMockEngine) AllTTFTStats() []router.TTFTStat { return m.ttftStats }
-func (m obsMockEngine) LastRelayStatus() (router.RelayStatus, bool) {
-	if m.lastRelay == nil {
-		return router.RelayStatus{}, false
-	}
-	return *m.lastRelay, true
-}
-func (m obsMockEngine) CompressionPoolSubmitted() uint64 { return m.compression }
-func (m obsMockEngine) LedgerRecordAttempts() uint64     { return m.ledgerAttempts }
-func (m obsMockEngine) SessionLimitsInstalled() bool     { return m.sessionLimits }
-
 // nonObsEngine implements server.Engine but none of the observability
 // accessors — the feed must answer the honest zero state for it.
 type nonObsEngine struct{}
