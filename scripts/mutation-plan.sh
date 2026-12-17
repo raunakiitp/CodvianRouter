@@ -59,6 +59,12 @@
 # plan that fails the guard is REFUSED with a non-zero exit instead of
 # becoming a matrix whose buckets cannot fit their own budget.
 #
+# The budget for each bucket is computed as:
+#   budget = min(19000, max(BUDGET_FLOOR, ceil(mutants/workers) * COST_PER_MUTANT_SECONDS, int(cost_seconds * 2.5 / workers)))
+# where COST_PER_MUTANT_SECONDS = 60.0 (the per-mutant timeout-max). This guarantees
+# that a bucket is never cut short by its own budget, because the budget is at
+# least the per-mutant timeout times the mutant count divided by the worker count.
+#
 # Usage: scripts/mutation-plan.sh [plan-out.json] [gh]
 #   with "gh" it prints the GitHub Actions step-output form:
 #   matrix={"include":[...]}
@@ -77,7 +83,7 @@ DENSITY="${MUTATION_DENSITY_FILE:-config/quality/mutation-density.json}"
 COST="${MUTATION_COST_FILE:-config/quality/mutation-cost.json}"
 PACKAGES=(./internal/router ./internal/strategy ./internal/compress/evalharness)
 python3 - "$PER_MUTANTS" "$PER_FILES" "$BUDGET_FLOOR" "$WORKERS_LIGHT" "$DENSITY" "$COST" "$PLAN_OUT" "$GH_OUT" "${PACKAGES[@]}" <<'PY'
-import json, re, os, sys
+import json, re, os, sys, math
 
 per_mutants = int(sys.argv[1]); per_files = int(sys.argv[2]); budget_floor = int(sys.argv[3])
 per_cost = int(os.environ.get("MUTATION_BUCKET_COST_SECONDS", "900"))
@@ -172,13 +178,16 @@ def price_for(name, mutants):
     return WORST_PER_MUTANT * mutants, False, "worst-case"
 
 
-def budget_for(cost_seconds, workers):
-    """The measurement budget for one bucket: its MEASURED cost scaled
-    by the worker count with a 2.5x margin, a floor and a ceiling that
-    fits inside the job timeout."""
-    budget = int(cost_seconds * 2.5 / workers)
-    if budget < budget_floor:
-        budget = budget_floor
+def budget_for(cost_seconds, workers, mutants):
+    """The measurement budget for one bucket: the maximum of
+    - the MEASURED cost scaled by the worker count with a 2.5x margin,
+    - the mutant-derived minimum: ceil(mutants / workers) * COST_PER_MUTANT_SECONDS,
+    - the BUDGET_FLOOR.
+    Capped at 19000 so it fits inside the 350-minute job timeout (21000s).
+    This guarantees a bucket is never cut short by its own budget."""
+    cost_scaled = int(cost_seconds * 2.5 / workers)
+    mutant_min = math.ceil(mutants / workers) * COST_PER_MUTANT_SECONDS
+    budget = max(budget_floor, cost_scaled, mutant_min)
     if budget > 19000:
         budget = 19000
     return budget
@@ -313,7 +322,7 @@ for pkg in packages:
         # The budget follows the MEASURED cost of the bucket with a 2.5x
         # margin, so a bucket is never cut short by its own budget and
         # a cheap bucket does not hold a runner for hours.
-        budget = budget_for(bucket_cost, workers)
+        budget = budget_for(bucket_cost, workers, mutants)
         name = pkg.strip("./").replace("/", "-") + "-" + str(i)
         include.append({
             "name": name,

@@ -99,6 +99,12 @@ run_step "scripts/mutation-plan.test.sh (mutation plan price test)" bash scripts
 run_step "scripts/mutation-plan-argv.test.sh (mutation plan invocation test)" \
   bash scripts/mutation-plan-argv.test.sh
 
+# A2-fix: the mutation budget floor invariant. The budget must be at least
+# ceil(mutants/workers) * COST_PER_MUTANT_SECONDS (60s) with a floor of 2700s
+# and a ceiling of 19000s, so a bucket is never cut short by its own budget.
+run_step "scripts/mutation-budget.test.sh (mutation budget floor test)" \
+  bash scripts/mutation-budget.test.sh
+
 # --- otel build tag (AUD-TEST-002): the tagged sources only compile with
 # -tags otel, and nothing in CI ever built them.
 run_step "go build -tags otel ./..." go build -tags otel ./...
