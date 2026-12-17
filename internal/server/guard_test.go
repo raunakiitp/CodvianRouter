@@ -1117,13 +1117,14 @@ func TestExemptRoutesAreReadOnlyGet(t *testing.T) {
 		t.Error("no AuthExempt routes at all — /healthz, /openapi.json and the dashboard feeds must stay public")
 	}
 	// The review outcome, pinned: only the genuinely public
-	// surface stays exempt (health, openapi, static dashboard,
-	// read-only feeds, public catalog, GET /api/pricing in M8.15,
+	// surface stays exempt (health, openapi.json, static dashboard,
+	// read-only feeds, public catalog, pricing, agent card,
+	// GET /api/pricing in M8.15,
 	// GET /.well-known/agent.json in M9.9 — the A2A agent card,
 	// public by spec: a discovery document clients must fetch
 	// before they can present a credential — and GET
-	if exempt != 80 {
-		t.Errorf("exempt route count = %d, want 70 (health, openapi.json, static dashboard, read-only feeds, public catalog, pricing, agent card, G36 operator-session feed, G32 telegram webhook, G35 dashboard feed views)", exempt)
+	if exempt != 81 {
+		t.Errorf("exempt route count = %d, want 81 (health, openapi.json, static dashboard, read-only feeds, public catalog, pricing, agent card, G36 operator-session feed, G32 telegram webhook, G35 dashboard feed views, observability feed)", exempt)
 	}
 }
 
