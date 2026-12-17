@@ -758,3 +758,236 @@ func TestImagesGenerationsFixtureWrongStatusFails(t *testing.T) {
 		t.Fatalf("wrong-status error should name status, got: %v", err)
 	}
 }
+
+// Arbitrary resolution accept tests for gpt-image-2 family models.
+// The catalog documents gpt-image-2, gpt-image-2.5-flare, and
+// gpt-image-2.5-sunburst as supporting arbitrary resolutions where
+// both dimensions are divisible by 16, aspect ratio is between 1:3
+// and 3:1, and maximum is 3840x2160. These tests verify that the
+// three documented example sizes are ACCEPTED and forwarded VERBATIM
+// on both generations and edits paths.
+func TestImagesArbitraryResolutionAccepted(t *testing.T) {
+	acceptSizes := []string{
+		"1536x864",   // docs example: 16:9, divisible by 16, within bounds
+		"2048x1152",  // 16:9, divisible by 16, within bounds
+		"3840x2160",  // max size: 16:9, divisible by 16, at boundary
+	}
+	models := []string{
+		"gpt-image-2",
+		"gpt-image-2.5-flare",
+		"gpt-image-2.5-sunburst",
+	}
+	for _, model := range models {
+		for _, size := range acceptSizes {
+			t.Run(fmt.Sprintf("generations/%s/%s", model, size), func(t *testing.T) {
+				eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+				srv := newTestServer(t, eng)
+				body := fmt.Sprintf(`{"model":%q,"prompt":"test","size":%q}`, model, size)
+				rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations", []byte(body), "application/json", "test-key-123")
+				if rec.Code != http.StatusOK {
+					t.Errorf("model %s size %s: status = %d, want 200 (body: %s)", model, size, rec.Code, rec.Body.String())
+					return
+				}
+				// The size must be forwarded VERBATIM (no mapping).
+				if !strings.Contains(string(eng.lastReq.Body), fmt.Sprintf(`"size":%q`, size)) {
+					t.Errorf("model %s size %s: engine body = %s, want size forwarded verbatim", model, size, eng.lastReq.Body)
+				}
+				if eng.lastReq.Model != model {
+					t.Errorf("model %s size %s: engine model = %q, want %q", model, size, eng.lastReq.Model, model)
+				}
+				if eng.imageCalls != 1 {
+					t.Errorf("model %s size %s: engine calls = %d, want 1", model, size, eng.imageCalls)
+				}
+			})
+			t.Run(fmt.Sprintf("edits/%s/%s", model, size), func(t *testing.T) {
+				eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+				srv := newTestServer(t, eng)
+				imageBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x01, 0x02, 0x03}
+				var buf bytes.Buffer
+				mw := multipart.NewWriter(&buf)
+				_ = mw.WriteField("model", model)
+				_ = mw.WriteField("prompt", "test")
+				_ = mw.WriteField("size", size)
+				part, err := mw.CreateFormFile("image", "in.png")
+				if err != nil {
+					t.Fatalf("CreateFormFile: %v", err)
+				}
+				_, _ = part.Write(imageBytes)
+				_ = mw.Close()
+
+				rec := doImageReq(t, srv, srv.handleImagesEdits, http.MethodPost, "/v1/images/edits", buf.Bytes(), mw.FormDataContentType(), "test-key-123")
+				if rec.Code != http.StatusOK {
+					t.Errorf("model %s size %s: status = %d, want 200 (body: %s)", model, size, rec.Code, rec.Body.String())
+					return
+				}
+				fields, files := readMultipartFields(t, eng.lastReq.Body, eng.lastReq.ContentType)
+				if fields["size"] != size {
+					t.Errorf("model %s size %s: upstream size field = %q, want %q (verbatim)", model, size, fields["size"], size)
+				}
+				if fields["model"] != model {
+					t.Errorf("model %s size %s: upstream model = %q, want %q", model, size, fields["model"], model)
+				}
+				if !bytes.Equal(files["image"], imageBytes) {
+					t.Errorf("model %s size %s: image part not byte-identical", model, size)
+				}
+				if eng.imageCalls != 1 {
+					t.Errorf("model %s size %s: engine calls = %d, want 1", model, size, eng.imageCalls)
+				}
+			})
+		}
+	}
+}
+
+// Arbitrary resolution refuse tests: sizes that are out of bounds or
+// don't meet the divisible-by-16 rule must be REFUSED pre-dial with a
+// typed error, on both generations and edits paths, for both
+// arbitrary-resolution models and non-arbitrary-resolution models.
+func TestImagesArbitraryResolutionRefused(t *testing.T) {
+	// Refuse cases: (description, size, shouldWorkForArbitraryModels)
+	refuseCases := []struct {
+		name                    string
+		size                    string
+		shouldWorkForArbitrary  bool // false = should be refused for all models
+	}{
+		{"non-divisible-by-16", "1536x865", false},     // height not divisible by 16
+		{"out-of-bounds-width", "4000x3000", false},     // exceeds 3840x2160
+		{"out-of-bounds-height", "3840x3000", false},    // exceeds 3840x2160
+		{"aspect-ratio-too-wide", "4000x1000", false},   // 4:1 > 3:1
+		{"aspect-ratio-too-tall", "1000x4000", false},   // 1:4 < 1:3
+		{"pixel-count-exceeds", "3840x2161", false},     // exceeds max pixels
+		{"not-divisible-1000x1000", "1000x1000", false}, // neither divisible by 16
+	}
+	models := []string{
+		"gpt-image-2",
+		"gpt-image-2.5-flare",
+		"gpt-image-2.5-sunburst",
+		"gpt-image-1",         // non-arbitrary model
+		"dall-e-3",            // non-arbitrary model
+		"mock-model",          // non-arbitrary model
+	}
+	for _, model := range models {
+		isArbitrary := isArbitraryResolutionModel(model)
+		for _, rc := range refuseCases {
+			t.Run(fmt.Sprintf("generations/%s/%s", model, rc.name), func(t *testing.T) {
+				eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+				srv := newTestServer(t, eng)
+				body := fmt.Sprintf(`{"model":%q,"prompt":"test","size":%q}`, model, rc.size)
+				rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations", []byte(body), "application/json", "test-key-123")
+				if rec.Code != http.StatusBadRequest {
+					t.Errorf("model %s size %s (%s): status = %d, want 400 (body: %s)", model, rc.size, rc.name, rec.Code, rec.Body.String())
+					return
+				}
+				if eng.imageCalls != 0 {
+					t.Errorf("model %s size %s (%s): engine calls = %d, want 0 (refused before dialling)", model, rc.size, rc.name, eng.imageCalls)
+				}
+				if !strings.Contains(rec.Body.String(), rc.size) {
+					t.Errorf("model %s size %s (%s): body = %q, want it to name the refused size", model, rc.size, rc.name, rec.Body.String())
+				}
+			})
+			t.Run(fmt.Sprintf("edits/%s/%s", model, rc.name), func(t *testing.T) {
+				eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+				srv := newTestServer(t, eng)
+				imageBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+				var buf bytes.Buffer
+				mw := multipart.NewWriter(&buf)
+				_ = mw.WriteField("model", model)
+				_ = mw.WriteField("prompt", "test")
+				_ = mw.WriteField("size", rc.size)
+				part, err := mw.CreateFormFile("image", "in.png")
+				if err != nil {
+					t.Fatalf("CreateFormFile: %v", err)
+				}
+				_, _ = part.Write(imageBytes)
+				_ = mw.Close()
+
+				rec := doImageReq(t, srv, srv.handleImagesEdits, http.MethodPost, "/v1/images/edits", buf.Bytes(), mw.FormDataContentType(), "test-key-123")
+				if rec.Code != http.StatusBadRequest {
+					t.Errorf("model %s size %s (%s): status = %d, want 400 (body: %s)", model, rc.size, rc.name, rec.Code, rec.Body.String())
+					return
+				}
+				if eng.imageCalls != 0 {
+					t.Errorf("model %s size %s (%s): engine calls = %d, want 0", model, rc.size, rc.name, eng.imageCalls)
+				}
+				if !strings.Contains(rec.Body.String(), rc.size) {
+					t.Errorf("model %s size %s (%s): body = %q, want it to name the refused size", model, rc.size, rc.name, rec.Body.String())
+				}
+			})
+		}
+		// For arbitrary models, also verify that valid arbitrary sizes still work
+		// (this is a sanity check that we didn't break the accept path).
+		if isArbitrary {
+			for _, size := range []string{"1536x864", "2048x1152", "3840x2160"} {
+				t.Run(fmt.Sprintf("generations/%s/%s-sanity", model, size), func(t *testing.T) {
+					eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+					srv := newTestServer(t, eng)
+					body := fmt.Sprintf(`{"model":%q,"prompt":"test","size":%q}`, model, size)
+					rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations", []byte(body), "application/json", "test-key-123")
+					if rec.Code != http.StatusOK {
+						t.Errorf("model %s size %s (sanity): status = %d, want 200", model, size, rec.Code)
+					}
+					if eng.imageCalls != 1 {
+						t.Errorf("model %s size %s (sanity): engine calls = %d, want 1", model, size, eng.imageCalls)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Bite proof: disable arbitrary resolution acceptance and verify the
+// accept tests fail; re-enable and verify they pass. This test runs
+// the accept logic directly through validateArbitraryResolution to
+// prove the bite.
+func TestImagesArbitraryResolutionBiteProof(t *testing.T) {
+	// Test the validation function directly.
+	acceptCases := []string{"1536x864", "2048x1152", "3840x2160"}
+	refuseCases := []string{"1536x865", "4000x3000", "1000x1000", "3840x2161"}
+
+	// Verify accept cases pass validation.
+	for _, size := range acceptCases {
+		w, h, ok := validateArbitraryResolution(size)
+		if !ok {
+			t.Errorf("validateArbitraryResolution(%q) = ok=false, want true (accept case)", size)
+		}
+		if w <= 0 || h <= 0 {
+			t.Errorf("validateArbitraryResolution(%q) = (%d, %d), want positive dimensions", size, w, h)
+		}
+	}
+
+	// Verify refuse cases fail validation.
+	for _, size := range refuseCases {
+		_, _, ok := validateArbitraryResolution(size)
+		if ok {
+			t.Errorf("validateArbitraryResolution(%q) = ok=true, want false (refuse case)", size)
+		}
+	}
+
+	// Bite: temporarily make isArbitraryResolutionModel return false
+	// for all models, and verify that the accept sizes would be rejected
+	// by resolvedImageSize.
+	originalArbitraryModels := arbitraryResolutionModels
+	arbitraryResolutionModels = map[string]bool{} // empty = no models support it
+	defer func() { arbitraryResolutionModels = originalArbitraryModels }()
+
+	for _, size := range acceptCases {
+		mapped, supported := resolvedImageSize(size, "gpt-image-2")
+		if supported {
+			t.Errorf("bite proof: resolvedImageSize(%q, gpt-image-2) with empty arbitraryResolutionModels = supported=%v, want false", size, supported)
+		}
+		if mapped != "" {
+			t.Errorf("bite proof: resolvedImageSize(%q, gpt-image-2) with empty arbitraryResolutionModels = mapped=%q, want empty", size, mapped)
+		}
+	}
+
+	// Restore and verify they pass again.
+	arbitraryResolutionModels = originalArbitraryModels
+	for _, size := range acceptCases {
+		mapped, supported := resolvedImageSize(size, "gpt-image-2")
+		if !supported {
+			t.Errorf("restored: resolvedImageSize(%q, gpt-image-2) = supported=%v, want true", size, supported)
+		}
+		if mapped != size {
+			t.Errorf("restored: resolvedImageSize(%q, gpt-image-2) = mapped=%q, want %q (verbatim)", size, mapped, size)
+		}
+	}
+}

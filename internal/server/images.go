@@ -229,7 +229,7 @@ func (s *Server) handleImages(w http.ResponseWriter, r *http.Request, op provide
 		// never passes a size through that it cannot honour. The body
 		// is only re-encoded when the size actually changed, and then
 		// ONLY the size field's value changes.
-		mapped, sizeErr := mapJSONImageSize(body, fields)
+		mapped, sizeErr := mapJSONImageSize(body, fields, model)
 		if sizeErr != nil {
 			var unsupported *unsupportedImageSizeError
 			var encodeErr *imageBodyEncodeError
@@ -274,7 +274,7 @@ func (s *Server) handleImages(w http.ResponseWriter, r *http.Request, op provide
 		// whose size needs no change travels verbatim (bytes AND
 		// boundary). A size the gateway cannot honour is refused
 		// here, before any provider is dialled.
-		mapped, mappedContentType, sizeErr := mapMultipartImageSize(body, contentType)
+		mapped, mappedContentType, sizeErr := mapMultipartImageSize(body, contentType, model)
 		if sizeErr != nil {
 			var unsupported *unsupportedImageSizeError
 			var encodeErr *imageBodyEncodeError
@@ -664,6 +664,53 @@ func rewriteJSONModel(body []byte, model string) ([]byte, error) {
 	return json.Marshal(decoded)
 }
 
+// arbitraryResolutionModels is the set of model IDs that the catalog
+// documents as supporting arbitrary resolutions (gpt-image-2 family).
+// These models accept any WxH where both dimensions are divisible by 16,
+// the aspect ratio is between 1:3 and 3:1, the pixel count is within
+// documented bounds, and the maximum is 3840x2160.
+var arbitraryResolutionModels = map[string]bool{
+	"gpt-image-2":            true,
+	"gpt-image-2.5-flare":    true,
+	"gpt-image-2.5-sunburst": true,
+}
+
+// isArbitraryResolutionModel reports whether the model ID is one of the
+// catalog models documented to support arbitrary resolutions.
+func isArbitraryResolutionModel(model string) bool {
+	return arbitraryResolutionModels[model]
+}
+
+// validateArbitraryResolution checks if a WxH size meets the arbitrary
+// resolution rules for gpt-image-2 family models:
+//   - Both dimensions divisible by 16
+//   - Aspect ratio between 1:3 and 3:1 (inclusive)
+//   - Maximum 3840x2160 (8,294,400 pixels)
+func validateArbitraryResolution(size string) (w, h int, ok bool) {
+	w, h, ok = translate.ParseOpenAISize(size)
+	if !ok {
+		return 0, 0, false
+	}
+	// Both dimensions must be divisible by 16.
+	if w%16 != 0 || h%16 != 0 {
+		return 0, 0, false
+	}
+	// Aspect ratio between 1:3 and 3:1.
+	// This means h/w >= 1/3 and h/w <= 3, or equivalently 3*h >= w and 3*w >= h.
+	if 3*h < w || 3*w < h {
+		return 0, 0, false
+	}
+	// Maximum 3840x2160.
+	if w > 3840 || h > 2160 {
+		return 0, 0, false
+	}
+	// Pixel count within bounds (max 3840*2160 = 8,294,400).
+	if w*h > 3840*2160 {
+		return 0, 0, false
+	}
+	return w, h, true
+}
+
 // resolvedImageSize translates one client-requested image size into
 // the canonical OpenAI "WxH" size the upstream request carries, and
 // reports whether the request can be honoured at all.
@@ -672,12 +719,20 @@ func rewriteJSONModel(body []byte, model string) ([]byte, error) {
 // canonical size via OpenAISizeForAspectRatio; a canonical OpenAI size
 // ("1024x1024", "1024x1536", "1536x1024", "512x512", "256x256") or
 // the literal "auto" is already the target form and is forwarded
-// unchanged. A size that is merely WELL-FORMED ("640x480") is NOT
+// unchanged.
+//
+// For models that support arbitrary resolutions (gpt-image-2 family),
+// a WxH size that meets the arbitrary resolution rules (divisible by 16,
+// aspect ratio 1:3 to 3:1, max 3840x2160) is accepted and forwarded
+// VERBATIM with no mapping.
+//
+// A size that is merely WELL-FORMED ("640x480") but does not meet the
+// arbitrary resolution rules (or the model doesn't support them) is NOT
 // supported: the gateway maps only the sizes it knows and passes on
 // nothing it cannot honour — the request is refused, never forwarded
 // with a size the upstream would reject. Anything that is not a size
 // at all ("bogus") is refused the same way.
-func resolvedImageSize(requested string) (string, bool) {
+func resolvedImageSize(requested string, model string) (string, bool) {
 	// Ratios map to their canonical sizes first.
 	if mapped, ok := translate.OpenAISizeForAspectRatio(requested); ok {
 		return mapped, true
@@ -685,6 +740,13 @@ func resolvedImageSize(requested string) (string, bool) {
 	// Then check if it is a supported literal size (canonical WxH or "auto").
 	if translate.IsSupportedOpenAISize(requested) {
 		return requested, true
+	}
+	// For arbitrary-resolution models, check if the size meets the rules.
+	// If so, forward it VERBATIM (no mapping).
+	if isArbitraryResolutionModel(model) {
+		if _, _, ok := validateArbitraryResolution(requested); ok {
+			return requested, true
+		}
 	}
 	return "", false
 }
@@ -788,7 +850,7 @@ func marshalJSONFields(fields map[string]json.RawMessage) ([]byte, error) {
 // it was sent. A body whose size needs no change is returned
 // UNCHANGED, byte for byte. A size the gateway cannot honour is an
 // error, refused before any provider is dialled.
-func mapJSONImageSize(body []byte, fields map[string]json.RawMessage) ([]byte, error) {
+func mapJSONImageSize(body []byte, fields map[string]json.RawMessage, model string) ([]byte, error) {
 	raw, ok := fields["size"]
 	if !ok {
 		return body, nil
@@ -801,7 +863,7 @@ func mapJSONImageSize(body []byte, fields map[string]json.RawMessage) ([]byte, e
 	if requested == "" {
 		return body, nil
 	}
-	size, supported := resolvedImageSize(requested)
+	size, supported := resolvedImageSize(requested, model)
 	if !supported {
 		return nil, &unsupportedImageSizeError{requested: requested}
 	}
@@ -830,7 +892,7 @@ func mapJSONImageSize(body []byte, fields map[string]json.RawMessage) ([]byte, e
 // copied byte for byte, and the returned content type carries the
 // rebuilt body's new boundary. A size the gateway cannot honour is an
 // error, refused before any provider is dialled.
-func mapMultipartImageSize(body []byte, contentType string) ([]byte, string, error) {
+func mapMultipartImageSize(body []byte, contentType string, model string) ([]byte, string, error) {
 	requested, found, err := multipartFieldValue(body, contentType, "size")
 	if err != nil {
 		return nil, "", err
@@ -839,7 +901,7 @@ func mapMultipartImageSize(body []byte, contentType string) ([]byte, string, err
 	if !found || requested == "" {
 		return body, contentType, nil
 	}
-	size, supported := resolvedImageSize(requested)
+	size, supported := resolvedImageSize(requested, model)
 	if !supported {
 		return nil, "", &unsupportedImageSizeError{requested: requested}
 	}
