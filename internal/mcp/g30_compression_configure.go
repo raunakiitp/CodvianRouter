@@ -33,11 +33,6 @@ type CompressionTierGetter interface {
 	CompressionTier() *compress.TierClient
 }
 
-// g30CompressionConfigure registers the compression tier wiring on
-// the server. The tier is set via compression_configure and read
-// back by compression_tiers through the Source.
-func g30CompressionConfigure(s *Server) {}
-
 // toolCompressionConfigure sets the operator-configured compression
 // tier on the server. It is a genuine WRITE under ScopeManageCompression:
 // the caller names a tier and it is stored on the live server state.
@@ -128,14 +123,6 @@ func toolCompressionTiers(s *Server, args map[string]any) (map[string]any, strin
 		}
 	}
 	return toolResult(map[string]any{"count": len(tiers), "tiers": tiers}), ""
-}
-
-// getCompressionTier returns the server's configured compression tier
-// client, or nil when none has been configured via compression_configure.
-// It is a production caller: the engine and server compression paths
-// consult it through the Source to decide whether the tier runs.
-func (s *Server) getCompressionTier() *string {
-	return s.MCPCompressionTier()
 }
 
 func compressionConfigureTools() []g30ToolDef {

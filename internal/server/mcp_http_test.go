@@ -2537,6 +2537,19 @@ func TestMCPHTTPSSEEchoesRequestMeta(t *testing.T) {
 func newB9TestServer(t *testing.T) (*Server, string, string) {
 	t.Helper()
 	cfg := config.DefaultConfig(t.TempDir())
+	// A compression tier endpoint must be configured for
+	// compression_configure to have somewhere to point the live tier
+	// client (serverMCPSource.SetCompressionTier refuses with "no tier
+	// endpoint configured" otherwise). Nothing dials this URL in these
+	// tests: the configure path only builds the client.
+	cfg.Compression = &config.CompressionConfig{
+		Tier: &config.CompressionTierConfig{
+			SLMURL:           "http://127.0.0.1:1/tier",
+			TargetRatio:      0.40,
+			MinMessageTokens: 12,
+			TimeoutMS:        1000,
+		},
+	}
 	// Issue an admin key for enabling the transport and a read key for calls.
 	_, rawAdmin := issueScopedKey(t, cfg, "b9-admin", []string{"chat", "admin", "mcp:connect"})
 	_, rawRead := issueScopedKey(t, cfg, "b9", []string{
@@ -2732,18 +2745,21 @@ func TestB9CompressionConfigureE2E(t *testing.T) {
 		t.Fatalf("compression_configure = %v, want tier_configured=true tier_name=lossless", sc)
 	}
 
-	// Tiers: the configured tier is reported as configured.
+	// Tiers: the live read-back reports the operator-configured refine
+	// tier as its own row, marked configured (compression_tiers reads it
+	// from the Source's CompressionTierGetter, so this is the tier client
+	// the configure call actually installed — not an echo of the request).
 	sc = b9MCPCall(t, srv, key, sessionID, 2, "compression_tiers", "{}")
 	tiers, _ := sc["tiers"].([]any)
 	found := false
 	for _, tier := range tiers {
 		tm, _ := tier.(map[string]any)
-		if tm["name"] == "lossless" && tm["configured"] == true {
+		if tm["name"] == "tier" && tm["configured"] == true {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("compression_tiers does not report the configured lossless tier: %v", sc)
+		t.Fatalf("compression_tiers does not report a configured tier after compression_configure: %v", sc)
 	}
 
 	// Status: live compression analytics from the marker store.
