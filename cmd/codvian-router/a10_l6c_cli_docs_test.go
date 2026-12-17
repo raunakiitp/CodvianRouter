@@ -278,6 +278,13 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
+
+	// Packages with tests count.
+	readmePkgsWithTests := readmePackagesWithTestsCount(text)
+	wantPkgsWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmePkgsWithTests != wantPkgsWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d", readmePkgsWithTests, wantPkgsWithTests)
+	}
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
@@ -349,6 +356,56 @@ func readmePackageCount(text string) int {
 		return -1
 	}
 	return n
+}
+
+// readmePackagesWithTestsCount parses the "N packages with tests" number from README.md.
+// It looks for the pattern "**N packages with tests**".
+var readmePackagesWithTestsRe = regexp.MustCompile(`\*\*(\d+) packages with tests\*\*`)
+
+func readmePackagesWithTestsCount(text string) int {
+	m := readmePackagesWithTestsRe.FindStringSubmatch(text)
+	if m == nil {
+		return -1
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests returns the number of packages in the repo that contain test files (*_test.go).
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	pkgs := strings.Fields(string(out))
+	count := 0
+	for _, p := range pkgs {
+		dirCmd := exec.Command("go", "list", "-buildvcs=false", "-f", "{{.Dir}}", p)
+		dirCmd.Dir = root
+		dirCmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+		dirOut, err := dirCmd.Output()
+		if err != nil {
+			continue
+		}
+		dir := strings.TrimSpace(string(dirOut))
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), "_test.go") {
+				count++
+				break
+			}
+		}
+	}
+	return count
 }
 
 func isStandardTestFunc(line string) bool {
