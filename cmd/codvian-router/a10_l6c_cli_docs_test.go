@@ -1,7 +1,6 @@
 package main
 
 // A10.6 (§L6c) — CLI documentation drift and the `catalog list` verb.
-//
 // TestCLIDocsUsageDrift parses the command list from BOTH the binary's
 // usage() (what `--help` prints) and docs/CLI.md, reduces each to the
 // same space-joined leaf-command signature, and fails when the two sets
@@ -272,11 +271,20 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 		t.Errorf("README.md says %d test functions, but the tree has %d (%d standard func TestX(t *testing.T) + TestMain)", readmeNum, want, want)
 	}
 
-	// Package count.
+	// Package count (total).
 	readmePkgs := readmePackageCount(text)
 	wantPkgs := countPackages(filepath.Join("..", ".."))
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
+	}
+
+	// Packages with tests — pinned against the "packages with tests" phrase
+	// specifically, not the total package count. Editing README 75->74 must
+	// make this test fail; the correct 75 must pass.
+	readmePkgsWithTests := readmePackagesWithTestsCount(text)
+	wantPkgsWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmePkgsWithTests != wantPkgsWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d", readmePkgsWithTests, wantPkgsWithTests)
 	}
 }
 
@@ -349,6 +357,55 @@ func readmePackageCount(text string) int {
 		return -1
 	}
 	return n
+}
+
+// readmePackagesWithTestsCount parses the "packages with tests" figure from
+// README.md: the **N** immediately preceding " packages with tests". This is
+// distinct from readmePackageCount which uses LastIndex(" packages") and
+// resolves to the total package count.
+func readmePackagesWithTestsCount(text string) int {
+	re := regexp.MustCompile(`\*\*(\d+) packages with tests\*\*`)
+	m := re.FindStringSubmatch(text)
+	if m == nil {
+		return -1
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests walks root and returns the number of unique
+// directories that contain at least one _test.go file.
+func countPackagesWithTests(root string) int {
+	pkgs := make(map[string]bool)
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		hasTest := false
+		for _, e := range entries {
+			if e.IsDir() {
+				name := e.Name()
+				if name == ".git" || name == "node_modules" {
+					continue
+				}
+				walk(filepath.Join(dir, name))
+				continue
+			}
+			if strings.HasSuffix(e.Name(), "_test.go") {
+				hasTest = true
+			}
+		}
+		if hasTest {
+			pkgs[dir] = true
+		}
+	}
+	walk(root)
+	return len(pkgs)
 }
 
 func isStandardTestFunc(line string) bool {
