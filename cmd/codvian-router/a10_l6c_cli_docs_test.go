@@ -188,7 +188,11 @@ func TestCLIDocsUsageDrift(t *testing.T) {
 	}
 }
 
-var cliReadmeCount = regexp.MustCompile(`\*\*(\d+) leaf commands\*\*`)
+var (
+	readmeLeafCommands  = regexp.MustCompile(`\*\*(\d+) leaf commands\*\*`)
+	readmeWithTests     = regexp.MustCompile(`\*\*(\d+) packages with tests\*\*`)
+	readmeTotalPackages = regexp.MustCompile(`\(of \*\*(\d+)\*\* packages\)`)
+)
 
 // TestCLIDocsReadmeCountMatches pins the README's headline leaf-command
 // count to the real count parsed from usage().
@@ -197,7 +201,7 @@ func TestCLIDocsReadmeCountMatches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading README.md: %v", err)
 	}
-	m := cliReadmeCount.FindStringSubmatch(string(raw))
+	m := readmeLeafCommands.FindStringSubmatch(string(raw))
 	if m == nil {
 		t.Fatalf("README.md does not state the leaf-command count as **N leaf commands**")
 	}
@@ -272,12 +276,78 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 		t.Errorf("README.md says %d test functions, but the tree has %d (%d standard func TestX(t *testing.T) + TestMain)", readmeNum, want, want)
 	}
 
-	// Package count.
-	readmePkgs := readmePackageCount(text)
-	wantPkgs := countPackages(filepath.Join("..", ".."))
-	if readmePkgs != wantPkgs {
-		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
+	// Package counts: both the "with tests" figure and the total must be
+	// pinned to the tree, so neither can rot (the pre-existing test only
+	// checked the total, letting "74 packages with tests" survive in a
+	// 76-package tree where all 76 actually have tests).
+	withTests := readmeWithTests.FindStringSubmatch(text)
+	if withTests == nil {
+		t.Fatalf("README.md does not state the package-with-tests count as **N packages with tests**")
 	}
+	readmeWithTestsNum, err := strconv.Atoi(withTests[1])
+	if err != nil {
+		t.Fatalf("README.md package-with-tests count %q is not a number", withTests[1])
+	}
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmeWithTestsNum != wantWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d packages containing a test function", readmeWithTestsNum, wantWithTests)
+	}
+
+	total := readmeTotalPackages.FindStringSubmatch(text)
+	if total == nil {
+		t.Fatalf("README.md does not state the total package count as (of **N** packages)")
+	}
+	readmeTotalNum, err := strconv.Atoi(total[1])
+	if err != nil {
+		t.Fatalf("README.md total package count %q is not a number", total[1])
+	}
+	wantTotal := countPackages(filepath.Join("..", ".."))
+	if readmeTotalNum != wantTotal {
+		t.Errorf("README.md says %d packages, but the tree has %d packages", readmeTotalNum, wantTotal)
+	}
+}
+
+// countPackagesWithTests walks every package go list reports and counts
+// the ones whose own test files declare a test function (a standard
+// func TestX(t *testing.T) or the single TestMain driver). It asks the
+// build system for the package set so testdata directories and hidden
+// trees cannot inflate the number, and reads only each package's own
+// TestGoFiles so a test in another package cannot lend it a test.
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f", `{{.Dir}}|{{join .TestGoFiles " "}}`, "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 || parts[1] == "" {
+			continue
+		}
+		hasTest := false
+		for _, name := range strings.Fields(parts[1]) {
+			data, err := os.ReadFile(filepath.Join(parts[0], name))
+			if err != nil {
+				continue
+			}
+			for _, l := range strings.Split(string(data), "\n") {
+				if isStandardTestFunc(l) || strings.HasPrefix(l, "func TestMain(") {
+					hasTest = true
+					break
+				}
+			}
+			if hasTest {
+				break
+			}
+		}
+		if hasTest {
+			n++
+		}
+	}
+	return n
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
@@ -327,28 +397,6 @@ func countPackages(root string) int {
 		return -1
 	}
 	return len(strings.Fields(string(out)))
-}
-
-func readmePackageCount(text string) int {
-	marker := " packages"
-	idx := strings.LastIndex(text, marker)
-	if idx < 0 {
-		return -1
-	}
-	before := text[:idx]
-	start := strings.LastIndex(before, "**")
-	if start < 0 {
-		return -1
-	}
-	end := strings.LastIndex(before[:start], "**")
-	if end < 0 {
-		return -1
-	}
-	n, err := strconv.Atoi(strings.ReplaceAll(text[end+2:start], ",", ""))
-	if err != nil {
-		return -1
-	}
-	return n
 }
 
 func isStandardTestFunc(line string) bool {
