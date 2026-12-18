@@ -11,12 +11,14 @@
 # bitten; restore always copies back from the reference.
 set -o pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -W)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && (pwd -W 2>/dev/null || pwd))"
 cd "$ROOT"
 
 export GOTOOLCHAIN=local
-HELM="/c/Users/LOQ/AppData/Local/hermes/cache/scratch/helmbin/windows-amd64/helm.exe"
-PATH="/c/Users/LOQ/AppData/Local/hermes/cache/scratch/helmbin/windows-amd64:$PATH"
+# Helm comes from PATH (CI installs the pinned build; local runs use
+# whatever helm is installed). The helm guards fail clearly when it is
+# absent instead of pointing at one machine's scratch directory.
+HELM="$(command -v helm || true)"
 
 fail() { echo "FAIL: $*"; exit 1; }
 pass() { echo "PASS: $*"; }
@@ -82,6 +84,9 @@ case "$1" in
     ;;
 
   helm)
+    if [ -z "$HELM" ]; then
+      fail "helm guards need helm on PATH (CI installs the pinned build)"
+    fi
     run_guard "helm: persistence=false mounts no volume" \
       "deploy/helm/codvian-router/templates/deployment.yaml" "scripts/refs/deployment.yaml.fixed" helm-persist-bite \
       "out=\$("${HELM}" template codvian-router ${ROOT}/deploy/helm/codvian-router --set persistence.enabled=false 2>&1); if echo \"\$out\" | grep -q 'mountPath: /home/nonroot'; then echo 'STILL MOUNTS with persistence=false'; false; else echo NO-MOUNT-OK; fi" \
@@ -94,10 +99,13 @@ case "$1" in
     ;;
 
   nix)
+    # The proof recomputes the hash from go.mod/go.sum (go mod vendor +
+    # NAR hash) and compares it to flake.nix; the bite's fakeSha256 and
+    # any stale string both fail it.
     run_guard "nix: real vendorHash" \
       "flake.nix" "scripts/refs/flake.nix.fixed" nix-bite \
-      "grep -q 'vendorHash = \"sha256-Bx+R28hi9659PsxS6F/0nCdCeZro8oT/KMnoS+hHCc4=\"' ${ROOT}/flake.nix" \
-      "grep -q 'vendorHash = \"sha256-Bx+R28hi9659PsxS6F/0nCdCeZro8oT/KMnoS+hHCc4=\"' ${ROOT}/flake.nix && echo NIX-VENDORHASH-REAL"
+      "python3 ${ROOT}/scripts/nix-vendor-hash.py --check ${ROOT}/flake.nix" \
+      "python3 ${ROOT}/scripts/nix-vendor-hash.py --check ${ROOT}/flake.nix && echo NIX-VENDORHASH-REAL"
     ;;
 
   *)

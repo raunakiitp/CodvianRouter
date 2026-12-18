@@ -22,11 +22,10 @@
         # so the go directive and the pinned toolchain agree.
         go = pkgs.go_1_27;
         # go.sum pins the module graph; `nix build` downloads the modules and
-        # verifies vendorHash. The first run fails with a hash mismatch and
-        # prints the correct vendorHash — paste it here (replacing
-        # pkgs.lib.fakeSha256). A flake whose build has not produced this
-        # hash does not build.
-        vendorHash = "sha256-Bx+R28hi9659PsxS6F/0nCdCeZro8oT/KMnoS+hHCc4=";
+        # verifies vendorHash. Recompute this value after any go.mod/go.sum
+        # change with scripts/nix-vendor-hash.py (it reruns `go mod vendor`
+        # and NAR-hashes the tree); scripts/deploy-guard.sh nix proves it.
+        vendorHash = "sha256-fhDmV3F/HyIXCNtQKrs6SUjVykqkFMYvDx4C6zvY4+4=";
       };
 
       devShells.${system}.default = pkgs.mkShell {

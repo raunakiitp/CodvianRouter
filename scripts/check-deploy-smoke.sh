@@ -17,12 +17,15 @@
 #   6. helm               — `helm lint` + `helm template` when helm exists
 #                            (the rendered chart must include an Ingress)
 #                            otherwise the syntax-and-shape fallback
-#   7. kubernetes         — `kubectl apply --dry-run=client` when a cluster
-#                            is reachable, otherwise the shape fallback
+#   7. kubernetes         — kubeconform -strict offline schema proof,
+#                            `kubectl apply --dry-run=client` with a dummy
+#                            kubeconfig, plus cross-reference checks
+#                            (selectors, PVC claim, ports) that always run
 #   8. fly                — `flyctl config validate --strict` when flyctl +
 #                            FLY_API_TOKEN exist, otherwise the shape fallback
-#   9. nix                — `nix flake check` when nix exists, otherwise
-#                            the shape fallback
+#   9. nix                — `nix flake check` when nix exists; otherwise the
+#                            vendorHash recompute proof (go mod vendor +
+#                            NAR hash) when Go exists, else shape fallback
 #
 # Every stage prints PASS / SKIP / FAIL; exit non-zero if any stage FAILs.
 # No stage fails closed on a missing tool: a missing tool means the
@@ -31,7 +34,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ROOT_WIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -W)"
+ROOT_WIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && (pwd -W 2>/dev/null || pwd))"
 cd "$ROOT"
 
 FAILURES=0
@@ -175,8 +178,15 @@ hs = fly.get("http_service", {}) or {}
 if hs.get("internal_port") != CANON_PORT:
     add(f"fly.toml http_service.internal_port = {hs.get('internal_port')!r}, want {CANON_PORT}")
 metrics = fly.get("metrics", {}) or {}
-if metrics.get("port") != CANON_PORT:
-    add(f"fly.toml metrics.port = {metrics.get('port')!r}, want {CANON_PORT} (the binary serves /metrics on the serve listener)")
+# The binary serves /metrics on its own listener (--metrics-addr), one
+# above the serve port; fly.toml must scrape that port, not 20128.
+if metrics.get("port") != CANON_PORT + 1:
+    add(f"fly.toml metrics.port = {metrics.get('port')!r}, want {CANON_PORT + 1} (the --metrics-addr listener)")
+fly_cmd = str((fly.get("deploy", {}) or {}).get("command") or "")
+if "--listen 0.0.0.0:20128" not in fly_cmd:
+    add(f"fly.toml deploy.command {fly_cmd!r} does not pass --listen 0.0.0.0:20128")
+if "--metrics-addr 0.0.0.0:20129" not in fly_cmd:
+    add(f"fly.toml deploy.command {fly_cmd!r} does not pass --metrics-addr 0.0.0.0:20129")
 
 # docker-compose.yml
 dc = yaml.safe_load(open(root / "docker-compose.yml", encoding="utf-8")) or {}
@@ -277,32 +287,122 @@ else
 fi
 
 echo
-echo "== kubernetes: kubectl apply --dry-run=client =="
-if have kubectl && kubectl cluster-info >/dev/null 2>&1; then
-  if out="$(kubectl apply --dry-run=client --validate=false -f deploy/kubernetes/ 2>&1)"; then
+echo "== kubernetes: kubeconform + kubectl dry-run + cross-refs =="
+# Offline schema proof: kubeconform validates every manifest against the
+# Kubernetes OpenAPI schemas with -strict (unknown fields fail). CI
+# installs the pinned build, so this leg runs for real there.
+if have kubeconform; then
+  if out="$(kubeconform -strict -summary deploy/kubernetes/*.yaml 2>&1)"; then
+    pass "kubeconform -strict deploy/kubernetes/*.yaml"
+  else
+    fail "kubeconform -strict deploy/kubernetes/*.yaml"
+    echo "$out"
+  fi
+else
+  note "kubeconform not installed — schema leg skipped (CI installs it)"
+fi
+# kubectl client dry-run with a dummy kubeconfig: no cluster needed for
+# client-side rendering; a discovery-unreachable error means the leg
+# cannot run offline (kubeconform above is the offline proof), any
+# other failure is a real manifest failure.
+if have kubectl; then
+  dummy_kubeconfig="$(mktemp)"
+  cat > "$dummy_kubeconfig" <<'KCFG'
+apiVersion: v1
+kind: Config
+clusters:
+- name: dummy
+  cluster: {server: "https://127.0.0.1:6443", insecure-skip-tls-verify: true}
+contexts:
+- name: dummy
+  context: {cluster: dummy, user: dummy}
+current-context: dummy
+users:
+- name: dummy
+  user: {token: dummy}
+KCFG
+  if out="$(KUBECONFIG="$dummy_kubeconfig" kubectl apply --dry-run=client --validate=false -f deploy/kubernetes/ 2>&1)"; then
     pass "kubectl apply --dry-run=client --validate=false -f deploy/kubernetes/"
+  elif printf '%s' "$out" | grep -qiE "couldn't get current server API group list|connection refused|dial tcp|no such host"; then
+    note "kubectl dry-run needs API discovery (unreachable offline) — kubeconform leg is the offline proof"
   else
     fail "kubectl apply --dry-run=client --validate=false -f deploy/kubernetes/"
     echo "$out"
   fi
+  rm -f "$dummy_kubeconfig"
 else
-  note "kubectl not installed or no cluster reachable — syntax-and-shape fallback"
-  n=0
-  for f in "$ROOT"/deploy/kubernetes/*.yaml; do
-    [ -e "$f" ] || continue
-    n=$((n + 1))
-    grep -qE '^[[:space:]]*apiVersion:' "$f" \
-      && grep -qE '^[[:space:]]*kind:' "$f" \
-      && grep -qE '^[[:space:]]*metadata:' "$f" \
-      || { fail "kubernetes shape: $(basename "$f") is not a valid manifest"; continue; }
-  done
-  [ "$n" -gt 0 ] && pass "kubernetes manifests shape ($n files in deploy/kubernetes/)" || fail "kubernetes shape: no manifests"
-  grep -qE 'replicas: 1' deploy/kubernetes/deployment.yaml \
-    && pass "kubernetes shape: Deployment replicas is 1" \
-    || fail "kubernetes shape: Deployment replicas is not 1"
-  grep -qE 'containerPort: 20128' deploy/kubernetes/deployment.yaml \
-    && pass "kubernetes shape: containerPort 20128" \
-    || fail "kubernetes shape: containerPort is not 20128"
+  note "kubectl not installed — dry-run leg skipped (CI installs it)"
+fi
+# Cross-reference proof (always runs): every manifest parses as YAML and
+# the references between them agree — Deployment selector ⊆ pod labels,
+# Service selector ⊆ pod labels, the PVC volume's claimName names the
+# PVC manifest, and container/service ports are the canonical port.
+if python3 - "$ROOT_WIN" "$CANON_PORT" <<'PY'
+import sys
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    print("FAIL: kubernetes cross-refs: PyYAML missing")
+    sys.exit(1)
+
+root = Path(sys.argv[1])
+CANON_PORT = int(sys.argv[2])
+errors = []
+docs = {}
+for f in sorted((root / "deploy/kubernetes").glob("*.yaml")):
+    try:
+        for doc in yaml.safe_load_all(open(f, encoding="utf-8")):
+            if isinstance(doc, dict) and doc.get("kind"):
+                docs.setdefault(doc["kind"], []).append((f.name, doc))
+    except Exception as exc:
+        errors.append(f"{f.name}: YAML parse failed: {exc}")
+
+def need(kind):
+    items = docs.get(kind) or []
+    if not items:
+        errors.append(f"no {kind} manifest in deploy/kubernetes/")
+        return {}
+    return items[0][1]
+
+dep = need("Deployment")
+svc = need("Service")
+pvc = need("PersistentVolumeClaim")
+pod_labels = ((dep.get("spec", {}) or {}).get("template", {}) or {}).get("metadata", {}).get("labels", {}) or {}
+sel = ((dep.get("spec", {}) or {}).get("selector", {}) or {}).get("matchLabels", {}) or {}
+for k, v in sel.items():
+    if pod_labels.get(k) != v:
+        errors.append(f"Deployment selector {k}={v!r} not in pod labels {pod_labels!r}")
+svc_sel = (svc.get("spec", {}) or {}).get("selector", {}) or {}
+for k, v in svc_sel.items():
+    if pod_labels.get(k) != v:
+        errors.append(f"Service selector {k}={v!r} not in pod labels {pod_labels!r}")
+pvc_name = (pvc.get("metadata", {}) or {}).get("name")
+vols = ((dep.get("spec", {}) or {}).get("template", {}) or {}).get("spec", {}).get("volumes", []) or []
+claims = [v.get("persistentVolumeClaim", {}).get("claimName") for v in vols if v.get("persistentVolumeClaim")]
+if pvc_name not in claims:
+    errors.append(f"Deployment PVC claimNames {claims!r} do not include PVC name {pvc_name!r}")
+containers = ((dep.get("spec", {}) or {}).get("template", {}) or {}).get("spec", {}).get("containers", []) or []
+cports = [p.get("containerPort") for c in containers for p in (c.get("ports") or [])]
+if CANON_PORT not in cports:
+    errors.append(f"containerPorts {cports!r} do not include {CANON_PORT}")
+sports = (svc.get("spec", {}) or {}).get("ports", []) or []
+if not any(p.get("port") == CANON_PORT and p.get("targetPort") == CANON_PORT for p in sports):
+    errors.append(f"Service ports {sports!r}, want port/targetPort {CANON_PORT}")
+if (dep.get("spec", {}) or {}).get("replicas") != 1:
+    errors.append(f"Deployment replicas = {(dep.get('spec', {}) or {}).get('replicas')!r}, want 1")
+
+if errors:
+    for e in errors:
+        print(f"FAIL: kubernetes cross-refs: {e}")
+    sys.exit(1)
+print("PASS: kubernetes cross-refs (selectors, PVC claim, ports, replicas)")
+PY
+then
+  :
+else
+  fail "kubernetes cross-refs"
 fi
 
 echo
@@ -316,7 +416,7 @@ if have flyctl && [ -n "${FLY_API_TOKEN:-}" ]; then
   fi
 elif have flyctl; then
   note "flyctl installed but FLY_API_TOKEN absent — syntax-and-shape fallback"
-  python3 - "$ROOT_WIN" <<'PY'
+  if python3 - "$ROOT_WIN" <<'PY'
 import sys, tomllib
 from pathlib import Path
 p = Path(sys.argv[1]) / "fly.toml"
@@ -324,13 +424,18 @@ errors = []
 try:
     data = tomllib.load(open(p, "rb"))
 except Exception as exc:
-    print(f"FAIL: fly shape: {exc}"); sys.exit(0)
+    print(f"FAIL: fly shape: {exc}"); sys.exit(1)
 hs = data.get("http_service", {}) or {}
 if hs.get("internal_port") != 20128:
     errors.append(f"fly.toml http_service.internal_port = {hs.get('internal_port')!r}, want 20128")
 m = data.get("metrics", {}) or {}
-if m.get("port") != 20128:
-    errors.append(f"fly.toml metrics.port = {m.get('port')!r}, want 20128")
+if m.get("port") != 20129:
+    errors.append(f"fly.toml metrics.port = {m.get('port')!r}, want 20129 (the --metrics-addr listener)")
+cmd = str((data.get("deploy", {}) or {}).get("command") or "")
+if "--listen 0.0.0.0:20128" not in cmd:
+    errors.append(f"fly.toml deploy.command {cmd!r} does not pass --listen 0.0.0.0:20128")
+if "--metrics-addr 0.0.0.0:20129" not in cmd:
+    errors.append(f"fly.toml deploy.command {cmd!r} does not pass --metrics-addr 0.0.0.0:20129")
 checks = hs.get("checks") or []
 ok = any(isinstance(c, dict) and c.get("path") == "/healthz" for c in checks)
 if not ok:
@@ -338,12 +443,17 @@ if not ok:
 if errors:
     for e in errors:
         print(f"FAIL: fly shape: {e}")
-    sys.exit(0)
-print("PASS: fly.toml shape (internal_port 20128, metrics port 20128, /healthz check)")
+    sys.exit(1)
+print("PASS: fly.toml shape (internal_port 20128, metrics port 20129, /healthz check)")
 PY
+  then
+    :
+  else
+    fail "fly.toml shape"
+  fi
 else
   note "flyctl not installed — syntax-and-shape fallback"
-  python3 - "$ROOT_WIN" <<'PY'
+  if python3 - "$ROOT_WIN" <<'PY'
 import sys, tomllib
 from pathlib import Path
 p = Path(sys.argv[1]) / "fly.toml"
@@ -351,19 +461,29 @@ errors = []
 try:
     data = tomllib.load(open(p, "rb"))
 except Exception as exc:
-    print(f"FAIL: fly shape: {exc}"); sys.exit(0)
+    print(f"FAIL: fly shape: {exc}"); sys.exit(1)
 hs = data.get("http_service", {}) or {}
 if hs.get("internal_port") != 20128:
     errors.append(f"fly.toml http_service.internal_port = {hs.get('internal_port')!r}, want 20128")
 m = data.get("metrics", {}) or {}
-if m.get("port") != 20128:
-    errors.append(f"fly.toml metrics.port = {m.get('port')!r}, want 20128")
+if m.get("port") != 20129:
+    errors.append(f"fly.toml metrics.port = {m.get('port')!r}, want 20129 (the --metrics-addr listener)")
+cmd = str((data.get("deploy", {}) or {}).get("command") or "")
+if "--listen 0.0.0.0:20128" not in cmd:
+    errors.append(f"fly.toml deploy.command {cmd!r} does not pass --listen 0.0.0.0:20128")
+if "--metrics-addr 0.0.0.0:20129" not in cmd:
+    errors.append(f"fly.toml deploy.command {cmd!r} does not pass --metrics-addr 0.0.0.0:20129")
 if errors:
     for e in errors:
         print(f"FAIL: fly shape: {e}")
-    sys.exit(0)
-print("PASS: fly.toml shape (internal_port 20128, metrics port 20128)")
+    sys.exit(1)
+print("PASS: fly.toml shape (internal_port 20128, metrics port 20129)")
 PY
+  then
+    :
+  else
+    fail "fly.toml shape"
+  fi
 fi
 
 echo
@@ -375,16 +495,23 @@ if have nix; then
     fail "nix flake check"
     echo "$out"
   fi
-else
-  note "nix not installed — syntax-and-shape fallback"
-  python3 - <<'PY'
+elif have go; then
+  # No nix binary: prove vendorHash by recomputing it (go mod vendor +
+  # NAR hash) instead of grepping for a string already in the file.
+  note "nix not installed — vendorHash recompute proof"
+  if python3 scripts/nix-vendor-hash.py --check flake.nix; then
+    pass "vendorHash recompute matches flake.nix"
+  else
+    fail "vendorHash recompute does not match flake.nix"
+  fi
+  if python3 - <<'PY'
 import re, sys
 from pathlib import Path
 p = Path("flake.nix")
 try:
     text = open(p, encoding="utf-8").read()
 except FileNotFoundError:
-    print("FAIL: nix shape: flake.nix missing"); sys.exit(0)
+    print("FAIL: nix shape: flake.nix missing"); sys.exit(1)
 errors = []
 checks = [
     (r"description\s*=", "flake.nix: `description` missing"),
@@ -401,9 +528,19 @@ for pat, msg in checks:
 if errors:
     for e in errors:
         print(f"FAIL: nix shape: {e}")
-    sys.exit(0)
+    sys.exit(1)
 print("PASS: flake.nix shape (description, inputs.nixpkgs, outputs, packages, devShells, go, vendorHash)")
 PY
+  then
+    :
+  else
+    fail "flake.nix shape"
+  fi
+else
+  note "nix and go not installed — flake shape only (CI sets up Go)"
+  grep -qE 'vendorHash = "sha256-' flake.nix \
+    && pass "flake.nix shape: vendorHash present (recompute needs Go)" \
+    || fail "flake.nix shape: vendorHash missing"
 fi
 
 echo

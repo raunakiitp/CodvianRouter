@@ -3,4 +3,4 @@
 # Usage: nix-bite.sh <ROOT>
 set -euo pipefail
 ROOT="$1"
-python3 -c "from pathlib import Path; p=Path('${ROOT}/flake.nix'); t=p.read_text(); t=t.replace('vendorHash = \"sha256-Bx+R28hi9659PsxS6F/0nCdCeZro8oT/KMnoS+hHCc4=\";','vendorHash = pkgs.lib.fakeSha256;'); p.write_text(t)"
+python3 -c "import re; from pathlib import Path; p=Path('${ROOT}/flake.nix'); t=p.read_text(); t2=re.sub(r'vendorHash = \"[^\"]+\";', 'vendorHash = pkgs.lib.fakeSha256;', t, count=1); assert t2 != t, 'vendorHash string not found'; p.write_text(t2)"
