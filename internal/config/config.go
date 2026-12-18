@@ -2130,10 +2130,18 @@ func (c *Config) Validate() error {
 	// Fleet profiles (G33): every configured profile validates at load
 	// — a bad endpoint or a keyless profile fails here, never at
 	// first dispatch.
+	seenFleet := make(map[string]int, len(c.Fleet))
 	for i, p := range c.Fleet {
 		if err := p.Validate(); err != nil {
 			return fmt.Errorf("config: fleet[%d]: %w", i, err)
 		}
+		// Duplicate names would bind two conductor-cli-<name>
+		// skills to one id and make profile selection ambiguous
+		// — reject at load, never first-match silently.
+		if first, dup := seenFleet[p.Name]; dup {
+			return fmt.Errorf("config: fleet[%d]: duplicate fleet profile name %q (first at fleet[%d])", i, p.Name, first)
+		}
+		seenFleet[p.Name] = i
 	}
 	// Semantic threshold (M6.7): 0 means unset (default 0.85);
 	// a configured value must be within [0.85, 1.0]. Rejected
