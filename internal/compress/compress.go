@@ -391,11 +391,16 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 	// existing registry with an EngineContext. The SmartCrusher
 	// columnar rewrite (lossless) runs for standard; aggressive and
 	// ultra add the lossy Ionizer row sampler and Relevance sentence
-	// scorer, both only under the lossy opt-in.
+	// scorer, both only under the lossy opt-in; pan-content (explicit
+	// mode, lossy opt-in required) runs the same table engines so its
+	// "every available content engine" path covers tables as well as
+	// tool output and prose.
+	// EngineContext shared by the headroom stage and the mode-engine
+	// dispatch below (the codex engine reads ctx.CodexMaxChars).
+	ctx := EngineContext{RTKLevel: rtkLevel}
 	if mode != ModeOff {
 		headroom := headroomEngines(mode, lossyMax > 0)
 		if len(headroom) > 0 {
-			ctx := EngineContext{RTKLevel: rtkLevel}
 			var applied []string
 			if opts.Pool != nil && len(out) > 1 {
 				pooled, pooledApplied, ok := runHeadroomViaPool(out, headroom, ctx, opts.Pool)
@@ -496,6 +501,18 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 						lossyChanged = true
 					}
 					out = condensed.Messages
+				case EngineCodex:
+					// Codex Responses tool-output engine (B4-26): ANSI strip,
+					// duplicate-line collapse, head+tail truncation under the
+					// opted-in budget. Runs on tool-role messages only; maxChars
+					// <= 0 means ANSI strip + duplicate collapse without
+					// truncation.
+					filtered, _ := CompressCodexResponses(out, ctx.CodexMaxChars)
+					if !reflect.DeepEqual(out, filtered) {
+						res.Steps = append(res.Steps, StepCodex)
+						lossyChanged = true
+					}
+					out = filtered
 				case EngineMessageAging:
 					// Aggressive's defining step (B4-31):
 					// older turns keep a shrinking head+tail
@@ -1559,7 +1576,12 @@ func ApplyWithEngines(model string, msgs []provider.Message, req *provider.Compr
 // headroomEngines returns the headroom step's engine selection for one
 // mode: the SmartCrusher lossless columnar rewrite for standard; the
 // lossy Ionizer row sampler and Relevance sentence scorer for
-// aggressive and ultra, which run only under the lossy opt-in.
+// aggressive and ultra, which run only under the lossy opt-in; and the
+// same table engines for pan-content (an explicit, lossy-opt-in mode:
+// SmartCrusher plus Ionizer and Relevance under the opt-in), so its
+// "every available content engine" claim covers tables too. Any mode
+// not listed here (including pan-content without the lossy opt-in)
+// gets no headroom engines.
 func headroomEngines(mode Mode, lossyOptIn bool) []string {
 	switch mode {
 	case ModeStandard:
@@ -1569,6 +1591,14 @@ func headroomEngines(mode Mode, lossyOptIn bool) []string {
 			return nil
 		}
 		return []string{EngineIonizer, EngineRelevance}
+	case ModePanContent:
+		// pan-content is explicit-only (never dial-walked) and is a
+		// lossy mode: with the lossy opt-in it runs the full table
+		// engine set, matching standard/aggressive/ultra.
+		if !lossyOptIn {
+			return nil
+		}
+		return []string{EngineSmartCrusher, EngineIonizer, EngineRelevance}
 	}
 	return nil
 }
