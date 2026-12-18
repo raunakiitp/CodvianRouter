@@ -286,7 +286,8 @@ func (c *x11Conn) reply() ([]byte, error) {
 			continue
 		}
 		if typ == 0 {
-			return nil, fmt.Errorf("x11: X error code %d", c.order.Uint16(buf[4:6]))
+			// Error unit: type(1)=0, code(1), sequence(2), bad value(4).
+			return nil, fmt.Errorf("x11: X error code %d (bad value %#x)", buf[1], c.order.Uint32(buf[4:8]))
 		}
 		return buf, nil
 	}
@@ -1021,7 +1022,7 @@ func (t *linuxTray) loop(ctx context.Context) error {
 	tmp := make([]byte, 32)
 	// Poll on a slice that lives across iterations: polling a freshly
 	// allocated []unix.PollFd{pollFd} would update a copy, leave
-	// pollFd.Revents at 0, and the loop would never read events.
+	// fds[0].Revents at 0, and the loop would never read events.
 	fds := []unix.PollFd{{Fd: int32(conn.fd), Events: unix.POLLIN}}
 	if os.Getenv("TRAY_X11_DEBUG") != "" {
 		fmt.Fprintf(os.Stderr, "x11: loop started\n")
@@ -1149,6 +1150,17 @@ func trayWindowFor(sup *Supervisor) (trayWindow, error) {
 		conn.destroyWindow(win)
 		conn.close()
 		return nil, err
+	}
+	// Round-trip on our own connection so every request above has been
+	// processed by the server before we report success. X has no
+	// cross-client ordering: without this sync another client (the
+	// tray manager acting on the embed message, or a reader) can be
+	// dispatched first and see BadWindow for a window whose
+	// CreateWindow is still in flight.
+	if _, _, _, _, err := conn.getGeometry(win); err != nil {
+		conn.destroyWindow(win)
+		conn.close()
+		return nil, fmt.Errorf("tray: linux: icon window sync: %w", err)
 	}
 	t.refreshHealth()
 	return t, nil

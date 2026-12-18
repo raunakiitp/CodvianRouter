@@ -66,11 +66,17 @@ type menuLog struct {
 // x11TestDisplay returns a usable X display. It reuses $DISPLAY when that
 // already works (CI runs under xvfb-run) and otherwise starts a private
 // Xvfb on a free display number.
+//
+// The probe connection is held open for the whole test, not closed: an X
+// server resets its generation when the last client disconnects, and a
+// client connecting during that reset gets its setup reply reset by the
+// peer. Closing the probe here would make the fake tray manager's
+// connect race that reset and flake the guard.
 func x11TestDisplay(t *testing.T) string {
 	t.Helper()
 	if d := os.Getenv("DISPLAY"); d != "" {
 		if c, err := xConnect(d); err == nil {
-			_ = c.close()
+			t.Cleanup(func() { _ = c.close() })
 			return d
 		}
 	}
@@ -95,7 +101,10 @@ func x11TestDisplay(t *testing.T) string {
 		for i := 0; i < 100; i++ {
 			if _, err := os.Stat(sock); err == nil {
 				if c, err := xConnect(d); err == nil {
-					_ = c.close()
+					// Hold the probe open (see x11TestDisplay): closing
+					// the only client would reset the server generation
+					// under the fake manager's connect.
+					t.Cleanup(func() { _ = c.close() })
 					ready = true
 					break
 				}
@@ -269,7 +278,8 @@ func getProperty32(conn *x11Conn, window, property, atom uint32) ([]uint32, erro
 		return nil, err
 	}
 	if hdr[0]&0x7f == 0 {
-		return nil, fmt.Errorf("GetProperty: X error code %d", hdr[4])
+		// Error unit: type(1)=0, code(1), sequence(2), bad value(4).
+		return nil, fmt.Errorf("GetProperty: X error code %d (bad value %#x)", hdr[1], conn.order.Uint32(hdr[4:8]))
 	}
 	if hdr[0]&0x7f != 1 {
 		return nil, fmt.Errorf("GetProperty: unexpected reply type %d", hdr[0]&0x7f)
