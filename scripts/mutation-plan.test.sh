@@ -8,7 +8,12 @@
 #       also carries mutant-bearing files of the same package, and no
 #       emitted bucket sums to zero mutants;
 #   (c) a source file absent from the density census refuses the plan
-#       with a non-zero exit and no plan file.
+#       with a non-zero exit and no plan file;
+#   (d) a HEAVY file (measured slowest mutant >= 45 s) is alone in its
+#       bucket at 1 worker, and the evalharness package is split so
+#       longcontext.go and fidelity.go are each measured alone (the
+#       single packed evalharness bucket lost its hosted runner 5 of
+#       5 times).
 #
 # A cost row with mutants_observed == 0 is the ABSENCE of a
 # measurement - the log parser attributed no mutants to that file -
@@ -214,5 +219,63 @@ if [ -e "$WORK/totality-plan.json" ]; then
 fi
 echo "PASS: totality fixture - refusal is non-zero, names internal/router/clock.go, and no plan file was written"
 
-echo "PASS: mutation plan zero/totality regression tests (no zero-mutant bucket; a file absent from the census refuses the plan)"
+# (iii) Heavy fixture: every HEAVY file (cost row observed a mutant and
+# its slowest measured mutant took >= 45 s) must be alone in its bucket
+# at 1 worker with heavy=true; every other bucket runs 2 workers with
+# heavy=false. The evalharness package must be split into at least 4
+# buckets with longcontext.go and fidelity.go each alone.
+python3 - "$PLAN" config/quality/mutation-cost.json config/quality/mutation-density.json <<'PY'
+import json, sys
+
+plan = json.load(open(sys.argv[1], encoding='utf-8'))['include']
+cost = json.load(open(sys.argv[2], encoding='utf-8'))['files']
+density = json.load(open(sys.argv[3], encoding='utf-8'))['files']
+
+heavy = {name for name, row in cost.items()
+         if int(row.get('mutants_observed') or 0) > 0
+         and float(row.get('max_seconds') or 0.0) >= 45.0}
+if not heavy:
+    print('FAIL: heavy fixture - cost table has no heavy file to check', file=sys.stderr)
+    sys.exit(1)
+
+errors = []
+for job in plan:
+    files = job['bucket'].split(',')
+    is_heavy = len(files) == 1 and files[0] in heavy
+    if is_heavy:
+        if job['workers'] != 1:
+            errors.append('bucket %s is heavy (%s) but runs %d workers' % (job['name'], files[0], job['workers']))
+        if job.get('heavy') is not True:
+            errors.append('bucket %s is heavy but carries heavy=%r' % (job['name'], job.get('heavy')))
+    else:
+        if job['workers'] != 2:
+            errors.append('bucket %s is not heavy but runs %d workers' % (job['name'], job['workers']))
+        if job.get('heavy') is not False:
+            errors.append('bucket %s is not heavy but carries heavy=%r' % (job['name'], job.get('heavy')))
+    for f in files:
+        if f in heavy and len(files) != 1:
+            errors.append('heavy file %s shares bucket %s with %d other file(s)' % (f, job['name'], len(files) - 1))
+
+evalharness = [j for j in plan if j['name'].startswith('internal-compress-evalharness-')]
+if len(evalharness) < 4:
+    errors.append('evalharness measured in %d bucket(s); heavy split requires at least 4' % len(evalharness))
+for heavy_file in ('longcontext.go', 'fidelity.go', 'benchmark.go'):
+    hits = [j for j in evalharness if heavy_file in j['bucket'].split(',')]
+    if len(hits) != 1 or hits[0]['bucket'] != heavy_file or hits[0]['workers'] != 1:
+        errors.append('%s is not alone at 1 worker in evalharness' % heavy_file)
+
+if errors:
+    for e in errors:
+        print('FAIL: %s' % e, file=sys.stderr)
+    sys.exit(1)
+print('PASS: heavy fixture - %d heavy file(s) each alone at 1 worker; evalharness split into %d buckets'
+      % (len(heavy), len(evalharness)))
+PY
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "FAIL: mutation plan heavy fixture"
+  exit 1
+fi
+
+echo "PASS: mutation plan zero/totality/heavy regression tests (no zero-mutant bucket; a file absent from the census refuses the plan; heavy files isolated at 1 worker)"
 exit 0
