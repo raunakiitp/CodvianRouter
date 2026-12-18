@@ -278,6 +278,13 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
+
+	// Packages with tests count.
+	readmePkgsWithTests := readmePackagesWithTestsCount(text)
+	wantPkgsWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmePkgsWithTests != wantPkgsWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with tests", readmePkgsWithTests, wantPkgsWithTests)
+	}
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
@@ -329,6 +336,38 @@ func countPackages(root string) int {
 	return len(strings.Fields(string(out)))
 }
 
+// countPackagesWithTests walks root and returns the number of packages
+// that contain at least one *_test.go file.
+func countPackagesWithTests(root string) int {
+	count := 0
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		hasTest := false
+		for _, e := range entries {
+			if e.IsDir() {
+				name := e.Name()
+				if name == ".git" || name == "node_modules" {
+					continue
+				}
+				walk(filepath.Join(dir, name))
+				continue
+			}
+			if strings.HasSuffix(e.Name(), "_test.go") {
+				hasTest = true
+			}
+		}
+		if hasTest {
+			count++
+		}
+	}
+	walk(root)
+	return count
+}
+
 func readmePackageCount(text string) int {
 	marker := " packages"
 	idx := strings.LastIndex(text, marker)
@@ -345,6 +384,20 @@ func readmePackageCount(text string) int {
 		return -1
 	}
 	n, err := strconv.Atoi(strings.ReplaceAll(text[end+2:start], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// readmePackagesWithTestsCount extracts the "packages with tests" number from README.
+func readmePackagesWithTestsCount(text string) int {
+	re := regexp.MustCompile(`\*\*(\d+)\s+packages with tests\*\*`)
+	m := re.FindStringSubmatch(text)
+	if m == nil {
+		return -1
+	}
+	n, err := strconv.Atoi(m[1])
 	if err != nil {
 		return -1
 	}

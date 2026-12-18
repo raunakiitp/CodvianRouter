@@ -15,6 +15,7 @@ package main
 
 import (
 	"fmt"
+	"go/format"
 	"os"
 	"sort"
 	"strings"
@@ -164,7 +165,13 @@ func writeWrappers(keys []string, nameOf map[string]string) error {
 		fmt.Fprintf(&b, "	%q: %q,\n", key, nameOf[key])
 	}
 	b.WriteString("}\n")
-	return os.WriteFile("internal/cli/api_wrappers.go", []byte(b.String()), 0o644)
+	// Format before writing so the generated file is always gofmt-clean
+	// (map-literal alignment included); raw builder output is not.
+	formatted, err := format.Source([]byte(b.String()))
+	if err != nil {
+		return fmt.Errorf("format generated source: %w", err)
+	}
+	return os.WriteFile("internal/cli/api_wrappers.go", formatted, 0o644)
 }
 
 func bodyArg(hasBody bool) string {

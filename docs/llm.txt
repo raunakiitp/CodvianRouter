@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 435
+# Routes: 436
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -131,6 +131,7 @@ GET /dashboard/memstats | MANAGEMENT | scopes=- | auth=exempt | Live memory of t
 GET /dashboard/headless | MANAGEMENT | scopes=- | auth=exempt | Headless-mode status + the exact terminal commands for serve --headless, init --wizard and run <cli> --model — no keys, no secrets.
 GET /dashboard/readiness | MANAGEMENT | scopes=- | auth=exempt | Live local-capability readiness: every gateway-provided local capability with its ready state and the Retry-After a client should honour while it is not ready — capability names and states only, no keys, no base URLs.
 GET /dashboard/streaming | MANAGEMENT | scopes=- | auth=exempt | Last measured SSE token-delivery run from the data dir's streaming.json (scripts/bench-sse.sh output): median/p99 before (batching off) and after (batching on) at each mock cadence — measured values only, no target verdict; recorded=false when no run exists.
+GET /dashboard/observability | MANAGEMENT | scopes=- | auth=exempt | Engine observability accessors as live values: per-provider predictive TTFT (mean + samples), last context-relay status, compression-pool jobs submitted, ledger RecordAttempt count, Entra token-cache mints/hits/keys, Vertex keys in mint cooldown, and whether the session-limit tracker is installed — counters, timers and booleans only, nothing estimated.
 GET /openapi.json | MANAGEMENT | scopes=- | auth=exempt | OpenAPI spec for the management surface, generated live from this route table. Every operation carries x-loopback-only / x-always-protected / x-spawn-capable extensions matching its tier — the consistency check is TestOpenAPIConsistency.
 GET /api/providers | MANAGEMENT | scopes=- | auth=exempt | Live provider feed — no keys, no base URLs.
 GET /api/capabilities | MANAGEMENT | scopes=- | auth=exempt | Capability matrix (P1.5): every known provider/model with each capability's support state and provenance. Read-only metadata — no keys, no base URLs.

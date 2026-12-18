@@ -1239,6 +1239,16 @@
   },
   {
     "method": "GET",
+    "path": "/dashboard/observability",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Engine observability accessors as live values: per-provider predictive TTFT (mean + samples), last context-relay status, compression-pool jobs submitted, ledger RecordAttempt count, Entra token-cache mints/hits/keys, Vertex keys in mint cooldown, and whether the session-limit tracker is installed \u2014 counters, timers and booleans only, nothing estimated.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
     "path": "/openapi.json",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
