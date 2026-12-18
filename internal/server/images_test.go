@@ -763,14 +763,15 @@ func TestImagesGenerationsFixtureWrongStatusFails(t *testing.T) {
 // The catalog documents gpt-image-2, gpt-image-2.5-flare, and
 // gpt-image-2.5-sunburst as supporting arbitrary resolutions where
 // both dimensions are divisible by 16, aspect ratio is between 1:3
-// and 3:1, and maximum is 3840x2160. These tests verify that the
+// and 3:1, the longest edge is at most 3840, and the pixel count
+// is between 655,360 and 8,294,400. These tests verify that the
 // three documented example sizes are ACCEPTED and forwarded VERBATIM
 // on both generations and edits paths.
 func TestImagesArbitraryResolutionAccepted(t *testing.T) {
 	acceptSizes := []string{
-		"1536x864",   // docs example: 16:9, divisible by 16, within bounds
-		"2048x1152",  // 16:9, divisible by 16, within bounds
-		"3840x2160",  // max size: 16:9, divisible by 16, at boundary
+		"1536x864",  // docs example: 16:9, divisible by 16, within bounds
+		"2048x1152", // 16:9, divisible by 16, within bounds
+		"3840x2160", // max size: 16:9, divisible by 16, at boundary
 	}
 	models := []string{
 		"gpt-image-2",
@@ -845,25 +846,25 @@ func TestImagesArbitraryResolutionAccepted(t *testing.T) {
 func TestImagesArbitraryResolutionRefused(t *testing.T) {
 	// Refuse cases: (description, size, shouldWorkForArbitraryModels)
 	refuseCases := []struct {
-		name                    string
-		size                    string
-		shouldWorkForArbitrary  bool // false = should be refused for all models
+		name                   string
+		size                   string
+		shouldWorkForArbitrary bool // false = should be refused for all models
 	}{
-		{"non-divisible-by-16", "1536x865", false},     // height not divisible by 16
-		{"out-of-bounds-width", "4000x3000", false},     // exceeds 3840x2160
-		{"out-of-bounds-height", "3840x3000", false},    // exceeds 3840x2160
+		{"non-divisible-by-16", "1536x865", false},      // height not divisible by 16
+		{"out-of-bounds-width", "4000x3000", false},     // longest edge above 3840, pixels above max
+		{"out-of-bounds-height", "3840x3000", false},    // pixels above the 8,294,400 maximum
 		{"aspect-ratio-too-wide", "4000x1000", false},   // 4:1 > 3:1
 		{"aspect-ratio-too-tall", "1000x4000", false},   // 1:4 < 1:3
-		{"pixel-count-exceeds", "3840x2161", false},     // exceeds max pixels
+		{"pixel-count-exceeds", "3840x2161", false},     // height not divisible by 16, pixels above max
 		{"not-divisible-1000x1000", "1000x1000", false}, // neither divisible by 16
 	}
 	models := []string{
 		"gpt-image-2",
 		"gpt-image-2.5-flare",
 		"gpt-image-2.5-sunburst",
-		"gpt-image-1",         // non-arbitrary model
-		"dall-e-3",            // non-arbitrary model
-		"mock-model",          // non-arbitrary model
+		"gpt-image-1", // non-arbitrary model
+		"dall-e-3",    // non-arbitrary model
+		"mock-model",  // non-arbitrary model
 	}
 	for _, model := range models {
 		isArbitrary := isArbitraryResolutionModel(model)
@@ -989,5 +990,243 @@ func TestImagesArbitraryResolutionBiteProof(t *testing.T) {
 		if mapped != size {
 			t.Errorf("restored: resolvedImageSize(%q, gpt-image-2) = mapped=%q, want %q (verbatim)", size, mapped, size)
 		}
+	}
+}
+
+// Documented arbitrary-resolution bounds: both dimensions divisible
+// by 16, longest edge at most 3840, aspect ratio between 1:3 and
+// 3:1, and a pixel count between 655,360 and 8,294,400. The
+// minimum pixel bound and the longest-edge rule (not a 3840x2160
+// box) are the parts an earlier validator missed: 640x640 was
+// forwarded to an upstream that rejects it, while documented-valid
+// portrait and square sizes such as 2160x3840 and 2560x2560 were
+// refused.
+func TestImagesArbitraryResolutionDocumentedBounds(t *testing.T) {
+	accept := []string{
+		"2160x3840", // portrait at the longest-edge bound
+		"2448x3264", // documented-valid portrait
+		"3264x2448", // documented-valid landscape
+		"2560x2560", // documented-valid square above 2160 on both edges
+		"3840x2160", // pixel-count maximum, exactly 8,294,400
+		"1024x640",  // pixel-count minimum, exactly 655,360
+		"640x1024",  // pixel-count minimum, portrait
+		"3072x1024", // aspect ratio exactly 3:1
+		"1024x3072", // aspect ratio exactly 1:3
+	}
+	for _, size := range accept {
+		if _, _, ok := validateArbitraryResolution(size); !ok {
+			t.Errorf("validateArbitraryResolution(%q) = ok=false, want true (documented-valid)", size)
+		}
+		if mapped, supported := resolvedImageSize(size, "gpt-image-2"); !supported || mapped != size {
+			t.Errorf("resolvedImageSize(%q, gpt-image-2) = (%q, %v), want (%q, true)", size, mapped, supported, size)
+		}
+	}
+	refuse := []string{
+		"640x640",   // 409,600 pixels: below the 655,360 minimum
+		"1024x624",  // 638,976 pixels: below the minimum
+		"3840x2176", // 8,355,840 pixels: above the 8,294,400 maximum
+		"3856x2048", // longest edge above 3840 (pixels and ratio in range)
+		"2048x3856", // longest edge above 3840, portrait (pixels and ratio in range)
+		"3088x1024", // aspect ratio wider than 3:1
+		"1024x3088", // aspect ratio taller than 1:3
+		"1536x865",  // height not divisible by 16
+	}
+	for _, size := range refuse {
+		if _, _, ok := validateArbitraryResolution(size); ok {
+			t.Errorf("validateArbitraryResolution(%q) = ok=true, want false (outside documented bounds)", size)
+		}
+		if _, supported := resolvedImageSize(size, "gpt-image-2"); supported {
+			t.Errorf("resolvedImageSize(%q, gpt-image-2) = supported=true, want false", size)
+		}
+	}
+
+	// End to end: below-minimum sizes are refused pre-dial on the
+	// generations path, and documented-valid portrait sizes travel
+	// verbatim on both paths.
+	eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv := newTestServer(t, eng)
+	rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations",
+		[]byte(`{"model":"gpt-image-2","prompt":"test","size":"640x640"}`), "application/json", "test-key-123")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("generations 640x640: status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if eng.imageCalls != 0 {
+		t.Errorf("generations 640x640: engine calls = %d, want 0 (refused before dialling)", eng.imageCalls)
+	}
+
+	eng = &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv = newTestServer(t, eng)
+	rec = doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations",
+		[]byte(`{"model":"gpt-image-2","prompt":"test","size":"2160x3840"}`), "application/json", "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Errorf("generations 2160x3840: status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(string(eng.lastReq.Body), `"size":"2160x3840"`) {
+		t.Errorf("generations 2160x3840: engine body = %s, want size forwarded verbatim", eng.lastReq.Body)
+	}
+
+	eng = &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv = newTestServer(t, eng)
+	imageBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("model", "gpt-image-2")
+	_ = mw.WriteField("prompt", "test")
+	_ = mw.WriteField("size", "2560x2560")
+	part, err := mw.CreateFormFile("image", "in.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	_, _ = part.Write(imageBytes)
+	_ = mw.Close()
+	rec = doImageReq(t, srv, srv.handleImagesEdits, http.MethodPost, "/v1/images/edits", buf.Bytes(), mw.FormDataContentType(), "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Errorf("edits 2560x2560: status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	fields, _ := readMultipartFields(t, eng.lastReq.Body, eng.lastReq.ContentType)
+	if fields["size"] != "2560x2560" {
+		t.Errorf("edits 2560x2560: upstream size field = %q, want verbatim", fields["size"])
+	}
+
+	eng = &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv = newTestServer(t, eng)
+	buf.Reset()
+	mw = multipart.NewWriter(&buf)
+	_ = mw.WriteField("model", "gpt-image-2")
+	_ = mw.WriteField("prompt", "test")
+	_ = mw.WriteField("size", "640x640")
+	part, err = mw.CreateFormFile("image", "in.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	_, _ = part.Write(imageBytes)
+	_ = mw.Close()
+	rec = doImageReq(t, srv, srv.handleImagesEdits, http.MethodPost, "/v1/images/edits", buf.Bytes(), mw.FormDataContentType(), "test-key-123")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("edits 640x640: status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if eng.imageCalls != 0 {
+		t.Errorf("edits 640x640: engine calls = %d, want 0 (refused before dialling)", eng.imageCalls)
+	}
+}
+
+// The catalog names the arbitrary-resolution family in several ID
+// forms (bare, provider-prefixed, and dash-versioned), and clients
+// may also qualify a catalog ID with its provider. Every catalog
+// form of a documented family member must match; models outside
+// the documented family must not be widened by the match.
+func TestImagesArbitraryResolutionCatalogModelIDs(t *testing.T) {
+	acceptModels := []string{
+		"gpt-image-2",
+		"gpt-image-2.5-flare",
+		"gpt-image-2.5-sunburst",
+		"openai/gpt-image-2",
+		"openai/gpt-image-2.5-flare",
+		"openai/gpt-image-2.5-sunburst",
+		"openai-gpt-image-2",
+		"gpt-image-2-5-flare",
+		"gpt-image-2-5-sunburst",
+		"fastrouter/openai/gpt-image-2",
+		"digitalocean/openai-gpt-image-2",
+		"kenari/gpt-image-2-5-flare",
+		"aihubmix/gpt-image-2",
+	}
+	for _, model := range acceptModels {
+		if !isArbitraryResolutionModel(model) {
+			t.Errorf("isArbitraryResolutionModel(%q) = false, want true (catalog form of a documented family member)", model)
+		}
+		eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+		srv := newTestServer(t, eng)
+		body := fmt.Sprintf(`{"model":%q,"prompt":"test","size":"2048x1152"}`, model)
+		rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations", []byte(body), "application/json", "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Errorf("model %s: status = %d, want 200 (body: %s)", model, rec.Code, rec.Body.String())
+			continue
+		}
+		if !strings.Contains(string(eng.lastReq.Body), `"size":"2048x1152"`) {
+			t.Errorf("model %s: engine body = %s, want size forwarded verbatim", model, eng.lastReq.Body)
+		}
+	}
+	// The edits path shares the same family match: a catalog ID
+	// forwards an in-bounds arbitrary size verbatim there too.
+	eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv := newTestServer(t, eng)
+	imageBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("model", "openai/gpt-image-2")
+	_ = mw.WriteField("prompt", "test")
+	_ = mw.WriteField("size", "2048x1152")
+	part, err := mw.CreateFormFile("image", "in.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	_, _ = part.Write(imageBytes)
+	_ = mw.Close()
+	rec := doImageReq(t, srv, srv.handleImagesEdits, http.MethodPost, "/v1/images/edits", buf.Bytes(), mw.FormDataContentType(), "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Errorf("edits openai/gpt-image-2: status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	} else {
+		fields, _ := readMultipartFields(t, eng.lastReq.Body, eng.lastReq.ContentType)
+		if fields["size"] != "2048x1152" {
+			t.Errorf("edits openai/gpt-image-2: upstream size field = %q, want verbatim", fields["size"])
+		}
+	}
+
+	refuseModels := []string{
+		"gpt-image-1",
+		"gpt-image-1.5",
+		"openai/gpt-image-1",
+		"openai/gpt-image-1.5",
+		"openai-gpt-image-1",
+		"gpt-image-2-c",
+		"gpt-image-2-6-flare",
+		"dall-e-3",
+		"mock-model",
+	}
+	for _, model := range refuseModels {
+		if isArbitraryResolutionModel(model) {
+			t.Errorf("isArbitraryResolutionModel(%q) = true, want false (not a documented family member)", model)
+		}
+		eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+		srv := newTestServer(t, eng)
+		body := fmt.Sprintf(`{"model":%q,"prompt":"test","size":"2048x1152"}`, model)
+		rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations", []byte(body), "application/json", "test-key-123")
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("model %s: status = %d, want 400 (body: %s)", model, rec.Code, rec.Body.String())
+		}
+		if eng.imageCalls != 0 {
+			t.Errorf("model %s: engine calls = %d, want 0 (refused before dialling)", model, eng.imageCalls)
+		}
+	}
+}
+
+// A refusal for an arbitrary-resolution model must name the
+// arbitrary bounds the size missed, not only the enumerated
+// canonical sizes; a refusal for any other model must not
+// advertise bounds that do not apply to it.
+func TestImagesArbitraryResolutionRefusalNamesBounds(t *testing.T) {
+	eng := &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv := newTestServer(t, eng)
+	rec := doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations",
+		[]byte(`{"model":"gpt-image-2","prompt":"test","size":"640x640"}`), "application/json", "test-key-123")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("family refusal: status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+	for _, want := range []string{"655,360", "8,294,400", "3840", "divisible by 16"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("family refusal body = %q, want it to name %q", rec.Body.String(), want)
+		}
+	}
+
+	eng = &imageFakeEngine{fakeEngine: &fakeEngine{}}
+	srv = newTestServer(t, eng)
+	rec = doImageReq(t, srv, srv.handleImagesGenerations, http.MethodPost, "/v1/images/generations",
+		[]byte(`{"model":"dall-e-3","prompt":"test","size":"640x640"}`), "application/json", "test-key-123")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("non-family refusal: status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "655,360") {
+		t.Errorf("non-family refusal body = %q, want no arbitrary-resolution bounds", rec.Body.String())
 	}
 }

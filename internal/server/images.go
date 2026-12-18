@@ -664,28 +664,64 @@ func rewriteJSONModel(body []byte, model string) ([]byte, error) {
 	return json.Marshal(decoded)
 }
 
-// arbitraryResolutionModels is the set of model IDs that the catalog
-// documents as supporting arbitrary resolutions (gpt-image-2 family).
-// These models accept any WxH where both dimensions are divisible by 16,
-// the aspect ratio is between 1:3 and 3:1, the pixel count is within
-// documented bounds, and the maximum is 3840x2160.
+// arbitraryResolutionModels is the set of bare model IDs that the
+// catalog documents as supporting arbitrary resolutions (the
+// gpt-image-2 family). These models accept any WxH where both
+// dimensions are divisible by 16, the longest edge is at most 3840,
+// the aspect ratio is between 1:3 and 3:1, and the pixel count is
+// between 655,360 and 8,294,400.
 var arbitraryResolutionModels = map[string]bool{
 	"gpt-image-2":            true,
 	"gpt-image-2.5-flare":    true,
 	"gpt-image-2.5-sunburst": true,
 }
 
-// isArbitraryResolutionModel reports whether the model ID is one of the
-// catalog models documented to support arbitrary resolutions.
-func isArbitraryResolutionModel(model string) bool {
-	return arbitraryResolutionModels[model]
+// canonicalArbitraryModelID reduces a client-supplied model ID to the
+// bare catalog ID of the model it names. Clients address catalog
+// models in several forms: bare ("gpt-image-2"), provider-prefixed
+// with slashes ("openai/gpt-image-2", "fastrouter/openai/gpt-image-2"),
+// with a dash vendor prefix ("openai-gpt-image-2"), and with the
+// version written with a dash ("gpt-image-2-5-flare"). Only the leaf
+// names the model; the prefixes name the route to it. The result is
+// still matched exactly against the documented family, so models
+// outside it ("gpt-image-1", "gpt-image-2-c", "gpt-image-2-6-flare")
+// are never widened by the reduction.
+func canonicalArbitraryModelID(model string) string {
+	leaf := strings.TrimSpace(model)
+	if i := strings.LastIndex(leaf, "/"); i >= 0 {
+		leaf = leaf[i+1:]
+	}
+	leaf = strings.TrimPrefix(leaf, "openai-")
+	if strings.HasPrefix(leaf, "gpt-image-2-5-") {
+		leaf = "gpt-image-2.5-" + strings.TrimPrefix(leaf, "gpt-image-2-5-")
+	}
+	return leaf
 }
+
+// isArbitraryResolutionModel reports whether the model ID names one
+// of the catalog models documented to support arbitrary resolutions,
+// in any of the ID forms clients use for them.
+func isArbitraryResolutionModel(model string) bool {
+	return arbitraryResolutionModels[canonicalArbitraryModelID(model)]
+}
+
+// Documented arbitrary-resolution bounds for the gpt-image-2 family.
+// The longest-edge rule is what admits portrait and square sizes
+// such as 2160x3840 and 2560x2560; the pixel range is what refuses
+// small sizes such as 640x640 (409,600 pixels) that an upstream
+// would reject.
+const (
+	arbitraryResolutionMinPixels = 655360
+	arbitraryResolutionMaxPixels = 8294400
+	arbitraryResolutionMaxEdge   = 3840
+)
 
 // validateArbitraryResolution checks if a WxH size meets the arbitrary
 // resolution rules for gpt-image-2 family models:
 //   - Both dimensions divisible by 16
+//   - Longest edge at most 3840
 //   - Aspect ratio between 1:3 and 3:1 (inclusive)
-//   - Maximum 3840x2160 (8,294,400 pixels)
+//   - Pixel count between 655,360 and 8,294,400 (inclusive)
 func validateArbitraryResolution(size string) (w, h int, ok bool) {
 	w, h, ok = translate.ParseOpenAISize(size)
 	if !ok {
@@ -695,17 +731,19 @@ func validateArbitraryResolution(size string) (w, h int, ok bool) {
 	if w%16 != 0 || h%16 != 0 {
 		return 0, 0, false
 	}
+	// Longest edge at most 3840. Checked before any multiplication,
+	// so the ratio and pixel arithmetic below only ever sees bounded
+	// dimensions.
+	if w > arbitraryResolutionMaxEdge || h > arbitraryResolutionMaxEdge {
+		return 0, 0, false
+	}
 	// Aspect ratio between 1:3 and 3:1.
 	// This means h/w >= 1/3 and h/w <= 3, or equivalently 3*h >= w and 3*w >= h.
 	if 3*h < w || 3*w < h {
 		return 0, 0, false
 	}
-	// Maximum 3840x2160.
-	if w > 3840 || h > 2160 {
-		return 0, 0, false
-	}
-	// Pixel count within bounds (max 3840*2160 = 8,294,400).
-	if w*h > 3840*2160 {
+	// Pixel count between 655,360 and 8,294,400.
+	if pixels := w * h; pixels < arbitraryResolutionMinPixels || pixels > arbitraryResolutionMaxPixels {
 		return 0, 0, false
 	}
 	return w, h, true
@@ -722,9 +760,10 @@ func validateArbitraryResolution(size string) (w, h int, ok bool) {
 // unchanged.
 //
 // For models that support arbitrary resolutions (gpt-image-2 family),
-// a WxH size that meets the arbitrary resolution rules (divisible by 16,
-// aspect ratio 1:3 to 3:1, max 3840x2160) is accepted and forwarded
-// VERBATIM with no mapping.
+// a WxH size that meets the arbitrary resolution rules (divisible by
+// 16, longest edge at most 3840, aspect ratio 1:3 to 3:1, pixel count
+// 655,360 to 8,294,400) is accepted and forwarded VERBATIM with no
+// mapping.
 //
 // A size that is merely WELL-FORMED ("640x480") but does not meet the
 // arbitrary resolution rules (or the model doesn't support them) is NOT
@@ -755,9 +794,13 @@ func resolvedImageSize(requested string, model string) (string, bool) {
 // says why the gateway cannot honour it. It is the honest refusal
 // for a size the upstream would reject anyway: a well-formed size
 // that is not one of the mapped OpenAI sizes is named as such, never
-// quietly passed through.
+// quietly passed through. For a model that accepts arbitrary
+// resolutions the refusal also names the arbitrary bounds the size
+// missed, so the caller can fix the size instead of guessing; for
+// any other model it never advertises bounds that do not apply.
 type unsupportedImageSizeError struct {
 	requested string
+	model     string
 }
 
 func (e *unsupportedImageSizeError) Error() string {
@@ -765,11 +808,15 @@ func (e *unsupportedImageSizeError) Error() string {
 	if _, _, ok := translate.ParseOpenAISize(e.requested); ok {
 		reason = "it is a well-formed size, but not one of the OpenAI image sizes this gateway maps"
 	}
-	return fmt.Sprintf("size %q is not supported: %s (supported sizes: %s; supported aspect ratios: %s)",
+	msg := fmt.Sprintf("size %q is not supported: %s (supported sizes: %s; supported aspect ratios: %s)",
 		e.requested,
 		reason,
 		strings.Join(translate.SupportedOpenAISizes(), ", "),
 		strings.Join(translate.SupportedOpenAIRatios(), ", "))
+	if isArbitraryResolutionModel(e.model) {
+		msg += "; this model also accepts arbitrary sizes whose dimensions are divisible by 16, whose longest edge is at most 3840, whose aspect ratio is between 1:3 and 3:1, and whose pixel count is between 655,360 and 8,294,400"
+	}
+	return msg
 }
 
 // imageBodyEncodeError marks a failure to re-encode a request body
@@ -865,7 +912,7 @@ func mapJSONImageSize(body []byte, fields map[string]json.RawMessage, model stri
 	}
 	size, supported := resolvedImageSize(requested, model)
 	if !supported {
-		return nil, &unsupportedImageSizeError{requested: requested}
+		return nil, &unsupportedImageSizeError{requested: requested, model: model}
 	}
 	if size == requested {
 		return body, nil
@@ -903,7 +950,7 @@ func mapMultipartImageSize(body []byte, contentType string, model string) ([]byt
 	}
 	size, supported := resolvedImageSize(requested, model)
 	if !supported {
-		return nil, "", &unsupportedImageSizeError{requested: requested}
+		return nil, "", &unsupportedImageSizeError{requested: requested, model: model}
 	}
 	if size == requested {
 		return body, contentType, nil
