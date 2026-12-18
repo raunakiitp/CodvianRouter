@@ -193,7 +193,7 @@ flowchart LR
     B --> R[Routing engine]
     R --> P1[Provider A]
     R --> P2[Provider B]
-    R --> P3[Provider C / 607 catalog entries]
+    R --> P3[Provider C / 648 catalog entries]
     B --> L[(Local SQLite ledger)]
     B --> D[Local dashboard]
     B --> M[MCP / A2A for agents]
@@ -262,13 +262,13 @@ Routing behaviour is pinned by tests across `internal/router`,
 
 The catalog is data, and it is explicit about what each entry can do:
 
-| Metric | Count (audit 2026-11-21; A1 base-URL batches 1-17, 2026-11-27) |
+| Metric | Count (re-measured from `internal/catalog.All()` at this commit; 7 retired) |
 |---|---|
-| Active catalog entries | **607** (7 retired — the retired inference service by owner decision plus the Item-6 anyscale/kluster shutdown retirements, 2026-11-27) |
-| With a base URL the router can call | **487** (473 routable + 14 template-only) |
-| Metadata-only (no base URL) | **120** |
-| Docs-verified | 177 (catalog.All() entries with Verification==VerificationDocs, per internal/catalog/verified.go; standalone verifiedProviders list = 150) |
-| By category | api-key 473 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
+| Active catalog entries | **648** (7 retired — the retired inference service by owner decision plus the Item-6 anyscale/kluster shutdown retirements, 2026-11-27) |
+| With a base URL the router can call | **567** (553 routable + 14 template-only) |
+| Metadata-only (no base URL) | **81** |
+| Docs-verified | **213** (catalog.All() entries with Verification==VerificationDocs, per internal/catalog/CountByVerification) |
+| By category | api-key 514 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
 
 The ten no-auth entries carry their connection mechanisms in
 `internal/noauth` — keyless endpoints with the provider's own
@@ -385,8 +385,13 @@ with real keys touch the network.
 
 ## API compatibility
 
-**404 registered routes** (202 GET · 142 POST · 28 DELETE · 26 PATCH ·
-6 PUT), tiered as 12 local-only, 84 always-protected and 308 management.
+**435 registered routes** (221 GET · 153 POST · 28 DELETE · 27 PATCH ·
+6 PUT), tiered as 12 local-only, 85 always-protected and 338 management.
+The catalog table, diagram count, testing figures, and route tally in
+this README are generated from the live tree by
+`scripts/gen-readme-figures.go` and checked by
+`scripts/check-readme-figures.sh` (CI: `docs-sync-gate`); regenerate
+with `go run scripts/gen-readme-figures.go write README.md`.
 The full list with request/response shapes is generated into
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md) (regeneration is
 reproducible and checked).
@@ -957,7 +962,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **74 packages with tests** (of **76** packages), **6,409 test functions** (6409 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **75 packages with tests** (of **76** packages), **6,411 test functions** (6411 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
@@ -978,7 +983,7 @@ an earlier row, and never back-filled with a guess.
 | Implemented and verified (tests + local run) | OpenAI-compatible chat, models, embeddings, rerank, Responses; the 41 routing strategies and combos; failover, hedging, health checks, cooldowns; exact and semantic cache; compression; ledger, cost tracking, reservations, per-key budgets and quota pools; guardrails; gateway keys and OAuth/JWT clients; `/admin/restart` (real relaunch); `/admin/update` (release check only); SSRF-safe `/v1/web/fetch`; OpenRouter OAuth PKCE and Azure Entra ID login (deterministic mock auth-host tests — see the auth matrix for evidence tiers) |
 | Implemented, mock-tested upstream | Provider-specific wires (Anthropic, Gemini, Vertex, Bedrock, Cohere), audio, images, video, music, OCR and search passthroughs |
 | Supported with external login | Claude — you obtain the subscription token; the router dials with it and does not perform the login |
-| Metadata only | 120 catalog entries without a base URL and subscription-OAuth entries that would need an unbuilt sign-in flow; the 37 `web-cookie` entries have the web-cookie executor path above, but only execute live once their provider documents a cookie-session chat endpoint (otherwise the mock-surface contract is used by tests/self-hosted mocks and live origins are refused by the endpoint gate) |
+| Metadata only | 81 catalog entries without a base URL and subscription-OAuth entries that would need an unbuilt sign-in flow; the 37 `web-cookie` entries have the web-cookie executor path above, but only execute live once their provider documents a cookie-session chat endpoint (otherwise the mock-surface contract is used by tests/self-hosted mocks and live origins are refused by the endpoint gate) |
 | Unsupported or deferred (`501 feature_unavailable`) | System service install, dynamic plugin loading, and 58 dashboard-era routes whose settings were never applied |
 
 `scripts/audit-fake.sh` enforces this contract statically: a canned
@@ -994,7 +999,7 @@ success, a fixed metric or an undocumented `501` fails the audit.
   input, submit a new batch.
 - Added latency and throughput targets are **not met** (see
   [Cache and performance](#cache-and-performance)).
-- 120 catalog entries are metadata only (down from 231 across the A1 base-URL batches
+- 81 catalog entries are metadata only (down from 231 across the A1 base-URL batches
   A1 base-URL batch); interactive subscription sign-in
   (device code / built-in login) is not built — the router never performs
   the login; web-cookie sessions are captured by the operator in a real
