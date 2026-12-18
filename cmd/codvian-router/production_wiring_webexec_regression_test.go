@@ -41,10 +41,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -69,9 +71,11 @@ type b5GuardSurface struct {
 func newB5GuardSurface(token string) *b5GuardSurface {
 	m := &b5GuardSurface{token: token}
 	m.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.hits++
+		m.bodies = append(m.bodies, string(body))
 		if r.Method != http.MethodPost || r.URL.Path != "/api/chat" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -95,6 +99,20 @@ func (m *b5GuardSurface) hitCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.hits
+}
+
+// sawPrompt reports whether any request body the surface received
+// carries the guard's chat prompt — proof the chat payload itself
+// reached the web surface, not merely that some request did.
+func (m *b5GuardSurface) sawPrompt(prompt string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, b := range m.bodies {
+		if strings.Contains(b, prompt) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestProductionStackWiresWebExecClientFactoryBeforeClients is the
@@ -199,5 +217,8 @@ func TestProductionStackWiresWebExecClientFactoryBeforeClients(t *testing.T) {
 	}
 	if surface.hitCount() == 0 {
 		t.Fatal("the web surface was never hit: the client did not execute through webexec")
+	}
+	if !surface.sawPrompt("does the factory reach the web surface?") {
+		t.Fatal("the web surface never received the chat prompt: the payload did not execute through webexec")
 	}
 }

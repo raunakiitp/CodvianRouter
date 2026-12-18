@@ -538,3 +538,36 @@ func TestAddProviderRegistersTierModels(t *testing.T) {
 		}
 	}
 }
+
+// TestClassifyAddErrorSpecificUpstreamStatus (lane B5): an upstream
+// failure during the add-provider key test must surface the upstream's
+// specific HTTP status (500, 503, 504, ...) to the caller, not a
+// generic 502 that invents a failure mode the upstream never reported.
+// The mapped cases keep their deliberate translations: 401/403 → 401
+// (key rejected), 429 → 502 (rate-limited, retry shortly).
+//
+// Bite proof: returning http.StatusBadGateway from classifyAddError's
+// default UpstreamError branch makes the 500/503/504 rows fail.
+func TestClassifyAddErrorSpecificUpstreamStatus(t *testing.T) {
+	cases := []struct {
+		upstream int
+		want     int
+	}{
+		{http.StatusInternalServerError, http.StatusInternalServerError},
+		{http.StatusServiceUnavailable, http.StatusServiceUnavailable},
+		{http.StatusGatewayTimeout, http.StatusGatewayTimeout},
+		{http.StatusBadRequest, http.StatusBadRequest},
+		{http.StatusUnauthorized, http.StatusUnauthorized},
+		{http.StatusForbidden, http.StatusUnauthorized},
+		{http.StatusTooManyRequests, http.StatusBadGateway},
+	}
+	for _, tc := range cases {
+		got, msg := classifyAddError(&provider.UpstreamError{StatusCode: tc.upstream})
+		if got != tc.want {
+			t.Errorf("classifyAddError(upstream %d) = %d (%q), want %d", tc.upstream, got, msg, tc.want)
+		}
+		if tc.want == tc.upstream && !strings.Contains(msg, "upstream error during the key test") {
+			t.Errorf("classifyAddError(upstream %d) message = %q, want it to name the key-test failure", tc.upstream, msg)
+		}
+	}
+}
