@@ -15,7 +15,11 @@
 // rather than fabricating empty-looking success.
 package mcp
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/raunakiitp/codvian-router/internal/webhooks"
+)
 
 // g30ToolDef is one G30 tool's registration row.
 type g30ToolDef struct {
@@ -126,5 +130,12 @@ func (s *Server) WithCorpusIndex(c *CorpusIndex) *Server {
 // WithProxyPool wires the egress proxy pool.
 func (s *Server) WithProxyPool(p *ProxyPool) *Server {
 	s.proxypool = p
+	return s
+}
+
+// WithProxyPoolHealth wires the proxy-pool health tracker whose notifier
+// delivers webhooks on real pool transitions. Nil disables emission.
+func (s *Server) WithProxyPoolHealth(p *webhooks.ProxyPoolHealth) *Server {
+	s.proxyPoolHealth = p
 	return s
 }
