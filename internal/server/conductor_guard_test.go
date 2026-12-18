@@ -36,7 +36,7 @@ func TestServerMCPSourceConductorSource(t *testing.T) {
 	}
 	profiles := src.FleetProfiles()
 	if len(profiles) != 2 || profiles[0].Name != "heavy" || profiles[1].Name != "light" {
-		t.Fatalf("FleetProfiles() = %v, want [heavy light] in sorted order", profiles)
+		t.Fatalf("FleetProfiles() = %v, want [heavy light] in config order", profiles)
 	}
 	// FleetProfiles returns a copy: mutating the result must not touch the config.
 	profiles[0].Name = "tampered"
