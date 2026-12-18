@@ -2666,6 +2666,17 @@ func (e *StaleEngine) LastRouting() (router.RoutingInfo, bool) {
 	return router.RoutingInfo{}, false
 }
 
+// LastRoutingFor returns the wrapped engine's routing record paired
+// with the given request id, when it exposes one (router.Engine does).
+func (e *StaleEngine) LastRoutingFor(requestID string) (router.RoutingInfo, bool) {
+	if lr, ok := e.engine.(interface {
+		LastRoutingFor(string) (router.RoutingInfo, bool)
+	}); ok {
+		return lr.LastRoutingFor(requestID)
+	}
+	return router.RoutingInfo{}, false
+}
+
 // StrategyState returns the wrapped engine's runtime strategy
 // overrides (global + per-chain) when it exposes them
 // (router.Engine does), so the dashboard strategies feed reads live

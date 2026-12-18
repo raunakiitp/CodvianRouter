@@ -324,6 +324,20 @@ func (c *GatewayClient) ApiAdminStatusGet() (*APIResponse, error) {
 	return c.Do("GET", "/admin/status", nil)
 }
 
+// ApiAdminTrafficGet calls GET /admin/traffic on the gateway.
+func (c *GatewayClient) ApiAdminTrafficGet() (*APIResponse, error) {
+	return c.Do("GET", "/admin/traffic", nil)
+}
+
+// ApiAdminTrafficByIdGet calls GET /admin/traffic/{id} on the gateway.
+func (c *GatewayClient) ApiAdminTrafficByIdGet(id string) (*APIResponse, error) {
+	p := map[string]string{}
+	if id != "" {
+		p["id"] = id
+	}
+	return c.Do("GET", fillPath("/admin/traffic/{id}", p), nil)
+}
+
 // ApiAdminTunnelStatusGet calls GET /admin/tunnel/status on the gateway.
 func (c *GatewayClient) ApiAdminTunnelStatusGet() (*APIResponse, error) {
 	return c.Do("GET", "/admin/tunnel/status", nil)
@@ -1893,6 +1907,11 @@ func (c *GatewayClient) ApiAdminShutdownPost(body []byte) (*APIResponse, error) 
 	return c.Do("POST", "/admin/shutdown", body)
 }
 
+// ApiAdminTrafficReplayPost calls POST /admin/traffic/replay on the gateway.
+func (c *GatewayClient) ApiAdminTrafficReplayPost(body []byte) (*APIResponse, error) {
+	return c.Do("POST", "/admin/traffic/replay", body)
+}
+
 // ApiAdminTunnelStartPost calls POST /admin/tunnel/start on the gateway.
 func (c *GatewayClient) ApiAdminTunnelStartPost(body []byte) (*APIResponse, error) {
 	return c.Do("POST", "/admin/tunnel/start", body)
@@ -2740,6 +2759,8 @@ var apiWrapperIndex = map[string]string{
 	"GET /admin/management-tokens/{id}":                          "ApiAdminManagementTokensByIdGet",
 	"GET /admin/provider/login/callback":                         "ApiAdminProviderLoginCallbackGet",
 	"GET /admin/status":                                          "ApiAdminStatusGet",
+	"GET /admin/traffic":                                         "ApiAdminTrafficGet",
+	"GET /admin/traffic/{id}":                                    "ApiAdminTrafficByIdGet",
 	"GET /admin/tunnel/status":                                   "ApiAdminTunnelStatusGet",
 	"GET /api/a2a/status":                                        "ApiApiA2aStatusGet",
 	"GET /api/analytics/auto-routing":                            "ApiApiAnalyticsAutoRoutingGet",
@@ -3006,6 +3027,7 @@ var apiWrapperIndex = map[string]string{
 	"POST /admin/service/install":                                "ApiAdminServiceInstallPost",
 	"POST /admin/settings/export":                                "ApiAdminSettingsExportPost",
 	"POST /admin/shutdown":                                       "ApiAdminShutdownPost",
+	"POST /admin/traffic/replay":                                 "ApiAdminTrafficReplayPost",
 	"POST /admin/tunnel/start":                                   "ApiAdminTunnelStartPost",
 	"POST /admin/tunnel/stop":                                    "ApiAdminTunnelStopPost",
 	"POST /admin/update":                                         "ApiAdminUpdatePost",
