@@ -12,8 +12,10 @@ type unimplementedInfo struct {
 	id, name, alias, reason string
 }
 
-// unimplemented lists the 7 catalog OAuth providers whose flow is not
-// publicly documented as of this registry's research (2026-12). Each
+// unimplemented lists the 6 catalog OAuth providers whose flow is not
+// publicly documented as of this registry's research (2026-12). The
+// seventh provider from that research set, renderhour, is implemented
+// as FlowPKCE in renderhour.go and is not listed here. Each
 // reason records WHAT WAS CHECKED and what was missing — the proof the
 // entry stays honest. Endpoints are never invented for these — the
 // provider gets added the day its docs (or an official open-source
