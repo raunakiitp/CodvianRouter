@@ -278,6 +278,14 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
+
+	// Packages-with-tests count: pinned the same way, so the
+	// "N packages with tests" figure cannot drift from the tree.
+	readmeWithTests := readmePackagesWithTests(text)
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmeWithTests != wantWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with tests", readmeWithTests, wantWithTests)
+	}
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
@@ -327,6 +335,40 @@ func countPackages(root string) int {
 		return -1
 	}
 	return len(strings.Fields(string(out)))
+}
+
+// readmePackagesWithTests parses the "**N packages with tests**"
+// figure from the README testing line.
+func readmePackagesWithTests(text string) int {
+	marker := " packages with tests**"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := strings.LastIndex(text[:idx], "**")
+	if start < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests counts the `go list ./...` packages that
+// carry at least one test file (same-package or external), matching
+// countPackages' package definition so the two README figures share
+// one denominator.
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f", "{{if .TestGoFiles}}T{{else if .XTestGoFiles}}T{{end}}", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	return strings.Count(string(out), "T")
 }
 
 func readmePackageCount(text string) int {
