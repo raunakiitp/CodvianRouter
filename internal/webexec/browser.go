@@ -51,6 +51,21 @@ type chromedpSession struct {
 	once sync.Once
 }
 
+// noSandboxEnabled reports whether CODVIAN_WEBEXEC_NO_SANDBOX opts the
+// capture-only headless Chrome driver into --no-sandbox: "1", "true",
+// "yes" or "on" (case-insensitive, trimmed). Every other value — unset,
+// "0", "false", anything else — leaves the sandbox on. The CI runner sets
+// "1" because ubuntu-24.04 disables unprivileged user namespaces; the
+// semantics match the other router boolean knobs (see gctune.ParseLowEndBool
+// and CompressDescriptionsEnabled) so "yes"/"on" cannot silently be ignored.
+func noSandboxEnabled(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 // newChromedpSession launches headless Chrome and returns a BrowserSession
 // bound to it. A missing Chrome binary, a launch failure, or a browser that
 // cannot be started is returned as an error — a session is never faked.
@@ -67,8 +82,7 @@ func newChromedpSession(parent context.Context) (BrowserSession, error) {
 	// operator-configured or loopback mock origins, and holds no secrets
 	// beyond the session it was given — the trade-off is documented in
 	// doc.go. Outside CI the sandbox stays on.
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("CODVIAN_WEBEXEC_NO_SANDBOX"))) {
-	case "1", "true":
+	if noSandboxEnabled(os.Getenv("CODVIAN_WEBEXEC_NO_SANDBOX")) {
 		opts = append(opts, chromedp.Flag("no-sandbox", true))
 	}
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(parent, opts...)
