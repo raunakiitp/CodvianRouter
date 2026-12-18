@@ -196,6 +196,15 @@ func b18Fixtures(t *testing.T, eng *router.Engine) (*Server, string, string, str
 // b18Engine is the real router engine behind every surface test: a
 // two-target chain in declared order, where the "cheapest" strategy
 // reverses it, so the served content identifies the routing decision.
+//
+// The engine carries its production epsilon exploration
+// (exploreLeastSampled): under a non-priority strategy an unsampled
+// candidate behind a sampled front candidate is promoted to the
+// front with probability 0.1. A test that issues two cheapest
+// requests on one engine before p-first has been sampled therefore
+// flakes; issue the override request first (both candidates
+// unsampled, exploration is a no-op) or use a fresh engine per
+// phase, as TestB18KeyRoutingOverrideSurvivesRestart does.
 func b18Engine() *router.Engine {
 	return router.NewEngine(map[string]provider.Client{
 		"p-first":  &b18StaticClient{content: "served-by-first"},
@@ -900,7 +909,19 @@ func TestB18KeyRoutingOverrideSurvivesRestart(t *testing.T) {
 		t.Fatalf("persisted override did not survive reload: %+v", stored)
 	}
 
-	srv2 := newTestServer(t, eng,
+	// The restarted instance gets a brand-new engine, as a real
+	// restart would: the engine's per-(provider, model) attempt
+	// stats are in-memory only (NewEngine starts them empty), so a
+	// restarted process explores from a clean slate. Sharing the
+	// first instance's engine would leak its sampled-pair state
+	// across the simulated restart: the pre-restart cheapest
+	// request samples p-second, leaving p-first as the only
+	// unsampled candidate, and the engine's epsilon exploration
+	// (qualityloop.go exploreLeastSampled, eps 0.1) then promotes
+	// p-first to the front of the post-restart cheapest chain
+	// about one run in ten — a test artefact, not a restart
+	// failure of the persisted override.
+	srv2 := newTestServer(t, b18Engine(),
 		WithConfig(loaded),
 		WithConfigPersist(func() error { return loaded.Save(path) }))
 
