@@ -422,6 +422,7 @@
   .connect-box .hint a{font-size:12px}
   .key-link{font-size:12.5px; margin:10px 0 0}
   .key-link a{font-weight:600}
+  .key-link .key-note{color:var(--text-2); font-size:11.5px}
   .prov-actions{display:flex; gap:8px; margin-top:auto}
   .steps{display:grid; grid-template-columns:repeat(3,1fr); gap:16px; margin-bottom:16px}
   .step{padding:20px 22px; display:flex; gap:13px; border-radius:28px}
@@ -7205,6 +7206,18 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
     });
   }
 
+  /* Key-creation link: key_creation_url is the catalog's recorded
+     key page (a public page, never a credential). When the feed
+     marks it key_creation_fallback, the URL is only the provider's
+     website/docs root — label it a provider-site link with the
+     exact key page unverified, never as a key page. */
+  function keyLinkHTML(p){
+    if(!p.keyCreationUrl) return "";
+    var label = p.keyCreationFallback ? "Provider site \u2192" : "Get API key \u2192";
+    var note = p.keyCreationFallback ? ' <span class="key-note">exact key page not verified</span>' : "";
+    return '<div class="key-link"><a href="' + escHtml(p.keyCreationUrl) + '" target="_blank" rel="noopener">' + label + '</a>' + note + '</div>';
+  }
+
   function createProviderCard(p){
     var card = document.createElement("div"); card.className = "card prov-card";
     var chip = p.connected
@@ -7215,13 +7228,6 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
       ? '<div class="s"><div class="v">' + p.models + '</div><div class="l">Models</div></div><div class="s"><div class="v mono">' + fmtHistMs(h.p50_ms) + '</div><div class="l">p50 latency</div></div><div class="s"><div class="v">' + fmtHistPct(h.uptime_24h) + '</div><div class="l">24h uptime</div></div>'
       : '<div class="s"><div class="v">' + p.models + '</div><div class="l">Models available</div></div><div class="s"><div class="v">—</div><div class="l">p50 latency</div></div><div class="s"><div class="v">—</div><div class="l">24h uptime</div></div>';
     var hist = p.connected ? historyHTML(p) : "";
-    /* Key-creation link (parity tracker Area 3): the feed's
-       key_creation_url is the provider's key-management /
-       signup page from the catalog — a public page, never a
-       credential. Shown only when the catalog records one. */
-    var keyLink = p.keyCreationUrl
-      ? '<div class="key-link"><a href="' + escHtml(p.keyCreationUrl) + '" target="_blank" rel="noopener">Get API key →</a></div>'
-      : "";
     var actions = p.connected
       ? '<button class="btn small" data-act="test">Test connection</button><button class="btn small" data-act="manage">Manage key</button><button class="btn small danger" data-act="remove">Remove</button>'
       : '<button class="btn small primary" data-act="connect">Connect</button><button class="btn small danger" data-act="remove">Remove</button>';
@@ -7229,7 +7235,7 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
     card.innerHTML =
       '<div class="prov-card-top"><div class="prov-logo">' + p.init + '</div><div style="min-width:0"><h3>' + p.name + '</h3><div class="desc">' + p.desc + '</div></div>' + chip + '</div>' +
       '<div class="verif-row">' + verifBadgeHTML(p) + '<span class="tag">' + p.wire + ' wire</span></div>' +
-      (p.keyCreationUrl ? '<div class="key-link"><a href="' + escHtml(p.keyCreationUrl) + '" target="_blank" rel="noopener">Get API key →</a></div>' : "") +
+      keyLinkHTML(p) +
       '<div class="prov-stats">' + stats + '</div>' +
       (p.connected ? historyHTML(p) : "") +
       keysBlockHTML(p) +
@@ -7328,13 +7334,7 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
         ? '<div class="s"><div class="v">' + p.models + '</div><div class="l">Models</div></div><div class="s"><div class="v mono">' + fmtHistMs(h.p50_ms) + '</div><div class="l">p50 latency</div></div><div class="s"><div class="v">' + fmtHistPct(h.uptime_24h) + '</div><div class="l">24h uptime</div></div>'
         : '<div class="s"><div class="v">' + p.models + '</div><div class="l">Models available</div></div><div class="s"><div class="v">—</div><div class="l">p50 latency</div></div><div class="s"><div class="v">—</div><div class="l">24h uptime</div></div>';
       var hist = p.connected ? historyHTML(p) : "";
-      /* Key-creation link (parity tracker Area 3): the feed's
-         key_creation_url is the provider's key-management /
-         signup page from the catalog — a public page, never a
-         credential. Shown only when the catalog records one. */
-      var keyLink = p.keyCreationUrl
-        ? '<div class="key-link"><a href="' + escHtml(p.keyCreationUrl) + '" target="_blank" rel="noopener">Get API key →</a></div>'
-        : "";
+      var keyLink = keyLinkHTML(p);
       var actions = p.connected
         ? '<button class="btn small" data-act="test">Test connection</button><button class="btn small" data-act="manage">Manage key</button><button class="btn small danger" data-act="remove">Remove</button>'
         : '<button class="btn small primary" data-act="connect">Connect</button><button class="btn small danger" data-act="remove">Remove</button>';
@@ -7621,6 +7621,7 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
         verification: p.verification || "unverified",
         wire: p.wire_format || "openai",
         keyCreationUrl: p.key_creation_url || "",
+        keyCreationFallback: !!p.key_creation_fallback,
         healthStatus: health,
         history: p.history || null,
         keys: p.keys || []
@@ -17789,7 +17790,7 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
             '<td class="mono" style="font-size:12.5px">' + escHtml(e.name || e.id) + '</td>' +
             '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(e.category) + '</td>' +
             '<td><span class="pill flat">' + escHtml(e.verification) + '</span></td>' +
-            '<td style="font-size:12.5px">' + (e.key_creation_url ? '<a href="' + escHtml(e.key_creation_url) + '" target="_blank" rel="noopener">key page</a>' : "\u2014") + '</td>' +
+            '<td style="font-size:12.5px">' + (e.key_creation_url ? '<a href="' + escHtml(e.key_creation_url) + '" target="_blank" rel="noopener">' + (e.key_creation_fallback ? "provider site" : "key page") + '</a>' : "\u2014") + '</td>' +
             '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(e.free_tier_note || "\u2014") + '</td>';
           body.appendChild(tr);
         });

@@ -168,6 +168,11 @@ type g35FreeTierEntry struct {
 	HasFreeTier    bool   `json:"has_free_tier"`
 	FreeTierNote   string `json:"free_tier_note,omitempty"`
 	KeyCreationURL string `json:"key_creation_url,omitempty"`
+	// KeyCreationFallback mirrors the catalog flag: true when
+	// KeyCreationURL is the provider's website/docs root rather
+	// than a specific recorded key page, so the view labels it a
+	// provider-site link instead of a key page.
+	KeyCreationFallback bool `json:"key_creation_fallback"`
 }
 
 // g35FreeTierPool is one per-category pool of free-tier providers.
@@ -211,13 +216,14 @@ func (s *Server) handleFreeTiers(w http.ResponseWriter, r *http.Request) {
 	resp.Summary.Pools = cs.Pools
 	for _, p := range catalog.FreeTierRanking() {
 		resp.Entries = append(resp.Entries, g35FreeTierEntry{
-			ID:             p.ID,
-			Name:           p.Name,
-			Category:       string(p.Category),
-			Verification:   string(p.Verification),
-			HasFreeTier:    p.HasFreeTier,
-			FreeTierNote:   p.FreeTierNote,
-			KeyCreationURL: p.KeyCreationURL,
+			ID:                  p.ID,
+			Name:                p.Name,
+			Category:            string(p.Category),
+			Verification:        string(p.Verification),
+			HasFreeTier:         p.HasFreeTier,
+			FreeTierNote:        p.FreeTierNote,
+			KeyCreationURL:      p.KeyCreationURL,
+			KeyCreationFallback: p.KeyCreationFallback,
 		})
 	}
 	for _, pool := range catalog.FreeTierPools() {

@@ -1,17 +1,26 @@
-A15 Phase 3 Quality loop v2 implementation:
+Fix PR #436: key-creation URL fallback honesty (lane d4 / G4)
+
+## Problem
+The trailing-slash comparison loophole let docs-root fallbacks slip through as "verified" key-creation pages: production compared the raw KeyCreationURL against a trimmed Website, so URL `https://aws.amazon.com/bedrock/` vs Website `https://aws.amazon.com/bedrock` (differing only by a trailing slash) were both left unflagged. The true fallback count is 449, not 392, and the claim "120 verified key-creation pages" was false: 63 entries record a specific key-management/console/signup URL, and even those are recorded pages, not pages re-verified against provider docs. The KeyCreationFallback flag also had no production consumer: the dashboard rendered all 449 fallbacks as "Get API key".
 
 ## Changes
-
-1. Per-(provider, model) outcome stats with hierarchical fallback (pair -> provider -> neutral 0.5)
-2. Real quality signal instead of error-free completion rate
-3. Observed cost per outcome including cached-token discounts
-4. Prompt-cache warmth per pair
-5. Cold-start epsilon exploration
-6. Data-driven Quality weight measurement
-7. Degradation drill test
-8. Ranking-cost benchmark
+- Normalize trailing slashes on both sides when deciding `KeyCreationURL == Website` for the `KeyCreationFallback` flag (strip one trailing slash from both URL and Website before comparing), so every fallback entry is flagged and no specific key page can hide behind a slash difference.
+- Re-audited the unflagged set against live checks: requesty (Next.js soft-404 at /api-keys), amazon-nova (Bedrock product page), kosmik (docs root), digitalocean (docs), qwenwork/qwenwork-enterprise (docs), crazyrouter (homepage), stepfun-ai (homepage-ish docs root), cherryin (homepage) are all reclassified as `KeyCreationFallback=true` fallbacks (requesty via manual override; the rest via trailing-slash normalization or exact Website match).
+- Honest counts: 514 total api-key providers, 512 with a KeyCreationURL, 63 specific recorded key pages, 449 docs-root fallbacks, 2 documented exceptions with no URL (closeai-proxy, ospreyai). The 63/449 split is pinned by TestKeyCreationURLs, which also binds the README figures to the executed counts.
+- The fallback flag is now consumed in production: the provider dashboard feed (internal/provider) and the free-tiers feed (internal/server g35) carry key_creation_fallback, and the dashboard renders fallback links as "Provider site" with the exact key page marked unverified — only specific recorded key pages render as "Get API key". Both provider-card render sites go through the single keyLinkHTML helper.
+- Wording corrected throughout: the non-fallback bucket is "specific recorded key page", never "verified" — entry-level Verification carries docs-verification status separately.
+- Removed the dead isDocsRootFallback test helper (zero callers); KeyCreationLinkFor returns URL + fallback status for link consumers, and KeyCreationURLFor delegates to it.
+- Corrected this PR body to the honest counts; removed the false "120 verified key-creation pages" claim.
+- Updated the fallback-consistency test (`TestKeyCreationFallbackIsExplicitPerEntry`) so it bites both ways: flipping a fallback flag fails, flipping a specific flag fails, restore passes.
 
 ## Verification
-- go build ./... ✓
-- go test ./internal/scoring/... ./internal/router/... ✓
-- git ls-files | python3 scripts/check-naming.py ✓
+- go build ./... PASS; go vet on internal/catalog, internal/provider, internal/server PASS; gofmt -l cmd internal empty.
+- go test ./internal/catalog/ -run TestKeyCreation -count=1 PASS (63 specific / 449 fallback executed).
+- go test ./internal/provider/ -run TestRegistryDashboardProviders -count=1 PASS.
+- go test ./internal/server/ -run 'TestDashboardProvidersKeyLinkServedHTML|TestG35FreeTiersView' -count=1 PASS.
+- go test ./cmd/codvian-router/ -run TestCLIDocsReadmeTestFuncCount -count=1 PASS (75/76 packages, 6,412 test functions).
+- Bite proofs (break, FAIL, restore, PASS): UI mapping drops key_creation_fallback; KeyCreationLinkFor returns fallback=false; provider feed drops fallback status; free-tiers feed drops fallback status; README 63->64 drift; UI labels every link "Get API key".
+
+## Commit
+Author: Raunak yadav <226301300+raunakiitp@users.noreply.github.com>
+No merge.

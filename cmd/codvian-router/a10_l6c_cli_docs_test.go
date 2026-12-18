@@ -278,6 +278,23 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
+
+	// Packages with tests: pin the README's separate "N packages with
+	// tests" figure to the real count. The total package count (76) and
+	// this figure (75) can drift independently, so checking only the
+	// total would let a stale with-tests number ship.
+	readmeWithTests := readmeWithTestsPackageCount(text)
+	if readmeWithTests < 0 {
+		t.Fatalf("README.md does not state the package-with-tests count as **N packages with tests**")
+	}
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if wantWithTests < 0 {
+		t.Fatalf("go list failed while counting packages with tests")
+	}
+	if readmeWithTests != wantWithTests {
+		t.Errorf("README.md says %d packages with tests, but %d packages have test files",
+			readmeWithTests, wantWithTests)
+	}
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
@@ -327,6 +344,44 @@ func countPackages(root string) int {
 		return -1
 	}
 	return len(strings.Fields(string(out)))
+}
+
+// readmeWithTestsRe captures the README's "N packages with tests" figure.
+var readmeWithTestsRe = regexp.MustCompile(`\*\*(\d[\d,]*) packages with tests\*\*`)
+
+// readmeWithTestsPackageCount parses that figure; -1 means the README does
+// not state it in the pinned form.
+func readmeWithTestsPackageCount(text string) int {
+	m := readmeWithTestsRe.FindStringSubmatch(text)
+	if m == nil {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests counts packages (from `go list ./...`) that carry
+// at least one test file, including external test packages. It returns -1
+// when the package list cannot be computed.
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false",
+		"-f", `{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}`, "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 func readmePackageCount(text string) int {
