@@ -124,6 +124,32 @@ func b9WhitespaceRequest() *provider.ChatRequest {
 	}
 }
 
+// b9CapRequest carries an explicit tool-result cap as its only
+// compression signal: an old tool result (before the last
+// assistant message, so cap-eligible) far over the cap, plus
+// the tabular message the standard pipeline would rewrite if
+// the operator default leaked in. The old result's lines are
+// distinct so the cap path's duplicate-line collapse cannot
+// shrink it under the cap before the cap engages.
+func b9CapRequest() *provider.ChatRequest {
+	var oldSb strings.Builder
+	oldSb.WriteString("HEAD-ANCHOR alpha beta gamma\n")
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&oldSb, "line %03d of old tool output with some detail here\n", i)
+	}
+	oldSb.WriteString("TAIL-ANCHOR omega final line\n")
+	req := b9TabularRequest()
+	req.Compression = &provider.CompressionRequest{ToolResultMaxChars: 300}
+	req.Messages = []provider.Message{
+		{Role: "system", Content: "you are a router"},
+		{Role: "user", Content: "run the tests"},
+		{Role: "tool", Content: oldSb.String(), ToolCallID: "call-old"},
+		{Role: "assistant", Content: "I will check the results."},
+		req.Messages[1],
+	}
+	return req
+}
+
 // b9Apply runs the production compression path once on req and
 // returns the resulting messages plus the stamped result.
 func b9Apply(srv *Server, req *provider.ChatRequest) (string, *provider.CompressionResult) {
@@ -294,6 +320,99 @@ func TestB9CompressionTierChangesAppliedOutput(t *testing.T) {
 	}
 	if !bareRes.LossyApplied {
 		t.Fatalf("bare lossy did not apply lossy trimming: %+v", bareRes)
+	}
+
+	// An explicit tool-result cap wins: the operator default
+	// fills no mode, the cap stays on the request, and the cap
+	// itself still truncates the old tool result. The tabular
+	// message would stamp SmartCrusher if the standard default
+	// leaked in.
+	capReq := b9CapRequest()
+	capOut, capRes := b9Apply(srv, capReq)
+	if capReq.Compression.Mode != "" || capReq.Compression.ToolResultMaxChars != 300 {
+		t.Fatalf("capped request under operator standard: Mode=%q cap=%d, want Mode=\"\" cap=300", capReq.Compression.Mode, capReq.Compression.ToolResultMaxChars)
+	}
+	if capRes.Mode != "" || b9HasStep(capRes, compress.StepSmartCrusher) {
+		t.Fatalf("capped apply Mode=%q steps=%v, want no operator mode stamped", capRes.Mode, capRes.Steps)
+	}
+	if !b9HasStep(capRes, compress.StepToolResultCap) {
+		t.Fatalf("capped apply did not stamp %q: %v", compress.StepToolResultCap, capRes.Steps)
+	}
+	if strings.Contains(capOut, "[smartcrusher:columns") {
+		t.Fatalf("capped apply ran the operator standard pipeline:\n%s", capOut)
+	}
+	var cappedOld string
+	for _, m := range capReq.Messages {
+		if m.Role == "tool" {
+			cappedOld = m.Content
+		}
+	}
+	if got := len([]rune(cappedOld)); got > 300 {
+		t.Fatalf("capped old tool result is %d runes, over the 300 cap", got)
+	}
+	if !strings.Contains(cappedOld, "...[truncated]") || !strings.Contains(cappedOld, "HEAD-ANCHOR") || !strings.Contains(cappedOld, "TAIL-ANCHOR") {
+		t.Fatalf("capped old tool result lost its marker/head/tail: %q", cappedOld)
+	}
+
+	// An explicit output style wins: with no lossy budget the
+	// style alone is the request's signal, so the operator
+	// default fills no mode and the request passes through
+	// untouched (a style never drops content outside the
+	// lossy opt-in).
+	styleReq := b9TabularRequest()
+	styleReq.Compression = &provider.CompressionRequest{OutputStyle: compress.EngineStyleTerse}
+	styleOut, styleRes := b9Apply(srv, styleReq)
+	if styleReq.Compression.Mode != "" || styleReq.Compression.OutputStyle != compress.EngineStyleTerse {
+		t.Fatalf("styled request under operator standard: Mode=%q style=%q, want Mode=\"\" style kept", styleReq.Compression.Mode, styleReq.Compression.OutputStyle)
+	}
+	if styleRes.Applied || styleRes.Mode != "" || styleOut != orig {
+		t.Fatalf("style-only apply = %+v, want Applied=false and the original output", styleRes)
+	}
+
+	// The style is honoured, not overridden, when the request
+	// also carries its lossy opt-in: the terse style runs and
+	// the operator default still fills no mode.
+	styledReq := &provider.ChatRequest{
+		Model:       "m",
+		Compression: &provider.CompressionRequest{OutputStyle: compress.EngineStyleTerse, LossyMaxPromptTokens: 500},
+		Messages: []provider.Message{
+			{Role: "system", Content: "you are a router"},
+			{Role: "user", Content: "This is very interesting indeed and quite relevant."},
+		},
+	}
+	styledOut, styledRes := b9Apply(srv, styledReq)
+	if styledReq.Compression.Mode != "" || styledRes.Mode != "" {
+		t.Fatalf("styled lossy apply: req.Mode=%q Mode=%q, want both empty (steps %v)", styledReq.Compression.Mode, styledRes.Mode, styledRes.Steps)
+	}
+	if !b9HasStep(styledRes, compress.StepStyleTerse) {
+		t.Fatalf("styled lossy apply did not stamp %q: %v", compress.StepStyleTerse, styledRes.Steps)
+	}
+	if !strings.Contains(styledOut, "This is interesting") || strings.Contains(styledOut, "very") {
+		t.Fatalf("terse style did not transform the output:\n%s", styledOut)
+	}
+
+	// Under the lossless operator tier the same two signals
+	// win: the lossless default is not filled in over a cap
+	// or a style (the cap still applies on its own opt-in).
+	sess.configure(t, "lossless")
+
+	losslessCapReq := b9CapRequest()
+	_, losslessCapRes := b9Apply(srv, losslessCapReq)
+	if losslessCapReq.Compression.Lossless != nil || losslessCapReq.Compression.ToolResultMaxChars != 300 {
+		t.Fatalf("capped request under operator lossless: Lossless=%v cap=%d, want Lossless unset cap=300", losslessCapReq.Compression.Lossless, losslessCapReq.Compression.ToolResultMaxChars)
+	}
+	if !b9HasStep(losslessCapRes, compress.StepToolResultCap) {
+		t.Fatalf("capped apply under operator lossless did not stamp %q: %v", compress.StepToolResultCap, losslessCapRes.Steps)
+	}
+
+	losslessStyleReq := b9WhitespaceRequest()
+	losslessStyleReq.Compression = &provider.CompressionRequest{OutputStyle: compress.EngineStyleTerse}
+	losslessStyleOut, losslessStyleRes := b9Apply(srv, losslessStyleReq)
+	if losslessStyleReq.Compression.Lossless != nil {
+		t.Fatalf("styled request under operator lossless: Lossless=%v, want unset (style wins)", *losslessStyleReq.Compression.Lossless)
+	}
+	if losslessStyleRes.Applied || losslessStyleOut != wsOrig {
+		t.Fatalf("style-only apply under operator lossless = %+v, want Applied=false and the original output", losslessStyleRes)
 	}
 
 	// "off": back to the unconfigured behaviour.
