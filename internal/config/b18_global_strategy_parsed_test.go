@@ -27,8 +27,8 @@ import (
 	"testing"
 
 	"github.com/raunakiitp/codvian-router/internal/config"
-	"github.com/raunakiitp/codvian-router/internal/strategytree"
 	"github.com/raunakiitp/codvian-router/internal/strategy"
+	"github.com/raunakiitp/codvian-router/internal/strategytree"
 )
 
 // b18ValidateGlobal builds a minimal valid config naming name as the
