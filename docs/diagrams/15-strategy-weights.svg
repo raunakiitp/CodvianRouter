@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Strategy weights — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Strategy weights</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">live per-strategy routing weights</text>
+<text x="40" y="118" fill="#8aa0c8" font-size="14">41 routing strategy(ies) configured</text><g>
+  <text x="40" y="143" fill="#9fb3d8" font-size="13">Priority · latency</text>
+  <text x="760" y="143" fill="#e8eefc" font-size="13" text-anchor="end">0.25</text>
+  <rect x="40" y="150" width="720" height="20" rx="4" fill="#6ea8fe" opacity="0.16"/>
+  <rect x="40" y="150" height="20" rx="4" fill="#6ea8fe">
+    <animate attributeName="width" from="0" to="36" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="187" fill="#9fb3d8" font-size="13">   · success</text>
+  <text x="760" y="187" fill="#e8eefc" font-size="13" text-anchor="end">0.25</text>
+  <rect x="40" y="194" width="720" height="20" rx="4" fill="#5bd6a0" opacity="0.16"/>
+  <rect x="40" y="194" height="20" rx="4" fill="#5bd6a0">
+    <animate attributeName="width" from="0" to="180" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="239" fill="#9fb3d8" font-size="13">Balanced · latency</text>
+  <text x="760" y="239" fill="#e8eefc" font-size="13" text-anchor="end">0.25</text>
+  <rect x="40" y="246" width="720" height="20" rx="4" fill="#6ea8fe" opacity="0.16"/>
+  <rect x="40" y="246" height="20" rx="4" fill="#6ea8fe">
+    <animate attributeName="width" from="0" to="36" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="283" fill="#9fb3d8" font-size="13">   · success</text>
+  <text x="760" y="283" fill="#e8eefc" font-size="13" text-anchor="end">0.25</text>
+  <rect x="40" y="290" width="720" height="20" rx="4" fill="#5bd6a0" opacity="0.16"/>
+  <rect x="40" y="290" height="20" rx="4" fill="#5bd6a0">
+    <animate attributeName="width" from="0" to="180" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="335" fill="#9fb3d8" font-size="13">Cheapest · latency</text>
+  <text x="760" y="335" fill="#e8eefc" font-size="13" text-anchor="end">0.10</text>
+  <rect x="40" y="342" width="720" height="20" rx="4" fill="#6ea8fe" opacity="0.16"/>
+  <rect x="40" y="342" height="20" rx="4" fill="#6ea8fe">
+    <animate attributeName="width" from="0" to="14" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="379" fill="#9fb3d8" font-size="13">   · success</text>
+  <text x="760" y="379" fill="#e8eefc" font-size="13" text-anchor="end">0.15</text>
+  <rect x="40" y="386" width="720" height="20" rx="4" fill="#5bd6a0" opacity="0.16"/>
+  <rect x="40" y="386" height="20" rx="4" fill="#5bd6a0">
+    <animate attributeName="width" from="0" to="108" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="431" fill="#9fb3d8" font-size="13">Fastest · latency</text>
+  <text x="760" y="431" fill="#e8eefc" font-size="13" text-anchor="end">0.55</text>
+  <rect x="40" y="438" width="720" height="20" rx="4" fill="#6ea8fe" opacity="0.16"/>
+  <rect x="40" y="438" height="20" rx="4" fill="#6ea8fe">
+    <animate attributeName="width" from="0" to="79" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="475" fill="#9fb3d8" font-size="13">   · success</text>
+  <text x="760" y="475" fill="#e8eefc" font-size="13" text-anchor="end">0.20</text>
+  <rect x="40" y="482" width="720" height="20" rx="4" fill="#5bd6a0" opacity="0.16"/>
+  <rect x="40" y="482" height="20" rx="4" fill="#5bd6a0">
+    <animate attributeName="width" from="0" to="144" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><circle r="6" fill="#b692f6"><animateMotion dur="3.2s" repeatCount="indefinite" path="M860,150 C840,300 860,410 840,470"/></circle>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /dashboard/strategies — strategy names and weight dimensions read live.</text>
+</svg>

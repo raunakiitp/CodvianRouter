@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Routing trace timeline — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Routing trace timeline</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">each attempt is a point; colour marks the outcome</text>
+<text x="40" y="130" fill="#e8eefc" font-size="14">Route-trace attempts (GET /dashboard/trace)</text><line x1="100" y1="200" x2="900" y2="200" stroke="#3d5277" stroke-width="2"/><text x="40" y="200" fill="#9fb3d8" font-size="14">No trace attempts recorded yet — empty state.</text><circle r="6" fill="#6ea8fe"><animateMotion dur="3.0s" repeatCount="indefinite" path="M100,200 L900,200"/></circle>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /dashboard/trace — attempt provider, outcome and latency read live.</text>
+</svg>

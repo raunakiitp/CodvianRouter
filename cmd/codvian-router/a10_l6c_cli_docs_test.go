@@ -247,7 +247,9 @@ func TestCatalogListVerb(t *testing.T) {
 // TestCLIDocsReadmeTestFuncCount pins the README's test-function count to
 // the real count: every standard-signature func TestX(t *testing.T) plus
 // the single non-standard TestMain (cmd/codvian-router/main_testmain_test.go),
-// stated separately. It walks the whole repo so the number cannot rot.
+// stated separately. It also pins the total package count and the
+// packages-with-tests count. It walks the whole repo so the numbers
+// cannot rot.
 func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
 	if err != nil {
@@ -277,6 +279,18 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	wantPkgs := countPackages(filepath.Join("..", ".."))
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
+	}
+
+	// Packages-with-tests count: the "**N packages with tests**" figure
+	// must equal the number of distinct directories containing a
+	// _test.go file.
+	readmeWithTests := readmePackagesWithTests(text)
+	if readmeWithTests < 0 {
+		t.Fatalf("README.md does not state the packages-with-tests count as **N packages with tests**")
+	}
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmeWithTests != wantWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with tests", readmeWithTests, wantWithTests)
 	}
 }
 
@@ -349,6 +363,51 @@ func readmePackageCount(text string) int {
 		return -1
 	}
 	return n
+}
+
+var cliReadmeWithTests = regexp.MustCompile(`\*\*(\d+) packages with tests\*\*`)
+
+// readmePackagesWithTests extracts the "**N packages with tests**" figure
+// from the README, or -1 when it is not stated in that form.
+func readmePackagesWithTests(text string) int {
+	m := cliReadmeWithTests.FindStringSubmatch(text)
+	if m == nil {
+		return -1
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests walks root (the repo root) and returns the number
+// of distinct directories containing at least one _test.go file, excluding
+// .git and node_modules.
+func countPackagesWithTests(root string) int {
+	dirs := map[string]bool{}
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				name := e.Name()
+				if name == ".git" || name == "node_modules" {
+					continue
+				}
+				walk(filepath.Join(dir, name))
+				continue
+			}
+			if strings.HasSuffix(e.Name(), "_test.go") {
+				dirs[dir] = true
+			}
+		}
+	}
+	walk(root)
+	return len(dirs)
 }
 
 func isStandardTestFunc(line string) bool {

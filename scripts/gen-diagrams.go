@@ -1,4 +1,4 @@
-// Command gen-diagrams renders the twelve animated SVG diagrams under
+// Command gen-diagrams renders the fifteen animated SVG diagrams under
 // docs/diagrams/ from a LIVE codvian-router dashboard. Every number in
 // every diagram is read from the running gateway — request/ok/error
 // counts, token totals, provider ids and key fingerprints, route-trace
@@ -24,7 +24,7 @@
 //	go run scripts/gen-diagrams.go --base http://127.0.0.1:20128 --from-dir ./snap
 //
 // The generator is the only source of the SVGs; scripts/check-diagrams.sh
-// verifies all twelve exist, are well-formed XML, and carry real
+// verifies all fifteen exist, are well-formed XML, and carry real
 // animation.
 package main
 
@@ -244,7 +244,7 @@ func (s *source) load(name, path string, auth bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if auth && s.key != "" {
+	if s.key != "" {
 		req.Header.Set("Authorization", "Bearer "+s.key)
 	}
 	resp, err := s.client.Do(req)
@@ -769,6 +769,86 @@ func truncate(s string, n int) string {
 	return strings.TrimSpace(s[:n-1]) + "…"
 }
 
+// traceTimeline draws each trace attempt as a point on a latency
+// timeline, with a real animated dot retracing the route.
+func traceTimeline(t traceFeed) string {
+	var dots []string
+	var labels []string
+	x := 140
+	for i, a := range t.Attempts {
+		if x > 860 {
+			break
+		}
+		accent := colGreen
+		if a.Outcome != "success" {
+			accent = colRed
+		}
+		dots = append(dots, fmt.Sprintf(`<circle cx="%d" cy="200" r="5" fill="%s"><animate attributeName="r" values="5;9;5" dur="1.6s" repeatCount="indefinite"/></circle>`, x, accent))
+		labels = append(labels, fmt.Sprintf(`<text x="%d" y="234" fill="%s" font-size="11" text-anchor="middle">%d · %s · %s</text>`, x, colMuted, i+1, esc(shortProv(a.Provider)), esc(a.Outcome)))
+		x += 110
+	}
+	body := `<line x1="100" y1="200" x2="900" y2="200" stroke="#3d5277" stroke-width="2"/>` + strings.Join(dots, "")
+	if len(t.Attempts) == 0 {
+		body += `<text x="40" y="200" fill="#9fb3d8" font-size="14">No trace attempts recorded yet — empty state.</text>`
+	}
+	titleLine := fmt.Sprintf(`<text x="40" y="130" fill="%s" font-size="14">Route-trace attempts (GET /dashboard/trace)</text>`, colText)
+	body = titleLine + body + strings.Join(labels, "")
+	body += mover("M100,200 L900,200", colBlue, 3.0)
+	return wrap("Routing trace timeline", "each attempt is a point; colour marks the outcome", body, "Source: GET /dashboard/trace — attempt provider, outcome and latency read live.")
+}
+
+// evalScorecard renders each eval suite as a bar whose length is its
+// real case count, coloured by built-in vs custom.
+func evalScorecard(e evalsFeed) string {
+	var bars []string
+	y := 150
+	max := 1
+	for _, s := range e.Suites {
+		if s.CaseCount > max {
+			max = s.CaseCount
+		}
+	}
+	for _, s := range e.Suites {
+		if y > 470 {
+			break
+		}
+		kind := "custom"
+		if s.Builtin {
+			kind = "builtin"
+		}
+		accent := colPurp
+		bars = append(bars, bar(40, y, 720, 20, float64(s.CaseCount)/float64(max), accent, s.Name+" ("+kind+")", fmt.Sprintf("%d cases", s.CaseCount)))
+		y += 46
+	}
+	body := fmt.Sprintf(`<text x="40" y="118" fill="%s" font-size="14">%d eval suite(s) available</text>`, colMuted, len(e.Suites)) + strings.Join(bars, "")
+	if len(e.Suites) == 0 {
+		body += `<text x="40" y="180" fill="%s" font-size="14">No eval suites available — empty state.</text>`
+	}
+	body += mover("M860,160 C840,300 860,410 840,470", colPurp, 3.2)
+	return wrap("Eval scorecard", "evaluation suites and their real case counts", body, "Source: GET /api/eval/suites — suite ids, kinds and case counts read live.")
+}
+
+// strategyWeights renders each routing strategy's weight dimensions as
+// a pair of animated bars.
+func strategyWeights(s strategiesFeed) string {
+	var bars []string
+	y := 150
+	for _, st := range s.Strategies {
+		if y > 470 {
+			break
+		}
+		bars = append(bars, bar(40, y, 720, 20, st.W.Latency/5, colBlue, st.Name+" · latency", fmt.Sprintf("%.2f", st.W.Latency)))
+		bars = append(bars, bar(40, y+44, 720, 20, st.W.Success, colGreen, "   · success", fmt.Sprintf("%.2f", st.W.Success)))
+		y += 96
+	}
+	body := fmt.Sprintf(`<text x="40" y="118" fill="%s" font-size="14">%d routing strategy(ies) configured</text>`, colMuted, len(s.Strategies)) + strings.Join(bars, "")
+	if len(s.Strategies) == 0 {
+		body += `<text x="40" y="180" fill="%s" font-size="14">No strategies configured — empty state.</text>`
+	}
+	body += mover("M860,150 C840,300 860,410 840,470", colPurp, 3.2)
+	return wrap("Strategy weights", "live per-strategy routing weights", body, "Source: GET /dashboard/strategies — strategy names and weight dimensions read live.")
+}
+
 // ---------- main ----------
 
 func fail(err error) {
@@ -824,18 +904,21 @@ func main() {
 	loadInto("add-provider.json", "/dashboard/providers", false, &add)
 
 	diagrams := map[string]string{
-		"01-dashboard-home.svg": dashboardHome(overview),
-		"02-providers.svg":      providersView(providers),
-		"03-add-key-flow.svg":   addKeyFlow(add),
-		"04-routing-flow.svg":   routingFlow(traceOK, models),
-		"05-failover-flow.svg":  failoverFlow(traceFail, cooldown),
-		"06-strategies.svg":     strategiesView(strategies),
-		"07-usage.svg":          usageView(usage),
-		"08-cost.svg":           costView(costs),
-		"09-evals.svg":          evalsView(evals),
-		"10-webhooks.svg":       webhooksView(webhooks),
-		"11-guardrails.svg":     guardrailsView(guardrails),
-		"12-org.svg":            orgView(org),
+		"01-dashboard-home.svg":   dashboardHome(overview),
+		"02-providers.svg":        providersView(providers),
+		"03-add-key-flow.svg":     addKeyFlow(add),
+		"04-routing-flow.svg":     routingFlow(traceOK, models),
+		"05-failover-flow.svg":    failoverFlow(traceFail, cooldown),
+		"06-strategies.svg":       strategiesView(strategies),
+		"07-usage.svg":            usageView(usage),
+		"08-cost.svg":             costView(costs),
+		"09-evals.svg":            evalsView(evals),
+		"10-webhooks.svg":         webhooksView(webhooks),
+		"11-guardrails.svg":       guardrailsView(guardrails),
+		"12-org.svg":              orgView(org),
+		"13-routing-trace.svg":    traceTimeline(traceOK),
+		"14-eval-scorecard.svg":   evalScorecard(evals),
+		"15-strategy-weights.svg": strategyWeights(strategies),
 	}
 	for name, svg := range diagrams {
 		p := filepath.Join(*out, name)
