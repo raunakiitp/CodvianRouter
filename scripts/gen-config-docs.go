@@ -88,6 +88,24 @@ type typeInfo struct {
 // keyed by "pkg.Name".
 type registry struct {
 	byKey map[string]*typeInfo
+	// extensions are the extension-backed top-level config keys: real
+	// config-file JSON keys that round-trip through Config.Extensions
+	// instead of a first-class Config field, discovered from the typed
+	// accessors that index Extensions (e.g. key_groups -> []KeyGroup).
+	extensions []extensionRef
+}
+
+// extensionRef is one extension-backed top-level config key and the
+// struct type its records decode into.
+type extensionRef struct {
+	key       string   // top-level JSON key, e.g. "key_groups"
+	constName string   // the *ExtensionKey const declaring it
+	typeExpr  string   // accessor type expression, e.g. "[]KeyGroup"
+	typeName  string   // resolved struct type name
+	typePkg   string   // resolved struct type package
+	accessors []string // Config methods indexing Extensions for this key
+	file      string   // file declaring the const
+	line      int      // line declaring the const
 }
 
 // userRef is one reference to a type from another type's field.
@@ -161,6 +179,14 @@ func run() error {
 		}
 	}
 	walk(configType)
+	// Extension-backed top-level keys (Config.Extensions round-trip,
+	// typed accessors) are real config-file keys: their record types
+	// are documented exactly like field-reachable types.
+	for _, ext := range reg.extensions {
+		if target, ok := reg.byKey[ext.typePkg+"."+ext.typeName]; ok {
+			walk(target)
+		}
+	}
 	sort.Slice(order, func(i, j int) bool {
 		if order[i].name == configTypeName {
 			return true
@@ -253,11 +279,49 @@ func loadRegistry() (*registry, error) {
 	fset := token.NewFileSet()
 	reg := &registry{byKey: map[string]*typeInfo{}}
 	validators := map[string]bool{}
+	// Extension-key discovery (config package only): *ExtensionKey
+	// string consts plus the Config methods that index Extensions with
+	// them. Resolved after every file is parsed, so a const and its
+	// accessor may live in different files.
+	type constDecl struct {
+		value string
+		file  string
+		line  int
+	}
+	extConsts := map[string]constDecl{}
+	type accessorDecl struct {
+		method    string
+		indexName string // const ident used as the Extensions index
+		indexLit  string // string literal used as the Extensions index
+		typeExprs []string
+	}
+	var accessors []accessorDecl
 	addFile := func(pkg string, files []*ast.File) {
 		for _, file := range files {
 			for _, decl := range file.Decls {
 				switch d := decl.(type) {
 				case *ast.GenDecl:
+					if d.Tok == token.CONST && pkg == configPkg {
+						for _, spec := range d.Specs {
+							vs, ok := spec.(*ast.ValueSpec)
+							if !ok {
+								continue
+							}
+							for i, name := range vs.Names {
+								if !strings.HasSuffix(name.Name, "ExtensionKey") || i >= len(vs.Values) {
+									continue
+								}
+								lit, ok := vs.Values[i].(*ast.BasicLit)
+								if !ok || lit.Kind != token.STRING {
+									continue
+								}
+								if v, err := strconv.Unquote(lit.Value); err == nil {
+									extConsts[name.Name] = constDecl{value: v, file: fset.Position(file.Pos()).Filename, line: fset.Position(name.Pos()).Line}
+								}
+							}
+						}
+						continue
+					}
 					if d.Tok != token.TYPE {
 						continue
 					}
@@ -291,16 +355,57 @@ func loadRegistry() (*registry, error) {
 						reg.byKey[pkg+"."+ti.name] = ti
 					}
 				case *ast.FuncDecl:
-					if d.Name.Name != "Validate" || d.Recv == nil || len(d.Recv.List) == 0 {
+					if d.Recv == nil || len(d.Recv.List) == 0 {
 						continue
 					}
 					recv := d.Recv.List[0].Type
 					if star, ok := recv.(*ast.StarExpr); ok {
 						recv = star.X
 					}
-					if id, ok := recv.(*ast.Ident); ok {
+					id, ok := recv.(*ast.Ident)
+					if !ok {
+						continue
+					}
+					if d.Name.Name == "Validate" {
 						validators[pkg+"."+id.Name] = true
 					}
+					// A Config method indexing Extensions is a typed
+					// accessor for an extension-backed top-level key.
+					if pkg != configPkg || id.Name != configTypeName || d.Body == nil {
+						continue
+					}
+					var exprs []string
+					for _, fl := range []*ast.FieldList{d.Type.Params, d.Type.Results} {
+						if fl == nil {
+							continue
+						}
+						for _, f := range fl.List {
+							exprs = append(exprs, exprString(f.Type))
+						}
+					}
+					ast.Inspect(d.Body, func(n ast.Node) bool {
+						ix, ok := n.(*ast.IndexExpr)
+						if !ok {
+							return true
+						}
+						sel, ok := ix.X.(*ast.SelectorExpr)
+						if !ok || sel.Sel.Name != "Extensions" {
+							return true
+						}
+						rec := accessorDecl{method: d.Name.Name, typeExprs: exprs}
+						switch idx := ix.Index.(type) {
+						case *ast.Ident:
+							rec.indexName = idx.Name
+						case *ast.BasicLit:
+							if v, err := strconv.Unquote(idx.Value); err == nil {
+								rec.indexLit = v
+							}
+						}
+						if rec.indexName != "" || rec.indexLit != "" {
+							accessors = append(accessors, rec)
+						}
+						return true
+					})
 				}
 			}
 		}
@@ -333,6 +438,56 @@ func loadRegistry() (*registry, error) {
 			}
 			addFile(base, files)
 		}
+	}
+	// Resolve the extension-backed keys: each accessor's signature
+	// names the record type the key decodes into.
+	byKey := map[string]*extensionRef{}
+	for _, acc := range accessors {
+		key, constName := acc.indexLit, ""
+		var decl constDecl
+		if acc.indexName != "" {
+			c, ok := extConsts[acc.indexName]
+			if !ok {
+				continue
+			}
+			key, constName, decl = c.value, acc.indexName, c
+		}
+		if key == "" {
+			continue
+		}
+		for _, expr := range acc.typeExprs {
+			target, ok := reg.resolve(expr, configPkg)
+			if !ok || target.isAlias {
+				continue
+			}
+			id := key + "\x00" + target.pkg + "." + target.name
+			ref, seen := byKey[id]
+			if !seen {
+				ref = &extensionRef{key: key, constName: constName, typeExpr: expr, typeName: target.name, typePkg: target.pkg, file: decl.file, line: decl.line}
+				byKey[id] = ref
+			}
+			found := false
+			for _, m := range ref.accessors {
+				if m == acc.method {
+					found = true
+				}
+			}
+			if !found {
+				ref.accessors = append(ref.accessors, acc.method)
+			}
+		}
+	}
+	for _, ref := range byKey {
+		reg.extensions = append(reg.extensions, *ref)
+	}
+	sort.Slice(reg.extensions, func(i, j int) bool {
+		if reg.extensions[i].key != reg.extensions[j].key {
+			return reg.extensions[i].key < reg.extensions[j].key
+		}
+		return reg.extensions[i].typeName < reg.extensions[j].typeName
+	})
+	for i := range reg.extensions {
+		sort.Strings(reg.extensions[i].accessors)
 	}
 	validatorTypes = validators
 	return reg, nil
@@ -711,6 +866,23 @@ func renderTypePage(t *typeInfo, reg *registry, defaults map[string]string, user
 		b.WriteString("\n")
 	}
 
+	// Storage, when this type backs an extension-backed top-level key.
+	for _, ext := range reg.extensions {
+		if ext.typeName != t.name || ext.typePkg != t.pkg {
+			continue
+		}
+		b.WriteString("## Storage\n\n")
+		fmt.Fprintf(&b, "Stored under the top-level `%s` JSON key in the config file. The\n", ext.key)
+		b.WriteString("key round-trips through `Config.Extensions` (there is no first-class\n")
+		b.WriteString("`config.Config` field for it yet); read and write it through the\n")
+		accs := make([]string, 0, len(ext.accessors))
+		for _, m := range ext.accessors {
+			accs = append(accs, "`Config."+m+"()`")
+		}
+		fmt.Fprintf(&b, "typed accessors %s. The key is declared by `%s`\n", strings.Join(accs, " / "), ext.constName)
+		fmt.Fprintf(&b, "(%s line %d).\n\n", relativeFile(ext.file), ext.line)
+	}
+
 	// Validation link, when the type has a Validate method.
 	if hasValidate(t) {
 		b.WriteString("## Validation\n\n")
@@ -802,9 +974,11 @@ func renderIndex(configType *typeInfo, reg *registry, reachable map[string]*type
 	b.WriteString("defaults and doc comments are parsed from the source, and the default\n")
 	b.WriteString("column comes from the runtime `DefaultConfig` values, so the reference\n")
 	b.WriteString("cannot drift from the implementation.\n\n")
-	b.WriteString("`json:\"-\"` fields are implementation detail (for example\n")
-	b.WriteString("`Config.Extensions`, which re-emits unknown top-level keys) and are\n")
-	b.WriteString("intentionally not pages or rows: every row here is a real JSON field.\n\n")
+	b.WriteString("`json:\"-\"` fields are implementation detail and are intentionally not\n")
+	b.WriteString("pages or rows: every row here is a real JSON field. Top-level keys that\n")
+	b.WriteString("round-trip through `Config.Extensions` behind typed accessors are real\n")
+	b.WriteString("config-file keys and are documented under \"Extension-backed top-level\n")
+	b.WriteString("keys\" below; only wholly unknown keys pass through undocumented.\n\n")
 	b.WriteString("## Top-level fields of `config.Config`\n\n")
 	b.WriteString("| Field | JSON | Type | Default | Declared in |\n")
 	b.WriteString("| --- | --- | --- | --- | --- |\n")
@@ -819,6 +993,22 @@ func renderIndex(configType *typeInfo, reg *registry, reachable map[string]*type
 		}
 		fmt.Fprintf(&b, "| [`%s`](fields/%s.md) | `%s` | %s | %s | %s:%d |\n",
 			f.name, f.name, f.json, typeCell, def, relativeFile(f.file), f.line)
+	}
+	if len(reg.extensions) > 0 {
+		b.WriteString("\n## Extension-backed top-level keys\n\n")
+		b.WriteString("Some top-level JSON keys are not `config.Config` fields: they round-trip\n")
+		b.WriteString("through `Config.Extensions` and are read through typed accessors. They\n")
+		b.WriteString("are real config-file keys and are documented here like any other.\n\n")
+		b.WriteString("| JSON key | Type | Typed accessors | Declared in |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		for _, ext := range reg.extensions {
+			accs := make([]string, 0, len(ext.accessors))
+			for _, m := range ext.accessors {
+				accs = append(accs, "`Config."+m+"()`")
+			}
+			fmt.Fprintf(&b, "| `%s` | [`%s`](types/%s.md) | %s | %s:%d |\n",
+				ext.key, escapeTableCell(ext.typeExpr), ext.typeName, strings.Join(accs, ", "), relativeFile(ext.file), ext.line)
+		}
 	}
 	b.WriteString("\n## Config types\n\n")
 	b.WriteString("| Type | Fields | Kind | Declared in |\n")

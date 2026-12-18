@@ -9,10 +9,13 @@
 //     here — this is the bite that makes changing DefaultDeadlineBudgetMs
 //     exit 1.
 //  2. Census: every real JSON field (exported struct field with a json tag
-//     other than "-") of every documented type — config.Config plus the
-//     aliased/external types the reference documents — has exactly one row;
-//     there are no phantom rows and no undocumented fields. A json:"-" field
-//     (e.g. Config.Extensions) produces no page and no row.
+//     other than "-") of every type the reference must document — derived
+//     from the code (config.Config-reachable types plus the record types
+//     of extension-backed top-level keys such as key_groups), never from
+//     the pages that happen to exist — has exactly one row; there are no
+//     phantom rows and no undocumented fields. A type with no page fails
+//     here instead of being invisible to both sides of the census. A
+//     json:"-" field (e.g. Config.Extensions) produces no page and no row.
 //  3. Field pages: one page per top-level Config field, no extras.
 //  4. Links: every relative markdown link in the generated tree resolves.
 //  5. Defaults: every documented Default cell equals the runtime
@@ -66,6 +69,14 @@ type codeType struct {
 }
 
 type codeRegistry map[string]*codeType
+
+// Extension-backed top-level keys discovered by loadCode from the config
+// package (typed accessors indexing Config.Extensions): the record types
+// the census must require pages for, and their JSON keys.
+var (
+	extensionTypeKeys []string // "config.KeyGroup"
+	extensionJSONKeys []string // "key_groups"
+)
 
 type realField struct {
 	typ  string
@@ -284,7 +295,133 @@ func loadCode() (codeRegistry, error) {
 			return nil, err
 		}
 	}
+	if err := discoverExtensions(reg); err != nil {
+		return nil, err
+	}
 	return reg, nil
+}
+
+// discoverExtensions finds the extension-backed top-level config keys:
+// Config methods that index Config.Extensions (with an *ExtensionKey
+// const or a string literal). The record type is named by the accessor
+// signature. This mirrors the generator's discovery independently, so
+// the census requires pages for these types even if the generator
+// regresses and stops emitting them.
+func discoverExtensions(reg codeRegistry) error {
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, "internal/config", func(info os.FileInfo) bool {
+		return !strings.HasSuffix(info.Name(), "_test.go") && strings.HasSuffix(info.Name(), ".go")
+	}, parser.ParseComments)
+	if err != nil {
+		return err
+	}
+	consts := map[string]string{}
+	type accessor struct {
+		indexName string
+		indexLit  string
+		typeExprs []string
+	}
+	var accessors []accessor
+	for _, pkgObj := range pkgs {
+		for _, file := range pkgObj.Files {
+			for _, decl := range file.Decls {
+				switch d := decl.(type) {
+				case *ast.GenDecl:
+					if d.Tok != token.CONST {
+						continue
+					}
+					for _, spec := range d.Specs {
+						vs, ok := spec.(*ast.ValueSpec)
+						if !ok {
+							continue
+						}
+						for i, name := range vs.Names {
+							if !strings.HasSuffix(name.Name, "ExtensionKey") || i >= len(vs.Values) {
+								continue
+							}
+							if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+								if v, err := strconv.Unquote(lit.Value); err == nil {
+									consts[name.Name] = v
+								}
+							}
+						}
+					}
+				case *ast.FuncDecl:
+					if d.Recv == nil || len(d.Recv.List) == 0 || d.Body == nil {
+						continue
+					}
+					recv := d.Recv.List[0].Type
+					if star, ok := recv.(*ast.StarExpr); ok {
+						recv = star.X
+					}
+					if id, ok := recv.(*ast.Ident); !ok || id.Name != "Config" {
+						continue
+					}
+					var exprs []string
+					for _, fl := range []*ast.FieldList{d.Type.Params, d.Type.Results} {
+						if fl == nil {
+							continue
+						}
+						for _, f := range fl.List {
+							exprs = append(exprs, exprString(f.Type))
+						}
+					}
+					ast.Inspect(d.Body, func(n ast.Node) bool {
+						ix, ok := n.(*ast.IndexExpr)
+						if !ok {
+							return true
+						}
+						sel, ok := ix.X.(*ast.SelectorExpr)
+						if !ok || sel.Sel.Name != "Extensions" {
+							return true
+						}
+						rec := accessor{typeExprs: exprs}
+						switch idx := ix.Index.(type) {
+						case *ast.Ident:
+							rec.indexName = idx.Name
+						case *ast.BasicLit:
+							if v, err := strconv.Unquote(idx.Value); err == nil {
+								rec.indexLit = v
+							}
+						}
+						if rec.indexName != "" || rec.indexLit != "" {
+							accessors = append(accessors, rec)
+						}
+						return true
+					})
+				}
+			}
+		}
+	}
+	seenType := map[string]bool{}
+	seenKey := map[string]bool{}
+	for _, acc := range accessors {
+		key := acc.indexLit
+		if acc.indexName != "" {
+			key = consts[acc.indexName]
+		}
+		if key == "" {
+			continue
+		}
+		for _, expr := range acc.typeExprs {
+			t, ok := reg.resolve(expr, "config")
+			if !ok || t.aliasOf != "" {
+				continue
+			}
+			id := t.pkg + "." + t.name
+			if !seenType[id] {
+				seenType[id] = true
+				extensionTypeKeys = append(extensionTypeKeys, id)
+			}
+			if !seenKey[key] {
+				seenKey[key] = true
+				extensionJSONKeys = append(extensionJSONKeys, key)
+			}
+		}
+	}
+	sort.Strings(extensionTypeKeys)
+	sort.Strings(extensionJSONKeys)
+	return nil
 }
 
 // resolveType resolves a type expression to its struct/alias target,
@@ -351,38 +488,62 @@ func isContainer(typeStr string) bool {
 	return strings.HasPrefix(t, "[]") || strings.HasPrefix(t, "map[") || strings.HasPrefix(t, "[")
 }
 
-// censusReal returns the real JSON fields of every documented type: the
-// types named by the generated pages plus config.Config (the index).
+// censusReal returns the real JSON fields of every type the reference
+// must document, derived from the code alone: the types reachable from
+// config.Config's fields, plus the record types of extension-backed
+// top-level keys (and everything reachable from them). Deriving the set
+// from the generated pages instead would make a missing page invisible
+// to both sides of the census — the exact blind spot that let KeyGroup
+// and GroupModelRule go undocumented.
 func censusReal(reg codeRegistry, outDir string) map[string]bool {
 	real := map[string]bool{}
-	addType := func(display string) {
-		var t *codeType
-		for _, pkg := range []string{"config", "provider", "strategytree", "mcptools"} {
-			if got, ok := reg.resolve(pkg+"."+display, pkg); ok {
-				// Prefer an exact same-name match; resolve() may fall
-				// back to another package when the name is ambiguous.
-				t = got
-				break
-			}
-		}
-		if t == nil {
+	seen := map[string]bool{}
+	var walk func(t *codeType)
+	walk = func(t *codeType) {
+		key := t.pkg + "." + t.name
+		if seen[key] {
 			return
 		}
+		seen[key] = true
 		for _, f := range t.fields {
 			real[t.name+"\x00"+f.json] = true
 		}
-	}
-	addType("Config")
-	entries, err := os.ReadDir(filepath.Join(outDir, "types"))
-	if err != nil {
-		fail("read types dir: %v", err)
-		return real
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-			continue
+		for _, f := range t.fields {
+			if target, ok := reg.resolve(f.typeStr, t.pkg); ok {
+				walk(target)
+			}
 		}
-		addType(strings.TrimSuffix(e.Name(), ".md"))
+	}
+	if root, ok := reg["config.Config"]; ok {
+		walk(root)
+	} else {
+		fail("census: config.Config not found in the parsed code")
+	}
+	for _, key := range extensionTypeKeys {
+		if t, ok := reg[key]; ok {
+			walk(t)
+		}
+	}
+	// Every required type must have a page; name the missing ones
+	// directly (their fields also fail as undocumented below).
+	for key := range seen {
+		name := key[strings.Index(key, ".")+1:]
+		if _, err := os.Stat(filepath.Join(outDir, "types", name+".md")); err != nil {
+			fail("census: required type %s has no generated page types/%s.md", key, name)
+		}
+	}
+	// Every extension-backed key must be named in the index.
+	if len(extensionJSONKeys) > 0 {
+		index, err := os.ReadFile(filepath.Join(outDir, "index.md"))
+		if err != nil {
+			fail("read index.md: %v", err)
+		} else {
+			for _, k := range extensionJSONKeys {
+				if !strings.Contains(string(index), "`"+k+"`") {
+					fail("census: extension-backed key %q is not named in index.md", k)
+				}
+			}
+		}
 	}
 	return real
 }

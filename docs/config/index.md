@@ -15,9 +15,11 @@ defaults and doc comments are parsed from the source, and the default
 column comes from the runtime `DefaultConfig` values, so the reference
 cannot drift from the implementation.
 
-`json:"-"` fields are implementation detail (for example
-`Config.Extensions`, which re-emits unknown top-level keys) and are
-intentionally not pages or rows: every row here is a real JSON field.
+`json:"-"` fields are implementation detail and are intentionally not
+pages or rows: every row here is a real JSON field. Top-level keys that
+round-trip through `Config.Extensions` behind typed accessors are real
+config-file keys and are documented under "Extension-backed top-level
+keys" below; only wholly unknown keys pass through undocumented.
 
 ## Top-level fields of `config.Config`
 
@@ -65,6 +67,16 @@ intentionally not pages or rows: every row here is a real JSON field.
 | [`Shortlist`](fields/Shortlist.md) | `shortlist` | `[]string` | zero value (omitted from the default JSON) | internal/config/config.go:449 |
 | [`Bridges`](fields/Bridges.md) | `bridges` | [`*BridgesConfig](types/BridgesConfig.md) | zero value (omitted from the default JSON) | internal/config/config.go:455 |
 
+## Extension-backed top-level keys
+
+Some top-level JSON keys are not `config.Config` fields: they round-trip
+through `Config.Extensions` and are read through typed accessors. They
+are real config-file keys and are documented here like any other.
+
+| JSON key | Type | Typed accessors | Declared in |
+| --- | --- | --- | --- |
+| `key_groups` | [`[]KeyGroup`](types/KeyGroup.md) | `Config.KeyGroups()`, `Config.SetKeyGroups()` | internal/config/keygroups.go:59 |
+
 ## Config types
 
 | Type | Fields | Kind | Declared in |
@@ -86,10 +98,12 @@ intentionally not pages or rows: every row here is a real JSON field.
 | [`ExternalGuardrailConfig`](types/ExternalGuardrailConfig.md) | 5 | config struct | internal/config/config.go:1213 |
 | [`ForcedEffortPolicy`](types/ForcedEffortPolicy.md) | 3 | config struct | internal/config/forced_effort.go:49 |
 | [`GatewayKey`](types/GatewayKey.md) | 27 | config struct | internal/config/gatewaykey.go:67 |
+| [`GroupModelRule`](types/GroupModelRule.md) | 3 | config struct | internal/config/keygroups.go:67 |
 | [`GuardrailsConfig`](types/GuardrailsConfig.md) | 13 | config struct | internal/config/config.go:1115 |
 | [`IntentTierConfig`](types/IntentTierConfig.md) | 2 | config struct | internal/config/config.go:943 |
 | [`InternalBudgetConfig`](types/InternalBudgetConfig.md) | 10 | config struct | internal/config/internalbudget.go:16 |
 | [`KeyBudgetConfig`](types/KeyBudgetConfig.md) | 8 | config struct | internal/config/config.go:506 |
+| [`KeyGroup`](types/KeyGroup.md) | 5 | config struct | internal/config/keygroups.go:78 |
 | [`LedgerConfig`](types/LedgerConfig.md) | 1 | config struct | internal/config/config.go:595 |
 | [`LiteLLMConfig`](types/LiteLLMConfig.md) | 4 | config struct | internal/config/config.go:583 |
 | [`MCPConfig`](types/MCPConfig.md) | 5 | config struct | internal/config/config.go:650 |
