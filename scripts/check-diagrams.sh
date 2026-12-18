@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-diagrams.sh verifies the twelve animated SVG diagrams that
+# check-diagrams.sh verifies the fifteen animated SVG diagrams that
 # scripts/gen-diagrams.go renders into docs/diagrams/. It fails if any
 # expected diagram is missing, is not an SVG, is not well-formed XML, or
 # contains no animation (no <animate> element and no CSS @keyframes).

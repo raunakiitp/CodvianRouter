@@ -1,4 +1,4 @@
-// Command gen-diagrams renders the twelve animated SVG diagrams under
+// Command gen-diagrams renders the fifteen animated SVG diagrams under
 // docs/diagrams/ from a LIVE codvian-router dashboard. Every number in
 // every diagram is read from the running gateway — request/ok/error
 // counts, token totals, provider ids and key fingerprints, route-trace
@@ -24,7 +24,7 @@
 //	go run scripts/gen-diagrams.go --base http://127.0.0.1:20128 --from-dir ./snap
 //
 // The generator is the only source of the SVGs; scripts/check-diagrams.sh
-// verifies all twelve exist, are well-formed XML, and carry real
+// verifies all fifteen exist, are well-formed XML, and carry real
 // animation.
 package main
 

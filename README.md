@@ -641,7 +641,7 @@ Escape-to-close.
 An animated visual walkthrough of the dashboard is generated end to end
 from a **live** gateway — nothing is staged. `scripts/gen-diagrams.go`
 reads the real dashboard endpoints and the live route table and renders
-twelve animated SVGs into [docs/diagrams/](docs/diagrams); each diagram
+fifteen animated SVGs into [docs/diagrams/](docs/diagrams); each diagram
 carries real `<animate>`/CSS-keyframe motion, and empty stores render
 honest empty states rather than invented rows. `scripts/check-diagrams.sh`
 fails if any diagram is missing, not well-formed XML, or not animated.
@@ -662,6 +662,9 @@ fails if any diagram is missing, not well-formed XML, or not animated.
 | [Webhooks](docs/diagrams/10-webhooks.svg) | `GET /api/webhooks` |
 | [Guardrails](docs/diagrams/11-guardrails.svg) | `GET /dashboard/guardrails` |
 | [Org](docs/diagrams/12-org.svg) | `GET /api/org/selected` |
+| [Routing trace](docs/diagrams/13-routing-trace.svg) | `GET /dashboard/trace` |
+| [Eval scorecard](docs/diagrams/14-eval-scorecard.svg) | `GET /api/eval/suites` |
+| [Strategy weights](docs/diagrams/15-strategy-weights.svg) | `GET /dashboard/strategies` |
 
 GitHub renders the SVGs as static images; open any file directly, or the
 [demo doc](docs/DEMO.md), to see the animation. The full end-to-end
@@ -960,7 +963,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **74 packages with tests** (of **76** packages), **6,409 test functions** (6409 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **75 packages with tests** (of **76** packages), **6,409 test functions** (6409 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
