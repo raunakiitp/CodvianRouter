@@ -50,3 +50,13 @@ Each entry: date, decision, reason, alternatives rejected.
 
 ---
 
+## 2026-12-15 ~20:00 IST — chain_weights validation errors lose the `config:` prefix
+
+**Decision:** `Config.Validate` now delegates `routing.chain_weights` validation to the single implementation in `internal/chainweights` (`chainweights.ValidateWeights`). Chain-weights validation errors therefore surface the shared package's messages — e.g. `chain_weights["m"]["a/m1"] must be finite and >= 0 (got ...)` — instead of the former `config: routing.chain_weights[...]` prefix.
+
+**Reason:** F4 consolidated the duplicated config- and strategy-side weight-validation bodies into `internal/chainweights`. Keeping the `config: routing.` prefix on delegated errors would misattribute the wrong layer and diverge from the single implementation's wording; tests and operators matching on error text must match `chain_weights[...]`, not `config: routing.chain_weights[...]`.
+
+**Alternatives rejected:** Retaining the `config: routing.` prefix on the delegated errors — names the wrong layer and diverges from the shared implementation; suppressing the prefix only in config while strategy keeps none — inconsistent wording for the same rule.
+
+---
+

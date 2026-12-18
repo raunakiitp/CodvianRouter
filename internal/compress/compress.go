@@ -1026,6 +1026,13 @@ func applyLossy(model string, msgs []provider.Message, maxTokens int) ([]provide
 // (0 < frac < 1); the head takes 60% of the kept runes, the tail
 // 40% — the end of a message usually carries the question.
 func truncateMiddle(s string, frac float64) string {
+	return truncateMiddleMarker(s, frac, truncationMarker)
+}
+
+// truncateMiddleMarker is the shared head+tail truncation body used
+// by truncateMiddle and truncateCodexMiddle. Behaviour is identical
+// to the previous inline bodies; only the marker differs.
+func truncateMiddleMarker(s string, frac float64, marker string) string {
 	r := []rune(s)
 	if frac <= 0 || frac >= 1 || len(r) == 0 {
 		return s
@@ -1036,7 +1043,7 @@ func truncateMiddle(s string, frac float64) string {
 	}
 	head := keep * 6 / 10
 	tail := keep - head
-	return string(r[:head]) + "\n" + truncationMarker + "\n" + string(r[len(r)-tail:])
+	return string(r[:head]) + "\n" + marker + "\n" + string(r[len(r)-tail:])
 }
 
 func contains(list []string, s string) bool {
@@ -2130,19 +2137,10 @@ func collapseDuplicateLines(s string) (string, bool) {
 // middle out and marking the cut. frac is the fraction of runes
 // to keep (0 < frac < 1); the head takes 60% of the kept runes,
 // the tail 40% — the end of a tool output usually carries the
-// result or the error.
+// result or the error. It delegates to truncateMiddleMarker with
+// the Codex marker (formerly a duplicate body).
 func truncateCodexMiddle(s string, frac float64) string {
-	r := []rune(s)
-	if frac <= 0 || frac >= 1 || len(r) == 0 {
-		return s
-	}
-	keep := int(float64(len(r)) * frac)
-	if keep < 2 {
-		keep = 2
-	}
-	head := keep * 6 / 10
-	tail := keep - head
-	return string(r[:head]) + "\n" + codexTruncationMarker + "\n" + string(r[len(r)-tail:])
+	return truncateMiddleMarker(s, frac, codexTruncationMarker)
 }
 
 // CompressCodexResponses compresses role "tool" messages in

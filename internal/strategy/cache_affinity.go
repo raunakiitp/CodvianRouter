@@ -25,10 +25,9 @@
 //     (the promptCacheProviders map in internal/cache/cache.go,
 //     used by Prepare). Among targets with equal (or unknown) warmth, a marker-supporting
 //     target leads, because only there does the cacheable prefix get
-//     explicitly marked for reuse. The set here is a deliberate copy
-//     of that map, not an import of internal/cache (this ordering
-//     stays pure and dependency-free); if Prepare() gains a provider,
-//     this set must be updated in lockstep.
+//     explicitly marked for reuse. There is no local copy of the marker
+//     set: SupportsPromptCacheMarker delegates to
+//     cache.SupportsPromptCacheMarker, so the two can never drift.
 //  3. Fallback score (Score): the caller's existing default ranking
 //     for the target — e.g. the 5-factor balanced score wiring builds
 //     in toOrderingTargets. When warmth and marker support tie, the
@@ -87,7 +86,8 @@ package strategy
 import (
 	"math"
 	"sort"
-	"strings"
+
+	"github.com/raunakiitp/codvian-router/internal/cache"
 )
 
 // MinCacheablePromptTokens is the smallest cacheable-prefix size
@@ -100,52 +100,17 @@ import (
 // left in declared order.
 const MinCacheablePromptTokens = 1024
 
-// promptCacheMarkerProviders mirrors internal/cache/cache.go
-// promptCacheProviders: the providers (router provider name,
-// lower-cased, whitespace stripped) that cache.Prepare actually
-// annotates in production — the canonical marker set. Keep this
-// map in lockstep with the cache map: every provider cache.Prepare
-// annotates must win the marker tiebreak here, and nothing else.
-// Do not read this map as "the marker will be sent" — that is the
-// live-carried set (native Anthropic hosts via the Anthropic
-// client, M6.9c); openrouter's OpenAI-wire markers are applied by
-// internal/provider/client.go and are not part of this set.
-var promptCacheMarkerProviders = map[string]bool{
-	"anthropic": true,
-	"claude":    true,
-}
-
-// normalizeCacheProvider lower-cases a provider name and strips
-// ASCII whitespace, mirroring cache.normalizeProvider.
-func normalizeCacheProvider(p string) string {
-	var b strings.Builder
-	b.Grow(len(p))
-	for i := 0; i < len(p); i++ {
-		c := p[i]
-		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-			continue
-		}
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
-}
-
 // SupportsPromptCacheMarker reports whether cache.Prepare will
-// actually annotate this request for the provider — i.e. whether
-// the provider is in promptCacheMarkerProviders, kept in lockstep
-// with internal/cache/cache.go's promptCacheProviders. It does NOT
+// actually annotate this request for the provider. The canonical
+// marker set lives in internal/cache (promptCacheProviders +
+// SupportsPromptCacheMarker); this package delegates to it so there
+// is a single implementation and the two can never drift. It does NOT
 // mean the marker will actually be sent: the live-carried set is
 // narrower (native Anthropic hosts only, M6.9c). Matching is
-// case-insensitive and ignores surrounding/embedded ASCII
-// whitespace (plus '\r', which cache.normalizeProvider does not
-// strip — a provider name containing '\r' is pathological either
-// way).
-
+// case-insensitive and ignores surrounding/embedded ASCII whitespace
+// (cache.normalizeProvider strips space, tab, newline and CR).
 func SupportsPromptCacheMarker(provider string) bool {
-	return promptCacheMarkerProviders[normalizeCacheProvider(provider)]
+	return cache.SupportsPromptCacheMarker(provider)
 }
 
 // CacheAffinityTarget is one chain target for cache-affinity
