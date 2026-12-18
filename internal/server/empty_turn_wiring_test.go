@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -31,5 +32,23 @@ func TestEmptyTurnWiredIntoResponsePath(t *testing.T) {
 	}
 	if got := srv.emptyTurns.Count("m"); got != 1 {
 		t.Fatalf("empty-turn count = %d, want 1 (non-empty turn not counted)", got)
+	}
+
+	// The counter is read in the health path, not write-only: GET
+	// /v1/health/models reports the recorded count for the model.
+	hrec := doReq(t, srv, http.MethodGet, "/v1/health/models", "", mediaTestKey)
+	if hrec.Code != http.StatusOK {
+		t.Fatalf("health status = %d, want 200: %s", hrec.Code, hrec.Body.String())
+	}
+	var health struct {
+		Models map[string]struct {
+			Count int `json:"count"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(hrec.Body.Bytes(), &health); err != nil {
+		t.Fatalf("decode health: %v", err)
+	}
+	if got := health.Models["m"].Count; got != 1 {
+		t.Errorf("health empty-turn count for m = %d, want 1 (health must read the counter)", got)
 	}
 }

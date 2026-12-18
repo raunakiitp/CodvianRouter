@@ -153,6 +153,16 @@ const ROUTES = [
   },
   {
     "method": "GET",
+    "path": "/v1/health/models",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Per-model empty-turn health: counts, streaks, unhealthy flag. Management tier; gateway key required.",
+    "auth_exempt": false,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
     "path": "/dashboard",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
@@ -2550,7 +2560,7 @@ const ROUTES = [
     "path": "/v1/ocr/jobs/{id}",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "OCR async job poll — a terminal job carries its real result (or real error); an in-flight job reports accepted/running. Unknown ids answer 404. Gateway-key auth required.",
+    "description": "OCR async job poll \u2014 a terminal job carries its real result (or real error); an in-flight job reports accepted/running. Unknown ids answer 404. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "chat"

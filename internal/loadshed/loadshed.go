@@ -19,8 +19,11 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -165,10 +168,10 @@ func (s *Shedder) currentSignal() Signal {
 // HostProber: real host resource-pressure signal.
 //
 // HostProber reads host CPU (/proc/stat) and memory (/proc/meminfo). On hosts
-// without /proc (Windows) it reports measurable zeros rather than -1: an
-// unmeasurable -1 would look like "no signal" and silently disable shedding,
-// so the signal must always be present on this host, even when it cannot be
-// measured and is honestly zero. It satisfies the Prober interface.
+// without /proc (Windows) Probe returns an error rather than fabricating a
+// zero signal, and the shedder fails open on that error. On Linux an
+// individual unreadable signal stays -1 (unmeasurable) in the returned
+// Signal. It satisfies the Prober interface.
 type HostProber struct {
 	// cpuSample is the interval between the two /proc/stat reads used to
 	// estimate current host CPU busy. 0 uses a conservative default.
@@ -225,33 +228,44 @@ func readProcStat() (cpuTimes, error) {
 		return cpuTimes{}, err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	return readProcStatFrom(f)
+}
+
+// readProcStatFrom returns the aggregate "cpu" times from a /proc/stat
+// stream, skipping per-core "cpuN" lines and every other line.
+func readProcStatFrom(r io.Reader) (cpuTimes, error) {
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
-		line := sc.Text()
-		// Tolerate "cpu " (aggregate) or "cpu	" or "cpuN " (per-core) lines.
-		// The aggregate "cpu " line is the first; we accept any line that
-		// starts with "cpu" followed by whitespace. The Sscanf below will
-		// skip leading whitespace, so the exact prefix separator doesn't
-		// matter as long as "cpu" is present.
-		if len(line) < 4 || line[:4] != "cpu" {
-			continue
+		if c, ok := parseProcStatLine(sc.Text()); ok {
+			return c, nil
 		}
-		if len(line) == 4 || line[4] != ' ' && line[4] != '	' {
-			continue // "cpufoo" not a cpu line
-		}
-		var c cpuTimes
-		// Parse from the first whitespace after "cpu".
-		offset := 4
-		for offset < len(line) && (line[offset] == ' ' || line[offset] == '	') {
-			offset++
-		}
-		if _, err := fmt.Sscanf(line[offset:], "%d %d %d %d %d %d %d %d",
-			&c.user, &c.nice, &c.system, &c.idle, &c.iowait, &c.irq, &c.softirq, &c.steal); err != nil {
-			return cpuTimes{}, err
-		}
-		return c, nil
 	}
-	return cpuTimes{}, errors.New("loadshed: /proc not available")
+	if err := sc.Err(); err != nil {
+		return cpuTimes{}, err
+	}
+	return cpuTimes{}, errors.New("loadshed: /proc/stat has no aggregate cpu line")
+}
+
+// parseProcStatLine parses one /proc/stat line. Only the aggregate line
+// matches: its first field is exactly "cpu", followed by at least the
+// eight counters user, nice, system, idle, iowait, irq, softirq, steal
+// (newer kernels append guest counters, which are ignored). Per-core
+// "cpu0" lines and malformed lines never match.
+func parseProcStatLine(line string) (cpuTimes, bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 9 || fields[0] != "cpu" {
+		return cpuTimes{}, false
+	}
+	var c cpuTimes
+	dst := []*uint64{&c.user, &c.nice, &c.system, &c.idle, &c.iowait, &c.irq, &c.softirq, &c.steal}
+	for i, p := range dst {
+		n, err := strconv.ParseUint(fields[i+1], 10, 64)
+		if err != nil {
+			return cpuTimes{}, false
+		}
+		*p = n
+	}
+	return c, true
 }
 
 func cpuBusyBetween(a, b cpuTimes) float64 {

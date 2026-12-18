@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 435
+# Routes: 437
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -18,6 +18,7 @@ bootstrap: POST /admin/bootstrap issues the first key (loopback-only, no key, 40
 ## Routes (METHOD path | tier | scopes | auth | description)
 GET /healthz | MANAGEMENT | scopes=- | auth=exempt | Liveness probe — no data, no auth.
 GET /readyz | MANAGEMENT | scopes=- | auth=exempt | Readiness probe — dependency checks, no data, no auth (AUD-CFG-004).
+GET /v1/health/models | MANAGEMENT | scopes=- | auth=key | Per-model empty-turn health: counts, streaks, unhealthy flag. Management tier; gateway key required.
 GET /dashboard | MANAGEMENT | scopes=- | auth=exempt | Static dashboard UI — no live data of its own.
 POST /dashboard/auth/setup | MANAGEMENT | scopes=admin | auth=key | Sets the dashboard operator password for the first time (only while none is set); admin gateway key required. The password is stored only as an Argon2id hash in the data dir; no default password exists.
 POST /dashboard/auth/login | MANAGEMENT | scopes=admin | auth=key | Operator login with the dashboard password; on success sets an HttpOnly session cookie. Sessions last 30 days. Failed attempts are throttled per peer (5 failures inside a sliding 15-minute window → 15-minute lockout; at most 5 concurrent in-flight attempts per peer).
@@ -231,7 +232,7 @@ POST /v1/moderations | MANAGEMENT | scopes=chat | auth=key | Moderations — Ope
 POST /v1/search | MANAGEMENT | scopes=chat | auth=key | Search — Perplexity Search API passthrough, verbatim, replay-exempt: exactly one upstream attempt, never replayed onto another target. Gateway-key auth required.
 POST /v1/web/fetch | MANAGEMENT | scopes=chat | auth=key | Fetches and extracts clean text from a web URL with SSRF protection. Gateway-key auth required.
 POST /v1/ocr | MANAGEMENT | scopes=chat | auth=key | OCR — Mistral OCR API passthrough, verbatim, replay-exempt: exactly one upstream attempt. Gateway-key auth required.
-GET /v1/ocr/jobs/{id} | MANAGEMENT | scopes=chat | auth=key | Poll an async OCR job: readable only by the key that created it, returns accepted/running/succeeded/failed status. Gateway-key auth required.
+GET /v1/ocr/jobs/{id} | MANAGEMENT | scopes=chat | auth=key | OCR async job poll — a terminal job carries its real result (or real error); an in-flight job reports accepted/running. Unknown ids answer 404. Gateway-key auth required.
 POST /v1/videos/generations | MANAGEMENT | scopes=chat | auth=key | Video generations — Runway text-to-video passthrough, returns a task id; replay-exempt: exactly one upstream attempt. Gateway-key auth required.
 GET /v1/videos/{id} | MANAGEMENT | scopes=chat | auth=key | Video task status — Runway task poll by id; unknown ids answer 404. Gateway-key auth required.
 POST /v1/music/generations | MANAGEMENT | scopes=chat | auth=key | Music generations — MiniMax music generation passthrough, synchronous; replay-exempt: exactly one upstream attempt. Gateway-key auth required.

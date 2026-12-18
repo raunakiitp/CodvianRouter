@@ -3,6 +3,7 @@ package loadshed
 import (
 	"errors"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -145,6 +146,50 @@ func TestSignalPressure(t *testing.T) {
 type erroringProber struct{}
 
 func (erroringProber) Probe() (Signal, error) { return Signal{}, errors.New("probe failed") }
+
+// TestParseProcStatLine pins the /proc/stat aggregate-line parse: the
+// "cpu" line yields its eight counters exactly; per-core, lookalike,
+// short, and non-numeric lines never match.
+func TestParseProcStatLine(t *testing.T) {
+	c, ok := parseProcStatLine("cpu  100 2 50 900 10 3 4 5 6 7")
+	if !ok {
+		t.Fatal("aggregate cpu line did not parse")
+	}
+	want := cpuTimes{user: 100, nice: 2, system: 50, idle: 900, iowait: 10, irq: 3, softirq: 4, steal: 5}
+	if c != want {
+		t.Errorf("parsed = %+v, want %+v", c, want)
+	}
+	for _, line := range []string{
+		"cpu0 100 2 50 900 10 3 4 5",
+		"cpufoo 100 2 50 900 10 3 4 5",
+		"cpu 100 2 50",
+		"cpu a b c d e f g h",
+		"intr 12345",
+		"",
+	} {
+		if _, ok := parseProcStatLine(line); ok {
+			t.Errorf("parseProcStatLine(%q) matched, want no match", line)
+		}
+	}
+}
+
+// TestReadProcStatFromSkipsPerCoreLines: a /proc/stat stream whose
+// aggregate line follows per-core lines still yields the aggregate
+// counters, and a stream with no aggregate line errors honestly.
+func TestReadProcStatFromSkipsPerCoreLines(t *testing.T) {
+	stream := "cpu0 1 1 1 1 1 1 1 1\ncpu1 2 2 2 2 2 2 2 2\ncpu  10 20 30 40 50 60 70 80\nintr 9\n"
+	c, err := readProcStatFrom(strings.NewReader(stream))
+	if err != nil {
+		t.Fatalf("readProcStatFrom: %v", err)
+	}
+	want := cpuTimes{user: 10, nice: 20, system: 30, idle: 40, iowait: 50, irq: 60, softirq: 70, steal: 80}
+	if c != want {
+		t.Errorf("read = %+v, want aggregate %+v", c, want)
+	}
+	if _, err := readProcStatFrom(strings.NewReader("cpu0 1 1 1 1 1 1 1 1\n")); err == nil {
+		t.Error("readProcStatFrom with no aggregate line = nil error, want error")
+	}
+}
 
 func TestPriorityString(t *testing.T) {
 	if PriorityCritical.String() != "critical" || PriorityLow.String() != "low" {

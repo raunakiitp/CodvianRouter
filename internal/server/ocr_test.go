@@ -276,5 +276,88 @@ func TestOCRPagesQuotaGateRefusedBeforeDial(t *testing.T) {
 	}
 }
 
+// TestOCRExtraOptionsReachUpstreamSyncAndAsync: provider-native OCR
+// options beyond model/document reach the upstream in both the sync and
+// async paths, and the document object is forwarded exactly once — the
+// upstream body is {model, document, options...}, never the gateway
+// envelope nested inside document (double-wrap), and gateway-only
+// fields (provider, async) never reach the upstream.
+func TestOCRExtraOptionsReachUpstreamSyncAndAsync(t *testing.T) {
+	doc := `{"type":"document_url","document_url":"https://example.com/d.pdf"}`
+	assertUpstream := func(t *testing.T, eng *mediaFakeEngine) {
+		t.Helper()
+		if eng.mediaCalls() != 1 {
+			t.Fatalf("engine calls = %d, want 1", eng.mediaCalls())
+		}
+		var up map[string]json.RawMessage
+		if err := json.Unmarshal(eng.lastReq.Body, &up); err != nil {
+			t.Fatalf("upstream body %q is not a JSON object: %v", eng.lastReq.Body, err)
+		}
+		if got := string(up["document"]); got != doc {
+			t.Errorf("upstream document = %s, want the original document object %s (no double-wrap)", got, doc)
+		}
+		if got := string(up["include_image_base64"]); got != "true" {
+			t.Errorf("upstream include_image_base64 = %s, want true (extra options must reach the upstream)", got)
+		}
+		if got := string(up["model"]); got != `"m"` {
+			t.Errorf("upstream model = %s, want \"m\"", got)
+		}
+		for _, gatewayOnly := range []string{"provider", "async"} {
+			if _, ok := up[gatewayOnly]; ok {
+				t.Errorf("upstream body carries gateway-only field %q: %s", gatewayOnly, eng.lastReq.Body)
+			}
+		}
+	}
+	resp := &provider.MediaPassthroughResponse{Status: 200, Body: json.RawMessage(`{"pages":[{"index":0,"markdown":"# x"}],"model":"m"}`)}
+
+	t.Run("sync", func(t *testing.T) {
+		eng := &mediaFakeEngine{fakeEngine: &fakeEngine{}, resp: resp}
+		srv := newTestServer(t, eng)
+		body := `{"model":"m","document":` + doc + `,"include_image_base64":true,"provider":"prov-x"}`
+		rec := doMediaReq(t, mediaAuthed(srv, srv.handleOCR), http.MethodPost, "/v1/ocr", body, mediaTestKey)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+		}
+		assertUpstream(t, eng)
+	})
+
+	t.Run("async", func(t *testing.T) {
+		eng := &mediaFakeEngine{fakeEngine: &fakeEngine{}, resp: resp}
+		srv := newTestServer(t, eng)
+		body := `{"model":"m","document":` + doc + `,"include_image_base64":true,"async":true}`
+		rec := doMediaReq(t, mediaAuthed(srv, srv.handleOCR), http.MethodPost, "/v1/ocr", body, mediaTestKey)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body.String())
+		}
+		var accepted struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &accepted); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			r2 := doMediaReq(t, mediaAuthed(srv, srv.handleOCRJob), http.MethodGet, "/v1/ocr/jobs/"+accepted.ID, "", mediaTestKey)
+			if r2.Code != http.StatusOK {
+				t.Fatalf("poll status = %d, want 200", r2.Code)
+			}
+			var job struct {
+				Status string `json:"status"`
+			}
+			if err := json.Unmarshal(r2.Body.Bytes(), &job); err != nil {
+				t.Fatalf("decode poll: %v", err)
+			}
+			if job.Status == "succeeded" {
+				break
+			}
+			if job.Status == "failed" {
+				t.Fatalf("job failed: %s", r2.Body.String())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		assertUpstream(t, eng)
+	})
+}
+
 // unguessable matches the runner's job-id shape.
 var unguessable = regexp.MustCompile(`^ocr-[0-9a-f]{48}$`)
