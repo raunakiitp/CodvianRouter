@@ -552,22 +552,23 @@ func TestClassifyAddErrorSpecificUpstreamStatus(t *testing.T) {
 	cases := []struct {
 		upstream int
 		want     int
+		wantMsg  string
 	}{
-		{http.StatusInternalServerError, http.StatusInternalServerError},
-		{http.StatusServiceUnavailable, http.StatusServiceUnavailable},
-		{http.StatusGatewayTimeout, http.StatusGatewayTimeout},
-		{http.StatusBadRequest, http.StatusBadRequest},
-		{http.StatusUnauthorized, http.StatusUnauthorized},
-		{http.StatusForbidden, http.StatusUnauthorized},
-		{http.StatusTooManyRequests, http.StatusBadGateway},
+		{http.StatusInternalServerError, http.StatusInternalServerError, "upstream error during the key test (HTTP 500)"},
+		{http.StatusServiceUnavailable, http.StatusServiceUnavailable, "upstream error during the key test (HTTP 503)"},
+		{http.StatusGatewayTimeout, http.StatusGatewayTimeout, "upstream error during the key test (HTTP 504)"},
+		{http.StatusBadRequest, http.StatusBadRequest, "upstream error during the key test (HTTP 400)"},
+		{http.StatusUnauthorized, http.StatusUnauthorized, "upstream rejected the provider API key (HTTP 401)"},
+		{http.StatusForbidden, http.StatusUnauthorized, "upstream rejected the provider API key (HTTP 403)"},
+		{http.StatusTooManyRequests, http.StatusBadGateway, "upstream rate-limited the key test (HTTP 429)"},
 	}
 	for _, tc := range cases {
 		got, msg := classifyAddError(&provider.UpstreamError{StatusCode: tc.upstream})
 		if got != tc.want {
 			t.Errorf("classifyAddError(upstream %d) = %d (%q), want %d", tc.upstream, got, msg, tc.want)
 		}
-		if tc.want == tc.upstream && !strings.Contains(msg, "upstream error during the key test") {
-			t.Errorf("classifyAddError(upstream %d) message = %q, want it to name the key-test failure", tc.upstream, msg)
+		if !strings.Contains(msg, tc.wantMsg) {
+			t.Errorf("classifyAddError(upstream %d) message = %q, want it to contain %q", tc.upstream, msg, tc.wantMsg)
 		}
 	}
 }
