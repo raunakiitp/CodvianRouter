@@ -283,7 +283,19 @@ and stay metadata-only.
 
 A catalog entry is a starting point, **not a promise**: nothing routes
 until you add the provider with your own key, and the router tests that
-key against the provider when you add it. Web-session-cookie providers
+key against the provider when you add it.
+
+Key-creation links are labelled honestly. Of the 514 api-key catalog
+entries, 512 record a key-creation URL (closeai-proxy and ospreyai
+publish no provider-owned documentation and record none). 63 of those
+URLs are specific key-management, console or signup pages; the other
+449 are the provider's website/docs root, flagged per entry
+(`KeyCreationFallback`) and shown in the dashboard as provider-site
+links with the exact key page marked unverified — never as key pages.
+A specific URL is a recorded page, not a claim it was re-verified
+against the provider's docs; each entry's verification status says
+how its facts were established. The 63/449 split is pinned by
+`TestKeyCreationURLs`. Web-session-cookie providers
 are catalogued and connectable only through the ToS risk-acknowledgement
 gate ([ToS-grey providers](#tos-grey-providers-and-the-risk-acknowledgement-gate)).
 The OAuth-category entries

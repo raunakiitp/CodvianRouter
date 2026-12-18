@@ -300,21 +300,26 @@ type Provider struct {
 	// own terms (limits as stated, no aggregate headlines). "" when
 	// none verified.
 	FreeTierNote string
-	// KeyCreationURL is where a user creates an API key for this
-	// provider (the provider's key-management page, or the signup
-	// page when the key is created at signup). "" when unknown —
-	// never guessed from the homepage: a key page is only recorded
-	// when a reference hint or the provider's own docs name it.
-	// Seeded from the sector baseline reference hints (see keycreation.go);
-	// entries verified against the provider's own docs are marked
-	// in that file's source notes. KeyCreationFallback says whether
-	// this URL is a docs-root fallback rather than a verified key page.
+	// KeyCreationURL is the recorded link toward creating an API
+	// key for this provider: either a specific key-management,
+	// console or signup page, or — when no such page is recorded —
+	// the provider's website/docs root as fallback guidance.
+	// KeyCreationFallback says which of the two this URL is, and
+	// consumers must label fallbacks as provider-site links,
+	// never as key pages. "" when the provider publishes no
+	// provider-owned documentation at all.
 	KeyCreationURL string
-	// KeyCreationFallback is true when KeyCreationURL is a docs-root
-	// or homepage fallback rather than a docs-verified key-creation
-	// page. It is set explicitly per entry (never derived from a
-	// free-text note) so consumers can always distinguish a verified
-	// key page from an undocumented fallback.
+	// KeyCreationFallback is true when KeyCreationURL is the
+	// provider's website/docs root (or a manually reclassified
+	// non-key page) rather than a specific recorded key-management,
+	// console or signup page. It is set per entry in All() from the
+	// URL==Website comparison plus the manual override list, never
+	// from a free-text note. False means only that a specific URL
+	// distinct from the website is recorded — it is NOT a claim
+	// that the page was re-verified against the provider's docs;
+	// entry-level Verification carries that status separately.
+	// Consumers must label fallback links as provider-site links,
+	// never as key pages.
 	KeyCreationFallback bool
 	// Models is the provider's static model list: the model IDs the
 	// provider is known to serve, as published by the provider or
@@ -525,7 +530,7 @@ func (p Provider) Endpoint(name, variant string) (EndpointAuth, bool) {
 // in file order, then additional providers in file order.
 // keyCreationFallbackManual lists api-key providers whose KeyCreationURL
 // is not the provider's docs root (Website) but which live re-audit shows
-// are not docs-verified key-creation pages either. They are reclassified
+// are not specific key-creation pages either. They are reclassified
 // as fallbacks even though their URL differs from Website (trailing slashes
 // are normalized on both sides before the URL==Website comparison).
 var keyCreationFallbackManual = map[string]bool{
@@ -639,8 +644,8 @@ func allIncludingRetired() []Provider {
 	// additional entries alike; it never overwrites a URL the
 	// entry already carries. Every entry that carries a URL gets an
 	// explicit KeyCreationFallback flag so consumers can always
-	// distinguish a docs-verified key-creation page from a
-	// docs-root fallback.
+	// distinguish a specific recorded key page from a docs-root
+	// fallback and label each honestly.
 	for i := range out {
 		if out[i].KeyCreationURL == "" {
 			if u, ok := keyCreationURLs[out[i].ID]; ok {
@@ -649,8 +654,9 @@ func allIncludingRetired() []Provider {
 		}
 	}
 	// Mark fallback status per entry: a URL equal to the provider's
-	// docs root (Website) is a fallback; anything else is a
-	// docs-verified key-creation page. Trailing slashes are normalized
+	// docs root (Website) is a fallback; anything else is a specific
+	// recorded key-management/console/signup URL (not, by itself, a
+	// docs-verification claim). Trailing slashes are normalized
 	// on both sides before the comparison, so a URL that differs from
 	// Website only by a trailing slash
 	// (e.g. https://aws.amazon.com/bedrock/ vs https://aws.amazon.com/bedrock)
@@ -1000,11 +1006,23 @@ func FreeTierRanking() []Provider {
 // KeyCreationURLFor returns the key-creation URL recorded for id,
 // or false when the catalog records none for it.
 func KeyCreationURLFor(id string) (string, bool) {
-	p, ok := ByID(id)
-	if !ok || p.KeyCreationURL == "" {
-		return "", false
+	url, _, ok := KeyCreationLinkFor(id)
+	return url, ok
+}
+
+// KeyCreationLinkFor returns the key-creation URL recorded for id
+// together with its fallback status: fallback is true when the URL
+// is the provider's website/docs root (or a manually reclassified
+// non-key page) rather than a specific recorded key page. Callers
+// that render the link must use fallback to label it honestly
+// (a provider-site link, not a key page). ok is false when the
+// catalog records no URL for id.
+func KeyCreationLinkFor(id string) (url string, fallback bool, ok bool) {
+	p, found := ByID(id)
+	if !found || p.KeyCreationURL == "" {
+		return "", false, false
 	}
-	return p.KeyCreationURL, true
+	return p.KeyCreationURL, p.KeyCreationFallback, true
 }
 
 // ByAuthKind returns all entries whose default auth kind is k (the

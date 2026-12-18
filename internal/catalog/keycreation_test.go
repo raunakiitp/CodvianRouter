@@ -82,12 +82,12 @@ func TestKeyCreationURLsAreNotFabricated(t *testing.T) {
 // It deliberately does not read keyCreationFallbackManual: a test that
 // derives its expectation from the same map the implementation uses can pass
 // when both are flipped together. The manual overrides (agentrouter, requesty)
-// are pinned true here, and a verified key page (openrouter) is pinned false
+// are pinned true here, and a specific key page (openrouter) is pinned false
 // so it cannot be silently reclassified as a fallback.
 var keyCreationFallbackExpectations = map[string]bool{
 	"agentrouter": true,  // manual: URL differs from Website, key page not verified
 	"requesty":    true,  // manual: Next.js soft-404, not a key-creation page
-	"openrouter":  false, // verified key page (/settings/keys), not a docs root
+	"openrouter":  false, // specific key page (/settings/keys), not a docs root
 }
 
 // TestKeyCreationFallbackIsExplicitPerEntry proves the honesty-layer
@@ -95,11 +95,12 @@ var keyCreationFallbackExpectations = map[string]bool{
 // explicit KeyCreationFallback flag, and the flag always matches the
 // entry's actual status. A fallback (KeyCreationFallback=true) means the
 // URL is the provider's docs root (Website) or the entry was manually
-// reclassified (agentrouter, requesty). A verified key page
-// (KeyCreationFallback=false) means the URL is a docs-verified key-creation
-// page, not a docs root.
+// reclassified (agentrouter, requesty). A specific key page
+// (KeyCreationFallback=false) means a key-management/console/signup
+// URL distinct from the website is recorded — not a claim that the
+// page was re-verified against the provider's docs.
 // The test fails if any fallback entry is not marked as a fallback, if any
-// verified entry is marked as one, or if a hard-coded expectation above is
+// specific entry is marked as one, or if a hard-coded expectation above is
 // contradicted by the catalog.
 func TestKeyCreationFallbackIsExplicitPerEntry(t *testing.T) {
 	var misflagged []string

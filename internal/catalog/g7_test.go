@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -307,24 +309,27 @@ func TestFreeTierPoolsAndRanking(t *testing.T) {
 	}
 }
 
-// TestKeyCreationURLs — parity tracker:513. Lane G4 fills KeyCreationURL
-// for every api-key provider: verified key pages from the provider's own
-// docs, and the provider's docs root (Website) as fallback guidance where
-// no direct key page is documented. closeai-proxy and ospreyai publish no
+// TestKeyCreationURLs — Lane G4 fills KeyCreationURL
+// for every api-key provider: a specific key-management/console/signup
+// URL where one is recorded, and the provider's docs root (Website)
+// as fallback guidance where no direct key page is recorded. closeai-proxy and ospreyai publish no
 // provider-owned documentation at all, so they record no URL (see noKeyPage
 // in keycreation_test.go).
 //
-// Honest counts (as verified by the code):
+// Honest counts (executed against the live catalog):
 //   - 514 total api-key providers
 //   - 512 carry a KeyCreationURL (514 minus 2 documented exceptions)
 //   - 2 documented exceptions with no URL: closeai-proxy, ospreyai
-//   - Of the 512 with a URL, some are docs-verified key-creation pages
-//     (KeyCreationFallback=false) and the rest are docs-root fallbacks
-//     (KeyCreationFallback=true). The per-entry flag is the source of truth,
-//     not a free-text note.
+//   - Of the 512 with a URL, 63 record a specific key-management,
+//     console or signup URL (KeyCreationFallback=false) and 449 are
+//     website/docs-root fallbacks (KeyCreationFallback=true). The
+//     false bucket means only "specific URL recorded", not
+//     "re-verified against the provider's docs" — entry-level
+//     Verification carries that status. The per-entry flag is the
+//     source of truth, not a free-text note.
 func TestKeyCreationURLs(t *testing.T) {
 	n := 0
-	var verified int
+	var specific int
 	var fallback int
 	for _, p := range All() {
 		if p.Category != CategoryAPIKey || p.Retired {
@@ -343,9 +348,9 @@ func TestKeyCreationURLs(t *testing.T) {
 		if p.KeyCreationFallback {
 			fallback++
 		} else {
-			verified++
+			specific++
 		}
-		// A fallback flag means the URL is the docs root; a verified
+		// A fallback flag means the URL is the docs root; a specific
 		// flag means it is not. Cross-check consistency (trailing slashes
 		// normalized on both sides; keyCreationFallbackManual exceptions aside).
 		website := strings.TrimSuffix(p.Website, "/")
@@ -354,20 +359,43 @@ func TestKeyCreationURLs(t *testing.T) {
 			t.Fatalf("%q marked fallback but key URL %q != Website %q", p.ID, p.KeyCreationURL, website)
 		}
 		if !p.KeyCreationFallback && url == website {
-			t.Fatalf("%q marked verified but key URL %q == Website %q", p.ID, p.KeyCreationURL, website)
+			t.Fatalf("%q marked specific but key URL %q == Website %q", p.ID, p.KeyCreationURL, website)
 		}
 	}
 	// 514 api-key providers minus the 2 undocumented placeholders.
 	if n != 512 {
 		t.Fatalf("entries with a key-creation URL = %d, want 512 (55 seeded + 457 lane G4 fills)", n)
 	}
-	t.Logf("key-creation URLs: %d verified key pages, %d docs-root fallbacks, 2 documented exceptions (closeai-proxy, ospreyai)", verified, fallback)
+	// Pin the honest split: 63 specific recorded key pages, 449
+	// website/docs-root fallbacks. Changing any entry's URL between
+	// its website and a specific page moves these counts and fails
+	// here, so the README/PR-body figures cannot drift silently.
+	if specific != 63 || fallback != 449 {
+		t.Fatalf("key-creation split = %d specific / %d fallback, want 63 / 449", specific, fallback)
+	}
+	// The README states the same figures; bind its prose to the
+	// executed counts so the documentation cannot drift from the
+	// catalog (editing either side alone fails here).
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatalf("read README for key-creation figures: %v", err)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("%d of those\nURLs are specific", specific),
+		fmt.Sprintf("%d are the provider's website/docs root", fallback),
+		fmt.Sprintf("The %d/%d split is pinned", specific, fallback),
+	} {
+		if !strings.Contains(string(readme), want) {
+			t.Fatalf("README key-creation figures drifted: missing %q", want)
+		}
+	}
+	t.Logf("key-creation URLs: %d specific key pages, %d docs-root fallbacks, 2 documented exceptions (closeai-proxy, ospreyai)", specific, fallback)
 	for id, want := range map[string]string{
 		"beatapi":               "https://beatapi.io/dashboard/apikeys",
 		"magnific":              "https://magnific.com/user/api-keys",
 		"oneminai":              "https://docs.1min.ai/docs/api/create-api-key",
 		"cloudflare-workers-ai": "https://dash.cloudflare.com",
-		// Lane G4 verified key pages (docs-verified, not Website fallback).
+		// Lane G4 specific key pages (recorded URLs, not Website fallback).
 		"charm-hyper": "https://console.charm.land/",
 		"opper":       "https://platform.opper.ai",
 		"requesty":    "https://app.requesty.ai/api-keys",
@@ -394,15 +422,16 @@ func TestKeyCreationURLs(t *testing.T) {
 	if !p.KeyCreationFallback {
 		t.Fatal("agentrouter KeyCreationFallback = false, want true (reclassified as fallback)")
 	}
-}
-
-// isDocsRootFallback reports whether id's KeyCreationURL is the documented
-// docs-root fallback (equal to its Website) rather than a verified key page.
-// Kept for cross-reference; the source of truth is now KeyCreationFallback.
-func isDocsRootFallback(id string) bool {
-	p, ok := ByID(id)
-	if !ok || p.KeyCreationURL == "" {
-		return false
+	// KeyCreationLinkFor must carry the same fallback status the
+	// entry flag holds, for both buckets, so link consumers label
+	// fallbacks as provider-site links instead of key pages.
+	if u, fb, ok := KeyCreationLinkFor("agentrouter"); !ok || !fb || u != "https://pro.agentrouter.org/" {
+		t.Fatalf("KeyCreationLinkFor(agentrouter) = %q, %v, %v; want pro.agentrouter.org fallback", u, fb, ok)
 	}
-	return p.KeyCreationURL == strings.TrimSuffix(p.Website, "/")
+	if u, fb, ok := KeyCreationLinkFor("openrouter"); !ok || fb || u != "https://openrouter.ai/settings/keys" {
+		t.Fatalf("KeyCreationLinkFor(openrouter) = %q, %v, %v; want specific key page", u, fb, ok)
+	}
+	if _, _, ok := KeyCreationLinkFor("closeai-proxy"); ok {
+		t.Fatal("KeyCreationLinkFor(closeai-proxy) ok = true, want false (documented no-URL exception)")
+	}
 }
