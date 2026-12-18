@@ -18,6 +18,9 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,8 +41,57 @@ var methodOrder = []string{"GET", "POST", "DELETE", "PATCH", "PUT"}
 
 var tierOrder = []string{"LOCAL_ONLY", "ALWAYS_PROTECTED", "MANAGEMENT"}
 
-var stdTestRE = regexp.MustCompile(`func Test[A-Za-z0-9_]*\(t \*testing\.T\)`)
-var testMainRE = regexp.MustCompile(`func TestMain\(m \*testing\.M\)`)
+// Test declarations are counted from the parsed AST, never by text
+// search: a comment, a string literal, or a block comment that merely
+// contains a test-function signature is not a declaration and must not
+// move the count. (The previous unanchored text search counted three
+// such phantoms in cmd/codvian-router/a10_l6c_cli_docs_test.go and
+// wrote 6,413 where the tree has 6,410 standard tests.)
+var stdTestNameRE = regexp.MustCompile(`^Test[A-Za-z0-9_]*$`)
+
+// countTestFuncsInSource parses one Go source file and counts its real
+// test declarations: standard tests are receiver-less functions named
+// Test* taking exactly one *testing.T parameter; TestMain drivers are
+// receiver-less TestMain functions taking exactly one *testing.M.
+func countTestFuncsInSource(filename string, src []byte) (standard, testMain int, err error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, src, parser.SkipObjectResolution)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Type.Params == nil {
+			continue
+		}
+		if len(fn.Type.Params.List) != 1 {
+			continue
+		}
+		param := fn.Type.Params.List[0]
+		if len(param.Names) > 1 {
+			continue
+		}
+		star, ok := param.Type.(*ast.StarExpr)
+		if !ok {
+			continue
+		}
+		sel, ok := star.X.(*ast.SelectorExpr)
+		if !ok {
+			continue
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok || pkg.Name != "testing" {
+			continue
+		}
+		switch {
+		case sel.Sel.Name == "T" && stdTestNameRE.MatchString(fn.Name.Name):
+			standard++
+		case sel.Sel.Name == "M" && fn.Name.Name == "TestMain":
+			testMain++
+		}
+	}
+	return standard, testMain, nil
+}
 
 type figures struct {
 	Active       int
@@ -129,13 +181,15 @@ func testFigures() (pkgsWithTests, pkgsTotal, standard, testMain int, err error)
 			if err != nil {
 				return 0, 0, 0, 0, fmt.Errorf("read %s: %w", e.Name(), err)
 			}
-			text := string(raw)
-			n := len(stdTestRE.FindAllString(text, -1))
+			n, m, err := countTestFuncsInSource(e.Name(), raw)
+			if err != nil {
+				return 0, 0, 0, 0, fmt.Errorf("parse %s: %w", e.Name(), err)
+			}
 			standard += n
 			if n > 0 {
 				hasStdTest = true
 			}
-			testMain += len(testMainRE.FindAllString(text, -1))
+			testMain += m
 		}
 		if hasStdTest {
 			pkgsWithTests++
@@ -467,8 +521,29 @@ func writeReadme(path string, live figures) (string, error) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: gen-readme-figures check | write [README.md]")
+		fmt.Fprintln(os.Stderr, "usage: gen-readme-figures check | write [README.md] | count <file.go>")
 		os.Exit(2)
+	}
+	// count mode reports the declaration counts of one source file; it
+	// exists so the phantom-signature regression test can drive the
+	// exact production counting path on a fixture.
+	if os.Args[1] == "count" {
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: gen-readme-figures count <file.go>")
+			os.Exit(2)
+		}
+		raw, err := os.ReadFile(os.Args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "gen-readme-figures: read "+os.Args[2]+":", err)
+			os.Exit(1)
+		}
+		standard, testMain, err := countTestFuncsInSource(os.Args[2], raw)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "gen-readme-figures: parse "+os.Args[2]+":", err)
+			os.Exit(1)
+		}
+		fmt.Printf("standard=%d testmain=%d\n", standard, testMain)
+		return
 	}
 	live, err := liveFigures()
 	if err != nil {
