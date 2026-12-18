@@ -2297,7 +2297,14 @@ func New(engine Engine, opts ...Option) *Server {
 		if version == "" {
 			version = "0.1.0"
 		}
-		s.register(mux, "GET", "/.well-known/agent.json", AgentCardHandler(a2a.SkillDescriptors(), baseURL, version))
+		// The card is served from the LIVE skill source
+		// (a2a.SkillDescriptorsFor(src) over the production
+		// serverMCPSource, not the bare SkillDescriptors()) so
+		// every conductor-cli-<profile> skill for a configured
+		// fleet profile is advertised on the card instead of
+		// being invokable-but-unlisted.
+		src := &serverMCPSource{srv: s, st: mcpHTTPStateFor(s)}
+		s.register(mux, "GET", "/.well-known/agent.json", AgentCardHandler(a2a.SkillDescriptorsFor(src), baseURL, version))
 	}
 	s.register(mux, "POST", "/v1/embeddings", s.handleEmbeddings)
 	s.register(mux, "POST", "/v1/multimodal-embeddings", s.handleMultimodalEmbeddings)
