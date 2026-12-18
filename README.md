@@ -978,7 +978,7 @@ an earlier row, and never back-filled with a guess.
 | Implemented and verified (tests + local run) | OpenAI-compatible chat, models, embeddings, rerank, Responses; the 41 routing strategies and combos; failover, hedging, health checks, cooldowns; exact and semantic cache; compression; ledger, cost tracking, reservations, per-key budgets and quota pools; guardrails; gateway keys and OAuth/JWT clients; `/admin/restart` (real relaunch); `/admin/update` (release check only); SSRF-safe `/v1/web/fetch`; OpenRouter OAuth PKCE and Azure Entra ID login (deterministic mock auth-host tests — see the auth matrix for evidence tiers) |
 | Implemented, mock-tested upstream | Provider-specific wires (Anthropic, Gemini, Vertex, Bedrock, Cohere), audio, images, video, music, OCR and search passthroughs |
 | Supported with external login | Claude — you obtain the subscription token; the router dials with it and does not perform the login |
-| Metadata only | 120 catalog entries without a base URL and subscription-OAuth entries that would need an unbuilt sign-in flow; the 37 `web-cookie` entries have the web-cookie executor path above, but only execute live once their provider documents a cookie-session chat endpoint (otherwise the mock-surface contract is used by tests/self-hosted mocks and live origins are refused by the endpoint gate) |
+| Metadata only | 81 catalog entries without a base URL and subscription-OAuth entries that would need an unbuilt sign-in flow; the 37 `web-cookie` entries have the web-cookie executor path above, but only execute live once their provider documents a cookie-session chat endpoint (otherwise the mock-surface contract is used by tests/self-hosted mocks and live origins are refused by the endpoint gate) |
 | Unsupported or deferred (`501 feature_unavailable`) | System service install, dynamic plugin loading, and 58 dashboard-era routes whose settings were never applied |
 
 `scripts/audit-fake.sh` enforces this contract statically: a canned
@@ -994,7 +994,7 @@ success, a fixed metric or an undocumented `501` fails the audit.
   input, submit a new batch.
 - Added latency and throughput targets are **not met** (see
   [Cache and performance](#cache-and-performance)).
-- 120 catalog entries are metadata only (down from 231 across the A1 base-URL batches
+- 81 catalog entries are metadata only (down from 231 across the A1 base-URL batches
   A1 base-URL batch); interactive subscription sign-in
   (device code / built-in login) is not built — the router never performs
   the login; web-cookie sessions are captured by the operator in a real

@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/raunakiitp/codvian-router/internal/catalog"
 )
 
 // cliIndexRun returns the index in s at which a run of n or more spaces
@@ -287,6 +289,69 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmeWithTests != wantWithTests {
 		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with tests", readmeWithTests, wantWithTests)
 	}
+
+	// Metadata-only catalog count. The catalog table was corrected to
+	// the executed figure once while two prose lines kept the stale
+	// number; pin every statement of it to the executed catalog so
+	// table and prose cannot drift apart again.
+	cov := catalog.MeasureBaseURLCoverage()
+	wantMetadataOnly := cov.Total - cov.WithBaseURL
+	for _, phrase := range []string{
+		"Metadata-only (no base URL) | **",
+		" catalog entries without a base URL",
+		" catalog entries are metadata only",
+	} {
+		got := readmeFigureBefore(text, phrase)
+		if strings.HasPrefix(phrase, "Metadata-only") {
+			got = readmeFigureAfter(text, phrase)
+		}
+		if got != wantMetadataOnly {
+			t.Errorf("README.md figure at %q is %d, but the executed catalog has %d metadata-only entries (total %d, with base URL %d)", phrase, got, wantMetadataOnly, cov.Total, cov.WithBaseURL)
+		}
+	}
+}
+
+// readmeFigureBefore extracts the integer immediately before marker
+// (e.g. "81 catalog entries ..."), or -1 when absent/unparseable.
+func readmeFigureBefore(text, marker string) int {
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := idx
+	for start > 0 && text[start-1] >= '0' && text[start-1] <= '9' {
+		start--
+	}
+	if start == idx {
+		return -1
+	}
+	n, err := strconv.Atoi(text[start:idx])
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// readmeFigureAfter extracts the integer immediately after marker
+// (e.g. "| **81**"), or -1 when absent/unparseable.
+func readmeFigureAfter(text, marker string) int {
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := idx + len(marker)
+	end := start
+	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+		end++
+	}
+	if end == start {
+		return -1
+	}
+	n, err := strconv.Atoi(text[start:end])
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 // countPackagesWithTests counts packages carrying at least one test
