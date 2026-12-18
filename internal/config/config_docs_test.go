@@ -117,3 +117,77 @@ func TestConfigDocsGeneratedInSync(t *testing.T) {
 			strings.Join(changed, "\n\t"))
 	}
 }
+
+// TestConfigDocsCensusCoversExtensionBackedTypes guards the census
+// blind spot that let the extension-backed key_groups records go
+// undocumented: KeyGroup and GroupModelRule are reachable only through
+// Config.Extensions (typed accessors KeyGroups/SetKeyGroups), not
+// through a Config field, so a field-only reachability walk never sees
+// them. The generated reference must carry their pages, the index must
+// name the key_groups key, and the KeyGroup page must document its
+// storage. Removing the generator's extension discovery (or the
+// pages) fails this test even though regeneration would still match.
+func TestConfigDocsCensusCoversExtensionBackedTypes(t *testing.T) {
+	root := repoRootConfigDocs(t)
+	read := func(rel string) string {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		return string(data)
+	}
+
+	index := read("docs/config/index.md")
+	for _, want := range []string{"`key_groups`", "types/KeyGroup.md", "types/GroupModelRule.md"} {
+		if !strings.Contains(index, want) {
+			t.Errorf("docs/config/index.md does not contain %q; the extension-backed key_groups records must be documented", want)
+		}
+	}
+
+	keyGroup := read("docs/config/types/KeyGroup.md")
+	for _, want := range []string{"`id`", "`name`", "`rules`", "key_groups", "Config.KeyGroups()"} {
+		if !strings.Contains(keyGroup, want) {
+			t.Errorf("docs/config/types/KeyGroup.md does not contain %q", want)
+		}
+	}
+
+	rule := read("docs/config/types/GroupModelRule.md")
+	for _, want := range []string{"`effect`", "`pattern`", "`provider`"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("docs/config/types/GroupModelRule.md does not contain %q", want)
+		}
+	}
+}
+
+// TestConfigDocsProverPasses runs the config-reference prover
+// (scripts/check-config-docs.go): code-derived census, field pages,
+// links and runtime defaults. The same prover runs in CI's
+// docs-sync-gate job; this shipped guard makes a prover failure a
+// test failure everywhere go test runs, not only in that one job.
+func TestConfigDocsProverPasses(t *testing.T) {
+	root := repoRootConfigDocs(t)
+	cmd := exec.Command("go", "run", "scripts/check-config-docs.go")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go run scripts/check-config-docs.go failed: %v\n%s", err, out)
+	}
+}
+
+// TestConfigDocsInboundLink guards discoverability: the generated
+// configuration reference must be linked from the README's
+// Configuration section, so a reader can find it without knowing the
+// path. Removing the link fails this test.
+func TestConfigDocsInboundLink(t *testing.T) {
+	root := repoRootConfigDocs(t)
+	data, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatalf("reading README.md: %v", err)
+	}
+	if !strings.Contains(string(data), "](docs/config/index.md)") {
+		t.Fatal("README.md does not link to docs/config/index.md; the generated configuration reference must be discoverable from the README")
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs", "config", "index.md")); err != nil {
+		t.Fatalf("README.md links to docs/config/index.md but the target does not exist: %v", err)
+	}
+}
