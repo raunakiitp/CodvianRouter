@@ -2745,21 +2745,25 @@ func TestB9CompressionConfigureE2E(t *testing.T) {
 		t.Fatalf("compression_configure = %v, want tier_configured=true tier_name=lossless", sc)
 	}
 
-	// Tiers: the live read-back reports the operator-configured refine
-	// tier as its own row, marked configured (compression_tiers reads it
-	// from the Source's CompressionTierGetter, so this is the tier client
-	// the configure call actually installed — not an echo of the request).
+	// Tiers: the live read-back reports the operator tier under
+	// its real name, marked configured, and operator_default
+	// carries the same state (compression_tiers reads it from
+	// the Source's tier-state getter, so this is the state the
+	// configure call actually applied — not an echo).
 	sc = b9MCPCall(t, srv, key, sessionID, 2, "compression_tiers", "{}")
 	tiers, _ := sc["tiers"].([]any)
 	found := false
 	for _, tier := range tiers {
 		tm, _ := tier.(map[string]any)
-		if tm["name"] == "tier" && tm["configured"] == true {
+		if tm["name"] == "lossless" && tm["configured"] == true {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("compression_tiers does not report a configured tier after compression_configure: %v", sc)
+		t.Fatalf("compression_tiers does not report the configured lossless tier after compression_configure: %v", sc)
+	}
+	if od, _ := sc["operator_default"].(map[string]any); od["tier_name"] != "lossless" {
+		t.Fatalf("compression_tiers operator_default = %v, want tier_name=lossless", od)
 	}
 
 	// Status: live compression analytics from the marker store.

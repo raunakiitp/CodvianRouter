@@ -259,11 +259,11 @@
         },
         {
           "name": "compression_configure",
-          "description": "Configure the compression tier on this process: name a tier and it is stored on the live server state, reported by compression_tiers and compression_status. A genuine WRITE under mcp:manage:compression.",
+          "description": "Set the operator compression tier on this process: the named tier becomes the default pipeline for requests carrying no compression signal of their own (a request's own mode, opt-out, or lossy budget always wins), \"ultra\" arms the SLM/LLM refine tier, and \"off\" clears the default and disarms the refine tier. Reported by compression_tiers and compression_status. A genuine WRITE under mcp:manage:compression.",
           "inputSchema": {
             "properties": {
               "tier": {
-                "description": "Compression tier name to configure (e.g. \"lossless\", \"lossy\", \"aggressive\")",
+                "description": "Operator compression tier: \"lossless\" or an engine mode (\"off\", \"lite\", \"standard\", \"aggressive\", \"ultra\", \"rtk\", \"stacked\", \"codex-responses\", \"context-image\", \"lean-context\")",
                 "type": "string"
               }
             },
@@ -275,7 +275,7 @@
         },
         {
           "name": "compression_status",
-          "description": "Live compression analytics from the real marker store: layers, original/compressed tokens, savings percentage, bypass count.",
+          "description": "Live compression analytics from the real marker store: layers, original/compressed tokens, savings percentage, bypass count, plus the operator compression tier in force.",
           "inputSchema": {
             "properties": {},
             "type": "object"
@@ -283,7 +283,7 @@
         },
         {
           "name": "compression_tiers",
-          "description": "Available compression tiers: built-in lossless and lossy, plus the operator-configured tier when one has been set via compression_configure.",
+          "description": "Compression tiers: the built-in lossless and lossy flavours, plus the operator tier in force under its real name when one has been set via compression_configure.",
           "inputSchema": {
             "properties": {},
             "type": "object"

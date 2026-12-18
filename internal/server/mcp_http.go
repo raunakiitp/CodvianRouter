@@ -2875,36 +2875,33 @@ func (x *serverMCPSource) PluginDisable(name string) error {
 	return x.srv.plugins.Disable(name)
 }
 
-// SetCompressionTier wires the named compression tier into the live
-// server's compression request path. It builds a compress.TierClient
-// from the configured SLM/LLM tier endpoints and installs it via
-// SetCompressionTier, so subsequent ultra-mode compression requests
-// refine through the operator endpoint. With no tier endpoint
-// configured in the config file, the tier cannot be activated and
-// the call returns an error.
+// SetCompressionTier applies the named operator compression tier
+// to the live server (see (*Server).ConfigureCompressionTier): the
+// name selects the default pipeline for requests carrying no
+// compression signal of their own, "ultra" arms the SLM/LLM
+// refine tier from the config file's endpoints, and "off" clears
+// the default and disarms the refine tier.
 func (x *serverMCPSource) SetCompressionTier(tier string) error {
-	if x.srv.cfg == nil || x.srv.cfg.Compression == nil {
-		return fmt.Errorf("compression: no config loaded in this serve process")
+	_, err := x.srv.ConfigureCompressionTier(tier)
+	return err
+}
+
+// CompressionTierState reports the operator compression-tier
+// state in force: the configured tier name, the default mode it
+// applies, and whether the refine tier is armed.
+func (x *serverMCPSource) CompressionTierState() mcp.CompressionTierState {
+	st := x.srv.CompressionOperatorState()
+	return mcp.CompressionTierState{
+		TierName:     st.TierName,
+		DefaultMode:  st.DefaultMode,
+		RefineActive: st.RefineActive,
 	}
-	tierCfg := x.srv.cfg.Compression.Tier
-	if !tierCfg.Active() {
-		return fmt.Errorf("compression: no tier endpoint configured (set compression.tier.slm_url or compression.tier.llm_url); cannot activate tier %q", tier)
-	}
-	tc := compress.NewTierClient(compress.TierConfig{
-		SLMURL:           tierCfg.SLMURL,
-		LLMURL:           tierCfg.LLMURL,
-		TargetRatio:      tierCfg.TargetRatio,
-		MinMessageTokens: tierCfg.MinMessageTokens,
-		Timeout:          time.Duration(tierCfg.TimeoutMS) * time.Millisecond,
-	})
-	x.srv.SetCompressionTier(tc)
-	return nil
 }
 
 // CompressionTier returns the configured *compress.TierClient, or nil
 // when none has been wired.
 func (x *serverMCPSource) CompressionTier() *compress.TierClient {
-	return x.srv.compressionTier
+	return x.srv.compressionTierClient()
 }
 
 // MCPCCRStore returns this process's lazy CCR marker store (nil when
