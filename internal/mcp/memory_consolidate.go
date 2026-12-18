@@ -142,18 +142,18 @@ func (c *Consolidator) RunOnce(ctx context.Context, caller string) error {
 	if err != nil {
 		return err
 	}
-	seen := make(map[string]struct{}, 16)
+	// Every entry is upserted, with no per-pass dedup: the store
+	// counts distinct source entries, so two entries stating the
+	// same fact count as two statements, while a re-pass over the
+	// same entries is idempotent at the store. The entry's
+	// CreatedAt is the statement time, so recency ranking reflects
+	// when a fact was stated, not when a pass happened to run.
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		for _, fact := range ExtractFacts(e.Text) {
-			key := strings.ToLower(string(factMergeKey(fact)))
-			if _, ok := seen[key]; ok {
-				continue
-			}
-			seen[key] = struct{}{}
-			if err := c.facts.Upsert(Fact{Caller: caller, Fact: fact, Source: e.ID}); err != nil {
+			if err := c.facts.Upsert(Fact{Caller: caller, Fact: fact, Source: e.ID, UpdatedAt: e.CreatedAt}); err != nil {
 				return err
 			}
 		}
@@ -182,8 +182,9 @@ func (c *Consolidator) RunAll(ctx context.Context) error {
 }
 
 // Facts returns the caller's consolidated facts matching query
-// (case-insensitive substring), ranked by Hits then recency. It is
-// the read path behind memory_search facts_only=true.
+// (case-insensitive substring), ranked by Hits (distinct
+// statements) then latest statement time. It is the read path
+// behind memory_search facts_only=true.
 func (c *Consolidator) Facts(caller, query string) ([]Fact, error) {
 	return c.facts.Search(caller, query)
 }

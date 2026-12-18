@@ -70,16 +70,26 @@ const (
 )
 
 // Fact is one consolidated, durable fact. It is a derived view:
-// the same fact stated in several memories is one Fact with Hits
-// incremented and UpdatedAt moved forward, not several rows.
+// the same fact stated in several memories is one Fact, not
+// several rows. Hits counts statements, not consolidation passes:
+// it is the number of distinct memory entries that state the fact
+// (the Sources set), so re-running a pass over unchanged entries
+// changes neither Hits nor UpdatedAt, and a stale fact cannot
+// outrank a fresher one merely by being re-consolidated often.
+// UpdatedAt is the latest statement time (the CreatedAt of the
+// newest contributing entry), CreatedAt the earliest.
 //
 // Source is the memory entry id that most recently produced the
-// fact (the latest writer's source wins on merge).
+// fact (the latest statement's source wins on merge); Sources is
+// every contributing entry id, in first-seen order. An upsert with
+// an empty Source cannot be attributed to a statement, so it never
+// raises Hits on merge; production always passes the entry id.
 type Fact struct {
 	ID        string    `json:"id"`
 	Caller    string    `json:"caller"`
 	Fact      string    `json:"fact"`
 	Source    string    `json:"source"`
+	Sources   []string  `json:"sources,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Hits      int       `json:"hits"`
@@ -93,6 +103,7 @@ type factRecord struct {
 	Caller    string    `json:"caller"`
 	Fact      string    `json:"fact"`
 	Source    string    `json:"source"`
+	Sources   []string  `json:"sources,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Hits      int       `json:"hits"`
@@ -238,9 +249,18 @@ func (s *FactStore) writeLocked(recs []factRecord) error {
 }
 
 // Upsert inserts f or merges it into the existing fact with the
-// same normalized key for the same caller. On merge the latest
-// text wins, Source follows the latest memory entry, Hits
-// increments, and UpdatedAt is now. CreatedAt is preserved. The
+// same normalized key for the same caller. Hits is statement-level:
+// it equals the number of distinct source entries that state the
+// fact, so upserting an already-recorded source (a consolidation
+// re-pass over the same entry) changes neither Hits nor UpdatedAt,
+// while a new source raises Hits by one and moves UpdatedAt to that
+// statement's time. f.UpdatedAt, when set, is the statement time
+// (the source entry's CreatedAt); when zero, the upsert time is
+// used. CreatedAt tracks the earliest statement time. The latest
+// statement's wording and Source win. Records written before the
+// Sources field existed carry a pass-counted Hits; their recorded
+// Source seeds the source set on the first merge, so Hits is
+// recomputed as the distinct-statement count from then on. The
 // per-caller cap evicts that caller's oldest facts (by CreatedAt,
 // then UpdatedAt) after the write, so the cap is never exceeded.
 func (s *FactStore) Upsert(f Fact) error {
@@ -249,6 +269,7 @@ func (s *FactStore) Upsert(f Fact) error {
 	}
 	f.Caller = strings.TrimSpace(f.Caller)
 	f.Fact = strings.TrimSpace(strings.TrimRight(f.Fact, ".!?"))
+	f.Source = strings.TrimSpace(f.Source)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	recs, err := s.readLocked()
@@ -256,18 +277,44 @@ func (s *FactStore) Upsert(f Fact) error {
 		return err
 	}
 	key := factMergeKey(f.Fact)
-	now := time.Now().UTC()
+	stmtAt := f.UpdatedAt
+	if stmtAt.IsZero() {
+		stmtAt = time.Now().UTC()
+	}
 	merged := false
 	for i := range recs {
 		if recs[i].Caller != f.Caller || factMergeKey(recs[i].Fact) != key {
 			continue
 		}
-		recs[i].Fact = f.Fact
-		if f.Source != "" {
-			recs[i].Source = f.Source
+		sources := recs[i].Sources
+		if len(sources) == 0 && recs[i].Source != "" {
+			// Legacy record: seed the source set from the one
+			// source it recorded, discarding its pass-counted Hits.
+			sources = []string{recs[i].Source}
 		}
-		recs[i].UpdatedAt = now
-		recs[i].Hits++
+		isNewStatement := f.Source != "" && !containsSource(sources, f.Source)
+		if isNewStatement {
+			sources = append(sources, f.Source)
+			recs[i].Fact = f.Fact
+			recs[i].Source = f.Source
+			if stmtAt.After(recs[i].UpdatedAt) {
+				recs[i].UpdatedAt = stmtAt
+			}
+			if recs[i].CreatedAt.IsZero() || stmtAt.Before(recs[i].CreatedAt) {
+				recs[i].CreatedAt = stmtAt
+			}
+		} else if f.Source != "" && f.Source == recs[i].Source {
+			// Same latest statement re-upserted: refresh wording
+			// only; count and times describe statements, and this
+			// is not a new one.
+			recs[i].Fact = f.Fact
+		}
+		recs[i].Sources = sources
+		if len(sources) > 0 {
+			recs[i].Hits = len(sources)
+		} else if recs[i].Hits < 1 {
+			recs[i].Hits = 1
+		}
 		merged = true
 		break
 	}
@@ -276,18 +323,34 @@ func (s *FactStore) Upsert(f Fact) error {
 		if err != nil {
 			return err
 		}
+		var sources []string
+		hits := 1
+		if f.Source != "" {
+			sources = []string{f.Source}
+		}
 		recs = append(recs, factRecord{
 			ID:        id,
 			Caller:    f.Caller,
 			Fact:      f.Fact,
 			Source:    f.Source,
-			CreatedAt: now,
-			UpdatedAt: now,
-			Hits:      1,
+			Sources:   sources,
+			CreatedAt: stmtAt,
+			UpdatedAt: stmtAt,
+			Hits:      hits,
 		})
 	}
 	recs = evictFactsLocked(recs, f.Caller, s.limit)
 	return s.writeLocked(recs)
+}
+
+// containsSource reports whether id is already a recorded source.
+func containsSource(sources []string, id string) bool {
+	for _, s := range sources {
+		if s == id {
+			return true
+		}
+	}
+	return false
 }
 
 // evictFactsLocked removes the oldest facts for caller until at
@@ -350,7 +413,9 @@ func (s *FactStore) List(caller string) ([]Fact, error) {
 }
 
 // Search returns the caller's facts whose text contains query as a
-// case-insensitive substring, ranked by Hits then recency. An empty
+// case-insensitive substring, ranked by Hits (distinct statements)
+// then latest statement time, so a fresher fact outranks a stale
+// one with the same statement count. An empty
 // query is rejected (returning everything would leak the store's
 // size and contents to a fishing caller, same rule as memory_search).
 func (s *FactStore) Search(caller, query string) ([]Fact, error) {
@@ -381,7 +446,13 @@ func (s *FactStore) Search(caller, query string) ([]Fact, error) {
 		if out[i].Hits != out[j].Hits {
 			return out[i].Hits > out[j].Hits
 		}
-		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].UpdatedAt.After(out[j].UpdatedAt)
+		}
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].Fact < out[j].Fact
 	})
 	return out, nil
 }

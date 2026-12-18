@@ -9,6 +9,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -388,5 +389,152 @@ func TestMemoryStoreCallersReturnsUniqueSortedCallers(t *testing.T) {
 	callers, _ := mem.Callers()
 	if len(callers) != 3 || callers[0] != "a" || callers[1] != "m" || callers[2] != "z" {
 		t.Errorf("Callers = %v, want [a m z]", callers)
+	}
+}
+
+// --- Hits semantics: statements, not passes --------------------------------
+
+// TestConsolidatorHitsCountStatementsNotPasses: Hits counts the
+// distinct memory entries (statements) that state a fact, not the
+// number of consolidation passes that saw it. Two entries stating
+// the same fact give Hits=2 after one pass, and re-running the pass
+// over the same entries changes neither Hits nor UpdatedAt.
+func TestConsolidatorHitsCountStatementsNotPasses(t *testing.T) {
+	dataDir := t.TempDir()
+	mem := NewMemoryStore(filepath.Join(dataDir, "mcp", "memory.jsonl"))
+	factsPath := filepath.Join(dataDir, "mcp", "memory-facts.jsonl")
+	if _, err := mem.Add("c1", "My backend is Go."); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem.Add("c1", "my backend is go."); err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewConsolidator(mem, factsPath, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.RunOnce(context.Background(), "c1"); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := c.Facts("c1", "backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(facts) != 1 {
+		t.Fatalf("facts = %v, want exactly 1 merged fact", facts)
+	}
+	if facts[0].Hits != 2 {
+		t.Errorf("Hits after 1 pass over 2 statements = %d, want 2", facts[0].Hits)
+	}
+	updated := facts[0].UpdatedAt
+	// Re-pass over the identical entries: no new statement, so Hits
+	// and UpdatedAt must not move.
+	for i := 0; i < 2; i++ {
+		if err := c.RunOnce(context.Background(), "c1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	facts, err = c.Facts("c1", "backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(facts) != 1 || facts[0].Hits != 2 {
+		t.Errorf("Hits after re-passes = %v, want 1 fact with Hits=2", facts)
+	}
+	if !facts[0].UpdatedAt.Equal(updated) {
+		t.Errorf("UpdatedAt moved on re-pass: %v -> %v (a re-pass is not a new statement)", updated, facts[0].UpdatedAt)
+	}
+}
+
+// TestFactStoreUpsertSameSourceIsIdempotent: upserting the same
+// source entry twice is one statement, not two.
+func TestFactStoreUpsertSameSourceIsIdempotent(t *testing.T) {
+	fs, _ := OpenFactStoreWithLimit(filepath.Join(t.TempDir(), "facts.jsonl"), 1000)
+	stmtAt := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 3; i++ {
+		if err := fs.Upsert(Fact{Caller: "c1", Fact: "My backend is Go", Source: "mem-1", UpdatedAt: stmtAt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := fs.List("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("List = %v, want 1 fact", list)
+	}
+	if list[0].Hits != 1 {
+		t.Errorf("Hits = %d, want 1 (one source statement, upserted 3 times)", list[0].Hits)
+	}
+	if !list[0].UpdatedAt.Equal(stmtAt) {
+		t.Errorf("UpdatedAt = %v, want statement time %v", list[0].UpdatedAt, stmtAt)
+	}
+}
+
+// TestFactSearchFreshStatementOutranksStaleAfterRepasses: a stale
+// fact re-consolidated many times must not outrank a fresher fact
+// with the same statement count. Ranking is Hits (statements), then
+// the latest statement time.
+func TestFactSearchFreshStatementOutranksStaleAfterRepasses(t *testing.T) {
+	fs, _ := OpenFactStoreWithLimit(filepath.Join(t.TempDir(), "facts.jsonl"), 1000)
+	old := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	fresh := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	// Stale fact: one statement, upserted by three passes.
+	for i := 0; i < 3; i++ {
+		if err := fs.Upsert(Fact{Caller: "c1", Fact: "I use Go for the backend", Source: "mem-old", UpdatedAt: old}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Fresh fact: one statement, stated later.
+	if err := fs.Upsert(Fact{Caller: "c1", Fact: "I use Rust for the CLI", Source: "mem-new", UpdatedAt: fresh}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := fs.Search("c1", "use")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 {
+		t.Fatalf("Search = %v, want 2 facts", res)
+	}
+	if res[0].Fact != "I use Rust for the CLI" {
+		t.Errorf("Search order = [%q, %q], want fresh Rust first (stale Go Hits=%d must not outrank it)", res[0].Fact, res[1].Fact, res[1].Hits)
+	}
+	if res[1].Hits != 1 {
+		t.Errorf("stale fact Hits = %d, want 1", res[1].Hits)
+	}
+}
+
+// TestFactStoreLegacyHitsRecomputedFromSources: a facts file written
+// by the pass-counting code (Hits inflated, no source list) is
+// corrected on the next upserts: the recorded Source seeds the
+// source set, so Hits becomes the distinct-statement count.
+func TestFactStoreLegacyHitsRecomputedFromSources(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "facts.jsonl")
+	legacy := `{"id":"abc","caller":"c1","fact":"My backend is Go","source":"mem-1","created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z","hits":3}` + "\n"
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs, _ := OpenFactStoreWithLimit(path, 1000)
+	stmtAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if err := fs.Upsert(Fact{Caller: "c1", Fact: "My backend is Go", Source: "mem-1", UpdatedAt: stmtAt}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := fs.List("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Hits != 1 {
+		t.Errorf("after same-source upsert List = %v, want 1 fact with Hits=1 (legacy pass-count 3 corrected)", list)
+	}
+	if err := fs.Upsert(Fact{Caller: "c1", Fact: "My backend is Go", Source: "mem-2", UpdatedAt: stmtAt.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	list, err = fs.List("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Hits != 2 {
+		t.Errorf("after second statement List = %v, want Hits=2", list)
 	}
 }
