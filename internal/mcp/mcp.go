@@ -494,38 +494,6 @@ type Server struct {
 	game      *GameStore
 	corpus    *CorpusIndex
 	proxypool *ProxyPool
-	// compressionTier is the operator-configured compression tier.
-	// Stored as a pointer to a shared state struct so the shallow
-	// per-call server copy made by withIdentity shares the same
-	// live value across calls. Nil means no tier is configured.
-	compressionTier *compressionTierState
-}
-
-// compressionTierState holds the live compression tier configuration
-// shared across all per-call server copies made by withIdentity.
-type compressionTierState struct {
-	mu   sync.Mutex
-	tier *string
-}
-
-// MCPCompressionTier returns the configured compression tier, or nil.
-func (s *Server) MCPCompressionTier() *string {
-	if s.compressionTier == nil {
-		return nil
-	}
-	s.compressionTier.mu.Lock()
-	defer s.compressionTier.mu.Unlock()
-	return s.compressionTier.tier
-}
-
-// MCPSetCompressionTier sets the configured compression tier.
-func (s *Server) MCPSetCompressionTier(tier string) {
-	if s.compressionTier == nil {
-		s.compressionTier = &compressionTierState{}
-	}
-	s.compressionTier.mu.Lock()
-	s.compressionTier.tier = &tier
-	s.compressionTier.mu.Unlock()
 }
 
 // New builds a Server backed by src. version is reported in
@@ -539,7 +507,7 @@ func New(src Source, version string) *Server {
 	if src == nil {
 		panic("mcp: nil Source — the MCP server must be backed by live router state")
 	}
-	return &Server{src: src, version: version, identity: Anonymous(), compressionTier: &compressionTierState{}}
+	return &Server{src: src, version: version, identity: Anonymous()}
 }
 
 // WithGuardrail wires a guardrail store into the server and returns

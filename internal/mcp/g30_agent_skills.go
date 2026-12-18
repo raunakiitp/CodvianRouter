@@ -68,12 +68,6 @@ func (s *AgentSkillStore) loadLocked() error {
 	return nil
 }
 
-func (s *AgentSkillStore) load() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.loadLocked()
-}
-
 // saveLocked persists the skills. Caller must hold s.mu.
 func (s *AgentSkillStore) saveLocked() error {
 	if s.path == "" {
@@ -95,12 +89,6 @@ func (s *AgentSkillStore) saveLocked() error {
 		return fmt.Errorf("agent-skills: writing store: %w", wErr)
 	}
 	return nil
-}
-
-func (s *AgentSkillStore) save() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.saveLocked()
 }
 
 // Register adds or replaces a skill in the index and persists it.

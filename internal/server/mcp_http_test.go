@@ -2537,6 +2537,19 @@ func TestMCPHTTPSSEEchoesRequestMeta(t *testing.T) {
 func newB9TestServer(t *testing.T) (*Server, string, string) {
 	t.Helper()
 	cfg := config.DefaultConfig(t.TempDir())
+	// A compression tier endpoint must be configured for
+	// compression_configure to have somewhere to point the live tier
+	// client (serverMCPSource.SetCompressionTier refuses with "no tier
+	// endpoint configured" otherwise). Nothing dials this URL in these
+	// tests: the configure path only builds the client.
+	cfg.Compression = &config.CompressionConfig{
+		Tier: &config.CompressionTierConfig{
+			SLMURL:           "http://127.0.0.1:1/tier",
+			TargetRatio:      0.40,
+			MinMessageTokens: 12,
+			TimeoutMS:        1000,
+		},
+	}
 	// Issue an admin key for enabling the transport and a read key for calls.
 	_, rawAdmin := issueScopedKey(t, cfg, "b9-admin", []string{"chat", "admin", "mcp:connect"})
 	_, rawRead := issueScopedKey(t, cfg, "b9", []string{
@@ -2732,7 +2745,11 @@ func TestB9CompressionConfigureE2E(t *testing.T) {
 		t.Fatalf("compression_configure = %v, want tier_configured=true tier_name=lossless", sc)
 	}
 
-	// Tiers: the configured tier is reported as configured.
+	// Tiers: the live read-back reports the operator tier under
+	// its real name, marked configured, and operator_default
+	// carries the same state (compression_tiers reads it from
+	// the Source's tier-state getter, so this is the state the
+	// configure call actually applied — not an echo).
 	sc = b9MCPCall(t, srv, key, sessionID, 2, "compression_tiers", "{}")
 	tiers, _ := sc["tiers"].([]any)
 	found := false
@@ -2743,7 +2760,10 @@ func TestB9CompressionConfigureE2E(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("compression_tiers does not report the configured lossless tier: %v", sc)
+		t.Fatalf("compression_tiers does not report the configured lossless tier after compression_configure: %v", sc)
+	}
+	if od, _ := sc["operator_default"].(map[string]any); od["tier_name"] != "lossless" {
+		t.Fatalf("compression_tiers operator_default = %v, want tier_name=lossless", od)
 	}
 
 	// Status: live compression analytics from the marker store.

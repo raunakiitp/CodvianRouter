@@ -10,11 +10,8 @@ import (
 	"time"
 )
 
-// g30Radar returns nil (radar reads directly off the Server's Source,
-// which always exists on a wired server).
-func g30Radar(s *Server) {
-	// Radar always works off the live Source; no optional engine needed.
-}
+// Radar reads directly off the Server's Source, which always
+// exists on a wired server; no optional engine is needed.
 
 func toolRadarStatus(s *Server, args map[string]any) (map[string]any, string) {
 	status := s.src.Status()

@@ -2875,6 +2875,35 @@ func (x *serverMCPSource) PluginDisable(name string) error {
 	return x.srv.plugins.Disable(name)
 }
 
+// SetCompressionTier applies the named operator compression tier
+// to the live server (see (*Server).ConfigureCompressionTier): the
+// name selects the default pipeline for requests carrying no
+// compression signal of their own, "ultra" arms the SLM/LLM
+// refine tier from the config file's endpoints, and "off" clears
+// the default and disarms the refine tier.
+func (x *serverMCPSource) SetCompressionTier(tier string) error {
+	_, err := x.srv.ConfigureCompressionTier(tier)
+	return err
+}
+
+// CompressionTierState reports the operator compression-tier
+// state in force: the configured tier name, the default mode it
+// applies, and whether the refine tier is armed.
+func (x *serverMCPSource) CompressionTierState() mcp.CompressionTierState {
+	st := x.srv.CompressionOperatorState()
+	return mcp.CompressionTierState{
+		TierName:     st.TierName,
+		DefaultMode:  st.DefaultMode,
+		RefineActive: st.RefineActive,
+	}
+}
+
+// CompressionTier returns the configured *compress.TierClient, or nil
+// when none has been wired.
+func (x *serverMCPSource) CompressionTier() *compress.TierClient {
+	return x.srv.compressionTierClient()
+}
+
 // MCPCCRStore returns this process's lazy CCR marker store (nil when
 // there is no data dir or the open failed — the stdio transport has
 // none at all).
