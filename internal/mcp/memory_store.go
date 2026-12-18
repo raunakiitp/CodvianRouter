@@ -471,6 +471,55 @@ func (s *MemoryStore) Search(caller, query string) ([]MemoryEntry, error) {
 	return out, nil
 }
 
+// All returns every entry stored under caller in file (insertion)
+// order. The consolidator uses it to promote a caller's whole
+// history; Search remains the query path. An empty caller is an
+// error, same rule as Add/Search/Clear.
+func (s *MemoryStore) All(caller string) ([]MemoryEntry, error) {
+	if strings.TrimSpace(caller) == "" {
+		return nil, fmt.Errorf("%w: memory_all requires a caller id", ErrInvalidInput)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	records, err := s.readRecordsLocked()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MemoryEntry, 0, len(records))
+	for _, rec := range records {
+		if rec.Caller != caller {
+			continue
+		}
+		out = append(out, MemoryEntry{ID: rec.ID, Text: rec.Text, CreatedAt: rec.CreatedAt})
+	}
+	return out, nil
+}
+
+// Callers returns the sorted, de-duplicated set of callers with at
+// least one entry in the store. The periodic consolidation pass
+// uses it to sweep every caller without guessing namespaces. The
+// list is a snapshot under the store mutex.
+func (s *MemoryStore) Callers() ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	records, err := s.readRecordsLocked()
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]struct{}, len(records))
+	for _, rec := range records {
+		if rec.Caller != "" {
+			set[rec.Caller] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(set))
+	for caller := range set {
+		out = append(out, caller)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // Clear deletes every entry stored under caller and returns how
 // many were removed. Other callers' entries are kept: the file is
 // rewritten (temp + rename) with only their lines. A caller with

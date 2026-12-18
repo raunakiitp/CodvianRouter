@@ -486,6 +486,16 @@ type Server struct {
 	// stdio loop and stops it when the loop returns (see
 	// WithHeartbeatPath).
 	heartbeatPath string
+	// consolidator is the M13 memory-consolidation engine, wired by
+	// the transport that owns the memory store (see
+	// WithMemoryConsolidator). Nil means consolidation is not wired
+	// in this process: memory_add still stores raw memory, and
+	// memory_search facts_only=true answers an honest "not wired"
+	// error rather than an empty fact list. Production HTTP and
+	// stdio transports wire it from cfg.DataDir; tests that do not
+	// exercise consolidation leave it nil and keep the exact
+	// pre-M13 tool behaviour.
+	consolidator *Consolidator
 	// G30 engines, wired by the transport that owns them (see
 	// g30_register.go). A nil engine means this process genuinely
 	// has none: the family's tools answer with an honest "not
@@ -577,6 +587,20 @@ func (s *Server) withIdentity(id ClientIdentity) *Server {
 	cp := *s
 	cp.identity = copyIdentity(id)
 	return &cp
+}
+
+// WithMemoryConsolidator wires the M13 consolidation engine into
+// the server and returns it, for chaining. The engine owns the
+// per-caller memory store and the durable facts file; the server
+// only calls Request from the memory_add tool path and Facts from
+// memory_search facts_only=true. Production transports build the
+// engine with NewConsolidator(mcp.NewMemoryStore(<data>/mcp/memory.jsonl),
+// <data>/mcp/memory-facts.jsonl, interval) and start it before
+// serving. Nil (the default) leaves the pre-M13 behaviour exactly:
+// no automatic consolidation and no facts_only recall.
+func (s *Server) WithMemoryConsolidator(c *Consolidator) *Server {
+	s.consolidator = c
+	return s
 }
 
 // WithAuditLog wires an append-only audit log into the server and
