@@ -5712,14 +5712,6 @@ func responsesSessionTokenCap(cfg *config.Config) int {
 	return cfg.Responses.SessionTokenCap
 }
 
-// webhookDispatcher builds the outbound webhook dispatcher from
-// the config file (M5.9). Nil when no webhooks are configured —
-// the server treats a nil dispatcher as "no delivery", and
-// schedule blocks are still refused the same way.
-func webhookDispatcher(cfg *config.Config) *webhooks.Dispatcher {
-	return webhookDispatcherWithClient(cfg, nil)
-}
-
 // webhookDispatcherWithClient builds the live outbound dispatcher from
 // cfg. A nil client is the production SSRF-safe egress client; a non-nil
 // client is the e2e test seam (loopback captures). The queue and vault
