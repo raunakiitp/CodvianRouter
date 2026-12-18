@@ -855,6 +855,37 @@ func responsesUsage(u provider.Usage) *responseUsage {
 	return out
 }
 
+// responsesToolItemType maps a provider tool-call type to the
+// Responses output-item type: function tools are "function_call"
+// items; any other (custom) tool keeps its own type name, and its
+// payload rides the item's Input field instead of Arguments.
+func responsesToolItemType(tcType string) string {
+	if tcType == "" || tcType == "function" || tcType == "function_call" {
+		return "function_call"
+	}
+	return tcType
+}
+
+// responsesToolCallItem builds the output item for one completed
+// provider tool call, preserving custom tool types: the payload
+// goes to Arguments for function_call items and to Input for
+// custom tool items.
+func responsesToolCallItem(tc provider.ToolCall, status string) responseOutputItem {
+	item := responseOutputItem{
+		Type:   responsesToolItemType(tc.Type),
+		ID:     newFunctionCallID(),
+		Status: status,
+		CallID: tc.ID,
+		Name:   tc.Function.Name,
+	}
+	if item.Type == "function_call" {
+		item.Arguments = tc.Function.Arguments
+	} else {
+		item.Input = tc.Function.Arguments
+	}
+	return item
+}
+
 // newFunctionCallID mints an output-item id for a function_call
 // item: "fc_" + 24 hex chars.
 func newFunctionCallID() string {
@@ -888,14 +919,7 @@ func buildResponsesObject(id, msgID string, req responsesRequest, resp *provider
 	output := []responseOutputItem{msgItem}
 	assistant := provider.Message{Role: "assistant", Content: resp.Content}
 	for _, tc := range resp.ToolCalls {
-		output = append(output, responseOutputItem{
-			Type:      "function_call",
-			ID:        newFunctionCallID(),
-			Status:    status,
-			CallID:    tc.ID,
-			Name:      tc.Function.Name,
-			Arguments: tc.Function.Arguments,
-		})
+		output = append(output, responsesToolCallItem(tc, status))
 		assistant.ToolCalls = append(assistant.ToolCalls, tc)
 	}
 	var prev *string
@@ -1647,6 +1671,28 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		}
 		return writeSSENow("event: " + eventType + "\ndata: " + string(b) + "\n\n")
 	}
+	// writeErrorEvent ends a committed stream with the terminal
+	// error frame: a sequenced "error" event (every streamed event
+	// carries sequence_number, the terminal one included), then
+	// [DONE]. The error detail rides both the spec fields
+	// (code/message/param) and the nested "error" object existing
+	// clients parse. All committed-stream terminal failures —
+	// engine error, guardrail cut, panic — go through here; none
+	// writes a raw unsequenced error body.
+	writeErrorEvent := func(detail errorDetail) {
+		code := any(detail.Type)
+		if detail.Code != 0 {
+			code = detail.Code
+		}
+		_ = writeEventNow("error", map[string]any{
+			"type":    "error",
+			"code":    code,
+			"message": detail.Message,
+			"param":   nil,
+			"error":   detail,
+		})
+		_ = writeSSENow("data: [DONE]\n\n")
+	}
 	// Panic isolation: a panic in the server's own stream code
 	// ends the stream with a terminal error frame, never kills
 	// the gateway. The in-progress record is marked failed below
@@ -1659,9 +1705,7 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 				s.writePanicFailure(w)
 				return
 			}
-			payload, _ := json.Marshal(errorBody{Error: errorDetail{Message: "gateway internal error", Type: "server_error"}})
-			_ = writeSSENow("data: " + string(payload) + "\n\n")
-			_ = writeSSENow("data: [DONE]\n\n")
+			writeErrorEvent(errorDetail{Message: "gateway internal error", Type: "server_error"})
 		}
 	}()
 
@@ -1930,9 +1974,7 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		if sent.Len() == 0 && !headersSent {
 			writePolicyRefusal(w, kind, "response")
 		} else {
-			payload, _ := json.Marshal(errorBody{Error: errorDetail{Message: "guardrail blocked stream: " + kind, Type: "policy_refusal", Code: guardrails.PolicyRefusalCode, Reason: kind}})
-			_ = writeSSENow("data: " + string(payload) + "\n\n")
-			_ = writeSSENow("data: [DONE]\n\n")
+			writeErrorEvent(errorDetail{Message: "guardrail blocked stream: " + kind, Type: "policy_refusal", Code: guardrails.PolicyRefusalCode, Reason: kind})
 		}
 		s.recordTelemetry(ctx, s.responseMeta(ctx, chat, resp, start), http.StatusForbidden)
 		return errResponseGuardrailBlocked
@@ -1960,9 +2002,7 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		finishFailed(full.String(), toolCalls)
 		errDetail := s.streamErrorDetail()
 		s.logger.Printf("responses stream failed after %d bytes sent: deployment=%s %v", sent.Len(), errDetail.Deployment, logSafeError(err))
-		payload, _ := json.Marshal(errorBody{Error: errDetail})
-		_ = writeSSENow("data: " + string(payload) + "\n\n")
-		_ = writeSSENow("data: [DONE]\n\n")
+		writeErrorEvent(errDetail)
 		// Committed-error stream: no trailer (A8 rule) — record
 		// it server-side with the engine-error status.
 		s.recordTelemetry(ctx, s.responseMeta(ctx, chat, resp, start), s.statusForEngineError(err))
@@ -2009,6 +2049,74 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 			return err
 		}
 	}
+	// Merge the final response's tool calls into the tracked
+	// items. Chunk deltas carried fragments, but a tool call can
+	// also arrive only in the completed response (no chunk ever
+	// named it); without this merge such a call would vanish from
+	// the completed object and the transcript. A final call that
+	// matches a streamed item (by call id, else by tool index)
+	// completes it with the authoritative payload; an unmatched
+	// call is synthesized as a new item with its added + delta
+	// events, so the closing done events below cover it too.
+	for i, tc := range resp.ToolCalls {
+		var toolItem *streamOutputItem
+		for _, it := range items {
+			if it.isReasoning || it.item.Type == "message" {
+				continue
+			}
+			if tc.ID != "" && it.item.CallID == tc.ID {
+				toolItem = it
+				break
+			}
+		}
+		if toolItem == nil {
+			for _, it := range items {
+				if !it.isReasoning && it.item.Type != "message" && it.toolIdx == i {
+					toolItem = it
+					break
+				}
+			}
+		}
+		if toolItem == nil {
+			item := responsesToolCallItem(tc, "in_progress")
+			toolItem = &streamOutputItem{item: &item, outputIdx: len(items), toolIdx: i}
+			items = append(items, toolItem)
+			if err := writeEvent("response.output_item.added", map[string]any{
+				"type": "response.output_item.added", "output_index": toolItem.outputIdx,
+				"item": toolItem.item,
+			}); err != nil {
+				return err
+			}
+			if tc.Function.Arguments != "" {
+				deltaEvent := "response.function_call_arguments.delta"
+				if item.Type != "function_call" {
+					deltaEvent = "response.custom_tool_call_input.delta"
+				}
+				if err := writeEvent(deltaEvent, map[string]any{
+					"type":         deltaEvent,
+					"item_id":      item.ID,
+					"output_index": toolItem.outputIdx,
+					"delta":        tc.Function.Arguments,
+				}); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if tc.ID != "" {
+			toolItem.item.CallID = tc.ID
+		}
+		if tc.Function.Name != "" {
+			toolItem.item.Name = tc.Function.Name
+		}
+		if tc.Function.Arguments != "" {
+			if toolItem.item.Type == "function_call" {
+				toolItem.item.Arguments = tc.Function.Arguments
+			} else {
+				toolItem.item.Input = tc.Function.Arguments
+			}
+		}
+	}
 	// Stream redaction (M1.7): emit the redactor's withheld
 	// tail — an unclosed PEM block as one placeholder — as a
 	// final text delta before output_text.done, so no secret
@@ -2033,11 +2141,16 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		full.WriteString(tail)
 		sent.WriteString(tail)
 	}
+	// The streamed terminal status derives from the finish
+	// reason exactly as the non-streamed object does: a stream
+	// cut short (length, content_filter, ...) closes incomplete
+	// with its incomplete details, never hardcoded completed.
+	status, incomplete := responsesStatus(resp.FinishReason)
 	// Close reasoning items: summary done, then item done.
 	for _, it := range items {
 		if it.isReasoning {
 			it.item.Summary = []responseOutputSummary{{Type: "summary_text", Text: reasoningText.String()}}
-			it.item.Status = "completed"
+			it.item.Status = status
 			if err := writeEvent("response.reasoning_summary_text.done", map[string]any{
 				"type":          "response.reasoning_summary_text.done",
 				"item_id":       it.item.ID,
@@ -2066,7 +2179,7 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 	output := make([]responseOutputItem, len(items))
 	for i, it := range items {
 		// Finalize status.
-		it.item.Status = "completed"
+		it.item.Status = status
 		// For message item, set content from streamed text.
 		if it.item.Type == "message" {
 			if full.String() != "" {
@@ -2131,10 +2244,22 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 	assistant := provider.Message{Role: "assistant", Content: full.String()}
 	for _, it := range items {
 		if it.item.Type != "message" && it.item.Type != "reasoning" {
+			// The transcript payload is Arguments for a
+			// function_call item and Input for a custom tool
+			// item (whose Arguments is cleared above); copying
+			// Arguments unconditionally lost every custom
+			// tool call's payload from the stored transcript.
+			args := it.item.Arguments
+			tcType := it.item.Type
+			if it.item.Type == "function_call" {
+				tcType = "function"
+			} else {
+				args = it.item.Input
+			}
 			assistant.ToolCalls = append(assistant.ToolCalls, provider.ToolCall{
 				ID:       it.item.CallID,
-				Type:     it.item.Type,
-				Function: provider.ToolCallFunction{Name: it.item.Name, Arguments: it.item.Arguments},
+				Type:     tcType,
+				Function: provider.ToolCallFunction{Name: it.item.Name, Arguments: args},
 			})
 		}
 	}
@@ -2142,18 +2267,23 @@ func (s *Server) handleResponsesStream(w http.ResponseWriter, ctx context.Contex
 		ID:                 id,
 		Object:             "response",
 		CreatedAt:          time.Now().Unix(),
-		Status:             "completed",
+		Status:             status,
 		Model:              model,
 		Output:             output,
 		Usage:              responsesUsage(resp.Usage),
 		PreviousResponseID: nil,
 		Metadata:           req.Metadata,
+		IncompleteDetails:  incomplete,
 	}
 	if req.PreviousResponseID != "" {
 		obj.PreviousResponseID = &req.PreviousResponseID
 	}
-	if err := writeEventNow("response.completed", map[string]any{
-		"type": "response.completed", "response": obj,
+	terminalEvent := "response.completed"
+	if status == responses.StatusIncomplete {
+		terminalEvent = "response.incomplete"
+	}
+	if err := writeEventNow(terminalEvent, map[string]any{
+		"type": terminalEvent, "response": obj,
 	}); err != nil {
 		return err
 	}
