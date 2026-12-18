@@ -278,6 +278,15 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
+
+	// Packages-with-tests count: the "**N packages with tests**" figure is
+	// pinned to the real number of packages carrying _test.go files, so it
+	// binds in both directions and cannot rot.
+	readmePkgsTests := readmePackagesWithTestsCount(text)
+	wantPkgsTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmePkgsTests != wantPkgsTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with tests", readmePkgsTests, wantPkgsTests)
+	}
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
@@ -345,6 +354,44 @@ func readmePackageCount(text string) int {
 		return -1
 	}
 	n, err := strconv.Atoi(strings.ReplaceAll(text[end+2:start], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests returns how many packages in the tree carry at
+// least one _test.go file (internal or external test package).
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f", "{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// readmePackagesWithTestsCount parses the "**N packages with tests**"
+// figure from the README, or -1 when it is not stated in that shape.
+func readmePackagesWithTestsCount(text string) int {
+	marker := " packages with tests**"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := strings.LastIndex(text[:idx], "**")
+	if start < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
 	if err != nil {
 		return -1
 	}
