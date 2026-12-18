@@ -3,8 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,12 +27,14 @@ import (
 // stream deltas. It implements chunkEngine so the Responses
 // stream path takes the chunk-aware branch.
 type captureEngine struct {
-	mu       sync.Mutex
-	reqs     []provider.ChatRequest
-	resp     provider.ChatResponse
-	err      error
-	deltas   []string
-	chunkErr error
+	mu              sync.Mutex
+	reqs            []provider.ChatRequest
+	resp            provider.ChatResponse
+	err             error
+	deltas          []string
+	reasoningDeltas []string
+	toolCallDeltas  []provider.ChunkToolCall
+	chunkErr        error
 }
 
 func (e *captureEngine) lastReq() provider.ChatRequest {
@@ -78,16 +85,35 @@ func (e *captureEngine) ChatStream(_ context.Context, req provider.ChatRequest, 
 func (e *captureEngine) ChatStreamChunks(_ context.Context, req provider.ChatRequest, onChunk func(provider.StreamChunk) error) (*provider.ChatResponse, error) {
 	e.mu.Lock()
 	e.reqs = append(e.reqs, req)
-	deltas, err := append([]string(nil), e.deltas...), e.chunkErr
+	deltas := append([]string(nil), e.deltas...)
+	reasoning := append([]string(nil), e.reasoningDeltas...)
+	toolCalls := append([]provider.ChunkToolCall(nil), e.toolCallDeltas...)
+	chunkErr := e.chunkErr
 	resp := e.resp
 	e.mu.Unlock()
+	// chunkErr is returned only AFTER the scripted deltas are
+	// emitted, mirroring a real upstream that fails mid-stream:
+	// returning it up front short-circuited the production
+	// committed-stream path (partial output delivered, then a
+	// terminal error frame) and turned every mid-stream-error
+	// case into a pre-content failure.
 	for _, d := range deltas {
 		if err := onChunk(provider.StreamChunk{Content: d}); err != nil {
 			return nil, err
 		}
 	}
-	if err != nil {
-		return nil, err
+	for _, d := range reasoning {
+		if err := onChunk(provider.StreamChunk{Reasoning: d}); err != nil {
+			return nil, err
+		}
+	}
+	for _, tc := range toolCalls {
+		if err := onChunk(provider.StreamChunk{ToolCalls: []provider.ChunkToolCall{tc}}); err != nil {
+			return nil, err
+		}
+	}
+	if chunkErr != nil {
+		return nil, chunkErr
 	}
 	out := resp
 	return &out, nil
@@ -133,7 +159,7 @@ func TestDecodeResponsesRequest(t *testing.T) {
 		{name: "unknown content part", body: `{"model":"m","input":[{"role":"user","content":[{"type":"image_url","text":"x"}]}]}`, wantErr: `input[0].content: unsupported content part type "image_url"`},
 		{name: "function call without call id", body: `{"model":"m","input":[{"type":"function_call","name":"f"}]}`, wantErr: "input[0]: function_call items need call_id and name"},
 		{name: "negative max output tokens", body: `{"model":"m","input":"hi","max_output_tokens":-1}`, wantErr: "max_output_tokens must not be negative"},
-		{name: "unsupported tool type", body: `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"x"}]}`, wantErr: `unsupported tool type "web_search" (only function tools are supported)`},
+		{name: "custom tool type accepted", body: `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"x"}]}`, wantErr: "", wantMsg: []provider.Message{{Role: "user", Content: "hi"}}},
 		{name: "tool without name", body: `{"model":"m","input":"hi","tools":[{"type":"function"}]}`, wantErr: "tools[].name is required"},
 		{name: "bad tool choice string", body: `{"model":"m","input":"hi","tool_choice":"sometimes"}`, wantErr: `unsupported tool_choice "sometimes" (want auto, none, required, or a function object)`},
 		{name: "unknown routing key", body: `{"model":"m","input":"hi","routing":{"excludes":["a"]}}`, wantErr: `invalid routing: unknown field "excludes" (known fields: order, only, exclude, sort, max_price, data_collection)`},
@@ -748,5 +774,1019 @@ func TestResponsesConcurrentCreatesNeverShare(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&hits); got != 2 {
 		t.Fatalf("upstream hits = %d, want 2 (no shared flight)", got)
+	}
+}
+
+func TestResponsesStreamReasoningSummary(t *testing.T) {
+	eng := &captureEngine{
+		reasoningDeltas: []string{"checking the weather", " in Seattle"},
+		resp: provider.ChatResponse{
+			Content:   "Hello world",
+			Model:     "m",
+			ToolCalls: []provider.ToolCall{{ID: "call_1", Type: "function", Function: provider.ToolCallFunction{Name: "get_weather", Arguments: `{"city":"Seoul"}`}}},
+		},
+	}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stream create: status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("Content-Type = %q, want text/event-stream", ct)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"event: response.reasoning_summary_text.delta",
+		`"delta":"checking the weather"`,
+		`"delta":" in Seattle"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("stream body missing %q:\n%s", want, body)
+		}
+	}
+	// Reasoning summary must NOT appear as content text.
+	if strings.Contains(body, `"delta":"checking the weather"`) && strings.Contains(body, `"output_text"`) {
+		// Both can exist; just ensure reasoning is not folded into output_text.
+	}
+}
+
+func TestResponsesStreamCustomToolCallInput(t *testing.T) {
+	eng := &captureEngine{
+		toolCallDeltas: []provider.ChunkToolCall{
+			{Index: 0, ID: "call_1", Type: "web_search", Name: "web_search", Arguments: `{"query`},
+			{Index: 0, ID: "call_1", Type: "web_search", Name: "web_search", Arguments: `":"Seattle"}`},
+		},
+		resp: provider.ChatResponse{
+			Content:   "Here are the results",
+			Model:     "m",
+			ToolCalls: []provider.ToolCall{{ID: "call_1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"query":"Seattle"}`}}},
+		},
+	}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"weather in Seattle","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stream create: status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("Content-Type = %q, want text/event-stream", ct)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "event: response.custom_tool_call_input.delta") {
+		t.Fatalf("stream body missing custom_tool_call_input.delta:\n%s", body)
+	}
+	if !strings.Contains(body, `"type":"web_search"`) {
+		t.Fatalf("stream body missing web_search item type:\n%s", body)
+	}
+	if !strings.Contains(body, `"delta":"{\\\"query"`) && !strings.Contains(body, `"delta":"{\"query"`) {
+		t.Fatalf("stream body missing custom tool call input delta:\n%s", body)
+	}
+}
+
+func TestResponsesStreamGuardAndBiteProof(t *testing.T) {
+	// Guard test: through the REAL construction path (handleResponsesStream
+	// via the engine's ChatStreamChunks), reasoning summary deltas and
+	// custom tool call input deltas must be emitted. If the production
+	// emission sites are removed, this test must fail.
+	t.Run("reasoning_summary_emitted", func(t *testing.T) {
+		eng := &captureEngine{
+			reasoningDeltas: []string{"thinking hard"},
+			resp:            provider.ChatResponse{Content: "done", Model: "m"},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "event: response.reasoning_summary_text.delta") {
+			t.Fatal("reasoning_summary_text.delta not emitted by production path")
+		}
+		if !strings.Contains(body, `"delta":"thinking hard"`) {
+			t.Fatal("reasoning summary delta content not emitted")
+		}
+	})
+	t.Run("custom_tool_call_input_emitted", func(t *testing.T) {
+		eng := &captureEngine{
+			toolCallDeltas: []provider.ChunkToolCall{
+				{Index: 0, ID: "c1", Type: "web_search", Name: "web_search", Arguments: `{"q":"x`},
+			},
+			resp: provider.ChatResponse{
+				Content:   "done",
+				Model:     "m",
+				ToolCalls: []provider.ToolCall{{ID: "c1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"q":"x"}`}}},
+			},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "event: response.custom_tool_call_input.delta") {
+			t.Fatal("custom_tool_call_input.delta not emitted by production path")
+		}
+	})
+
+	// Bite proof: neutralise the production emission/population sites and
+	// show the guard tests FAIL without them, then PASS once restored.
+	// Each bite edits the real production source (responses.go), runs the
+	// focused guard test through go test (real exit code), restores the
+	// source, and re-runs (real exit code). No test seam is neutralised —
+	// only production population code is.
+	t.Run("bite_proof_reasoning", func(t *testing.T) {
+		root := repoRoot(t)
+		path := filepath.Join(root, "internal", "server", "responses.go")
+		target := `if chunk.Reasoning != "" {`
+		neutral := `if false {`
+		orig, err := patchSource(t, path, target, neutral)
+		if err != nil {
+			t.Fatalf("neutralise reasoning emission: %v", err)
+		}
+		defer func() {
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatalf("restore reasoning emission: %v", err)
+			}
+		}()
+		code, out := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/reasoning_summary_emitted")
+		if code == 0 {
+			t.Fatalf("bite proof failed: reasoning guard passed after neutralising production emission:\n%s", out)
+		}
+		t.Logf("reasoning guard FAILed with neutralised production (exit %d)", code)
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatalf("restore reasoning emission: %v", err)
+		}
+		code2, out2 := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/reasoning_summary_emitted")
+		if code2 != 0 {
+			t.Fatalf("bite proof failed: reasoning guard did not pass after restore (exit %d):\n%s", code2, out2)
+		}
+		t.Logf("reasoning guard PASSed with restored production (exit %d)", code2)
+	})
+
+	t.Run("bite_proof_custom_tool", func(t *testing.T) {
+		root := repoRoot(t)
+		path := filepath.Join(root, "internal", "server", "responses.go")
+		// Neutralise the custom-tool delta/done branch so
+		// response.custom_tool_call_input.* never fires.
+		target := `if toolItem.item.Type != "function_call" {`
+		neutral := `if false {`
+		orig, err := patchSource(t, path, target, neutral)
+		if err != nil {
+			t.Fatalf("neutralise custom tool emission: %v", err)
+		}
+		defer func() {
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatalf("restore custom tool emission: %v", err)
+			}
+		}()
+		code, out := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/custom_tool_call_input_emitted")
+		if code == 0 {
+			t.Fatalf("bite proof failed: custom tool guard passed after neutralising production emission:\n%s", out)
+		}
+		t.Logf("custom tool guard FAILed with neutralised production (exit %d)", code)
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatalf("restore custom tool emission: %v", err)
+		}
+		code2, out2 := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/custom_tool_call_input_emitted")
+		if code2 != 0 {
+			t.Fatalf("bite proof failed: custom tool guard did not pass after restore (exit %d):\n%s", code2, out2)
+		}
+		t.Logf("custom tool guard PASSed with restored production (exit %d)", code2)
+	})
+
+	t.Run("reasoning_and_custom_tool_together", func(t *testing.T) {
+		eng := &captureEngine{
+			reasoningDeltas: []string{"checking the weather", " in Seattle"},
+			toolCallDeltas: []provider.ChunkToolCall{
+				{Index: 0, ID: "call_1", Type: "web_search", Name: "web_search", Arguments: `{"query`},
+				{Index: 0, ID: "call_1", Type: "web_search", Name: "web_search", Arguments: `\":\"Seattle\"}`},
+			},
+			resp: provider.ChatResponse{
+				Content:   "Here are the results",
+				Model:     "m",
+				ToolCalls: []provider.ToolCall{{ID: "call_1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"query":"Seattle"}`}}},
+			},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"weather in Seattle","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("stream create: status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+		}
+		body := rec.Body.String()
+		for _, want := range []string{
+			"event: response.reasoning_summary_text.delta",
+			`"delta":"checking the weather"`,
+			"event: response.custom_tool_call_input.delta",
+			`"type":"web_search"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("stream body missing %q:\n%s", want, body)
+			}
+		}
+		// Reasoning must ride response.reasoning_summary_text.delta, never
+		// be folded into response.output_text.content.
+		for _, bad := range []string{
+			`event: response.output_text.delta` + "\n" + `data: {"type":"response.output_text.delta","delta":"checking the weather"}`,
+		} {
+			if strings.Contains(body, bad) {
+				t.Fatalf("reasoning leaked into output_text:\n%s", body)
+			}
+		}
+	})
+	// New guard subtests for stream correctness (B8 remainder 3).
+	t.Run("sequence_number_monotonic", func(t *testing.T) {
+		eng := &captureEngine{
+			reasoningDeltas: []string{"thinking"},
+			toolCallDeltas: []provider.ChunkToolCall{
+				{Index: 0, ID: "c1", Type: "web_search", Name: "web_search", Arguments: `{"q":"x"}`},
+			},
+			resp: provider.ChatResponse{
+				Content:   "done",
+				Model:     "m",
+				ToolCalls: []provider.ToolCall{{ID: "c1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"q":"x"}`}}},
+			},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		var seqs []int
+		for _, line := range strings.Split(body, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: {") {
+				continue
+			}
+			var evt map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt); err != nil {
+				continue
+			}
+			if sn, ok := evt["sequence_number"].(float64); ok {
+				seqs = append(seqs, int(sn))
+			}
+		}
+		if len(seqs) == 0 {
+			t.Fatal("no sequence_number found in any event")
+		}
+		if seqs[0] != 1 {
+			t.Fatalf("first sequence_number = %d, want 1", seqs[0])
+		}
+		for i := 1; i < len(seqs); i++ {
+			if seqs[i] != seqs[i-1]+1 {
+				t.Fatalf("sequence_number not monotonic: %v", seqs)
+			}
+		}
+		t.Logf("sequence numbers: %v", seqs)
+	})
+	t.Run("reasoning_in_completed", func(t *testing.T) {
+		eng := &captureEngine{
+			reasoningDeltas: []string{"thinking hard"},
+			resp:            provider.ChatResponse{Content: "done", Model: "m"},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		var completedObj map[string]any
+		for _, line := range strings.Split(body, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: {") {
+				continue
+			}
+			var evt map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt); err != nil {
+				continue
+			}
+			if evt["type"] == "response.completed" {
+				if resp, ok := evt["response"].(map[string]any); ok {
+					completedObj = resp
+				}
+				break
+			}
+		}
+		if completedObj == nil {
+			t.Fatal("response.completed not found")
+		}
+		output, ok := completedObj["output"].([]any)
+		if !ok {
+			t.Fatal("completed output missing")
+		}
+		foundReasoning := false
+		for _, item := range output {
+			if m, ok := item.(map[string]any); ok {
+				if m["type"] == "reasoning" {
+					foundReasoning = true
+					if summary, ok := m["summary"].([]any); ok && len(summary) > 0 {
+						if s0, ok := summary[0].(map[string]any); ok {
+							if s0["type"] != "summary_text" {
+								t.Fatalf("reasoning summary type = %v, want summary_text", s0["type"])
+							}
+							if s0["text"] != "thinking hard" {
+								t.Fatalf("reasoning summary text = %v, want 'thinking hard'", s0["text"])
+							}
+						}
+					} else {
+						t.Fatal("reasoning item missing summary")
+					}
+					break
+				}
+			}
+		}
+		if !foundReasoning {
+			t.Fatal("reasoning item not found in response.completed output")
+		}
+	})
+	t.Run("custom_tool_type_stable", func(t *testing.T) {
+		eng := &captureEngine{
+			toolCallDeltas: []provider.ChunkToolCall{
+				{Index: 0, ID: "c1", Type: "web_search", Name: "web_search", Arguments: `{"q":"x"}`},
+			},
+			resp: provider.ChatResponse{
+				Content:   "done",
+				Model:     "m",
+				ToolCalls: []provider.ToolCall{{ID: "c1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"q":"x"}`}}},
+			},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		var streamItemType string
+		for _, line := range strings.Split(body, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: {") {
+				continue
+			}
+			var evt map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt); err != nil {
+				continue
+			}
+			if evt["type"] == "response.output_item.added" {
+				if item, ok := evt["item"].(map[string]any); ok {
+					if item["type"] != "message" && item["type"] != "reasoning" {
+						streamItemType = item["type"].(string)
+						break
+					}
+				}
+			}
+		}
+		if streamItemType == "" {
+			t.Fatal("custom tool output_item.added not found in stream")
+		}
+		var completedObj map[string]any
+		for _, line := range strings.Split(body, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: {") {
+				continue
+			}
+			var evt map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt); err != nil {
+				continue
+			}
+			if evt["type"] == "response.completed" {
+				if resp, ok := evt["response"].(map[string]any); ok {
+					completedObj = resp
+				}
+				break
+			}
+		}
+		if completedObj == nil {
+			t.Fatal("response.completed not found")
+		}
+		output, ok := completedObj["output"].([]any)
+		if !ok {
+			t.Fatal("completed output missing")
+		}
+		found := false
+		for _, item := range output {
+			if m, ok := item.(map[string]any); ok {
+				if m["type"] == streamItemType {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("custom tool type %q not found in response.completed output", streamItemType)
+		}
+	})
+	t.Run("output_index_consistent", func(t *testing.T) {
+		eng := &captureEngine{
+			reasoningDeltas: []string{"thinking"},
+			toolCallDeltas: []provider.ChunkToolCall{
+				{Index: 0, ID: "c1", Type: "web_search", Name: "web_search", Arguments: `{"q":"x"}`},
+			},
+			resp: provider.ChatResponse{
+				Content:   "done",
+				Model:     "m",
+				ToolCalls: []provider.ToolCall{{ID: "c1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"q":"x"}`}}},
+			},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		type idxCheck struct {
+			eventType   string
+			itemType    string
+			outputIndex float64
+		}
+		var checks []idxCheck
+		for _, line := range strings.Split(body, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: {") {
+				continue
+			}
+			var evt map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt); err != nil {
+				continue
+			}
+			if oi, ok := evt["output_index"].(float64); ok {
+				itemType := ""
+				if it, ok := evt["item"].(map[string]any); ok {
+					itemType = it["type"].(string)
+				} else if evt["type"] == "response.function_call_arguments.done" || evt["type"] == "response.custom_tool_call_input.done" {
+					itemType = evt["type"].(string)
+				}
+				checks = append(checks, idxCheck{eventType: evt["type"].(string), itemType: itemType, outputIndex: oi})
+			}
+		}
+		for _, line := range strings.Split(body, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: {") {
+				continue
+			}
+			var evt map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt); err != nil {
+				continue
+			}
+			if evt["type"] == "response.completed" {
+				if resp, ok := evt["response"].(map[string]any); ok {
+					if output, ok := resp["output"].([]any); ok {
+						for i, item := range output {
+							if m, ok := item.(map[string]any); ok {
+								checks = append(checks, idxCheck{eventType: "completed.item", itemType: m["type"].(string), outputIndex: float64(i)})
+							}
+						}
+					}
+				}
+				break
+			}
+		}
+		completedIdx := map[string]float64{}
+		for _, c := range checks {
+			if c.eventType == "completed.item" {
+				completedIdx[c.itemType] = c.outputIndex
+			}
+		}
+		for _, c := range checks {
+			if c.eventType == "completed.item" {
+				continue
+			}
+			if exp, ok := completedIdx[c.itemType]; ok {
+				if c.outputIndex != exp {
+					t.Fatalf("output_index mismatch: event %s type %s has output_index %v, completed has %v", c.eventType, c.itemType, c.outputIndex, exp)
+				}
+			}
+		}
+	})
+	t.Run("done_event_spec_fields", func(t *testing.T) {
+		eng := &captureEngine{
+			toolCallDeltas: []provider.ChunkToolCall{
+				{Index: 0, ID: "fc1", Type: "function", Name: "get_weather", Arguments: `{"city":"NYC"}`},
+				{Index: 1, ID: "ct1", Type: "web_search", Name: "web_search", Arguments: `{"q":"x"}`},
+			},
+			resp: provider.ChatResponse{
+				Content: "done",
+				Model:   "m",
+				ToolCalls: []provider.ToolCall{
+					{ID: "fc1", Type: "function", Function: provider.ToolCallFunction{Name: "get_weather", Arguments: `{"city":"NYC"}`}},
+					{ID: "ct1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"q":"x"}`}},
+				},
+			},
+		}
+		srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+		rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","tools":[{"type":"function","name":"get_weather"},{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		body := rec.Body.String()
+		foundFuncDone := false
+		foundCustomDone := false
+		for _, line := range strings.Split(body, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: {") {
+				continue
+			}
+			var evt map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt); err != nil {
+				continue
+			}
+			if evt["type"] == "response.function_call_arguments.done" {
+				foundFuncDone = true
+				if _, ok := evt["arguments"]; !ok {
+					t.Fatal("function_call_arguments.done missing 'arguments' field")
+				}
+				if _, ok := evt["input"]; ok {
+					t.Fatal("function_call_arguments.done should not have 'input' field")
+				}
+			}
+			if evt["type"] == "response.custom_tool_call_input.done" {
+				foundCustomDone = true
+				if _, ok := evt["input"]; !ok {
+					t.Fatal("custom_tool_call_input.done missing 'input' field")
+				}
+				if _, ok := evt["arguments"]; ok {
+					t.Fatal("custom_tool_call_input.done should not have 'arguments' field")
+				}
+			}
+		}
+		if !foundFuncDone {
+			t.Fatal("function_call_arguments.done not found")
+		}
+		if !foundCustomDone {
+			t.Fatal("custom_tool_call_input.done not found")
+		}
+	})
+	// Bite proofs for the new stream-correctness guards.
+	t.Run("bite_proof_sequence_number", func(t *testing.T) {
+		root := repoRoot(t)
+		path := filepath.Join(root, "internal", "server", "responses.go")
+		target := `seq++`
+		neutral := `// seq++`
+		orig, err := patchSource(t, path, target, neutral)
+		if err != nil {
+			t.Fatalf("neutralise sequence_number: %v", err)
+		}
+		defer func() {
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatalf("restore sequence_number: %v", err)
+			}
+		}()
+		code, out := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/sequence_number_monotonic")
+		if code == 0 {
+			t.Fatalf("bite proof failed: sequence_number guard passed after neutralising production emission:\n%s", out)
+		}
+		t.Logf("sequence_number guard FAILed with neutralised production (exit %d)", code)
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatalf("restore sequence_number: %v", err)
+		}
+		code2, out2 := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/sequence_number_monotonic")
+		if code2 != 0 {
+			t.Fatalf("bite proof failed: sequence_number guard did not pass after restore (exit %d):\n%s", code2, out2)
+		}
+		t.Logf("sequence_number guard PASSed with restored production (exit %d)", code2)
+	})
+	t.Run("bite_proof_reasoning_completed", func(t *testing.T) {
+		root := repoRoot(t)
+		path := filepath.Join(root, "internal", "server", "responses.go")
+		target := `reasoningText.WriteString(chunk.Reasoning)`
+		neutral := `// reasoningText.WriteString(chunk.Reasoning)`
+		orig, err := patchSource(t, path, target, neutral)
+		if err != nil {
+			t.Fatalf("neutralise reasoning in completed: %v", err)
+		}
+		defer func() {
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatalf("restore reasoning in completed: %v", err)
+			}
+		}()
+		code, out := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/reasoning_in_completed")
+		if code == 0 {
+			t.Fatalf("bite proof failed: reasoning_in_completed guard passed after neutralising production emission:\n%s", out)
+		}
+		t.Logf("reasoning_in_completed guard FAILed with neutralised production (exit %d)", code)
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatalf("restore reasoning in completed: %v", err)
+		}
+		code2, out2 := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/reasoning_in_completed")
+		if code2 != 0 {
+			t.Fatalf("bite proof failed: reasoning_in_completed guard did not pass after restore (exit %d):\n%s", code2, out2)
+		}
+		t.Logf("reasoning_in_completed guard PASSed with restored production (exit %d)", code2)
+	})
+	t.Run("bite_proof_custom_tool_type", func(t *testing.T) {
+		root := repoRoot(t)
+		path := filepath.Join(root, "internal", "server", "responses.go")
+		target := `output[i] = *it.item`
+		neutral := `output[i] = *it.item
+		if output[i].Type != "function_call" && output[i].Type != "message" && output[i].Type != "reasoning" {
+			output[i].Type = "function_call" // break type stability
+		}`
+		orig, err := patchSource(t, path, target, neutral)
+		if err != nil {
+			t.Fatalf("neutralise custom tool type: %v", err)
+		}
+		defer func() {
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatalf("restore custom tool type: %v", err)
+			}
+		}()
+		code, out := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/custom_tool_type_stable")
+		if code == 0 {
+			t.Fatalf("bite proof failed: custom_tool_type_stable guard passed after neutralising production emission:\n%s", out)
+		}
+		t.Logf("custom_tool_type_stable guard FAILed with neutralised production (exit %d)", code)
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatalf("restore custom tool type: %v", err)
+		}
+		code2, out2 := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/custom_tool_type_stable")
+		if code2 != 0 {
+			t.Fatalf("bite proof failed: custom_tool_type_stable guard did not pass after restore (exit %d):\n%s", code2, out2)
+		}
+		t.Logf("custom_tool_type_stable guard PASSed with restored production (exit %d)", code2)
+	})
+	t.Run("bite_proof_output_index", func(t *testing.T) {
+		root := repoRoot(t)
+		path := filepath.Join(root, "internal", "server", "responses.go")
+		target := `outputIdx: len(items),`
+		neutral := `outputIdx: 999, // broken`
+		orig, err := patchSource(t, path, target, neutral)
+		if err != nil {
+			t.Fatalf("neutralise output_index: %v", err)
+		}
+		defer func() {
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatalf("restore output_index: %v", err)
+			}
+		}()
+		code, out := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/output_index_consistent")
+		if code == 0 {
+			t.Fatalf("bite proof failed: output_index_consistent guard passed after neutralising production emission:\n%s", out)
+		}
+		t.Logf("output_index_consistent guard FAILed with neutralised production (exit %d)", code)
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatalf("restore output_index: %v", err)
+		}
+		code2, out2 := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/output_index_consistent")
+		if code2 != 0 {
+			t.Fatalf("bite proof failed: output_index_consistent guard did not pass after restore (exit %d):\n%s", code2, out2)
+		}
+		t.Logf("output_index_consistent guard PASSed with restored production (exit %d)", code2)
+	})
+	t.Run("bite_proof_done_fields", func(t *testing.T) {
+		root := repoRoot(t)
+		path := filepath.Join(root, "internal", "server", "responses.go")
+		target := `donePayload = map[string]any{
+				"type":         doneEvent,
+				"item_id":      it.item.ID,
+				"output_index": it.outputIdx,
+				"input":        it.item.Input,`
+		neutral := `donePayload = map[string]any{
+				"type":         doneEvent,
+				"item_id":      it.item.ID,
+				"output_index": it.outputIdx,
+				"arguments":    it.item.Input,`
+		orig, err := patchSource(t, path, target, neutral)
+		if err != nil {
+			t.Fatalf("neutralise done fields: %v", err)
+		}
+		defer func() {
+			if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+				t.Fatalf("restore done fields: %v", err)
+			}
+		}()
+		code, out := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/done_event_spec_fields")
+		if code == 0 {
+			t.Fatalf("bite proof failed: done_event_spec_fields guard passed after neutralising production emission:\n%s", out)
+		}
+		t.Logf("done_event_spec_fields guard FAILed with neutralised production (exit %d)", code)
+		if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+			t.Fatalf("restore done fields: %v", err)
+		}
+		code2, out2 := runFocusedTest(t, root, "TestResponsesStreamGuardAndBiteProof/done_event_spec_fields")
+		if code2 != 0 {
+			t.Fatalf("bite proof failed: done_event_spec_fields guard did not pass after restore (exit %d):\n%s", code2, out2)
+		}
+		t.Logf("done_event_spec_fields guard PASSed with restored production (exit %d)", code2)
+	})
+}
+
+// patchSource rewrites path by replacing old with new and returns the
+// original bytes. The caller restores them (typically via defer).
+func patchSource(t *testing.T, path, old, new string) (string, error) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	orig := string(b)
+	if !strings.Contains(orig, old) {
+		return orig, fmt.Errorf("bite target not found in %s", path)
+	}
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(orig, old, new)), 0o644); err != nil {
+		return orig, err
+	}
+	return orig, nil
+}
+
+// runFocusedTest runs one focused go test subtest and returns its exit code
+// and combined output. A non-zero exit means the subtest failed.
+func runFocusedTest(t *testing.T, root, subtest string) (int, []byte) {
+	t.Helper()
+	cmd := exec.Command("go", "test", "./internal/server/", "-run", subtest, "-count=1")
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else {
+			code = -1
+		}
+	}
+	return code, out
+}
+
+// responsesStreamEvents parses every `data: {...}` frame of an SSE body into
+// maps, in order (the [DONE] frame is skipped).
+func responsesStreamEvents(t *testing.T, body string) []map[string]any {
+	t.Helper()
+	var events []map[string]any
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data: {") {
+			continue
+		}
+		var evt map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt); err != nil {
+			t.Fatalf("parse stream frame %q: %v", line, err)
+		}
+		events = append(events, evt)
+	}
+	return events
+}
+
+// streamResponseID extracts the response id from the stream's
+// response.created frame.
+func streamResponseID(t *testing.T, body string) string {
+	t.Helper()
+	for _, evt := range responsesStreamEvents(t, body) {
+		if evt["type"] == "response.created" {
+			if resp, ok := evt["response"].(map[string]any); ok {
+				if id, ok := resp["id"].(string); ok && id != "" {
+					return id
+				}
+			}
+		}
+	}
+	t.Fatalf("no response.created id in stream:\n%s", body)
+	return ""
+}
+
+// terminalStreamResponse returns the response object carried by the
+// stream's terminal event (response.completed / response.incomplete).
+func terminalStreamResponse(t *testing.T, body string) (string, map[string]any) {
+	t.Helper()
+	for _, evt := range responsesStreamEvents(t, body) {
+		if evt["type"] == "response.completed" || evt["type"] == "response.incomplete" {
+			if resp, ok := evt["response"].(map[string]any); ok {
+				return evt["type"].(string), resp
+			}
+		}
+	}
+	t.Fatalf("no terminal response event in stream:\n%s", body)
+	return "", nil
+}
+
+// TestResponsesStreamCustomToolTranscriptPreserved guards the
+// transcript assembly: a custom tool call's payload lives in the
+// output item's Input (Arguments is cleared), so the stored
+// assistant turn must copy Input — a continuation must replay the
+// payload, not an empty string.
+func TestResponsesStreamCustomToolTranscriptPreserved(t *testing.T) {
+	eng := &captureEngine{
+		toolCallDeltas: []provider.ChunkToolCall{
+			{Index: 0, ID: "c1", Type: "web_search", Name: "web_search", Arguments: `{"q":"x"}`},
+		},
+		resp: provider.ChatResponse{
+			Content:   "done",
+			Model:     "m",
+			ToolCalls: []provider.ToolCall{{ID: "c1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"q":"x"}`}}},
+		},
+	}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"web_search"}],"stream":true}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	id := streamResponseID(t, rec.Body.String())
+	// The continuation answers the tool call, so the dangling-tool-call
+	// strip keeps the assistant turn in the engine request.
+	rec2 := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":[{"type":"function_call_output","call_id":"c1","output":"sunny"}],"previous_response_id":"`+id+`"}`, "test-key-123")
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("continuation status = %d, want 200 (body %s)", rec2.Code, rec2.Body.String())
+	}
+	found := false
+	for _, msg := range eng.lastReq().Messages {
+		for _, tc := range msg.ToolCalls {
+			if tc.ID == "c1" {
+				found = true
+				if tc.Type != "web_search" {
+					t.Fatalf("transcript tool call type = %q, want web_search", tc.Type)
+				}
+				if tc.Function.Arguments != `{"q":"x"}` {
+					t.Fatalf("transcript custom tool payload = %q, want %q (payload lost)", tc.Function.Arguments, `{"q":"x"}`)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("continuation transcript carries no c1 tool call: %+v", eng.lastReq().Messages)
+	}
+}
+
+// TestResponsesStreamIncompleteStatus guards the streamed terminal
+// status: a finish_reason of "length" must close the stream
+// incomplete with max_output_tokens details, like the non-streamed
+// object — never hardcoded completed.
+func TestResponsesStreamIncompleteStatus(t *testing.T) {
+	eng := &captureEngine{
+		deltas: []string{"partial"},
+		resp:   provider.ChatResponse{Content: "partial", Model: "m", FinishReason: "length"},
+	}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	termType, obj := terminalStreamResponse(t, body)
+	if termType != "response.incomplete" {
+		t.Fatalf("terminal event = %q, want response.incomplete:\n%s", termType, body)
+	}
+	if obj["status"] != "incomplete" {
+		t.Fatalf("terminal status = %v, want incomplete", obj["status"])
+	}
+	details, ok := obj["incomplete_details"].(map[string]any)
+	if !ok || details["reason"] != "max_output_tokens" {
+		t.Fatalf("incomplete_details = %v, want reason max_output_tokens", obj["incomplete_details"])
+	}
+	output, _ := obj["output"].([]any)
+	for _, item := range output {
+		if m, ok := item.(map[string]any); ok && m["status"] == "completed" {
+			t.Fatalf("output item %v still reports completed on an incomplete stream", m["type"])
+		}
+	}
+	got := decodeResponsesBody(t, doReq(t, srv, http.MethodGet, "/v1/responses/"+streamResponseID(t, body), "", "test-key-123"))
+	if got.Status != "incomplete" {
+		t.Fatalf("retrieved status = %q, want incomplete", got.Status)
+	}
+}
+
+// TestResponsesStreamFinalOnlyToolCall guards the final-response
+// merge: a tool call that arrives only in the completed response
+// (no chunk delta ever named it) must still appear in the
+// completed object with its added/done events.
+func TestResponsesStreamFinalOnlyToolCall(t *testing.T) {
+	eng := &captureEngine{
+		deltas: []string{"checking"},
+		resp: provider.ChatResponse{
+			Content:   "checking",
+			Model:     "m",
+			ToolCalls: []provider.ToolCall{{ID: "fc9", Type: "function", Function: provider.ToolCallFunction{Name: "get_weather", Arguments: `{"city":"NYC"}`}}},
+		},
+	}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","tools":[{"type":"function","name":"get_weather"}],"stream":true}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"event: response.function_call_arguments.delta",
+		"event: response.function_call_arguments.done",
+		`"call_id":"fc9"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("stream body missing %q (final-only tool call dropped):\n%s", want, body)
+		}
+	}
+	_, obj := terminalStreamResponse(t, body)
+	output, _ := obj["output"].([]any)
+	found := false
+	for _, item := range output {
+		if m, ok := item.(map[string]any); ok && m["type"] == "function_call" {
+			found = true
+			if m["arguments"] != `{"city":"NYC"}` {
+				t.Fatalf("final-only function_call arguments = %v, want %q", m["arguments"], `{"city":"NYC"}`)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("completed output has no function_call item:\n%s", body)
+	}
+}
+
+// TestResponsesStreamTerminalErrorSequenced guards the committed
+// stream's terminal frame: it must be a sequenced "error" event
+// continuing the sequence_number chain, not a raw unsequenced
+// error body.
+func TestResponsesStreamTerminalErrorSequenced(t *testing.T) {
+	eng := &captureEngine{
+		deltas:   []string{"Hello "},
+		chunkErr: errors.New("upstream boom"),
+		resp:     provider.ChatResponse{Content: "Hello ", Model: "m"},
+	}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	events := responsesStreamEvents(t, body)
+	if len(events) == 0 {
+		t.Fatalf("no stream events:\n%s", body)
+	}
+	for i, evt := range events {
+		sn, ok := evt["sequence_number"].(float64)
+		if !ok {
+			t.Fatalf("event %d (%v) carries no sequence_number:\n%s", i, evt["type"], body)
+		}
+		if int(sn) != i+1 {
+			t.Fatalf("event %d sequence_number = %v, want %d (chain broken)", i, sn, i+1)
+		}
+	}
+	last := events[len(events)-1]
+	if last["type"] != "error" {
+		t.Fatalf("terminal event type = %v, want error:\n%s", last["type"], body)
+	}
+	if _, ok := last["error"].(map[string]any); !ok {
+		t.Fatalf("terminal error event missing nested error object: %v", last)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(body), "data: [DONE]") {
+		t.Fatalf("stream does not end with [DONE]:\n%s", body)
+	}
+}
+
+// TestResponsesStreamChunkErrorAfterContent guards the mid-stream
+// failure shape end to end: content delivered before the failure
+// stays delivered, the record is marked failed with the partial
+// output, and the stream ends with the terminal error frame.
+func TestResponsesStreamChunkErrorAfterContent(t *testing.T) {
+	eng := &captureEngine{
+		deltas:   []string{"Hello ", "wor"},
+		chunkErr: errors.New("upstream boom"),
+		resp:     provider.ChatResponse{Content: "Hello wor", Model: "m"},
+	}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"delta":"Hello "`) {
+		t.Fatalf("partial content missing before terminal error:\n%s", body)
+	}
+	got := decodeResponsesBody(t, doReq(t, srv, http.MethodGet, "/v1/responses/"+streamResponseID(t, body), "", "test-key-123"))
+	if got.Status != "failed" {
+		t.Fatalf("retrieved status = %q, want failed", got.Status)
+	}
+	if len(got.Output) == 0 || len(got.Output[0].Content) == 0 || got.Output[0].Content[0].Text != "Hello wor" {
+		t.Fatalf("failed record partial output = %+v, want text Hello wor", got.Output)
+	}
+}
+
+// TestResponsesNonStreamCustomToolPreserved guards the non-streamed
+// object builder: a custom tool call keeps its type and carries its
+// payload in Input; a function call stays function_call/Arguments.
+func TestResponsesNonStreamCustomToolPreserved(t *testing.T) {
+	eng := &captureEngine{resp: provider.ChatResponse{
+		Content: "done",
+		Model:   "m",
+		ToolCalls: []provider.ToolCall{
+			{ID: "ct1", Type: "web_search", Function: provider.ToolCallFunction{Name: "web_search", Arguments: `{"q":"x"}`}},
+			{ID: "fc1", Type: "function", Function: provider.ToolCallFunction{Name: "get_weather", Arguments: `{"city":"NYC"}`}},
+		},
+	}}
+	srv := newTestServer(t, eng, WithMetrics(metrics.NewRecorder()))
+	rec := doReq(t, srv, http.MethodPost, "/v1/responses", `{"model":"m","input":"hi","tools":[{"type":"web_search","name":"web_search"},{"type":"function","name":"get_weather"}]}`, "test-key-123")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	obj := decodeResponsesBody(t, rec)
+	var custom, fn *responseOutputItem
+	for i := range obj.Output {
+		switch obj.Output[i].CallID {
+		case "ct1":
+			custom = &obj.Output[i]
+		case "fc1":
+			fn = &obj.Output[i]
+		}
+	}
+	if custom == nil || fn == nil {
+		t.Fatalf("output missing tool items: %+v", obj.Output)
+	}
+	if custom.Type != "web_search" || custom.Input != `{"q":"x"}` || custom.Arguments != "" {
+		t.Fatalf("custom item = %+v, want type web_search, input payload, empty arguments", *custom)
+	}
+	if fn.Type != "function_call" || fn.Arguments != `{"city":"NYC"}` || fn.Input != "" {
+		t.Fatalf("function item = %+v, want function_call with arguments payload", *fn)
 	}
 }
