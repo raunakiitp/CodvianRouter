@@ -25,9 +25,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -63,9 +61,6 @@ func newReplayTestServer(t *testing.T) (*Server, *ledger.Ledger) {
 }
 
 const replayChatBody = `{"model":"gpt-4o","messages":[{"role":"user","content":"hello, world"}],"stream":false}`
-
-// doReqWithContext is like doReq but uses a custom context (e.g., with a
-// request ID for replay isolation testing).
 
 // TestTrafficRecordReplayDiffsDecision: a served request is recorded with
 // its redacted bounded body and router decision; replaying that recorded
