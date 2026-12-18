@@ -436,3 +436,179 @@ func TestTrafficBodyRedactsPII(t *testing.T) {
 		t.Fatal("small body marked truncated")
 	}
 }
+
+// RecordTraffic must prune at insert time so the stored set never exceeds
+// the cap. Also verify the cap survives a restart (Open + read).
+func TestTrafficInsertTimePrunesCount(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir + "/insert-prune.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// Set count cap to 2.
+	l.SetTrafficRetention(7, 2)
+	// Record 5 rows.
+	for i := 0; i < 5; i++ {
+		if _, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", []byte(`{"model":"gpt-4o"}`), RouterDecision{}); err != nil {
+			t.Fatalf("RecordTraffic %d: %v", i, err)
+		}
+	}
+	rows, err := l.TrafficList(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatalf("TrafficList: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("TrafficList = %d rows, want 2 (cap enforced at insert)", len(rows))
+	}
+	// IDs should be 4 and 5 (newest two).
+	if rows[0].ID != 4 || rows[1].ID != 5 {
+		t.Fatalf("TrafficList ids = %v, want [4 5]", rows)
+	}
+	l.Close()
+
+	// Restart: open same DB, cap should still be enforced (Open prunes).
+	l2, err := Open(dir + "/insert-prune.db")
+	if err != nil {
+		t.Fatalf("Open after restart: %v", err)
+	}
+	defer l2.Close()
+	rows2, err := l2.TrafficList(context.Background(), 0, 10)
+	if err != nil {
+		t.Fatalf("TrafficList after restart: %v", err)
+	}
+	if len(rows2) != 2 {
+		t.Fatalf("TrafficList after restart = %d rows, want 2", len(rows2))
+	}
+	if rows2[0].ID != 4 || rows2[1].ID != 5 {
+		t.Fatalf("TrafficList after restart ids = %v, want [4 5]", rows2)
+	}
+}
+
+// TestTrafficBodyRedactsPII: email addresses, phone numbers, and SSNs
+// in free text are redacted before storage, while the rest of the body
+
+// TestTrafficRedactsXAIKey: xai- prefixed keys are redacted.
+func TestTrafficRedactsXAIKey(t *testing.T) {
+	l, err := Open(t.TempDir() + "/xai.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	body := []byte(`{"model":"gpt-4o","xai-key":"xai-abcdefghijklmnop"}`)
+	id, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", body, RouterDecision{})
+	if err != nil {
+		t.Fatalf("RecordTraffic: %v", err)
+	}
+	got, err := l.TrafficGet(context.Background(), id)
+	if err != nil {
+		t.Fatalf("TrafficGet: %v", err)
+	}
+	stored := string(got.RequestBody)
+	if strings.Contains(stored, "xai-abcdefghijklmnop") {
+		t.Fatalf("stored body leaks xai- key: %s", stored)
+	}
+	if !strings.Contains(stored, "[redacted]") {
+		t.Fatalf("stored body did not redact xai- key: %s", stored)
+	}
+}
+
+// TestTrafficRedactsGSKKey: gsk_ prefixed keys are redacted.
+func TestTrafficRedactsGSKKey(t *testing.T) {
+	l, err := Open(t.TempDir() + "/gsk.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	body := []byte(`{"model":"gpt-4o","gsk_token":"gsk_abcdefghijklmnop"}`)
+	id, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", body, RouterDecision{})
+	if err != nil {
+		t.Fatalf("RecordTraffic: %v", err)
+	}
+	got, err := l.TrafficGet(context.Background(), id)
+	if err != nil {
+		t.Fatalf("TrafficGet: %v", err)
+	}
+	stored := string(got.RequestBody)
+	if strings.Contains(stored, "gsk_abcdefghijklmnop") {
+		t.Fatalf("stored body leaks gsk_ key: %s", stored)
+	}
+	if !strings.Contains(stored, "[redacted]") {
+		t.Fatalf("stored body did not redact gsk_ key: %s", stored)
+	}
+}
+
+// TestTrafficRedactsHFKey: hf_ prefixed keys are redacted.
+func TestTrafficRedactsHFKey(t *testing.T) {
+	l, err := Open(t.TempDir() + "/hf.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	body := []byte(`{"model":"gpt-4o","hf_token":"hf_abcdefghijklmnop"}`)
+	id, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", body, RouterDecision{})
+	if err != nil {
+		t.Fatalf("RecordTraffic: %v", err)
+	}
+	got, err := l.TrafficGet(context.Background(), id)
+	if err != nil {
+		t.Fatalf("TrafficGet: %v", err)
+	}
+	stored := string(got.RequestBody)
+	if strings.Contains(stored, "hf_abcdefghijklmnop") {
+		t.Fatalf("stored body leaks hf_ key: %s", stored)
+	}
+	if !strings.Contains(stored, "[redacted]") {
+		t.Fatalf("stored body did not redact hf_ key: %s", stored)
+	}
+}
+
+// TestTrafficRedactsBareJWT: bare JWTs are redacted.
+func TestTrafficRedactsBareJWT(t *testing.T) {
+	l, err := Open(t.TempDir() + "/jwt.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	body := []byte(`{"model":"gpt-4o","custom_jwt":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"}`)
+	id, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", body, RouterDecision{})
+	if err != nil {
+		t.Fatalf("RecordTraffic: %v", err)
+	}
+	got, err := l.TrafficGet(context.Background(), id)
+	if err != nil {
+		t.Fatalf("TrafficGet: %v", err)
+	}
+	stored := string(got.RequestBody)
+	if strings.Contains(stored, "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9") {
+		t.Fatalf("stored body leaks JWT: %s", stored)
+	}
+	if !strings.Contains(stored, "[redacted]") {
+		t.Fatalf("stored body did not redact JWT: %s", stored)
+	}
+}
+
+// TestTrafficRedactsUserinfoURL: userinfo URL payloads (://user:pass@host) are redacted.
+func TestTrafficRedactsUserinfoURL(t *testing.T) {
+	l, err := Open(t.TempDir() + "/userinfo.db")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer l.Close()
+	// Use an IP host to avoid email regex matching the password.
+	body := []byte(`{"model":"gpt-4o","endpoint":"http://user:secret@127.0.0.1/api"}`)
+	id, err := l.RecordTraffic(context.Background(), "k1", "POST", "/v1/chat/completions", "gpt-4o", body, RouterDecision{})
+	if err != nil {
+		t.Fatalf("RecordTraffic: %v", err)
+	}
+	got, err := l.TrafficGet(context.Background(), id)
+	if err != nil {
+		t.Fatalf("TrafficGet: %v", err)
+	}
+	stored := string(got.RequestBody)
+	if strings.Contains(stored, "secret") {
+		t.Fatalf("stored body leaks userinfo password: %s", stored)
+	}
+	if !strings.Contains(stored, "[redacted]") {
+		t.Fatalf("stored body did not redact userinfo password: %s", stored)
+	}
+}

@@ -156,6 +156,12 @@ func (l *Ledger) RecordTraffic(ctx context.Context, keyID, method, path, model s
 	if err != nil {
 		return 0, fmt.Errorf("ledger: traffic row id: %w", err)
 	}
+	// Enforce count cap at insert time so the stored set never exceeds the
+	// configured cap. Best-effort: a prune failure is logged but doesn't fail
+	// the recording.
+	if l.TrafficRetentionCount > 0 {
+		_, _ = l.PruneTrafficToCount(ctx, l.TrafficRetentionCount)
+	}
 	return id, nil
 }
 
