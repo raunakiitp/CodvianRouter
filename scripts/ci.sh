@@ -71,6 +71,13 @@ run_step "scripts/check-route-guard.sh" sh scripts/check-route-guard.sh
 # so an env var read by the code but missing from .env.example fails CI.
 run_step "scripts/sync-env-check.py (env docs/code sync gate)" python3 scripts/sync-env-check.py
 
+# The collector's indirect-read assertions (22 wrapper/getenv-param/concat
+# reads + exclusion statements) live in scripts/test_gen_env_docs.py; the
+# sync gate alone only proves collector-vs-.env.example agreement, so CI
+# runs the unit test too. The test also guards this wiring: removing
+# either env run_step from ci.sh fails it.
+run_step "scripts/test_gen_env_docs.py (env collector unit test)" python3 scripts/test_gen_env_docs.py
+
 # A2A4-L2: the naming gate is a real gate (the repo must stay free of
 # prohibited brand references), so CI runs the whole-tree scan over every
 # tracked file. The Go mirror test (internal/catalog/repo_brand_gate_test.go)

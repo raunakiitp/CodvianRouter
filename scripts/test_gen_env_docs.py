@@ -86,6 +86,20 @@ def main() -> int:
         print("FAIL: sync-env-check did not pass")
         return 1
     print("PASS: sync-env-check passes on the regenerated .env.example")
+
+    # Wiring guard: both env gates must stay wired into CI. If either
+    # run_step disappears from scripts/ci.sh, this test fails, so the
+    # sync gate and these assertions cannot be silently unwired.
+    with open(os.path.join(ROOT, "scripts", "ci.sh"), encoding="utf-8") as f:
+        ci_sh = f.read()
+    for needle in (
+        'run_step "scripts/sync-env-check.py',
+        'run_step "scripts/test_gen_env_docs.py',
+    ):
+        if needle not in ci_sh:
+            print(f"FAIL: scripts/ci.sh no longer wires {needle!r}")
+            return 1
+    print("PASS: scripts/ci.sh wires both env gates as run_steps")
     return 0
 
 
