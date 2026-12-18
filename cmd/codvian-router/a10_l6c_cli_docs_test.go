@@ -278,6 +278,53 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
+
+	// Packages-with-tests count. This figure rotted once (README said 74
+	// while the tree had 75) because only the total was pinned; pin it
+	// the same way so it cannot drift again.
+	readmeWithTests := readmePackagesWithTestsCount(text)
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmeWithTests != wantWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with tests", readmeWithTests, wantWithTests)
+	}
+}
+
+// countPackagesWithTests counts packages carrying at least one test
+// file (internal or external test package), via go list.
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f", "{{if or .TestGoFiles .XTestGoFiles}}T{{end}}", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "T" {
+			n++
+		}
+	}
+	return n
+}
+
+// readmePackagesWithTestsCount extracts N from "**N packages with
+// tests**" in the README text.
+func readmePackagesWithTestsCount(text string) int {
+	marker := " packages with tests**"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := strings.LastIndex(text[:idx], "**")
+	if start < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
