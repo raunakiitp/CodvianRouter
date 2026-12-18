@@ -46,6 +46,10 @@
 #                            capped
 #   MUTATION_BUDGET_SECONDS  floor for a job's measurement budget
 #   MUTATION_WORKERS         worker count for a light bucket
+#   MUTATION_HEAVY_MAX_SECONDS
+#                            measured slowest-mutant seconds at or above
+#                            which a file is HEAVY: isolated in its own
+#                            bucket and measured with 1 worker (default 45)
 #   MUTATION_DENSITY_FILE    density table path (must be complete)
 #   MUTATION_COST_FILE       measured cost table path
 #   MUTATION_PLAN_VERBOSE    also print the per-file price table
@@ -61,9 +65,25 @@
 #
 # The budget for each bucket is computed as:
 #   budget = min(19000, max(BUDGET_FLOOR, ceil(mutants/workers) * COST_PER_MUTANT_SECONDS, int(cost_seconds * 2.5 / workers)))
-# where COST_PER_MUTANT_SECONDS = 60.0 (the per-mutant timeout-max). This guarantees
-# that a bucket is never cut short by its own budget, because the budget is at
-# least the per-mutant timeout times the mutant count divided by the worker count.
+# where COST_PER_MUTANT_SECONDS = 60.0 (the per-mutant timeout-max). The budget
+# therefore covers the mutant-derived minimum (per-mutant timeout times mutant
+# count divided by worker count) UNLESS that minimum exceeds the 19000 s
+# ceiling, which exists to fit inside the 350-minute job timeout. A capped
+# bucket (router.go: minimum 26760 s at 2 workers, 53460 s at 1) is cut short
+# only against the all-mutants-time-out worst case; its measured cost
+# (3881.9 s) sits far below the cap, and the plan guard still refuses any
+# bucket whose measured cost exceeds its budget.
+#
+# HEAVY files: a file whose measured slowest mutant took at least
+# MUTATION_HEAVY_MAX_SECONDS (default 45 s, near the 60 s timeout) runs the
+# package's heaviest tests. Heavy files are isolated in their own bucket and
+# measured with ONE worker: two concurrent heavy test processes multiply peak
+# CPU/memory and starve each other into timeouts, and the evalharness bucket
+# that packed three heavy files (benchmark.go, fidelity.go, longcontext.go)
+# at 2 workers lost its hosted runner at ~4 minutes in 5 of 5 attempts while
+# the same bucket completes locally. One worker halves the concurrent
+# test-process load; isolation keeps a heavy file's mutants from sharing a
+# job with other heavy work.
 #
 # Usage: scripts/mutation-plan.sh [plan-out.json] [gh]
 #   with "gh" it prints the GitHub Actions step-output form:
@@ -142,6 +162,19 @@ WORST_PER_MUTANT = max(
     or [COST_PER_MUTANT_SECONDS]
 )
 
+# HEAVY files: the cost table's slowest measured mutant for the file took
+# at least HEAVY_MAX_SECONDS (near the 60 s per-mutant timeout), so its
+# mutants run the package's heaviest tests. A heavy file is isolated in
+# its own bucket and measured with ONE worker (see the header). A file
+# with no measurement cannot be proven heavy and is not marked heavy; it
+# is already isolated by the unpriced-file rule.
+HEAVY_MAX_SECONDS = float(os.environ.get("MUTATION_HEAVY_MAX_SECONDS", "45"))
+HEAVY = {
+    name for name, row in cost.items()
+    if int(row.get("mutants_observed") or 0) > 0
+    and float(row.get("max_seconds") or 0.0) >= HEAVY_MAX_SECONDS
+}
+
 
 def measured_price(name):
     """The MEASURED price of one file from the cost table, or None
@@ -184,7 +217,9 @@ def budget_for(cost_seconds, workers, mutants):
     - the mutant-derived minimum: ceil(mutants / workers) * COST_PER_MUTANT_SECONDS,
     - the BUDGET_FLOOR.
     Capped at 19000 so it fits inside the 350-minute job timeout (21000s).
-    This guarantees a bucket is never cut short by its own budget."""
+    The cap means the mutant-derived minimum is covered only up to 19000 s;
+    a capped bucket relies on its measured cost, which the plan guard checks
+    against the budget separately."""
     cost_scaled = int(cost_seconds * 2.5 / workers)
     mutant_min = math.ceil(mutants / workers) * COST_PER_MUTANT_SECONDS
     budget = max(budget_floor, cost_scaled, mutant_min)
@@ -257,21 +292,25 @@ for pkg in packages:
     current = []
     current_cost = 0.0
     current_mutants = 0
-    current_guessed = False
+    current_isolated = False
     for f in order:
         c, priced, _why = prices[f]
         w = weights[d + "/" + f]
-        if current and (current_guessed or not priced
+        # An unpriced file (worst-case guess) and a HEAVY file (slowest
+        # measured mutant near the timeout) are each isolated: neither
+        # shares a bucket with another mutant-bearing file.
+        isolated = (not priced) or (f in HEAVY)
+        if current and (current_isolated or isolated
                         or current_cost + c > per_cost
                         or current_mutants + w > per_mutants):
             buckets.append(current)
             current, current_cost, current_mutants = [], 0.0, 0
-            current_guessed = False
+            current_isolated = False
         current.append(f)
         current_cost += c
         current_mutants += w
-        if not priced:
-            current_guessed = True
+        if isolated:
+            current_isolated = True
     if current:
         buckets.append(current)
     if not buckets:
@@ -283,9 +322,12 @@ for pkg in packages:
     # the package is at the per-bucket caps, refuse rather than emit a
     # zero-mutant bucket or an over-cap one.
     for f in sorted(zeros):
+        # A HEAVY bucket stays single-file: known-zero files never join
+        # it, so the heavy file's job measures only its own mutants.
         candidates = [
             b for b in buckets
-            if sum(prices[g][0] for g in b) < per_cost
+            if not any(g in HEAVY for g in b)
+            and sum(prices[g][0] for g in b) < per_cost
             and sum(weights[d + "/" + g] for g in b) < per_mutants
         ]
         if not candidates:
@@ -306,22 +348,25 @@ for pkg in packages:
         mutants = sum(weights[k] for k in keys)
         bucket_cost = sum(prices_by_pkg[pkg][f][0] for f in bucket)
         others = [f for f in files_by_pkg[pkg] if f not in bucket]
-        # A dense bucket gets more workers; the pace scales with them.
-        # A bucket at the target size runs on the runner's full width
-        # (4 workers): the slow buckets are the ones that got killed
-        # mid-measurement, and finishing sooner is what keeps them
-        # inside the window where the hosted fleet stays healthy.
-        # The SAME worker count for every bucket: the baseline was
-        # measured with the same setting, and the killed -> timed-out
-        # losses in run 49263876937 were concentrated in the only
-        # bucket that ran on four workers (19 of 21 in router.go) -
-        # four workers on a two-core hosted runner starve the tests
-        # and push mutants into the 60 s timeout. One worker per core
-        # is the condition the baseline measured under.
-        workers = workers_light
+        # Worker count: light buckets run workers_light (2), the
+        # condition the baseline measured under - the killed ->
+        # timed-out losses in run 49263876937 were concentrated in the
+        # only bucket that ran on four workers (19 of 21 in router.go),
+        # because extra workers on a small hosted runner starve the
+        # tests and push mutants into the 60 s timeout. A HEAVY bucket
+        # runs ONE worker: its mutants run the package's heaviest
+        # tests, and two concurrent heavy test processes multiply peak
+        # CPU/memory - the evalharness bucket packing three heavy
+        # files at 2 workers lost its runner at ~4 minutes in 5 of 5
+        # attempts. One worker halves that concurrent load; the
+        # bucket's budget formula scales with the worker count, so the
+        # measurement still fits its budget.
+        heavy_bucket = len(bucket) == 1 and bucket[0] in HEAVY
+        workers = 1 if heavy_bucket else workers_light
         # The budget follows the MEASURED cost of the bucket with a 2.5x
-        # margin, so a bucket is never cut short by its own budget and
-        # a cheap bucket does not hold a runner for hours.
+        # margin, so a bucket is not cut short by its own budget
+        # (subject to the 19000 s ceiling) and a cheap bucket does not
+        # hold a runner for hours.
         budget = budget_for(bucket_cost, workers, mutants)
         name = pkg.strip("./").replace("/", "-") + "-" + str(i)
         include.append({
@@ -337,6 +382,10 @@ for pkg in packages:
             "exclude": "|".join("(?:^|/)" + re.escape(f) + "$" for f in others),
             "mutants": mutants,
             "workers": workers,
+            # True when this bucket is one HEAVY file measured alone
+            # with 1 worker (see the header); carried in the plan so
+            # the budget test and reviewers can see the condition.
+            "heavy": heavy_bucket,
             "budget": budget,
             # The measured (or, for an unpriced file, the conservative
             # worst-case) seconds of mutant work this bucket holds, so
@@ -364,8 +413,11 @@ for pkg in packages:
 # (b) no file with a POSITIVE density and no measured price shares a
 # bucket with another file, (c) no bucket sums to 0 mutants - a
 # known-zero file must sit in a bucket that also carries mutant-bearing
-# files of its package, and (d) no bucket costs more than its own
-# budget. A plan that fails these checks is REFUSED (non-zero exit)
+# files of its package, (d) no bucket costs more than its own
+# budget, and (e) every HEAVY file is alone in its bucket (known-zero
+# files included - a heavy bucket is single-file) and that bucket runs
+# exactly 1 worker, while every non-heavy bucket runs workers_light.
+# A plan that fails these checks is REFUSED (non-zero exit)
 # instead of becoming a matrix whose buckets cannot fit their own
 # budget.
 errors = []
@@ -391,6 +443,20 @@ for job in include:
         if measured is None and len(bucket_files) != 1:
             errors.append("%s has no measured price but shares bucket %s with "
                           "%d other file(s)" % (f, job["name"], len(bucket_files) - 1))
+        if f in HEAVY and len(bucket_files) != 1:
+            errors.append("%s is HEAVY (slowest measured mutant >= %.0fs) but shares "
+                          "bucket %s with %d other file(s); a heavy file is measured "
+                          "alone" % (f, HEAVY_MAX_SECONDS, job["name"], len(bucket_files) - 1))
+    heavy_bucket = len(bucket_files) == 1 and bucket_files[0] in HEAVY
+    if heavy_bucket and job["workers"] != 1:
+        errors.append("bucket %s is HEAVY but runs %d workers; a heavy bucket "
+                      "runs exactly 1" % (job["name"], job["workers"]))
+    if not heavy_bucket and job["workers"] != workers_light:
+        errors.append("bucket %s is not heavy but runs %d workers; a light "
+                      "bucket runs %d" % (job["name"], job["workers"], workers_light))
+    if bool(job.get("heavy")) != heavy_bucket:
+        errors.append("bucket %s carries heavy=%r but its contents say heavy=%r"
+                      % (job["name"], job.get("heavy"), heavy_bucket))
     if job["cost_seconds"] > job["budget"] + 1e-9:
         errors.append("bucket %s costs %.1fs, more than its own budget %ds"
                       % (job["name"], job["cost_seconds"], job["budget"]))
@@ -442,7 +508,8 @@ if os.environ.get("MUTATION_PLAN_VERBOSE") == "1":
                             "measured" if measured_price(f) is not None else ("known-zero" if mutants == 0 else "worst-case (unpriced)")))
 sys.stderr.write("plan guard: PASS - every source file has an explicit density row, "
                  "no bucket sums to 0 mutants, every unpriced mutant-bearing file is "
-                 "alone in its bucket, no bucket costs more than its budget\n")
+                 "alone in its bucket, every HEAVY file is alone at 1 worker, "
+                 "no bucket costs more than its budget\n")
 
 doc = {"include": include}
 if plan_out:
