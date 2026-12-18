@@ -119,6 +119,9 @@ func TestPairsHaveRequestAndResponse(t *testing.T) {
 		if pair.Response == nil {
 			t.Errorf("pair %s -> %s has no response converter", p[0], p[1])
 		}
+		if p[0] == FormatOpenAI && p[1] == FormatCursor && pair.Followup == nil {
+			t.Errorf("pair openai -> cursor has no follow-up converter")
+		}
 	}
 }
 

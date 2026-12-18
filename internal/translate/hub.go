@@ -21,6 +21,7 @@ import (
 //	clova             *ClovaRequest                 *ClovaResponse
 //	kiro              *KiroRequest                  *KiroAssistantResponseMessage
 //	cursor            *CursorAgentCreateRequest   *CursorResultEvent
+//	cursor follow-up  *CursorAgentFollowupRequest via Pair.Followup
 //	antigravity       *AntigravityEnvelope          *AntigravityResponse
 //	openai-responses  *ResponsesRequest             *ResponsesResponse
 //
