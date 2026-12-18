@@ -269,7 +269,7 @@ func (e *Engine) runComboStrategy(ctx context.Context, ordered []Attempt, req pr
 				successes++
 			}
 		}
-		resp, ferr := e.finishCombo(trace, res.Candidates, res.WinnerIndex, strategy, rec, &consecutive429, mode, req, contract, tree, treeRoot, treeOrdered)
+		resp, ferr := e.finishCombo(ctx, trace, res.Candidates, res.WinnerIndex, strategy, rec, &consecutive429, mode, req, contract, tree, treeRoot, treeOrdered)
 		if ferr != nil {
 			return nil, ferr
 		}
@@ -335,7 +335,7 @@ func (e *Engine) runComboStrategy(ctx context.Context, ordered []Attempt, req pr
 		if !ok {
 			return nil, errors.New("router: combo pipeline lost the last stage result")
 		}
-		e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, lastRes.att.Model, lastRes.att.ProviderID)
+		e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, lastRes.att.Model, lastRes.att.ProviderID, RequestIDString(ctx))
 		noteTreeServed(trace, tree, lastRes.att.ProviderID, lastRes.att.Model, treeRoot)
 		return e.finishResponse(lastRes), nil
 	case "jev":
@@ -365,7 +365,7 @@ func (e *Engine) runComboStrategy(ctx context.Context, ordered []Attempt, req pr
 			e.recordOrderedAttempts(trace, ordered, rec, &consecutive429, mode, req.CallerID, req.Model)
 			return nil, err
 		}
-		return e.finishJev(trace, pres, rec, &consecutive429, mode, req, contract, tree, treeRoot, treeOrdered)
+		return e.finishJev(ctx, trace, pres, rec, &consecutive429, mode, req, contract, tree, treeRoot, treeOrdered)
 	default:
 		return nil, fmt.Errorf("router: runComboStrategy called for non-combo strategy %q", strategy)
 	}
@@ -427,7 +427,7 @@ func (e *Engine) recordOrderedAttempts(trace *routetrace.RouteTrace, ordered []A
 // failure via noteFailure — then records the decision and returns
 // the winner's response verbatim. winnerIndex is RunFusion's
 // WinnerIndex (index into candidates).
-func (e *Engine) finishCombo(trace *routetrace.RouteTrace, candidates []PanelResult, winnerIndex int, strategy string, rec *comboCallRecorder, consecutive429 *int, mode string, req provider.ChatRequest, contract *routetrace.RoutingContract, tree *strategytree.Node, treeRoot string, treeOrdered bool) (*provider.ChatResponse, error) {
+func (e *Engine) finishCombo(ctx context.Context, trace *routetrace.RouteTrace, candidates []PanelResult, winnerIndex int, strategy string, rec *comboCallRecorder, consecutive429 *int, mode string, req provider.ChatRequest, contract *routetrace.RoutingContract, tree *strategytree.Node, treeRoot string, treeOrdered bool) (*provider.ChatResponse, error) {
 	if winnerIndex < 0 || winnerIndex >= len(candidates) {
 		return nil, fmt.Errorf("router: combo winner index %d out of range for %d candidates", winnerIndex, len(candidates))
 	}
@@ -458,7 +458,7 @@ func (e *Engine) finishCombo(trace *routetrace.RouteTrace, candidates []PanelRes
 		// always indexes a success), but the guard is cheap.
 		return nil, fmt.Errorf("router: combo winner %d was not a successful candidate", winnerIndex)
 	}
-	e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, winnerRes.att.Model, winnerRes.att.ProviderID)
+	e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, winnerRes.att.Model, winnerRes.att.ProviderID, RequestIDString(ctx))
 	noteTreeServed(trace, tree, winnerRes.att.ProviderID, winnerRes.att.Model, treeRoot)
 	return e.finishResponse(winnerRes), nil
 }
@@ -577,7 +577,7 @@ func (e *Engine) pipelineServeSingle(ctx context.Context, ordered []Attempt, req
 	for _, a := range ordered[1:] {
 		addTraceAttempt(trace, a, 0, "skipped_pipeline", nil)
 	}
-	e.recordDecision(trace, contract, treeOrdered, "pipeline", req.Model, res.att.Model, res.att.ProviderID)
+	e.recordDecision(trace, contract, treeOrdered, "pipeline", req.Model, res.att.Model, res.att.ProviderID, RequestIDString(ctx))
 	noteTreeServed(trace, tree, res.att.ProviderID, res.att.Model, treeRoot)
 	return e.finishResponse(res), nil
 }
@@ -595,7 +595,7 @@ func (e *Engine) pipelineServeSingle(ctx context.Context, ordered []Attempt, req
 // verdict row, never a fabricated answer and never an error — so
 // a hold is preserved as a trace outcome, not converted into a
 // fake response.
-func (e *Engine) finishJev(trace *routetrace.RouteTrace, pres JevPanelResult, rec *comboCallRecorder, consecutive429 *int, mode string, req provider.ChatRequest, contract *routetrace.RoutingContract, tree *strategytree.Node, treeRoot string, treeOrdered bool) (*provider.ChatResponse, error) {
+func (e *Engine) finishJev(ctx context.Context, trace *routetrace.RouteTrace, pres JevPanelResult, rec *comboCallRecorder, consecutive429 *int, mode string, req provider.ChatRequest, contract *routetrace.RoutingContract, tree *strategytree.Node, treeRoot string, treeOrdered bool) (*provider.ChatResponse, error) {
 	if len(pres.Verdict.Admitted) == 0 {
 		return nil, errors.New("router: jev verdict admitted nothing")
 	}
@@ -636,7 +636,7 @@ func (e *Engine) finishJev(trace *routetrace.RouteTrace, pres JevPanelResult, re
 	if !foundWinner {
 		return nil, errors.New("router: jev verdict winner was not among the executed candidates")
 	}
-	e.recordDecision(trace, contract, treeOrdered, "jev", req.Model, winnerRes.att.Model, winnerRes.att.ProviderID)
+	e.recordDecision(trace, contract, treeOrdered, "jev", req.Model, winnerRes.att.Model, winnerRes.att.ProviderID, RequestIDString(ctx))
 	noteTreeServed(trace, tree, winnerRes.att.ProviderID, winnerRes.att.Model, treeRoot)
 	return e.finishResponse(winnerRes), nil
 }

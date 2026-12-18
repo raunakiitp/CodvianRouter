@@ -851,6 +851,12 @@ type Server struct {
 	// mediaTimeout. Nil (the default) means no override.
 	mediaTimeouts map[string]time.Duration
 	logger        *log.Logger
+	// trafficRecord is the G41 recorded-traffic replay call site: it
+	// records each served chat request (redacted, bounded body + router
+	// decision) in the ledger. Wired in New when a ledger is configured;
+	// nil (the default) records nothing — replay then has no rows to
+	// re-route. See recordTrafficForReplay and ReplayTraffic.
+	trafficRecord trafficRecordFunc
 	// accessLogger writes the access line: same destination as
 	// logger, without the redactWriter's second pass (the line is
 	// redacted at the source - see New). rawLogWriter is the
@@ -2003,6 +2009,14 @@ func New(engine Engine, opts ...Option) *Server {
 		s.learned = learned.NewRefresher(s.feedback.TrainingPairs, s.learnedEnabled)
 		s.autoRouter.SetLearnedPredictor(learnedPredictorAdapter{r: s.learned})
 	}
+	// G41 recorded-traffic router-decision replay: wire the production
+	// call site that records each served chat request (redacted,
+	// bounded body + router decision) in the ledger. No ledger =>
+	// no recording => no rows to replay; the server still serves
+	// exactly as before.
+	if s.ledger != nil {
+		s.trafficRecord = s.ledger.RecordTraffic
+	}
 	mux := http.NewServeMux()
 	s.register(mux, "GET", "/healthz", s.handleHealthz)
 	// AUD-CFG-004: readiness is a distinct endpoint from liveness —
@@ -2409,6 +2423,12 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/admin/keys/{id}/rotate", s.handleKeyRotate)
 	s.register(mux, "POST", "/admin/keys", s.handleKeyCreate)
 	s.register(mux, "POST", "/admin/keys/import", s.handleKeyImport)
+	// G41 (lane C3): recorded-traffic router-decision replay operator
+	// surface. Gateway-key auth with the admin scope; 503 when no ledger
+	// is configured.
+	s.register(mux, "GET", "/admin/traffic", s.handleTrafficList)
+	s.register(mux, "GET", "/admin/traffic/{id}", s.handleTrafficGet)
+	s.register(mux, "POST", "/admin/traffic/replay", s.handleTrafficReplay)
 	// B3-07 OAuth 2.0 gateway auth (oauth_api.go).
 	s.register(mux, "POST", "/oauth/clients", s.handleOAuthCreateClient)
 	s.register(mux, "GET", "/oauth/clients", s.handleOAuthListClients)
@@ -5971,6 +5991,17 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}()
 	ctx, cancel := context.WithTimeout(r.Context(), s.timeout)
 	defer cancel()
+	// Pair this request's routing decision with its correlation id,
+	// so recording and the decision header read this request's own
+	// record, never a concurrent request's (G41-5). The id is minted
+	// once and stored on the request context so every read of it
+	// (recording, headers) sees the same value.
+	reqID := requestIDFromContext(r.Context())
+	if reqID == "" {
+		reqID = requestIDFor(r)
+		r = r.WithContext(context.WithValue(r.Context(), ctxKeyRequestID{}, reqID))
+	}
+	ctx = router.WithRequestID(ctx, reqID)
 
 	// Per-request routing contract (CHECKLIST 157): the canonical
 	// spelling is the "routing" request-body field. A client that
@@ -6409,7 +6440,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	if req.Stream {
 		engineCalled = true
-		err := s.handleChatStream(w, ctx, req, asyncRun, start)
+		err := s.handleChatStream(w, r, ctx, req, rawBody, asyncRun, start)
 		responded = true
 		// A panic the engine recovered (provider/hook) that
 		// left no attempt on record — a hook panic before the
@@ -6537,7 +6568,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	s.setCacheHeader(w)
 	s.setAutoRouteHeader(ctx, w)
 	s.setStrategyHeader(w)
-	s.setDecisionHeader(w, model, req.Model)
+	s.setDecisionHeaderFor(w, reqID, model, req.Model)
+	// G41 recorded-traffic router-decision replay call site: record this
+	// served request (redacted, bounded body) with the router decision
+	// that served it, so a replay can re-route it and diff the decision.
+	// Best-effort — never withholds the response.
+	s.recordTrafficForReplay(ctx, r, rawBody, model)
 	s.setBridgeHeader(w)
 	s.setCompressionHeader(w, &req)
 	s.setMCPHeader(w, loop)
@@ -8734,7 +8770,7 @@ type streamChunkRedactor interface {
 	Flush() string
 }
 
-func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, req provider.ChatRequest, asyncRun *guardrails.AsyncRun, start time.Time) (err error) {
+func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, ctx context.Context, req provider.ChatRequest, rawBody []byte, asyncRun *guardrails.AsyncRun, start time.Time) (err error) {
 	id := newChatID()
 	created := time.Now().Unix()
 
@@ -9004,7 +9040,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 		}
 		if !decisionSet {
 			decisionSet = true
-			s.setStreamDecisionHeader(w, req.Model)
+			requestID, _ := router.RequestIDFromCtx(ctx)
+			s.setStreamDecisionHeaderFor(w, req.Model, requestID)
 			s.setBridgeHeader(w)
 		}
 		d := streamDelta{Content: tail}
@@ -9030,7 +9067,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 		// setter suppresses it (see decision.go).
 		if !decisionSet {
 			decisionSet = true
-			s.setStreamDecisionHeader(w, req.Model)
+			requestID, _ := router.RequestIDFromCtx(ctx)
+			s.setStreamDecisionHeaderFor(w, req.Model, requestID)
 			s.setBridgeHeader(w)
 		}
 		content := vaultRestorer.WriteChunk(chunk.Content) // restore first
@@ -9293,6 +9331,14 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 		}
 		s.logResponseMeta(meta)
 		s.recordTelemetry(ctx, meta, http.StatusOK)
+		// G41: record this served stream (redacted, bounded body +
+		// router decision) for recorded-traffic replay, paired to this
+		// request by its correlation id.
+		model := req.Model
+		if resp != nil && resp.Model != "" {
+			model = resp.Model
+		}
+		s.recordTrafficForReplay(ctx, r, rawBody, model)
 		_ = finish(reason)
 		return nil
 	}
