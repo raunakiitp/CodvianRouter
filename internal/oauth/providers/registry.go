@@ -103,6 +103,7 @@ func init() {
 	register(&freebuffHandler{})
 	register(&openferenceHandler{})
 	register(&workbuddyHandler{})
+	register(&renderhourHandler{info: renderhourInfo()})
 	register(gatewayDeviceHandler{info: kilocodeInfo(), base: "https://api.kilo.ai"})
 	register(gatewayDeviceHandler{info: megabrainInfo(), base: "https://api.getmegabrain.com"})
 	registerImportOnly(Info{
@@ -124,9 +125,11 @@ func init() {
 		DocsURL:     pasteImportDocsURL,
 		Reason:      "",
 	})
-	// The remaining 7 catalog OAuth providers have no publicly
-	// documented OAuth surface; the registry lists them with the
-	// reason so the refusal is explainable, never silent.
+	// The remaining 6 catalog OAuth providers (devin-desktop, devin-cli,
+	// codebuddy-cn, codebuddy-intl, muse-code, qoder) lack a publicly
+	// documented OAuth surface suitable for a third-party interactive flow;
+	// the registry lists them with the reason so the refusal is explainable,
+	// never silent.
 	for _, u := range unimplemented {
 		registerImportOnly(Info{
 			ID:          u.id,

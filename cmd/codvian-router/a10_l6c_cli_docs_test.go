@@ -272,11 +272,18 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 		t.Errorf("README.md says %d test functions, but the tree has %d (%d standard func TestX(t *testing.T) + TestMain)", readmeNum, want, want)
 	}
 
-	// Package count.
+	// Package counts: both the total and the with-tests figure are
+	// pinned. The with-tests figure was previously unpinned (only the
+	// total was bound), which let a wrong 74 stand against a true 75.
 	readmePkgs := readmePackageCount(text)
 	wantPkgs := countPackages(filepath.Join("..", ".."))
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
+	}
+	readmeWithTests := readmePackagesWithTestsCount(text)
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmeWithTests != wantWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with tests", readmeWithTests, wantWithTests)
 	}
 }
 
@@ -327,6 +334,44 @@ func countPackages(root string) int {
 		return -1
 	}
 	return len(strings.Fields(string(out)))
+}
+
+// readmePackagesWithTestsCount parses "**N packages with tests**" from
+// README text, returning -1 when the figure is absent or malformed.
+func readmePackagesWithTestsCount(text string) int {
+	marker := " packages with tests**"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := strings.LastIndex(text[:idx], "**")
+	if start < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests returns how many packages in the tree carry at
+// least one test file (internal or external test package), per go list.
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f", "{{if or .TestGoFiles .XTestGoFiles}}x{{end}}", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	count := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "x" {
+			count++
+		}
+	}
+	return count
 }
 
 func readmePackageCount(text string) int {
