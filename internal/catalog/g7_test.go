@@ -103,20 +103,32 @@ func TestBaseURLCoverage(t *testing.T) {
 		t.Fatalf("routable %d + template-only %d != with-base-URL %d", cov.Routable, cov.TemplateOnly, cov.WithBaseURL)
 	}
 	// Lane G1 (provider base URLs, 2026-12-09) researched and filled a
-	// concrete base URL on 44 of the 53 API-capable-without rows — 20 of
-	// the 26 api-key, 9 of the 10 audio and all 15 filled search rows
-	// that own a single published HTTPS base. The 9 that remain have no
-	// single provider-owned base URL: per-instance/per-region/
+	// concrete base URL on 44 of the 53 API-capable-without rows. The 9 that
+	// remain publish no single provider-owned base URL: per-instance/per-region/
 	// per-deployment templates (sap, cerebrium, aws-polly), self-hosted
 	// (searxng-search), a web-only product (codex-search, udio), a
 	// per-instance gateway (gitlab) or no published API base at all
 	// (llamagate, fenayai). So the gap drops 53 -> 9
 	// (api-key 6 + audio 1 + search 2).
-	if cov.APICapableWithout != 14 {
-		t.Fatalf("API-capable without base URL = %d, want 14 (api-key 11 + audio 1 + search 2; 9 before lane G62, +5 base-less registry rows)", cov.APICapableWithout)
+	// Lane D5 (G1, 2026-12-15) corrected the 14 base-less rows: llamagate,
+	// jamaibase, packycode and closeai-proxy carry docs-verified concrete base
+	// URLs from the providers' own documentation; ospreyai carries the base URL
+	// documented on the provider's own site; cerebrium, sap, aws-polly,
+	// amazon-nova and gitlab carry docs-published per-instance / per-region
+	// templates instead of a category move; fenayai, udio, codex-search and
+	// searxng-search stay in honest no-API-surface categories (web-cookie /
+	// local) with the reason recorded in Notes. So the real gap is 0.
+	if cov.APICapableWithout != 0 {
+		t.Fatalf("API-capable without base URL = %d, want 0 (Lane D5 resolved all 14: 5 concrete fills, 5 template fills kept api-key/audio, 4 honest no-API-surface categories)", cov.APICapableWithout)
 	}
-	if cov.WithoutByCategory[CategoryAPIKey] != 11 {
-		t.Fatalf("api-key without base URL = %d, want 11 (6 after lane G1: llamagate, fenayai, cerebrium, sap, udio, gitlab; +5 lane G62: amazon-nova, closeai-proxy, jamaibase, ospreyai, packycode)", cov.WithoutByCategory[CategoryAPIKey])
+	if cov.WithoutByCategory[CategoryAPIKey] != 0 {
+		t.Fatalf("api-key without base URL = %d, want 0 (Lane D5 resolved every api-key row: concrete/template fills kept api-key, fenayai/udio/codex-search moved to honest categories)", cov.WithoutByCategory[CategoryAPIKey])
+	}
+	if cov.WithoutByCategory[CategoryAudio] != 0 {
+		t.Fatalf("audio without base URL = %d, want 0 (aws-polly kept in audio with a per-region template base URL)", cov.WithoutByCategory[CategoryAudio])
+	}
+	if cov.WithoutByCategory[CategorySearch] != 0 {
+		t.Fatalf("search without base URL = %d, want 0 (codex-search, searxng-search moved to honest categories)", cov.WithoutByCategory[CategorySearch])
 	}
 }
 
@@ -176,9 +188,14 @@ func TestBaseURLsHTTPSAndRoutable(t *testing.T) {
 		"xquik-search":      "https://xquik.com/api/v1",
 		"ollama-search":     "https://ollama.com/v1",
 		"context7":          "https://context7.com/api",
+		"ospreyai":          "https://open.ospreyai.cn",
+		"closeai-proxy":     "https://api.openai-proxy.org/v1",
+		"jamaibase":         "https://api.jamaibase.com",
+		"llamagate":         "https://api.llamagate.dev/v1",
+		"packycode":         "https://codex-api.packycode.com/v1",
 	}
-	if len(filled) != 44 {
-		t.Fatalf("lane-G1 filled table has %d entries, want 44", len(filled))
+	if len(filled) != 49 {
+		t.Fatalf("lane-G1 filled table has %d entries, want 49 (44 lane G1 fills + ospreyai from Lane D5 + closeai-proxy, jamaibase, llamagate, packycode from the D5 correction)", len(filled))
 	}
 	for id, wantURL := range filled {
 		p, ok := ByID(id)
@@ -213,6 +230,23 @@ func TestProviderRoutable(t *testing.T) {
 	for _, tc := range cases {
 		if got := (Provider{BaseURLs: tc.urls}).Routable(); got != tc.want {
 			t.Fatalf("Routable(%v) = %v, want %v", tc.urls, got, tc.want)
+		}
+	}
+}
+
+// TestAPICapableProvidersHaveBaseURLOrHonestCategory (Lane D5 / G1, 2026-12-15):
+// every API-capable provider (api-key, audio, search) must either carry a
+// non-empty base URL or have been moved to an honest category that by nature
+// has no API surface. An API-capable entry with an empty base URL is a real gap
+// and must fail this test, so it guards against a base URL silently disappearing
+// or a provider drifting back into an API-capable category without a URL.
+func TestAPICapableProvidersHaveBaseURLOrHonestCategory(t *testing.T) {
+	for _, p := range All() {
+		switch p.Category {
+		case CategoryAPIKey, CategoryAudio, CategorySearch:
+			if len(p.BaseURLs) == 0 {
+				t.Fatalf("API-capable provider %q (category %q) has no base URL and was not moved to an honest category", p.ID, p.Category)
+			}
 		}
 	}
 }
@@ -267,6 +301,9 @@ func TestFreeTierProviders(t *testing.T) {
 // aggregate, and inventing one would breach the honesty rules.
 func TestFreeTierPoolsAndRanking(t *testing.T) {
 	pools := FreeTierPools()
+	// Lane D5 correction (2026-12-15): cerebrium moved from cloud-agent to
+	// api-key with a per-deployment template fill (its free tier now sits in
+	// the api-key pool), so no cloud-agent free-tier pool remains: 7 pools.
 	if len(pools) != 7 {
 		t.Fatalf("free-tier pools = %d, want 7", len(pools))
 	}
@@ -289,8 +326,8 @@ func TestFreeTierPoolsAndRanking(t *testing.T) {
 	// VerifiedDocs moved 18 -> 51 with the A1 batch fills (33
 	// free-tier entries became docs-verified across batches 1-16; their
 	// free-tier notes were already present and unchanged).
-	if s.Total != 162 || s.Pools != 7 || s.VerifiedDocs != 57 || s.WithNote != 145 {
-		t.Fatalf("free-tier summary = %+v, want {Total 162, VerifiedDocs 51, WithNote 145, Pools 7} (CT-3 retired 3 free-tier entries, all with notes; A1 batches added 33 docs-verified; the A3 item 7 batch docs-verified 6 more free-tier entries)", s)
+	if s.Total != 162 || s.Pools != 7 || s.VerifiedDocs != 58 || s.WithNote != 145 {
+		t.Fatalf("free-tier summary = %+v, want {Total 162, VerifiedDocs 58, WithNote 145, Pools 7} (CT-3 retired 3 free-tier entries, all with notes; A1 batches added 33 docs-verified; the A3 item 7 batch docs-verified 6 more free-tier entries; Lane D5 correction moved cerebrium from cloud-agent to api-key — cerebrium's $30 free credit is now docs-verified, so VerifiedDocs is 58)", s)
 	}
 	ranked := FreeTierRanking()
 	if len(ranked) != FreeTierCount() {
