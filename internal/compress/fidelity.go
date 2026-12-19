@@ -310,12 +310,13 @@ func checkStructure(original, compressed []provider.Message, reasons *[]string) 
 // matchRenderedGroup verifies a context-image rendered group at
 // compressed[ci:]: one or more consecutive rendered-marker
 // messages (a tool-result run renders as consecutive markers)
-// followed by one user-role message carrying their PNG images in
-// order. Each marker must bind by content sha to the next
-// original message in order (same structural key, plain text),
-// and each image must be byte-identical to the deterministic
-// render of that original text under the engine's render config.
-// It returns the number of original messages consumed.
+// followed by one user-role message carrying their PNG page
+// images in order. Each marker must bind by content sha to the
+// next original message in order (same structural key, plain
+// text the bitmap font can represent), and every page image must
+// be byte-identical to the deterministic paginated render of that
+// original text under the engine's render config. It returns the
+// number of original messages consumed.
 func matchRenderedGroup(original, compressed []provider.Message, j, ci int) (int, bool) {
 	run := 0
 	for ci+run < len(compressed) {
@@ -331,12 +332,12 @@ func matchRenderedGroup(original, compressed []provider.Message, j, ci int) (int
 	if imageMsg.Role != "user" {
 		return 0, false
 	}
-	// The image message must carry exactly the engine's part
-	// sequence: for each rendered original, its caption text part
-	// followed by its image part — nothing else rides along.
-	if len(imageMsg.Parts) != 2*run {
-		return 0, false
-	}
+	// Build the exact part sequence the engine must have emitted:
+	// for each rendered original, one caption text part plus one
+	// image part per page, pages in reading order — nothing else
+	// rides along.
+	type expectedPage struct{ caption, url string }
+	var expected []expectedPage
 	for t := 0; t < run; t++ {
 		k := j + t
 		if k >= len(original) {
@@ -347,19 +348,38 @@ func matchRenderedGroup(original, compressed []provider.Message, j, ci int) (int
 		if structuralKey(original[k]) != structuralKey(marker) || len(original[k].Parts) > 0 {
 			return 0, false
 		}
+		if !textRenderable(original[k].Content) {
+			return 0, false
+		}
 		fullSHA := dedupContentSHA(original[k].Role, original[k].Content)
 		if !strings.HasPrefix(fullSHA, sha) {
 			return 0, false
 		}
-		captionPart := imageMsg.Parts[2*t]
-		if captionPart.Type != "text" || captionPart.Text != contextImageCaption(original[k].Role, fullSHA) {
+		urls, ok := contextImageDataURLs(original[k].Content, contextImageRenderCfg)
+		if !ok {
 			return 0, false
 		}
-		imagePart := imageMsg.Parts[2*t+1]
-		want, ok := contextImageDataURL(original[k].Content, contextImageRenderCfg)
-		if !ok || imagePart.Type != "image_url" || imagePart.ImageURL == nil || imagePart.ImageURL.URL != want {
+		for i, u := range urls {
+			expected = append(expected, expectedPage{contextImagePageCaption(original[k].Role, fullSHA, i+1, len(urls)), u})
+		}
+	}
+	if len(imageMsg.Parts) != 2*len(expected) {
+		return 0, false
+	}
+	captions := make([]string, 0, len(expected))
+	for i, e := range expected {
+		captionPart := imageMsg.Parts[2*i]
+		if captionPart.Type != "text" || captionPart.Text != e.caption {
 			return 0, false
 		}
+		imagePart := imageMsg.Parts[2*i+1]
+		if imagePart.Type != "image_url" || imagePart.ImageURL == nil || imagePart.ImageURL.URL != e.url {
+			return 0, false
+		}
+		captions = append(captions, e.caption)
+	}
+	if imageMsg.Content != strings.Join(captions, "\n") {
+		return 0, false
 	}
 	return run, true
 }

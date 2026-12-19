@@ -6,9 +6,11 @@
 // produces byte-identical PNG bytes.
 //
 // The renderer is used by the context-image engine (g16_engines.go), which
-// consults the profitability gate (renderPNGProfitable) before replacing text
-// with an image part: it renders only when the estimated image token cost is
-// measurably below the real tokencount BPE text cost.
+// consults the paginated profitability gate
+// (renderPagesProfitableWithOverhead) before replacing text with page
+// image parts: it renders only when the estimated image token cost is
+// measurably below the real tokencount BPE text cost, and only for text
+// the bitmap font can actually represent (textRenderable).
 package compress
 
 import (
@@ -18,6 +20,7 @@ import (
 	"image/color"
 	"image/png"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/wire"
@@ -154,6 +157,26 @@ func fontGlyph(r rune) [7]uint8 {
 	return font5x7[r]
 }
 
+// textRenderable reports whether every rune of text has a real
+// glyph in the built-in font: printable ASCII (32-126) plus the
+// whitespace the wrapper normalises (newline, carriage return,
+// tab). Anything else — accented letters, CJK, emoji, control
+// characters, invalid UTF-8 — would render as the solid-block
+// fallback glyph, destroying the information the image is meant
+// to carry, so the context-image engine keeps such text as text
+// instead of rendering it.
+func textRenderable(text string) bool {
+	for _, r := range text {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+		case r >= 32 && r <= 126:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // RenderConfig controls how text is rendered to PNG.
 type RenderConfig struct {
 	// MaxCharsPerLine wraps text at this many characters per line (0 = no wrap).
@@ -162,6 +185,11 @@ type RenderConfig struct {
 	LineHeightPx int
 	// PadPx is the border padding around the rendered block (default 4).
 	PadPx int
+	// MaxLinesPerPage bounds one page image to this many wrapped
+	// lines (default 64). Longer text renders as multiple page
+	// images (RenderTextToPNGPages) so no single image grows tall
+	// enough for providers to downscale it into illegibility.
+	MaxLinesPerPage int
 }
 
 func (cfg RenderConfig) effective() RenderConfig {
@@ -174,29 +202,83 @@ func (cfg RenderConfig) effective() RenderConfig {
 	if cfg.PadPx < 0 {
 		cfg.PadPx = 0
 	}
+	if cfg.MaxLinesPerPage <= 0 {
+		cfg.MaxLinesPerPage = 64
+	}
 	return cfg
 }
 
-// RenderTextToPNG renders text into a PNG image and returns the encoded bytes.
-// The output is deterministic: identical input text and config produce
-// byte-identical PNG bytes (image/png embeds no timestamp). Glyphs are black
-// on a white background; text wraps at MaxCharsPerLine; every line is
-// fontCellH pixels tall.
+// RenderTextToPNG renders text into a single PNG image and returns
+// the encoded bytes. The output is deterministic: identical input
+// text and config produce byte-identical PNG bytes (image/png
+// embeds no timestamp). Glyphs are black on a white background;
+// text wraps at MaxCharsPerLine; every line is fontCellH pixels
+// tall. Long text belongs in RenderTextToPNGPages, which bounds
+// each image to MaxLinesPerPage lines; this single-image form is
+// kept for direct callers that render short blocks.
 func RenderTextToPNG(text string, cfg RenderConfig) ([]byte, error) {
 	cfg = cfg.effective()
-	lines := wrapLines(text, cfg.MaxCharsPerLine)
+	return renderLinesPNG(wrapLines(text, cfg.MaxCharsPerLine), cfg)
+}
+
+// RenderTextToPNGPages renders text as a sequence of page images,
+// each holding at most MaxLinesPerPage wrapped lines, in reading
+// order. Pagination keeps every image short enough to stay legible
+// through provider-side downscaling: a single image thousands of
+// pixels tall would be shrunk until its 5x7 glyphs blur away.
+// Output is deterministic per page, like RenderTextToPNG.
+func RenderTextToPNGPages(text string, cfg RenderConfig) ([][]byte, error) {
+	cfg = cfg.effective()
+	pages := paginateLines(wrapLines(text, cfg.MaxCharsPerLine), cfg.MaxLinesPerPage)
+	out := make([][]byte, 0, len(pages))
+	for _, page := range pages {
+		b, err := renderLinesPNG(page, cfg)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// paginateLines splits wrapped lines into pages of at most
+// maxPerPage lines, preserving order. Empty input yields one
+// empty page, matching the single-image render of empty text.
+func paginateLines(lines []string, maxPerPage int) [][]string {
+	if maxPerPage <= 0 {
+		maxPerPage = 64
+	}
+	if len(lines) == 0 {
+		return [][]string{{""}}
+	}
+	var pages [][]string
+	for len(lines) > maxPerPage {
+		pages = append(pages, lines[:maxPerPage])
+		lines = lines[maxPerPage:]
+	}
+	return append(pages, lines)
+}
+
+// linesWidthPx returns the pixel width of the widest line in
+// lines under cfg, padding included.
+func linesWidthPx(lines []string, cfg RenderConfig) int {
+	maxW := 0
+	for _, ln := range lines {
+		if w := utf8.RuneCountInString(ln) * fontCellW; w > maxW {
+			maxW = w
+		}
+	}
+	return maxW + 2*cfg.PadPx
+}
+
+// renderLinesPNG renders already-wrapped lines into one PNG image.
+func renderLinesPNG(lines []string, cfg RenderConfig) ([]byte, error) {
 	if len(lines) == 0 {
 		lines = []string{""}
 	}
 
-	maxW := 0
-	for _, ln := range lines {
-		if w := len(ln) * fontCellW; w > maxW {
-			maxW = w
-		}
-	}
 	pad := cfg.PadPx
-	width := maxW + 2*pad
+	width := linesWidthPx(lines, cfg)
 	height := len(lines)*cfg.LineHeightPx + 2*pad
 
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
@@ -232,24 +314,31 @@ func RenderTextToPNG(text string, cfg RenderConfig) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// wrapLines splits text into lines of at most maxChars characters, preserving
-// explicit newlines. Trailing whitespace on each line is preserved (it is
-// meaningful in context); empty lines are kept as empty strings.
+// wrapLines splits text into lines of at most maxChars runes,
+// preserving explicit newlines. Carriage returns are dropped (CRLF
+// renders as LF) and tabs expand to four spaces so indented code
+// keeps its shape instead of collapsing to block glyphs. Trailing
+// whitespace on each line is otherwise preserved (it is meaningful
+// in context); empty lines are kept as empty strings. Wrapping is
+// rune-based so a multibyte rune is never split across lines.
 func wrapLines(text string, maxChars int) []string {
 	if maxChars <= 0 {
 		maxChars = 80
 	}
 	var out []string
 	for _, para := range strings.Split(text, "\n") {
+		para = strings.ReplaceAll(para, "\r", "")
+		para = strings.ReplaceAll(para, "\t", "    ")
 		if para == "" {
 			out = append(out, "")
 			continue
 		}
-		for len(para) > maxChars {
-			out = append(out, para[:maxChars])
-			para = para[maxChars:]
+		runes := []rune(para)
+		for len(runes) > maxChars {
+			out = append(out, string(runes[:maxChars]))
+			runes = runes[maxChars:]
 		}
-		out = append(out, para)
+		out = append(out, string(runes))
 	}
 	return out
 }
@@ -286,10 +375,10 @@ func renderPNGPart(text string, cfg RenderConfig) (provider.ContentPart, bool) {
 	return provider.ContentPart{Type: "image_url", ImageURL: &wire.ImageURLPart{URL: "data:image/png;base64," + encodeBase64(pngBytes)}}, true
 }
 
-// contextImageDataURL returns the exact data: URL a render of text
-// produces under cfg. Rendering is deterministic, so the fidelity
-// gate re-derives this value to verify that a rendered image is
-// byte-identical to the render of the original text it claims to
+// contextImageDataURL returns the exact data: URL a single-image
+// render of text produces under cfg. Rendering is deterministic,
+// so a verifier can re-derive this value to check that an image
+// is byte-identical to the render of the text it claims to
 // replace.
 func contextImageDataURL(text string, cfg RenderConfig) (string, bool) {
 	part, ok := renderPNGPart(text, cfg)
@@ -297,6 +386,44 @@ func contextImageDataURL(text string, cfg RenderConfig) (string, bool) {
 		return "", false
 	}
 	return part.ImageURL.URL, true
+}
+
+// renderPNGParts renders text as one PNG image_url content part
+// per page (RenderTextToPNGPages), in reading order. The parts
+// are role-neutral: the caller places them on a user-role
+// message, the only role real providers accept image parts in.
+// The caller must have already decided rendering is profitable.
+func renderPNGParts(text string, cfg RenderConfig) ([]provider.ContentPart, bool) {
+	pages, err := RenderTextToPNGPages(text, cfg)
+	if err != nil || len(pages) == 0 {
+		return nil, false
+	}
+	parts := make([]provider.ContentPart, 0, len(pages))
+	for _, b := range pages {
+		if len(b) == 0 {
+			return nil, false
+		}
+		parts = append(parts, provider.ContentPart{Type: "image_url", ImageURL: &wire.ImageURLPart{URL: "data:image/png;base64," + encodeBase64(b)}})
+	}
+	return parts, true
+}
+
+// contextImageDataURLs returns the exact data: URLs a paginated
+// render of text produces under cfg, one per page in reading
+// order. Rendering is deterministic, so the fidelity gate
+// re-derives these values to verify that every page image is
+// byte-identical to the render of the original text it claims to
+// replace.
+func contextImageDataURLs(text string, cfg RenderConfig) ([]string, bool) {
+	parts, ok := renderPNGParts(text, cfg)
+	if !ok {
+		return nil, false
+	}
+	urls := make([]string, 0, len(parts))
+	for _, p := range parts {
+		urls = append(urls, p.ImageURL.URL)
+	}
+	return urls, true
 }
 
 // encodeBase64 encodes b as standard base64 with no line breaks.
@@ -330,42 +457,33 @@ func encodeBase64(b []byte) string {
 	return sb.String()
 }
 
-// renderPNGProfitable reports whether rendering text as a PNG image of the
-// given rendered dimensions costs fewer tokens than the real BPE count of the
-// text itself. It is the profitability gate: render only when it measurably
-// wins. textTokens must be the tokencount.CountPrompt result for the text.
-func renderPNGProfitable(textTokens int, width, height int) bool {
-	return renderPNGProfitableWithOverhead(textTokens, width, height, 0)
+// contextImagePageSizes estimates the pixel dimensions of every
+// page image a paginated render of text produces under cfg, in
+// reading order, so the profitability gate can charge the true
+// paginated cost (each page carries its own per-image base cost)
+// before rendering.
+func contextImagePageSizes(text string, cfg RenderConfig) [][2]int {
+	cfg = cfg.effective()
+	pages := paginateLines(wrapLines(text, cfg.MaxCharsPerLine), cfg.MaxLinesPerPage)
+	sizes := make([][2]int, 0, len(pages))
+	for _, page := range pages {
+		sizes = append(sizes, [2]int{linesWidthPx(page, cfg), len(page)*cfg.LineHeightPx + 2*cfg.PadPx})
+	}
+	return sizes
 }
 
-// renderPNGProfitableWithOverhead is renderPNGProfitable with the
-// rendered marker + caption text charged against the win: the
-// image estimate plus overheadTokens must stay below the real BPE
-// text cost, so a render only happens when the whole rendered form
-// (image message included) is cheaper than the text it replaces.
-func renderPNGProfitableWithOverhead(textTokens, width, height, overheadTokens int) bool {
-	if textTokens <= 0 {
+// renderPagesProfitableWithOverhead is the paginated profitability
+// gate: the summed image-token estimate of every page plus the
+// rendered marker and caption text must stay below the real BPE
+// text cost, so a paginated render only happens when the whole
+// rendered form is cheaper than the text it replaces.
+func renderPagesProfitableWithOverhead(textTokens int, pageSizes [][2]int, overheadTokens int) bool {
+	if textTokens <= 0 || len(pageSizes) == 0 {
 		return false
 	}
-	return estimateImageTokens(width, height)+overheadTokens < textTokens
-}
-
-// contextImagePartSize estimates the rendered PNG pixel dimensions for text
-// under the given config, used by the profitability gate before rendering.
-func contextImagePartSize(text string, cfg RenderConfig) (width, height int) {
-	cfg = cfg.effective()
-	lines := wrapLines(text, cfg.MaxCharsPerLine)
-	if len(lines) == 0 {
-		lines = []string{""}
+	est := overheadTokens
+	for _, s := range pageSizes {
+		est += estimateImageTokens(s[0], s[1])
 	}
-	maxW := 0
-	for _, ln := range lines {
-		if w := len(ln) * fontCellW; w > maxW {
-			maxW = w
-		}
-	}
-	pad := cfg.PadPx
-	width = maxW + 2*pad
-	height = len(lines)*cfg.LineHeightPx + 2*pad
-	return width, height
+	return est < textTokens
 }
