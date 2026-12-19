@@ -4,19 +4,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-// README figures, pinned so the documentation cannot rot:
-// "75 packages with tests (of 76 packages)" in the Testing and CI
-// section. Adding a package, removing one, or stripping test files must
-// update the tree count and this test together with the README.
-const (
-	readmePackages          = 76
-	readmePackagesWithTests = 75
-)
+// readmePackageFigures matches the Testing and CI section's
+// "**N packages with tests** (of **M** packages)" so the pin binds to
+// the figures README actually prints, not to constants in this file:
+// editing either README number without the tree changing (or the tree
+// changing without README) fails TestReadmePackageCounts.
+var readmePackageFigures = regexp.MustCompile(`\*\*(\d+) packages with tests\*\* \(of \*\*(\d+)\*\* packages\)`)
 
 // TestReadmePackageCounts re-measures the live tree and fails if the
 // README's package counts drift. A directory counts as a package when
@@ -28,13 +28,23 @@ func TestReadmePackageCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("locate module root: %v", err)
 	}
+	raw, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatalf("reading README.md: %v", err)
+	}
+	m := readmePackageFigures.FindSubmatch(raw)
+	if m == nil {
+		t.Fatalf("README.md does not state package counts as **N packages with tests** (of **M** packages)")
+	}
+	readmeWithTests, _ := strconv.Atoi(string(m[1]))
+	readmePackages, _ := strconv.Atoi(string(m[2]))
 	packages, withTests := countGoPackages(root)
 	if packages != readmePackages {
 		t.Errorf("README says %d packages, tree has %d", readmePackages, packages)
 	}
-	if withTests != readmePackagesWithTests {
+	if withTests != readmeWithTests {
 		t.Errorf("README says %d packages with tests of %d, tree has %d of %d",
-			readmePackagesWithTests, readmePackages, withTests, packages)
+			readmeWithTests, readmePackages, withTests, packages)
 	}
 }
 

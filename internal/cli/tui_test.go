@@ -393,7 +393,7 @@ func TestTuiTimedRefreshTicks(t *testing.T) {
 	old := tuiReadKey
 	defer func() { tuiReadKey = old }()
 	calls := 0
-	tuiReadKey = func(in io.Reader) (string, error) {
+	tuiReadKey = func(in io.Reader, interval time.Duration) (string, error) {
 		calls++
 		if calls == 1 {
 			return "", nil // tick: no key pressed within interval
@@ -432,7 +432,7 @@ func TestTuiRunTUIInteractiveWrapsReaderOnce(t *testing.T) {
 	oldKey := tuiReadKey
 	defer func() { tuiReadKey = oldKey }()
 	calls := 0
-	tuiReadKey = func(in io.Reader) (string, error) {
+	tuiReadKey = func(in io.Reader, interval time.Duration) (string, error) {
 		calls++
 		if calls == 1 {
 			return "", nil // tick: no key pressed within interval

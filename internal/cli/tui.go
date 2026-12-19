@@ -639,7 +639,7 @@ func runTUIInteractive(in io.Reader, out io.Writer, gc *GatewayClient, interval 
 		if model.quit {
 			return 0
 		}
-		k, err := tuiReadKey(input)
+		k, err := tuiReadKey(input, interval)
 		if err != nil {
 			// A real read error (the terminal closed, say) ends the
 			// loop; continuing would spin on the same error. EOF is a

@@ -9,18 +9,9 @@ package cli
 import (
 	"bufio"
 	"io"
-	"os"
 	"strings"
 	"time"
 )
-
-// enterRawMode is a no-op on Windows: console input remains line
-// buffered and there is no timed-refresh tick on this path (readKey
-// blocks until a line arrives). The returned restore function does
-// nothing; interval is intentionally unused.
-func enterRawMode(interval time.Duration) (func() error, error) {
-	return enterRawModeFD(os.Stdin.Fd(), interval)
-}
 
 // enterRawModeFD is the Windows no-op: console input remains line
 // buffered and there is no timed-refresh tick on this path. The fd is
@@ -37,7 +28,8 @@ func enterRawModeFD(fd uintptr, interval time.Duration) (func() error, error) {
 // os.Stdin) — readKey no longer constructs a bufio.Reader per call.
 // If in is not already a *bufio.Reader it is wrapped once per call
 // (only non-TUI callers take that path).
-func readKey(in io.Reader) (string, error) {
+func readKey(in io.Reader, interval time.Duration) (string, error) {
+	_ = interval // line-buffered console: no timed tick, EOF already surfaces as an error
 	var br *bufio.Reader
 	if r, ok := in.(*bufio.Reader); ok {
 		br = r

@@ -101,8 +101,25 @@ func TestPTYInputRawModeAndTimedTick(t *testing.T) {
 	}
 
 	// With no input, readKey must return a tick inside ~2x interval.
+	// Bounded: if VTIME regresses to a blocking read this fails in
+	// seconds, not at the package test timeout.
+	type tickResult struct {
+		key string
+		err error
+	}
+	tickCh := make(chan tickResult, 1)
 	start := time.Now()
-	key, err := readKey(p.slave)
+	go func() {
+		k, e := readKey(p.slave, interval)
+		tickCh <- tickResult{k, e}
+	}()
+	var key string
+	select {
+	case r := <-tickCh:
+		key, err = r.key, r.err
+	case <-time.After(3 * time.Second):
+		t.Fatal("readKey with no input did not tick within 3s (VTIME not armed?)")
+	}
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("readKey with no input after %v: %v", elapsed, err)
@@ -166,7 +183,7 @@ func TestPTYInputKeyWithoutEnter(t *testing.T) {
 	if _, err := p.master.Write([]byte("x")); err != nil {
 		t.Fatalf("write 'x' to master: %v", err)
 	}
-	key, err := readKey(p.slave)
+	key, err := readKey(p.slave, 200*time.Millisecond)
 	if err != nil {
 		t.Fatalf("readKey after writing 'x' (no Enter): %v", err)
 	}
@@ -206,7 +223,7 @@ func TestPTYInputCSIDecoding(t *testing.T) {
 				t.Fatalf("write %q: %v", tc.input, err)
 			}
 			start := time.Now()
-			key, err := readKey(p.slave)
+			key, err := readKey(p.slave, 150*time.Millisecond)
 			elapsed := time.Since(start)
 			if err != nil {
 				t.Fatalf("readKey(%q): %v", tc.input, err)
@@ -286,5 +303,29 @@ func TestPTYInputRestoreRestoresICANON(t *testing.T) {
 		t.Errorf("termios flags not restored:\n before iflag=%#o oflag=%#o cflag=%#o lflag=%#o\n after  iflag=%#o oflag=%#o cflag=%#o lflag=%#o",
 			before.Iflag, before.Oflag, before.Cflag, before.Lflag,
 			after.Iflag, after.Oflag, after.Cflag, after.Lflag)
+	}
+}
+
+// TestPTYInputHangupBeforeReadExitsLoop is the pre-closed-master
+// regression: the master hangs up before the loop ever reads, so the
+// first slave read returns an instant zero-byte EOF instead of EIO.
+// That must end the loop, not be reported as a timed-refresh tick
+// forever (a full-speed spin on a dead terminal).
+func TestPTYInputHangupBeforeReadExitsLoop(t *testing.T) {
+	p := openPTY(t)
+	if err := p.master.Close(); err != nil {
+		t.Fatalf("close master before read: %v", err)
+	}
+	p.master = nil
+	gc := NewGatewayClient("http://127.0.0.1:1/", "") // unreachable: fetch errors are transient
+	var out bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- runTUIInteractive(p.slave, &out, gc, 100*time.Millisecond) }()
+	select {
+	case <-done:
+		// Clean EOF shutdown (0) or read-error exit (non-zero) are
+		// both correct; spinning is the failure.
+	case <-time.After(3 * time.Second):
+		t.Fatal("runTUIInteractive kept running after a hangup before the first read (instant-EOF tick spin?)")
 	}
 }
