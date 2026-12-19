@@ -70,7 +70,12 @@ func TestQuirksTableCoversDocumentedSurfaces(t *testing.T) {
 		base     string
 		want     quirkSet
 	}{
-		{"deepseek", "https://api.deepseek.com", quirkSet{NoV1Insert: true}},
+		// DeepSeek's chat surface executes the ordinary function
+		// tools natively (its function-calling docs) but cannot
+		// execute the WEB-search tools: those are bound into the
+		// system prompt (BindWebTools) while every other tool stays
+		// native.
+		{"deepseek", "https://api.deepseek.com", quirkSet{NoV1Insert: true, BindWebTools: true}},
 		{"perplexity", "https://api.perplexity.ai", quirkSet{NoV1Insert: true}},
 		{"qianfan", "https://qianfan.baidubce.com/v2", quirkSet{NoV1Insert: true}},
 		{"bigmodel", "https://open.bigmodel.cn/api/paas/v4", quirkSet{NoV1Insert: true}},
