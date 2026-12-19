@@ -9,6 +9,7 @@
 #
 # Usage:
 #   nix-vendor-hash.py                print the recomputed SRI hash
+#   nix-vendor-hash.py --selftest     validate NAR code vs real-Nix vectors
 #   nix-vendor-hash.py --check FILE   exit 0 iff FILE's vendorHash equals
 #                                     the recomputed hash (fakeSha256 or
 #                                     any other value exits 1)
@@ -62,6 +63,21 @@ def nar_node(path: Path) -> bytes:
     return b"".join(out)
 
 
+def nar_hash(path: Path) -> str:
+    """SRI sha256 of the NAR serialization of `path`.
+
+    A NAR archive is the string "nix-archive-1" followed by the node
+    serialization; hashing the node alone gives a different digest
+    that real Nix rejects. Validated against real Nix 2.24.10
+    (`nix hash path --type sha256`): empty file
+    sha256-d6xi4mKdjkX2JFicDIv5niSzpyI0m/Hnm8GGAIU04kY=, empty dir
+    sha256-pQpattmS9VmO3ZIQUFn66az8GSmB4IvYhTTCFn6SUmo= (see
+    --selftest).
+    """
+    digest = hashlib.sha256(nar_string(b"nix-archive-1") + nar_node(path)).digest()
+    return "sha256-" + base64.b64encode(digest).decode()
+
+
 def vendor_tree_hash() -> str:
     with tempfile.TemporaryDirectory(prefix="codvian-vendor-") as tmp:
         work = Path(tmp) / "repo"
@@ -87,11 +103,45 @@ def vendor_tree_hash() -> str:
         vendor = work / "vendor"
         if not vendor.is_dir():
             raise SystemExit("go mod vendor produced no vendor/ directory")
-        digest = hashlib.sha256(nar_node(vendor)).digest()
-        return "sha256-" + base64.b64encode(digest).decode()
+        return nar_hash(vendor)
+
+
+USAGE = """usage: nix-vendor-hash.py [--check FILE | --selftest]
+
+  (no args)      print the recomputed SRI vendorHash
+  --check FILE   exit 0 iff FILE's vendorHash equals the recomputed hash
+  --selftest     validate the NAR implementation against real-Nix vectors
+"""
+
+
+def selftest() -> int:
+    # Vectors produced by real Nix 2.24.10: `nix hash path --type sha256`.
+    vectors = [
+        ("empty file", "sha256-d6xi4mKdjkX2JFicDIv5niSzpyI0m/Hnm8GGAIU04kY="),
+        ("empty dir", "sha256-pQpattmS9VmO3ZIQUFn66az8GSmB4IvYhTTCFn6SUmo="),
+    ]
+    with tempfile.TemporaryDirectory(prefix="codvian-nar-selftest-") as tmp:
+        empty_file = Path(tmp) / "empty-file"
+        empty_file.write_bytes(b"")
+        empty_dir = Path(tmp) / "empty-dir"
+        empty_dir.mkdir()
+        got = [nar_hash(empty_file), nar_hash(empty_dir)]
+    ok = True
+    for (label, want), have in zip(vectors, got):
+        if have != want:
+            print(f"FAIL: NAR selftest {label}: got {have}, want {want}")
+            ok = False
+        else:
+            print(f"PASS: NAR selftest {label} {have}")
+    return 0 if ok else 1
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--selftest"]:
+        return selftest()
+    if sys.argv[1:] in (["--help"], ["-h"]):
+        sys.stdout.write(USAGE)
+        return 0
     want = vendor_tree_hash()
     if len(sys.argv) == 1:
         print(want)
@@ -107,7 +157,7 @@ def main() -> int:
             return 1
         print(f"PASS: vendorHash matches recomputed {want}")
         return 0
-    sys.stderr.write(__doc__)
+    sys.stderr.write(USAGE)
     return 2
 
 

@@ -499,6 +499,11 @@ elif have go; then
   # No nix binary: prove vendorHash by recomputing it (go mod vendor +
   # NAR hash) instead of grepping for a string already in the file.
   note "nix not installed — vendorHash recompute proof"
+  if python3 scripts/nix-vendor-hash.py --selftest; then
+    pass "NAR implementation matches real-Nix vectors"
+  else
+    fail "NAR implementation does not match real-Nix vectors"
+  fi
   if python3 scripts/nix-vendor-hash.py --check flake.nix; then
     pass "vendorHash recompute matches flake.nix"
   else
