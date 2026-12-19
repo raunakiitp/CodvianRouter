@@ -793,6 +793,11 @@ func (c *GatewayClient) ApiApiRoutingStrategiesGet() (*APIResponse, error) {
 	return c.Do("GET", "/api/routing/strategies", nil)
 }
 
+// ApiApiSessionLimitsResetCreditsGet calls GET /api/session-limits/reset-credits on the gateway.
+func (c *GatewayClient) ApiApiSessionLimitsResetCreditsGet() (*APIResponse, error) {
+	return c.Do("GET", "/api/session-limits/reset-credits", nil)
+}
+
 // ApiApiSettingsAccountFallbackGet calls GET /api/settings/account-fallback on the gateway.
 func (c *GatewayClient) ApiApiSettingsAccountFallbackGet() (*APIResponse, error) {
 	return c.Do("GET", "/api/settings/account-fallback", nil)
@@ -2182,6 +2187,16 @@ func (c *GatewayClient) ApiApiResilienceCooldownsPost(body []byte) (*APIResponse
 	return c.Do("POST", "/api/resilience/cooldowns", body)
 }
 
+// ApiApiSessionLimitsResetCreditsClaimPost calls POST /api/session-limits/reset-credits/claim on the gateway.
+func (c *GatewayClient) ApiApiSessionLimitsResetCreditsClaimPost(body []byte) (*APIResponse, error) {
+	return c.Do("POST", "/api/session-limits/reset-credits/claim", body)
+}
+
+// ApiApiSessionLimitsResetCreditsRefreshPost calls POST /api/session-limits/reset-credits/refresh on the gateway.
+func (c *GatewayClient) ApiApiSessionLimitsResetCreditsRefreshPost(body []byte) (*APIResponse, error) {
+	return c.Do("POST", "/api/session-limits/reset-credits/refresh", body)
+}
+
 // ApiApiSettingsPiiPreviewPost calls POST /api/settings/pii/preview on the gateway.
 func (c *GatewayClient) ApiApiSettingsPiiPreviewPost(body []byte) (*APIResponse, error) {
 	return c.Do("POST", "/api/settings/pii/preview", body)
@@ -2821,6 +2836,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /api/resilience":                                        "ApiApiResilienceGet",
 	"GET /api/resilience/settings":                               "ApiApiResilienceSettingsGet",
 	"GET /api/routing/strategies":                                "ApiApiRoutingStrategiesGet",
+	"GET /api/session-limits/reset-credits":                      "ApiApiSessionLimitsResetCreditsGet",
 	"GET /api/settings/account-fallback":                         "ApiApiSettingsAccountFallbackGet",
 	"GET /api/settings/advanced":                                 "ApiApiSettingsAdvancedGet",
 	"GET /api/settings/ai":                                       "ApiApiSettingsAiGet",
@@ -3049,6 +3065,8 @@ var apiWrapperIndex = map[string]string{
 	"POST /api/quota-pools":                                      "ApiApiQuotaPoolsPost",
 	"POST /api/resilience/breakers/reset":                        "ApiApiResilienceBreakersResetPost",
 	"POST /api/resilience/cooldowns":                             "ApiApiResilienceCooldownsPost",
+	"POST /api/session-limits/reset-credits/claim":               "ApiApiSessionLimitsResetCreditsClaimPost",
+	"POST /api/session-limits/reset-credits/refresh":             "ApiApiSessionLimitsResetCreditsRefreshPost",
 	"POST /api/settings/pii/preview":                             "ApiApiSettingsPiiPreviewPost",
 	"POST /api/teams":                                            "ApiApiTeamsPost",
 	"POST /api/telegram/update":                                  "ApiApiTelegramUpdatePost",

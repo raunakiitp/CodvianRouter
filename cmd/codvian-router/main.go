@@ -1709,6 +1709,11 @@ type stack struct {
 	reg     *provider.Registry
 	clients map[string]provider.Client
 	engine  *router.Engine // raw engine: failover, hedging, ledger
+	// sessionLimits is the production subscription session-limit
+	// tracker installed on engine in openStack (G11): the same
+	// instance runServe hands to the Server's reset-credit surface
+	// and installs the claim fetcher on.
+	sessionLimits *oauth.SessionLimitTracker
 	// evalSignal is the per-model eval quality signal source: the
 	// routing signal path (signalsFn) reads it, runServe installs the
 	// Server's EvalModelSignal into it once the Server exists.
@@ -5065,8 +5070,10 @@ func openStack(opts options) (*stack, error) {
 	// engine that actually serves. A plan-limit response from an OAuth
 	// coding credential then records the reset the upstream named, the
 	// credential is filtered out of the chain until it passes, and no
-	// request is spent on a credential that cannot answer.
-	installSessionLimits(engine)
+	// request is spent on a credential that cannot answer. The tracker
+	// is kept on the stack: runServe hands it to the Server's
+	// reset-credit surface and installs the claim fetcher on it.
+	sessionLimits := installSessionLimits(engine)
 
 	// Cache-aware compression, prefix freeze (row :939): the
 	// engine observes each request's system prompt once (see
@@ -5442,6 +5449,7 @@ func openStack(opts options) (*stack, error) {
 		cfg: cfg, path: path, listen: listen,
 		reg: reg, clients: clients,
 		engine: engine, serving: serving, exact: exact, semantic: semantic,
+		sessionLimits:   sessionLimits,
 		compressionTier: compressionTier,
 		quota:           quotaService,
 		evalSignal:      evalSignal,
@@ -5871,6 +5879,19 @@ func installSessionLimits(eng *router.Engine) *oauth.SessionLimitTracker {
 	return tracker
 }
 
+// installSessionLimitClaimFetcher installs the production
+// reset-credit claim fetcher on the stack's tracker, resolving
+// credentials through the stack's provider registry and the Server's
+// OAuth connection store. It runs in runServe once the Server
+// exists; without it the claim half never triggers (limits still
+// record and exclude). A stack without a tracker installs nothing.
+func installSessionLimitClaimFetcher(st *stack, srv *server.Server) {
+	if st == nil || st.sessionLimits == nil || srv == nil {
+		return
+	}
+	server.InstallSessionLimitClaimFetcher(st.sessionLimits, st.reg, srv)
+}
+
 func runServe(opts options) int {
 	// Headless gate (CHECKLIST 197-198): serve --headless refuses
 	// to start without a gateway key configured — checked BEFORE
@@ -6294,6 +6315,9 @@ func runServe(opts options) int {
 		server.WithResponsesSessionTokenCap(responsesSessionTokenCap(st.cfg)),
 		server.WithPlugins(st.plugins),
 		server.WithHealthChecker(st.checker),
+		// G11 claim half: the operator reset-credit surface reads
+		// the same tracker the engine records into.
+		server.WithSessionLimitTracker(st.sessionLimits),
 		server.WithMetrics(st.recorder),
 		server.WithLedger(st.led),
 		// MCP selector mode (CHECKLIST 141): nil when no MCP
@@ -6395,6 +6419,13 @@ func runServe(opts options) int {
 	// client build; a missing connection surfaces as an honest error,
 	// never a fabricated header.
 	server.InstallOAuthProviderResolver(st.reg, srv)
+	// G11 claim half: now that the Server (and its OAuth connection
+	// store) exists, install the reset-credit claim fetcher on the
+	// tracker. Recording a session limit then triggers a claim
+	// attempt — profile organization UUID + credit listing — off the
+	// limit-record path, with the 15-minute backoff after an attempt
+	// that cannot complete.
+	installSessionLimitClaimFetcher(st, srv)
 	// Responses transcripts (CHECKLIST 315–316): restore the
 	// persisted store before serving — a restart resumes the
 	// pre-restart conversations instead of 404ing them.
