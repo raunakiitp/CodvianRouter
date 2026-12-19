@@ -86,11 +86,6 @@ type Prober interface {
 	Probe() (Signal, error)
 }
 
-// proberFunc adapts a function to Prober.
-type proberFunc func() (Signal, error)
-
-func (f proberFunc) Probe() (Signal, error) { return f() }
-
 // Shedder decides whether to admit one request of a priority class given
 // the host pressure signal. Nil *Shedder admits everything (fail open).
 type Shedder struct {

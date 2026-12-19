@@ -476,13 +476,6 @@ type PageRecorder interface {
 	RecordPages(ctx context.Context, providerID string, pages int) error
 }
 
-// pageRecorderFunc adapts a function to PageRecorder.
-type pageRecorderFunc func(ctx context.Context, providerID string, pages int) error
-
-func (f pageRecorderFunc) RecordPages(ctx context.Context, providerID string, pages int) error {
-	return f(ctx, providerID, pages)
-}
-
 // RunnerOption configures a Runner.
 type RunnerOption func(*Runner)
 
