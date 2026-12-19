@@ -909,6 +909,30 @@ jobs:
       - name: PR-policy gate (required template sections)
         run: bash scripts/check-pr-policy.sh "$RUNNER_TEMP/pr-body.md"
 
+  # G44: the pr-evidence gate checks a pull request that changes production
+  # code for a reported issue and records no fix validation (no
+  # failing-then-passing test and no documented live test with output).
+  # Exit 1 fails the check, but this job is ADVISORY ONLY until a maintainer
+  # adds it to the branch-protection required checks (Settings → Branches →
+  # Branch protection rules → Require status checks to pass). The code cannot
+  # enforce that; it is a maintainer action. Docs-only PRs and PRs with no
+  # production change are exempt and print their reason. A PR with no linked
+  # issue FAILs unless it carries the 'evidence-override' label. Runs only on
+  # pull_request events — a push has no PR body.
+  pr-evidence:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run the PR evidence gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash scripts/check-pr-evidence.sh
+
   baseline-gate:
     # Umbrella: recomputes every tree metric and fails if any is worse than
     # the recorded baseline. Runs the same gate scripts above so a local
