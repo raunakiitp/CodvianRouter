@@ -393,20 +393,19 @@ type mcpSSERecordSpec struct {
 	notes   string
 }
 
-// mcpSSEToolNames is the full 110-tool surface in Tools() order:
+// mcpSSEToolNames is the full 112-tool surface in Tools() order:
 // the 3 built-ins first, then the registered tools alphabetically.
 // The tools-list fixture pins every name (the Streamable fixture
 // does the same).
-// mcpSSEToolNames is the full 110-tool surface in Tools() order:
-// the 3 built-ins first, then the registered tools alphabetically.
-// The tools-list fixture pins every name (audit F2).
 var mcpSSEToolNames = []string{
 	"router_status", "provider_list", "model_list",
+	"agent_skills_get", "agent_skills_list", "agent_skills_register",
 	"best_combo_for_task", "budget_forecasting", "cache_flush",
 	"cache_stats", "capability_discovery", "ccr_expand",
 	"ccr_get", "ccr_list", "ccr_prune",
 	"ccr_render", "ccr_status", "check_quota",
-	"compression_analytics", "corpus_ingest", "corpus_search",
+	"compression_analytics", "compression_configure", "compression_status",
+	"compression_tiers", "corpus_ingest", "corpus_search",
 	"corpus_stats", "cost_report", "create_combo",
 	"db_health", "db_stats", "eval_management",
 	"explain_route", "gamification_badges", "gamification_event_record",
@@ -417,18 +416,20 @@ var mcpSSEToolNames = []string{
 	"kb_page_read", "kb_search", "list_combos",
 	"memory_add", "memory_clear", "memory_search",
 	"org_reporting", "pick_fastest_model", "plugin_adapters",
-	"plugin_errors", "plugin_get", "plugin_health",
+	"plugin_disable", "plugin_enable", "plugin_errors", "plugin_get", "plugin_health",
 	"plugin_hook_counts", "plugin_list", "plugin_recent",
 	"plugin_summary", "pool_get", "pool_key_usage",
 	"pool_list", "pool_saturation", "pricing_sync",
 	"provider_discovery", "provider_metrics", "proxy_check",
 	"proxy_list", "proxy_stats", "quota_intelligence",
+	"radar_alerts", "radar_metrics", "radar_status",
 	"repo_file_read", "repo_issue_list", "repo_search",
 	"research_query", "resilience_profile", "route_preview",
 	"route_request", "rtk_detect", "rtk_filter",
 	"rtk_packs", "schedule_list", "schedule_verdict",
 	"session_snapshot", "set_budget_guard", "set_routing_strategy",
-	"simulate_route", "social_search", "switch_combos",
+	"simulate_route", "skills_get", "skills_list",
+	"skills_run", "social_search", "switch_combos",
 	"test_combo", "tool_search", "vault_backlinks",
 	"vault_daily", "vault_folder_notes", "vault_folders",
 	"vault_frontmatter", "vault_graph", "vault_grep",
@@ -485,10 +486,10 @@ func mcpSSERecordSpecs() []mcpSSERecordSpec {
 				MCPAssert: MCPAssert{ID: float64(2),
 					RequiredFields: []string{"result.tools"},
 					JSONPaths:      toolsListPaths,
-					JSONLengths:    map[string]int{"result.tools": 110}},
+					JSONLengths:    map[string]int{"result.tools": 124}},
 				HTTPStatus: 202,
 			},
-			notes: "tools/list over SSE announces all 24 tools (every name pinned, plus the count — a 25th tool fails even when every pinned name still matches); the list is unfiltered by caller scopes.",
+			notes: "tools/list over SSE announces all 124 tools (every name pinned, plus the count — a 25th tool fails even when every pinned name still matches); the list is unfiltered by caller scopes.",
 		},
 		{
 			name: "tools-call-router-status", method: "tools/call", key: "read",
@@ -576,8 +577,8 @@ func mcpSSERecordSpecs() []mcpSSERecordSpec {
 		{
 			name: "tools-call-heartbeat", method: "tools/call", key: "read",
 			request: `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"heartbeat","arguments":{}}}`,
-			assert:  ok(16, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(110), "result.structuredContent.audit_log": "enabled", "result.structuredContent.uptime_seconds": nil}, "result.content", "result.structuredContent"),
-			notes:   "heartbeat: live snapshot — protocol version, all 110 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
+			assert:  ok(16, map[string]any{"jsonrpc": "2.0", "result.structuredContent.protocol_version": "2025-03-26", "result.structuredContent.tool_count": float64(124), "result.structuredContent.audit_log": "enabled", "result.structuredContent.uptime_seconds": nil}, "result.content", "result.structuredContent"),
+			notes:   "heartbeat: live snapshot — protocol version, all 124 tools announced, audit log enabled (the HTTP transport opens <data-dir>/mcp/audit.jsonl); uptime is live so presence-only.",
 		},
 		{
 			name: "tools-call-list-combos", method: "tools/call", key: "router",
@@ -636,8 +637,8 @@ func mcpSSERecordSpecs() []mcpSSERecordSpec {
 		{
 			name: "tools-call-tool-search", method: "tools/call", key: "read",
 			request: `{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"tool_search","arguments":{"query":"cache"}}}`,
-			assert:  ok(26, map[string]any{"jsonrpc": "2.0", "result.structuredContent.count": float64(5), "result.structuredContent.tools.0.name": "cache_flush", "result.structuredContent.tools.1.name": "cache_stats", "result.structuredContent.tools.2.name": "ccr_prune", "result.structuredContent.tools.3.name": "db_health", "result.structuredContent.tools.4.name": "resilience_profile"}, "result.content", "result.structuredContent"),
-			notes:   "tool_search for 'cache' matches exactly the five tools whose name or description mentions the cache (cache_flush, cache_stats, ccr_prune, db_health, resilience_profile), in Tools() order. Same assertion as TestMCPHTTPSSESuccessPathM910, now as a fixture.",
+			assert:  ok(26, map[string]any{"jsonrpc": "2.0", "result.structuredContent.count": float64(8), "result.structuredContent.tools.0.name": "cache_flush", "result.structuredContent.tools.1.name": "cache_stats", "result.structuredContent.tools.2.name": "ccr_prune", "result.structuredContent.tools.3.name": "db_health", "result.structuredContent.tools.4.name": "radar_alerts", "result.structuredContent.tools.5.name": "radar_metrics", "result.structuredContent.tools.6.name": "radar_status", "result.structuredContent.tools.7.name": "resilience_profile"}, "result.content", "result.structuredContent"),
+			notes:   "tool_search for 'cache' matches exactly the eight tools whose name or description mentions the cache (cache_flush, cache_stats, ccr_prune, db_health, radar_alerts, radar_metrics, radar_status, resilience_profile), in Tools() order. Same assertion as TestMCPHTTPSSESuccessPathM910, now as a fixture.",
 		},
 		{
 			name: "tools-call-provider-list-denied", method: "tools/call", key: "read",

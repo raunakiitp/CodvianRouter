@@ -534,6 +534,17 @@ func (st *mcpHTTPState) mcpServer() *mcp.Server {
 			s.logger.Printf("mcp: HTTP audit log unavailable (%v); tool calls will not be audited", err)
 		}
 	}
+	// G30 engines: wire what this process really has, the same way
+	// stdio does (cmd/codvian-router runMCPTo). A process without
+	// the env var / data dir answers its family's tools with an
+	// honest "not wired" error — never empty-looking success.
+	if s.cfg != nil && s.cfg.DataDir != "" {
+		ms.WithGameStore(mcp.NewGameStore(filepath.Join(s.cfg.DataDir, "gamification.json")))
+		ms.WithCorpusIndex(mcp.NewCorpusIndex(filepath.Join(s.cfg.DataDir, "corpus-index.json")))
+	}
+	ms.WithVaultIndex(mcp.NewVaultIndex(os.Getenv("CODVIAN_VAULT_ROOT")))
+	ms.WithProxyPool(mcp.NewProxyPool(os.Getenv("CODVIAN_PROXY_ENDPOINTS")))
+
 	st.mcpSrv = ms
 	return ms
 }
@@ -2848,6 +2859,51 @@ func (x *serverMCPSource) MCPPluginStats() []plugins.PluginStats {
 	return x.srv.plugins.Snapshot()
 }
 
+// PluginEnable enables a registered plugin in the live registry.
+func (x *serverMCPSource) PluginEnable(name string) error {
+	if x.srv.plugins == nil {
+		return fmt.Errorf("plugins: no plugin registry wired in this serve process")
+	}
+	return x.srv.plugins.Enable(name)
+}
+
+// PluginDisable disables a registered plugin in the live registry.
+func (x *serverMCPSource) PluginDisable(name string) error {
+	if x.srv.plugins == nil {
+		return fmt.Errorf("plugins: no plugin registry wired in this serve process")
+	}
+	return x.srv.plugins.Disable(name)
+}
+
+// SetCompressionTier applies the named operator compression tier
+// to the live server (see (*Server).ConfigureCompressionTier): the
+// name selects the default pipeline for requests carrying no
+// compression signal of their own, "ultra" arms the SLM/LLM
+// refine tier from the config file's endpoints, and "off" clears
+// the default and disarms the refine tier.
+func (x *serverMCPSource) SetCompressionTier(tier string) error {
+	_, err := x.srv.ConfigureCompressionTier(tier)
+	return err
+}
+
+// CompressionTierState reports the operator compression-tier
+// state in force: the configured tier name, the default mode it
+// applies, and whether the refine tier is armed.
+func (x *serverMCPSource) CompressionTierState() mcp.CompressionTierState {
+	st := x.srv.CompressionOperatorState()
+	return mcp.CompressionTierState{
+		TierName:     st.TierName,
+		DefaultMode:  st.DefaultMode,
+		RefineActive: st.RefineActive,
+	}
+}
+
+// CompressionTier returns the configured *compress.TierClient, or nil
+// when none has been wired.
+func (x *serverMCPSource) CompressionTier() *compress.TierClient {
+	return x.srv.compressionTierClient()
+}
+
 // MCPCCRStore returns this process's lazy CCR marker store (nil when
 // there is no data dir or the open failed — the stdio transport has
 // none at all).
@@ -2859,4 +2915,18 @@ func (x *serverMCPSource) MCPCCRStore() *compress.CCRStore {
 // the same validator the routing engine uses.
 func (x *serverMCPSource) MCPStrategyKnown(name string) bool {
 	return strategy.IsValid(name)
+}
+
+// MCPAgentSkillStore returns this process's agent-skill store, wired
+// from the data dir under <data-dir>/mcp/agent-skills.json. One
+// cached instance serves every call so concurrent register calls
+// share a single store and cannot lose writes to the register race.
+func (x *serverMCPSource) MCPAgentSkillStore() *mcp.AgentSkillStore {
+	if x.srv.cfg == nil || x.srv.cfg.DataDir == "" {
+		return nil
+	}
+	x.srv.agentSkillsOnce.Do(func() {
+		x.srv.agentSkills = mcp.NewAgentSkillStore(filepath.Join(x.srv.cfg.DataDir, "mcp", "agent-skills.json"))
+	})
+	return x.srv.agentSkills
 }

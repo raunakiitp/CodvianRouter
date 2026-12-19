@@ -54,7 +54,51 @@ type prefixFreezeEngine interface {
 // compression point already observed it, and observing on every
 // call would count one request 2-3 times and trip the freeze
 // threshold (3) on the first request.
+// applyOperatorCompressionDefault fills in the operator
+// compression tier (ConfigureCompressionTier) on a request that
+// carries no compression signal of its own. Any client signal
+// wins untouched: an explicit mode (including "off"), a bare
+// lossy budget (the extractive-pair contract), a tool-result
+// cap, an output style, or an explicit lossless opt-out. The
+// filled-in mode rides on req.Compression so the engine's
+// re-decide after an "auto/*" resolve sees the same mode the
+// server applied. Lossy trimming is never filled in: the
+// operator default selects a pipeline, and the pipeline's lossy
+// steps still require the request's own lossy budget.
+func (s *Server) applyOperatorCompressionDefault(req *provider.ChatRequest) {
+	state := s.CompressionOperatorState()
+	if state.TierName == "" || state.TierName == "off" {
+		return
+	}
+	if c := req.Compression; c != nil {
+		if c.Mode != "" || c.LossyMaxPromptTokens > 0 || c.ToolResultMaxChars > 0 || c.OutputStyle != "" {
+			return
+		}
+		if c.Lossless != nil && !*c.Lossless {
+			return
+		}
+	}
+	if state.TierName == "lossless" {
+		lossless := true
+		if req.Compression == nil {
+			req.Compression = &provider.CompressionRequest{Lossless: &lossless}
+		} else if req.Compression.Lossless == nil {
+			// A pre-existing empty Compression struct (e.g. the
+			// RTK-level pre-pass created one) carries no lossless
+			// signal either; the operator default fills it in.
+			req.Compression.Lossless = &lossless
+		}
+		return
+	}
+	if req.Compression == nil {
+		req.Compression = &provider.CompressionRequest{Mode: state.DefaultMode}
+		return
+	}
+	req.Compression.Mode = state.DefaultMode
+}
+
 func (s *Server) applyCompression(req *provider.ChatRequest) {
+	s.applyOperatorCompressionDefault(req)
 	var losslessModels []string
 	if s.cfg != nil && s.cfg.Compression != nil {
 		losslessModels = s.cfg.Compression.LosslessModels
@@ -63,7 +107,7 @@ func (s *Server) applyCompression(req *provider.ChatRequest) {
 	// G15: the operator-configured SLM/LLM refine tier rides on the
 	// same options the engine path uses, so the ultra mode refines on
 	// the HTTP path too. Nil = inactive (heuristic-only ultra).
-	opts.Tier = s.compressionTier
+	opts.Tier = s.compressionTierClient()
 	if pf, ok := s.engine.(prefixFreezeEngine); ok {
 		if req.Compressed == nil {
 			pf.ObservePrefix(req.Messages)
@@ -72,7 +116,7 @@ func (s *Server) applyCompression(req *provider.ChatRequest) {
 			IsCachingProvider: pf.AnyCachingProvider(),
 			HasCacheControl:   false,
 			FrozenPrefix:      pf.PrefixFreezeChecker(),
-			Tier:              s.compressionTier,
+			Tier:              s.compressionTierClient(),
 		}
 	}
 	// A7.1: hand the engine's headroom worker pool into ApplyWithOptions so

@@ -542,10 +542,34 @@ func (a providerRegistryAdapter) Models(_ context.Context) ([]Model, error) {
 // Server is the OpenAI-compatible HTTP gateway.
 type Server struct {
 	engine Engine
+	// compressionMu guards the operator compression-tier state
+	// below: the MCP compression_configure tool writes it while
+	// requests read it on the compression path, so every access
+	// goes through the locked accessors (ConfigureCompressionTier,
+	// CompressionOperatorState, compressionTierClient).
+	compressionMu sync.RWMutex
 	// compressionTier is the operator-configured SLM/LLM refine tier
 	// the ultra compression mode may use (G15). Nil (the default)
 	// keeps ultra heuristic-only.
 	compressionTier *compress.TierClient
+	// compressionTierName is the operator tier last set through
+	// ConfigureCompressionTier (the MCP compression_configure
+	// tool): "" before any configure call, "off", "lossless", or
+	// an engine mode name. compressionDefaultMode is the engine
+	// mode applied to requests that carry no compression signal
+	// of their own ("" for "off"/"lossless"/unset).
+	compressionTierName    string
+	compressionDefaultMode string
+	// agentSkills is the one cached MCP AgentSkillStore for this
+	// process, plus the once that creates it. Both live on the
+	// Server, NOT on the MCP Source: serverMCPSource.WithContext
+	// copies the Source per request, and a sync.Once inside that
+	// copied struct is a lock copy (go vet copylocks). The store
+	// is process-wide by design — one instance serves every call,
+	// so concurrent register calls share it and cannot lose a
+	// write to the register race.
+	agentSkills     *mcp.AgentSkillStore
+	agentSkillsOnce sync.Once
 	// registeredMeth records the (path -> methods) pairs actually wired
 	// through register(), in registration order. The OPTIONS handler and
 	// the method-not-allowed guard consult it: the guard TABLE
@@ -1257,9 +1281,116 @@ func WithModelsDevStatus(f func() modelsync.Status) Option {
 // model is priced. A nil map means "no ledger prices".
 // SetCompressionTier installs the operator-configured SLM/LLM
 // refine tier (G15) used by the ultra compression mode on the HTTP
-// path. Nil disables the tier (heuristic-only ultra).
+// path. Nil disables the tier (heuristic-only ultra). Startup
+// wiring (main.go) calls this from the config file's tier block;
+// runtime changes go through ConfigureCompressionTier.
 func (s *Server) SetCompressionTier(t *compress.TierClient) {
+	s.compressionMu.Lock()
 	s.compressionTier = t
+	s.compressionMu.Unlock()
+}
+
+// CompressionOperatorState is the operator compression-tier state
+// in force on this server: the tier name last configured, the
+// default engine mode applied to requests carrying no compression
+// signal of their own, and whether the SLM/LLM refine tier is
+// armed for ultra requests.
+type CompressionOperatorState struct {
+	TierName     string
+	DefaultMode  string
+	RefineActive bool
+}
+
+// CompressionOperatorState returns the operator compression-tier
+// state in force. TierName is "" before any ConfigureCompressionTier
+// call (a refine tier installed at startup from the config file
+// still reports RefineActive true).
+func (s *Server) CompressionOperatorState() CompressionOperatorState {
+	s.compressionMu.RLock()
+	defer s.compressionMu.RUnlock()
+	return CompressionOperatorState{
+		TierName:     s.compressionTierName,
+		DefaultMode:  s.compressionDefaultMode,
+		RefineActive: s.compressionTier.Active(),
+	}
+}
+
+// compressionTierClient returns the refine tier client in force,
+// or nil when none is armed.
+func (s *Server) compressionTierClient() *compress.TierClient {
+	s.compressionMu.RLock()
+	defer s.compressionMu.RUnlock()
+	return s.compressionTier
+}
+
+// ConfigureCompressionTier applies an operator compression tier by
+// name — the runtime write behind the MCP compression_configure
+// tool. The name changes production behaviour on the request path:
+//
+//   - "off": no operator default; the refine tier is disarmed, so
+//     ultra requests run heuristic-only. The config file's
+//     per-model lossless list is untouched (it is config, not
+//     tier state).
+//   - "lossless": requests carrying no compression signal of
+//     their own get the lossless steps by default.
+//   - an engine mode (lite, standard, aggressive, ultra, rtk,
+//     stacked, codex-responses, lean-context): requests carrying
+//     no compression signal run that mode's pipeline. "ultra"
+//     also arms the SLM/LLM refine tier when the config file
+//     names tier endpoints; without endpoints ultra stays
+//     heuristic-only and RefineActive reports false.
+//
+// A request's own compression signal always wins over the
+// operator default: an explicit mode (including "off"), an
+// explicit lossless opt-out, a bare lossy budget, a tool-result
+// cap, or an output style all leave the request exactly as the
+// client asked. Lossy trimming stays a per-request opt-in only —
+// "lossy" is refused here, never stored as a default. A mode
+// whose pipeline is unavailable in this build is refused the
+// same way the HTTP surface refuses it in a request body.
+func (s *Server) ConfigureCompressionTier(name string) (CompressionOperatorState, error) {
+	n := strings.ToLower(strings.TrimSpace(name))
+	switch n {
+	case "":
+		return s.CompressionOperatorState(), fmt.Errorf("compression: tier name is required")
+	case "lossy":
+		return s.CompressionOperatorState(), fmt.Errorf("compression: lossy trimming is a per-request opt-in (compression.lossy_max_prompt_tokens), never an operator default; name \"lossless\", \"off\", or an engine mode instead")
+	case "off":
+		s.compressionMu.Lock()
+		s.compressionTierName = "off"
+		s.compressionDefaultMode = ""
+		s.compressionTier = nil
+		s.compressionMu.Unlock()
+		return s.CompressionOperatorState(), nil
+	case "lossless":
+		s.compressionMu.Lock()
+		s.compressionTierName = "lossless"
+		s.compressionDefaultMode = ""
+		s.compressionMu.Unlock()
+		return s.CompressionOperatorState(), nil
+	}
+	mode, err := compress.ParseMode(n)
+	if err != nil {
+		return s.CompressionOperatorState(), fmt.Errorf("compression: %q is not a compression tier this build implements", name)
+	}
+	if p, _ := compress.ResolveMode(mode, 0, compress.DefaultAvailability()); !p.Available {
+		return s.CompressionOperatorState(), fmt.Errorf("compression: tier %q is unavailable: missing engine(s) %s", string(mode), strings.Join(p.Unavailable, ", "))
+	}
+	s.compressionMu.Lock()
+	s.compressionTierName = string(mode)
+	s.compressionDefaultMode = string(mode)
+	if mode == compress.ModeUltra && s.cfg != nil && s.cfg.Compression != nil && s.cfg.Compression.Tier.Active() {
+		tierCfg := s.cfg.Compression.Tier
+		s.compressionTier = compress.NewTierClient(compress.TierConfig{
+			SLMURL:           tierCfg.SLMURL,
+			LLMURL:           tierCfg.LLMURL,
+			TargetRatio:      tierCfg.TargetRatio,
+			MinMessageTokens: tierCfg.MinMessageTokens,
+			Timeout:          time.Duration(tierCfg.TimeoutMS) * time.Millisecond,
+		})
+	}
+	s.compressionMu.Unlock()
+	return s.CompressionOperatorState(), nil
 }
 
 func (s *Server) SetLedgerPrices(p ledger.Prices) {

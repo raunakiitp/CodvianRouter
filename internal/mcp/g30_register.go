@@ -30,17 +30,21 @@ type g30ToolDef struct {
 // added them.
 func g30Families() [][]g30ToolDef {
 	return [][]g30ToolDef{
-		vaultTools(),        // 22
-		kbTools(),           // 6
-		gamificationTools(), // 8
-		pluginTools(),       // 8
-		poolTools(),         // 6
-		corpusTools(),       // 3
-		repoTools(),         // 3
-		webTools(),          // 3
-		proxyTools(),        // 3
-		ccrTools(),          // 6
-		singleTools(),       // 7
+		vaultTools(),                // 22
+		kbTools(),                   // 6
+		gamificationTools(),         // 8
+		pluginTools(),               // 8
+		poolTools(),                 // 6
+		corpusTools(),               // 3
+		repoTools(),                 // 3
+		webTools(),                  // 3
+		proxyTools(),                // 3
+		ccrTools(),                  // 6
+		singleTools(),               // 7
+		agentSkillsTools(),          // 3
+		skillsTools(),               // 3
+		radarTools(),                // 3
+		compressionConfigureTools(), // 3
 	}
 }
 
