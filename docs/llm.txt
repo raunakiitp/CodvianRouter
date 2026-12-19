@@ -18,7 +18,7 @@ bootstrap: POST /admin/bootstrap issues the first key (loopback-only, no key, 40
 ## Routes (METHOD path | tier | scopes | auth | description)
 GET /healthz | MANAGEMENT | scopes=- | auth=exempt | Liveness probe — no data, no auth.
 GET /readyz | MANAGEMENT | scopes=- | auth=exempt | Readiness probe — dependency checks, no data, no auth (AUD-CFG-004).
-GET /v1/health/models | MANAGEMENT | scopes=- | auth=key | Per-model empty-turn health: counts, streaks, unhealthy flag. Management tier; gateway key required.
+GET /v1/health/models | MANAGEMENT | scopes=models | auth=key | Per-model empty-turn health: counts, streaks, unhealthy flag. Management tier; gateway key required.
 GET /dashboard | MANAGEMENT | scopes=- | auth=exempt | Static dashboard UI — no live data of its own.
 POST /dashboard/auth/setup | MANAGEMENT | scopes=admin | auth=key | Sets the dashboard operator password for the first time (only while none is set); admin gateway key required. The password is stored only as an Argon2id hash in the data dir; no default password exists.
 POST /dashboard/auth/login | MANAGEMENT | scopes=admin | auth=key | Operator login with the dashboard password; on success sets an HttpOnly session cookie. Sessions last 30 days. Failed attempts are throttled per peer (5 failures inside a sliding 15-minute window → 15-minute lockout; at most 5 concurrent in-flight attempts per peer).

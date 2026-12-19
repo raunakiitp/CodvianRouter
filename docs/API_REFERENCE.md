@@ -10,7 +10,7 @@ python3 scripts/gen-api-docs.py
 
 Coverage: **437 routes** (223 GET, 153 POST, 28 DELETE, 27 PATCH, 6 PUT) —
 12 `LOCAL_ONLY`, 85 `ALWAYS_PROTECTED`,
-340 `MANAGEMENT`; 80 auth-exempt, 343 scope-gated, 14 key-only (gateway key, no scope).
+340 `MANAGEMENT`; 80 auth-exempt, 344 scope-gated, 13 key-only (gateway key, no scope).
 Enforced by `TestAPIReferenceCoversEveryRoute`
 (`internal/server/api_reference_test.go`): the test reads the guard
 table and this doc and FAILS if any route is missing. That test is
@@ -330,7 +330,7 @@ its key field; the key is kept only in page memory, never stored.
 ### `GET /v1/health/models`
 
 - **Tier:** `MANAGEMENT`
-- **Scope(s):** any authenticated key (no scope listed)
+- **Scope(s):** `models` — scope `admin` implies every scope
 - **Auth:** Gateway key required (unless auth was explicitly relaxed)
 - **Spawn-capable:** no
 - **Description:** Per-model empty-turn health: counts, streaks, unhealthy flag. Management tier; gateway key required.
