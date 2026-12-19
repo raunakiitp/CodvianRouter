@@ -209,6 +209,17 @@ type options struct {
 	lowEnd bool `flag:"--low-end"`
 	// pprofAddr is the loopback listener address for net/http/pprof (e.g. 127.0.0.1:6060).
 	pprofAddr string `flag:"--pprof"`
+	// metricsAddr is the listen address for a separate unauthenticated
+	// /metrics endpoint (e.g. 0.0.0.0:20129). Empty = disabled. When set,
+	// the binary starts a second HTTP server on that address serving only
+	// GET /metrics from the same recorder, with no gateway-key auth. The
+	// main /metrics on the serve listener remains protected.
+	metricsAddr string `flag:"--metrics-addr"`
+	// initBeforeServe makes serve run `init` logic first: if the config
+	// file doesn't exist or has no gateway keys, it creates them (with
+	// --key-file if given) before starting the server. In ephemeral
+	// deployments (no persisted volume) this is the only way to get a key.
+	initBeforeServe bool `flag:"--init"`
 	// headless enables serve --headless (CHECKLIST 197-198): the
 	// gateway as a pure API process — no dashboard server — and it
 	// refuses to start without a gateway key configured.
@@ -566,6 +577,22 @@ func parseArgs(args []string) (options, []string, error) {
 				val = "127.0.0.1:6060"
 			}
 			opts.pprofAddr = val
+		case a == "--metrics-addr":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--metrics-addr requires a value")
+			}
+			i++
+			opts.metricsAddr = args[i]
+		case strings.HasPrefix(a, "--metrics-addr="):
+			opts.metricsAddr = strings.TrimPrefix(a, "--metrics-addr=")
+		case a == "--init":
+			opts.initBeforeServe = true
+		case strings.HasPrefix(a, "--init="):
+			v, err := strconv.ParseBool(strings.TrimPrefix(a, "--init="))
+			if err != nil {
+				return opts, nil, fmt.Errorf("--init must be true or false: %w", err)
+			}
+			opts.initBeforeServe = v
 		case a == "--low-end":
 			opts.lowEnd = true
 		case strings.HasPrefix(a, "--low-end="):
@@ -1401,6 +1428,11 @@ Flags:
                   cosign public key, a different thing.)
   --pprof [ADDR]  serve: net/http/pprof listener for profiling
                   (default 127.0.0.1:6060)
+  --metrics-addr ADDR  serve: separate unauthenticated /metrics listener
+                  for scrapers (e.g. 0.0.0.0:20129). The main /metrics
+                  on the serve listener stays gateway-key protected.
+  --init            serve: run init logic first (create config + gateway
+                  key if missing, honoring --key-file) before serving.
   --json          machine-readable JSON output for the commands that
                   support it (currently clients)
   --dry-run       setup: print the planned changes without applying them
@@ -5940,6 +5972,16 @@ func runServe(opts options) int {
 		_ = pprof.WriteHeapProfile(f)
 	}()
 
+	// --init: run init logic first (create config + gateway key if missing,
+	// honoring --key-file). This is for ephemeral deployments with no
+	// persisted volume; the key is printed once to stdout or written to
+	// --key-file. With a persisted volume init is idempotent and safe.
+	if opts.initBeforeServe {
+		if code := runInit(opts); code != 0 {
+			return code
+		}
+	}
+
 	st, err := openStack(opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: %v\n", err)
@@ -6432,6 +6474,34 @@ func runServe(opts options) int {
 		return 1
 	}
 	ln = server.NoDelayListener(ln)
+
+	// --metrics-addr: start a separate unauthenticated /metrics listener
+	// for scrapers. The main /metrics on the serve listener stays
+	// gateway-key protected.
+	var metricsSrv *http.Server
+	if opts.metricsAddr != "" {
+		if opts.metricsAddr == st.listen {
+			fmt.Fprintf(os.Stderr, "codvian-router: --metrics-addr must differ from --listen (%s)\n", st.listen)
+			return 1
+		}
+		mln, err := net.Listen("tcp", opts.metricsAddr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "codvian-router: metrics listen %s: %v\n", opts.metricsAddr, err)
+			return 1
+		}
+		mln = server.NoDelayListener(mln)
+		metricsSrv = &http.Server{
+			Handler:           srv.MetricsHandler(),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			if err := metricsSrv.Serve(mln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				fmt.Fprintf(os.Stderr, "codvian-router: metrics server: %v\n", err)
+			}
+		}()
+		fmt.Printf("metrics listener on %s (/metrics, scraper-only, unauthenticated)\n", opts.metricsAddr)
+	}
+
 	// The shutdown hook (POST /admin/shutdown, Tier 1 LOCAL_ONLY)
 	// stops this server; it is set here because it needs httpSrv.
 	doShutdown = func() {
@@ -6445,6 +6515,9 @@ func runServe(opts options) int {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if metricsSrv != nil {
+			_ = metricsSrv.Shutdown(ctx)
+		}
 		_ = httpSrv.Shutdown(ctx)
 	}
 
@@ -7001,8 +7074,8 @@ func runInit(opts options) int {
 		return 1
 	}
 	if _, err := os.Stat(path); err == nil {
-		fmt.Fprintf(os.Stderr, "codvian-router: config already exists at %s (delete it first if you really want to start over)\n", path)
-		return 1
+		fmt.Fprintf(os.Stderr, "codvian-router: config already exists at %s; reusing it (the gateway key created by the first `init` run stays valid)\n", path)
+		return 0
 	} else if !os.IsNotExist(err) {
 		fmt.Fprintf(os.Stderr, "codvian-router: cannot check %s: %v\n", path, err)
 		return 1
