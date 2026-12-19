@@ -256,3 +256,73 @@ func TestA3FillsEntriesFilled(t *testing.T) {
 		}
 	}
 }
+
+// TestLaneD5TemplateRowsResolveViaProductionSubstitution pins the
+// template-row routability justification: cerebrium, sap, amazon-nova
+// and gitlab (api-key) plus aws-polly (audio) carry docs-published
+// per-instance / per-region templates, the same catalog convention as
+// bedrock/watsonx (catalog.go BaseURLs, custom.go
+// validateCatalogBaseURL). They are not dialable as-is — Routable()
+// is false and UnroutableReason names the completion requirement —
+// but production add-time substitution resolves them: the server
+// accepts template_params (internal/server/providers_add.go) and the
+// provider registry resolves them via ResolveBaseURLTemplate
+// (internal/provider/registry.go). This test proves each row's exact
+// template resolves to a concrete https base through that production
+// function, and that omitting a parameter is refused by name.
+func TestLaneD5TemplateRowsResolveViaProductionSubstitution(t *testing.T) {
+	rows := []struct {
+		id       string
+		category Category
+		template string
+		params   map[string]string
+		resolved string
+	}{
+		{"cerebrium", CategoryAPIKey, "https://api.cerebrium.ai/v4/{project_id}/{app_name}/{function_name}",
+			map[string]string{"project_id": "p-abcd1234", "app_name": "my-app", "function_name": "predict"},
+			"https://api.cerebrium.ai/v4/p-abcd1234/my-app/predict"},
+		{"sap", CategoryAPIKey, "https://api.ai.{region}.aws.ml.hana.ondemand.com/v2",
+			map[string]string{"region": "eu-central-1"},
+			"https://api.ai.eu-central-1.aws.ml.hana.ondemand.com/v2"},
+		{"amazon-nova", CategoryAPIKey, "https://bedrock-runtime.{region}.amazonaws.com",
+			map[string]string{"region": "us-east-1"},
+			"https://bedrock-runtime.us-east-1.amazonaws.com"},
+		{"gitlab", CategoryAPIKey, "https://{instance}/api/v4",
+			map[string]string{"instance": "gitlab.example.com"},
+			"https://gitlab.example.com/api/v4"},
+		{"aws-polly", CategoryAudio, "https://polly.{region}.amazonaws.com",
+			map[string]string{"region": "eu-west-1"},
+			"https://polly.eu-west-1.amazonaws.com"},
+	}
+	for _, row := range rows {
+		p, ok := ByID(row.id)
+		if !ok {
+			t.Fatalf("%s: missing from the live catalog", row.id)
+		}
+		if p.Category != row.category {
+			t.Errorf("%s: Category = %q, want %q (template fill keeps its API-capable category)", row.id, p.Category, row.category)
+		}
+		if len(p.BaseURLs) != 1 || p.BaseURLs[0] != row.template {
+			t.Fatalf("%s: BaseURLs = %v, want exactly [%q]", row.id, p.BaseURLs, row.template)
+		}
+		if p.Routable() {
+			t.Errorf("%s: template base must not be Routable() before substitution", row.id)
+		}
+		if reason := p.UnroutableReason(); !strings.Contains(reason, "template that must be completed") {
+			t.Errorf("%s: UnroutableReason = %q, want the template-completion reason", row.id, reason)
+		}
+		if _, err := ResolveBaseURLTemplate(row.template, nil); err == nil {
+			t.Errorf("%s: resolving without template parameters must be refused", row.id)
+		}
+		got, err := ResolveBaseURLTemplate(row.template, row.params)
+		if err != nil {
+			t.Fatalf("%s: ResolveBaseURLTemplate: %v", row.id, err)
+		}
+		if got != row.resolved {
+			t.Errorf("%s: resolved = %q, want %q", row.id, got, row.resolved)
+		}
+		if !(Provider{BaseURLs: []string{got}}).Routable() {
+			t.Errorf("%s: resolved base %q must be Routable()", row.id, got)
+		}
+	}
+}

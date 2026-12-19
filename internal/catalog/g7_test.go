@@ -119,13 +119,13 @@ func TestBaseURLCoverage(t *testing.T) {
 	// searxng-search stay in honest no-API-surface categories (web-cookie /
 	// local) with the reason recorded in Notes. So the real gap is 0.
 	if cov.APICapableWithout != 0 {
-		t.Fatalf("API-capable without base URL = %d, want 0 (Lane D5 resolved all 14: ospreyai filled, the rest moved to honest categories)", cov.APICapableWithout)
+		t.Fatalf("API-capable without base URL = %d, want 0 (Lane D5 resolved all 14: 5 concrete fills, 5 template fills kept api-key/audio, 4 honest no-API-surface categories)", cov.APICapableWithout)
 	}
 	if cov.WithoutByCategory[CategoryAPIKey] != 0 {
-		t.Fatalf("api-key without base URL = %d, want 0 (Lane D5 moved all 11 to honest categories)", cov.WithoutByCategory[CategoryAPIKey])
+		t.Fatalf("api-key without base URL = %d, want 0 (Lane D5 resolved every api-key row: concrete/template fills kept api-key, fenayai/udio/codex-search moved to honest categories)", cov.WithoutByCategory[CategoryAPIKey])
 	}
 	if cov.WithoutByCategory[CategoryAudio] != 0 {
-		t.Fatalf("audio without base URL = %d, want 0 (aws-polly moved to cloud-agent)", cov.WithoutByCategory[CategoryAudio])
+		t.Fatalf("audio without base URL = %d, want 0 (aws-polly kept in audio with a per-region template base URL)", cov.WithoutByCategory[CategoryAudio])
 	}
 	if cov.WithoutByCategory[CategorySearch] != 0 {
 		t.Fatalf("search without base URL = %d, want 0 (codex-search, searxng-search moved to honest categories)", cov.WithoutByCategory[CategorySearch])
