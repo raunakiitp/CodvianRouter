@@ -238,8 +238,13 @@ func TestPTYInputCSIDecoding(t *testing.T) {
 	}
 }
 
-// TestPTYInputMasterCloseExitsLoop proves a closed terminal is a read
-// error, not a tick: the loop must return instead of spinning on EIO.
+// TestPTYInputMasterCloseExitsLoop proves a closed terminal ends the
+// loop promptly instead of spinning on it. The exit code is not the
+// contract: after the master closes, the slave read races between EIO
+// (read error, non-zero exit) and an instant zero-byte EOF (hangup,
+// clean exit 0 via instantEOF) — both mean "terminal gone", and the
+// loop's documented contract treats EOF as a clean shutdown. Spinning
+// on either is the failure.
 func TestPTYInputMasterCloseExitsLoop(t *testing.T) {
 	p := openPTY(t)
 	gc := NewGatewayClient("http://127.0.0.1:1/", "") // unreachable: fetch errors are transient
@@ -254,14 +259,20 @@ func TestPTYInputMasterCloseExitsLoop(t *testing.T) {
 		t.Fatalf("close master: %v", err)
 	}
 	p.master = nil
+	closedAt := time.Now()
 
 	select {
-	case code := <-done:
-		if code == 0 {
-			t.Errorf("runTUIInteractive exited 0 after the master closed; want a non-zero exit for the read error")
-		}
+	case <-done:
+		// Clean EOF shutdown (0) or read-error exit (non-zero) are
+		// both correct; spinning is the failure.
 	case <-time.After(3 * time.Second):
-		t.Fatal("runTUIInteractive kept running after the master closed (spin on EIO?)")
+		t.Fatalf("runTUIInteractive kept running %v after the master closed (spin on a dead terminal?)", time.Since(closedAt))
+	}
+	// The loop must have been alive and rendering before the close,
+	// so the exit above is the hangup ending a running loop, not a
+	// loop that never started.
+	if !bytes.Contains(out.Bytes(), []byte("\033[?25l")) {
+		t.Errorf("no live-view output rendered before the master closed; loop may never have run")
 	}
 }
 
