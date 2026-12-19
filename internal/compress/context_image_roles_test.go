@@ -133,8 +133,10 @@ func TestContextImageVisionGateOpenRendersAsUserImagePair(t *testing.T) {
 	if !ok || out[1].Role != "assistant" || sha != dedupContentSHA("assistant", assistantText)[:16] {
 		t.Fatalf("assistant turn is not a rendered marker bound to its text: %+v", out[1])
 	}
-	if out[2].Role != "user" || countImageParts(out[2]) != 1 {
-		t.Fatalf("expected one user image message after the assistant marker, got %+v", out[2])
+	// The assistant fixture wraps to 70 lines, so pagination
+	// renders it as two page images in the one user message.
+	if out[2].Role != "user" || countImageParts(out[2]) != 2 {
+		t.Fatalf("expected one user image message with two page images after the assistant marker, got %+v", out[2])
 	}
 	if out[3].Content != callTurnText || len(out[3].ToolCalls) != 2 {
 		t.Fatalf("assistant turn carrying tool calls must never be rendered, got %+v", out[3])
@@ -146,8 +148,10 @@ func TestContextImageVisionGateOpenRendersAsUserImagePair(t *testing.T) {
 			t.Fatalf("tool marker %d lost pairing or sha binding: %+v", i, m)
 		}
 	}
-	if out[6].Role != "user" || countImageParts(out[6]) != 2 {
-		t.Fatalf("expected one user message with both tool images after the tool run, got %+v", out[6])
+	// The first tool fixture wraps to 60 lines (one page), the
+	// second to 65 lines (two pages): three page images total.
+	if out[6].Role != "user" || countImageParts(out[6]) != 3 {
+		t.Fatalf("expected one user message with three tool page images after the tool run, got %+v", out[6])
 	}
 	if out[7].Role != "user" || out[7].Content != "next question" {
 		t.Fatalf("final user turn changed: %+v", out[7])
