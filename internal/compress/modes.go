@@ -96,17 +96,6 @@ const (
 // measured.
 var AllModes = []Mode{ModeOff, ModeLite, ModeStandard, ModeAggressive, ModeUltra, ModeStacked}
 
-// modeRank is the strength order index; -1 for unknown (RTK is
-// deliberately unranked — see AllModes).
-func modeRank(m Mode) int {
-	for i, v := range AllModes {
-		if v == m {
-			return i
-		}
-	}
-	return -1
-}
-
 // ParseMode normalises a mode name (case-insensitive, surrounding
 // whitespace ignored). Unknown names are an error that lists the
 // valid modes — an unknown mode must never silently become "off"
