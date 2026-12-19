@@ -2,6 +2,7 @@ package tokencount
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
@@ -247,5 +248,108 @@ func TestCountChunkedMatchesUnchunked(t *testing.T) {
 	t.Logf("chunked=%d unchunked=%d diff=%d (%.3f%%)", got.Tokens, want, diff, 100*float64(diff)/float64(want))
 	if float64(diff) > 0.005*float64(want) {
 		t.Errorf("chunked count %d vs unchunked %d: drift %d exceeds 0.5%%", got.Tokens, want, diff)
+	}
+}
+
+// Parallel piece counting must return exactly the sequential
+// per-piece sum: the worker pool in countChunked changes only
+// wall time, never the count. Distinct (non-repeating) text is
+// used so the per-piece memo cannot mask a dropped or
+// double-counted piece, and concurrent Count calls over the
+// same large input must all agree (the -race suite run checks
+// the shared encoder/memo for data races).
+func TestCountChunkedParallelMatchesSequential(t *testing.T) {
+	r := rand.New(rand.NewSource(11))
+	var sb strings.Builder
+	for sb.Len() < 200*1024 {
+		for i := 0; i < 40; i++ {
+			sb.WriteByte(byte('a' + r.Intn(26)))
+		}
+		sb.WriteByte(' ')
+	}
+	text := sb.String()
+	if len(text) <= chunkThresholdBytes {
+		t.Fatalf("test input %d bytes does not exceed chunk threshold %d", len(text), chunkThresholdBytes)
+	}
+	pieces := splitCountPieces(text)
+	if len(pieces) < 8 {
+		t.Fatalf("splitCountPieces produced %d pieces, want many for the parallel path", len(pieces))
+	}
+	want := 0
+	for _, piece := range pieces {
+		n, err := countExact("cl100k_base", false, piece)
+		if err != nil {
+			t.Fatalf("countExact: %v", err)
+		}
+		want += n
+	}
+	got, err := Count("gpt-4", text)
+	if err != nil {
+		t.Fatalf("Count: %v", err)
+	}
+	if got.Tokens != want {
+		t.Fatalf("parallel chunked Count = %d, want sequential per-chunk sum %d", got.Tokens, want)
+	}
+	const callers = 4
+	errs := make(chan error, callers)
+	for c := 0; c < callers; c++ {
+		go func() {
+			g, err := Count("gpt-4", text)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if g.Tokens != want {
+				errs <- fmt.Errorf("concurrent chunked Count = %d, want %d", g.Tokens, want)
+				return
+			}
+			errs <- nil
+		}()
+	}
+	for c := 0; c < callers; c++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The 32-byte piece cap (maxPieceBytes) trades a bounded
+// overcount on pathological unbroken runs for a 4x merge-cost
+// cut. This guard pins that trade: on a 256 KiB distinct-letter
+// run, the chunked count must stay within 2% of a 128-byte-piece
+// reference encode and must never undercount it (extra splits
+// can only prevent merges, so the capped count is the safe,
+// higher side for quota budgeting). Prose drift is pinned
+// separately by TestCountChunkedMatchesUnchunked.
+func TestCountLongRunDriftBounded(t *testing.T) {
+	r := rand.New(rand.NewSource(13))
+	var lb strings.Builder
+	for lb.Len() < 256*1024 {
+		lb.WriteByte(byte('a' + r.Intn(26)))
+	}
+	text := lb.String()
+	enc, err := getEncoder("cl100k_base")
+	if err != nil {
+		t.Fatalf("getEncoder: %v", err)
+	}
+	ref := 0
+	for i := 0; i < len(text); i += 128 {
+		end := i + 128
+		if end > len(text) {
+			end = len(text)
+		}
+		ref += len(enc.EncodeOrdinary(text[i:end]))
+	}
+	got, err := Count("gpt-4", text)
+	if err != nil {
+		t.Fatalf("Count: %v", err)
+	}
+	if got.Tokens < ref {
+		t.Errorf("chunked count %d undercounts 128-byte-piece reference %d", got.Tokens, ref)
+	}
+	drift := float64(got.Tokens-ref) / float64(ref)
+	t.Logf("long-run drift: chunked %d vs 128-piece reference %d (%.3f%%)", got.Tokens, ref, drift*100)
+	if drift > 0.02 {
+		t.Errorf("long-run drift %.3f%% exceeds 2%% budget (chunked %d, reference %d)", drift*100, got.Tokens, ref)
 	}
 }
