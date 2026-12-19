@@ -13,7 +13,7 @@ package main
 // the call site is TESTABLE: the guard test in quota_fetchers_test.go
 // asserts that every provider this lane added really does get a
 // fetcher here. Toggle evidence (the guard's bite): with the
-// quota.NewFetcher call inside buildQuotaFetchers removed,
+// quota.NewFetcherInstance call inside buildQuotaFetchers removed,
 // TestBuildQuotaFetchersWiresEveryDocumentedProvider fails (no
 // fetcher is built) and the zero-spend gate loses every provider.
 
@@ -24,6 +24,15 @@ import (
 
 // buildQuotaFetchers builds one live quota fetcher per enabled
 // provider that publishes a documented usage endpoint.
+//
+// The spec lookup is keyed by the provider's CatalogID, falling
+// back to its instance ID: a registered provider's ID is
+// operator-chosen ("my-kie") while the spec set is keyed by catalog
+// id ("kie"), so looking the spec up by p.ID alone silently built
+// no fetcher for every renamed provider. The fetcher map stays
+// keyed by the instance ID (the id the quota service is queried
+// with), and the fetcher reports the instance ID, so two instances
+// of one catalog provider never share a reading.
 //
 // keyFor resolves the credential the provider's usage endpoint is
 // read with (the operator's own key, unsealed by the caller); a nil
@@ -39,7 +48,11 @@ func buildQuotaFetchers(providers []*provider.Provider, keyFor func(*provider.Pr
 		if keyFor != nil {
 			key = keyFor(p)
 		}
-		if f := quota.NewFetcher(p.ID, p.BaseURL, key, nil); f != nil {
+		specID := p.CatalogID
+		if specID == "" {
+			specID = p.ID
+		}
+		if f := quota.NewFetcherInstance(p.ID, specID, p.BaseURL, key, nil); f != nil {
 			out[p.ID] = f
 		}
 	}

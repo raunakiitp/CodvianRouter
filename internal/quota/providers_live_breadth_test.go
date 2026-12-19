@@ -31,7 +31,6 @@ var breadthDocumentedProviders = []struct {
 	{"atlascloud", "https://api.atlascloud.ai/public/v1/balance", "https://www.atlascloud.ai/docs/en/public-api/balance"},
 	{"aihubmix", "https://aihubmix.com/api/user/self", "https://docs.aihubmix.com/cn/api/CliEndpoints/get-self"},
 	{"novita-ai", "https://api.novita.ai/openapi/v1/billing/balance/detail", "https://docs.novita.ai/api-reference/basic-get-user-balance"},
-	{"cursor-api", "https://api.cursor.com/v1/origin/rate_limit", "https://cursor.com/docs/api/origin.md"},
 }
 
 // TestBreadthSpecsCiteTheDocumentedEndpoint is the rule of this lane:
@@ -70,10 +69,12 @@ func TestBreadthSpecsCiteTheDocumentedEndpoint(t *testing.T) {
 }
 
 // TestQuotaSpecCountIsBroadEnough pins the breadth: the shipped set
-// must cover the pre-lane 24 providers plus this lane's ten.
+// must cover the pre-lane 24 providers plus this lane's nine
+// (cursor-api was removed: its Origin route needs a credential kind
+// this router does not store — see oauth_accounting.go).
 func TestQuotaSpecCountIsBroadEnough(t *testing.T) {
-	if got := len(Specs()); got < 34 {
-		t.Fatalf("Specs() has %d providers, want at least 34", got)
+	if got := len(Specs()); got < 33 {
+		t.Fatalf("Specs() has %d providers, want at least 33", got)
 	}
 }
 
@@ -149,11 +150,6 @@ func TestBreadthParsersReadTheDocumentedPayload(t *testing.T) {
 			provider: "novita-ai",
 			payload:  `{"availableBalance":"1000000","cashBalance":"800000","creditLimit":"200000"}`,
 			wantUnit: UnitUSD, wantRemain: 100,
-		},
-		{
-			provider: "cursor-api",
-			payload:  `{"resources":{"core":{"limit":6000,"remaining":5994,"reset":1785682800,"used":6}},"rate":{"limit":6000,"remaining":5994,"reset":1785682800,"used":6}}`,
-			wantUnit: UnitPoints, wantRemain: 5994, wantLimit: 6000, wantResetAt: true,
 		},
 	}
 	for _, tc := range cases {
@@ -239,7 +235,6 @@ func TestBreadthParsersFailClosed(t *testing.T) {
 		{"atlascloud", `{"available":{"value":"","currency":"usd"}}`},
 		{"aihubmix", `{"success":true,"data":{}}`},
 		{"novita-ai", `{}`},
-		{"cursor-api", `{"resources":{}}`},
 	}
 	for _, tc := range cases {
 		tc := tc

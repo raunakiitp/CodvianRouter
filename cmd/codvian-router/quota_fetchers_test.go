@@ -46,7 +46,6 @@ var quotaCallSiteProviders = []struct {
 	{"atlascloud", "https://api.atlascloud.ai/v1"},
 	{"aihubmix", "https://aihubmix.com/v1"},
 	{"novita-ai", "https://api.novita.ai/openai"},
-	{"cursor-api", "https://api.cursor.com"},
 }
 
 func TestBuildQuotaFetchersWiresEveryDocumentedProvider(t *testing.T) {
@@ -91,5 +90,46 @@ func TestOpenStackCallsBuildQuotaFetchers(t *testing.T) {
 	}
 	if !strings.Contains(string(src), "quotaFetchers := buildQuotaFetchers(") {
 		t.Fatal("openStack no longer calls buildQuotaFetchers: the live quota fetchers would never reach the quota service")
+	}
+}
+
+// TestBuildQuotaFetchersKeysSpecByCatalogID is the call-site guard
+// for the CatalogID keying: a provider registered under an
+// operator-chosen instance id gets the fetcher of its catalog
+// entry, keyed and reported under the instance id; a provider
+// whose catalog entry has no documented endpoint (cursor-api: its
+// Origin route needs a credential kind this router does not store)
+// gets none, whatever its instance id.
+//
+// Bite: keying the spec lookup by p.ID alone (the pre-fix wiring)
+// builds no fetcher for "my-kie" and fails this test.
+func TestBuildQuotaFetchersKeysSpecByCatalogID(t *testing.T) {
+	providers := []*provider.Provider{
+		{ID: "my-kie", CatalogID: "kie", BaseURL: "https://api.kie.ai/openai/v1", Enabled: true},
+		{ID: "kie", CatalogID: "kie", BaseURL: "https://api.kie.ai/openai/v1", Enabled: true},
+		{ID: "my-cursor", CatalogID: "cursor-api", BaseURL: "https://api.cursor.com", Enabled: true},
+		{ID: "cursor-api", CatalogID: "cursor-api", BaseURL: "https://api.cursor.com", Enabled: true},
+		{ID: "disabled-kie", CatalogID: "kie", BaseURL: "https://api.kie.ai/openai/v1", Enabled: false},
+	}
+	fetchers := buildQuotaFetchers(providers, func(*provider.Provider) string { return "sk-test" })
+
+	f, ok := fetchers["my-kie"]
+	if !ok {
+		t.Fatal("buildQuotaFetchers built no fetcher for instance my-kie (CatalogID kie): the spec lookup must use CatalogID")
+	}
+	if f.Provider() != "my-kie" {
+		t.Errorf("fetcher provider = %q, want the instance id %q", f.Provider(), "my-kie")
+	}
+	if _, ok := fetchers["kie"]; !ok {
+		t.Error("buildQuotaFetchers built no fetcher for the plain kie instance")
+	}
+	if _, ok := fetchers["my-cursor"]; ok {
+		t.Error("buildQuotaFetchers built a fetcher for cursor-api: the Origin route needs a credential kind this router does not store")
+	}
+	if _, ok := fetchers["cursor-api"]; ok {
+		t.Error("buildQuotaFetchers built a fetcher for cursor-api under its catalog id")
+	}
+	if _, ok := fetchers["disabled-kie"]; ok {
+		t.Error("buildQuotaFetchers built a fetcher for a disabled provider")
 	}
 }

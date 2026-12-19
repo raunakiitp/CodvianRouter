@@ -95,6 +95,7 @@ func Specs() map[string]Spec {
 			StaleTTL: FreeCounterStaleTTL,
 			Parse:    parseOpenRouterKey,
 			Rollover: false,
+			DocURL:   "https://openrouter.ai/docs/api_reference/limits.md",
 		},
 		"deepseek": {
 			Provider: "deepseek",
@@ -104,6 +105,7 @@ func Specs() map[string]Spec {
 			TTL:      BalanceTTL,
 			StaleTTL: BalanceStaleTTL,
 			Parse:    parseDeepSeekBalance,
+			DocURL:   "https://api-docs.deepseek.com/api/get-user-balance/",
 		},
 		"siliconflow": {
 			Provider: "siliconflow",
@@ -113,6 +115,7 @@ func Specs() map[string]Spec {
 			TTL:      BalanceTTL,
 			StaleTTL: BalanceStaleTTL,
 			Parse:    parseSiliconFlowBalance,
+			DocURL:   "https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info",
 		},
 		"chutes": {
 			Provider: "chutes",
@@ -122,6 +125,7 @@ func Specs() map[string]Spec {
 			TTL:      BalanceTTL,
 			StaleTTL: BalanceStaleTTL,
 			Parse:    parseChutesBalance,
+			DocURL:   "https://chutes.ai/docs/api-reference/users/",
 		},
 	}
 	// The breadth set: one live spec + dedicated parser per provider
@@ -208,7 +212,21 @@ func (f *httpFetcher) Fetch(ctx context.Context) (Reading, error) {
 // base URL is used to derive the endpoint (except for the providers
 // whose usage endpoint lives on another host).
 func NewFetcher(providerID, baseURL, apiKey string, client *http.Client) Fetcher {
-	spec, ok := SpecFor(providerID)
+	return NewFetcherInstance(providerID, providerID, baseURL, apiKey, client)
+}
+
+// NewFetcherInstance builds the live quota fetcher for one registered
+// provider INSTANCE whose spec is keyed by a different id.
+//
+// A registered provider's instance id is operator-chosen ("my-kie");
+// the spec set is keyed by the catalog id ("kie"). The spec lookup
+// therefore uses specID (the provider's CatalogID), while the
+// fetcher reports the instance id: the fetcher map, the cache and
+// every reading are keyed by the instance, so two instances of one
+// catalog provider never share a reading taken with the other
+// instance's key. An empty instance id falls back to the spec id.
+func NewFetcherInstance(instanceID, specID, baseURL, apiKey string, client *http.Client) Fetcher {
+	spec, ok := SpecFor(specID)
 	if !ok {
 		return nil
 	}
@@ -219,8 +237,12 @@ func NewFetcher(providerID, baseURL, apiKey string, client *http.Client) Fetcher
 			return nil
 		}
 	}
+	provider := strings.TrimSpace(instanceID)
+	if provider == "" {
+		provider = spec.Provider
+	}
 	return &httpFetcher{
-		provider: spec.Provider,
+		provider: provider,
 		url:      endpoint,
 		header:   spec.Header,
 		prefix:   spec.Prefix,

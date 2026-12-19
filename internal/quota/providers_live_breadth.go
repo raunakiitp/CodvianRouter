@@ -34,13 +34,23 @@ package quota
 //	               (docs.aihubmix.com/cn/api/CliEndpoints/get-self)
 //	novita-ai      GET https://api.novita.ai/openapi/v1/billing/balance/detail
 //	               (docs.novita.ai/api-reference/basic-get-user-balance)
-//	cursor-api     GET https://api.cursor.com/v1/origin/rate_limit
-//	               (cursor.com/docs/api/origin.md)
 //
 // Two of these are the same platform under a second catalog id
 // (moonshotai / moonshotai-cn are the Moonshot-Kimi platform's
 // international and China surfaces). Each still owns a named parser,
 // so every spec owns one parser.
+//
+// cursor-api is deliberately NOT in this set. Its documented
+// rate-limit route (GET /v1/origin/rate_limit, cursor.com/docs/api/origin.md)
+// is an Origin route: it accepts an Origin app JWT, an installation
+// access token, an installation user token or a Cursor user
+// credential — not the Cursor dashboard API key this router stores
+// for the cursor-api catalog entry, and not the agent OAuth token
+// stored for the cursor OAuth entry. Presenting either stored
+// credential there reads the wrong budget with the wrong credential
+// kind, so no fetcher is built for cursor-api (or for cursor) until
+// an Origin credential kind is stored. The accounting entry in
+// oauth_accounting.go records this by name.
 
 import (
 	"encoding/json"
@@ -124,14 +134,6 @@ func liveBreadthSpecs() map[string]Spec {
 			TTL: BalanceTTL, StaleTTL: BalanceStaleTTL,
 			Parse:  parseNovitaAIBalance,
 			DocURL: "https://docs.novita.ai/api-reference/basic-get-user-balance",
-		},
-		"cursor-api": {
-			Provider: "cursor-api",
-			URL:      "https://api.cursor.com/v1/origin/rate_limit",
-			Header:   "Authorization", Prefix: "Bearer ",
-			TTL: FreeCounterTTL, StaleTTL: FreeCounterStaleTTL,
-			Parse:  parseCursorRateLimit,
-			DocURL: "https://cursor.com/docs/api/origin.md",
 		},
 	}
 }
@@ -369,43 +371,4 @@ func parseNovitaAIBalance(body []byte, now time.Time) (Reading, error) {
 		return Reading{}, fmt.Errorf("novita balance payload carries no availableBalance")
 	}
 	return balanceReading(payload.AvailableBalance.v/10000, UnitUSD), nil
-}
-
-// parseCursorRateLimit decodes Cursor's documented rate-limit
-// payload: resources.core publishes the point budget (limit,
-// remaining, used) and the Unix instant the window resets at. The
-// `rate` object is an alias of resources.core.
-func parseCursorRateLimit(body []byte, now time.Time) (Reading, error) {
-	type budget struct {
-		Limit     *int64 `json:"limit"`
-		Remaining *int64 `json:"remaining"`
-		Used      *int64 `json:"used"`
-		Reset     *int64 `json:"reset"`
-	}
-	var payload struct {
-		Resources struct {
-			Core budget `json:"core"`
-		} `json:"resources"`
-		Rate budget `json:"rate"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return Reading{}, fmt.Errorf("decode cursor rate limit payload: %w", err)
-	}
-	b := payload.Resources.Core
-	if b.Limit == nil || b.Remaining == nil {
-		// The provider documents `rate` as an alias of resources.core.
-		b = payload.Rate
-	}
-	if b.Limit == nil || b.Remaining == nil {
-		return Reading{}, fmt.Errorf("cursor rate limit payload carries no limit/remaining")
-	}
-	r := Reading{
-		Unit:      UnitPoints,
-		Remaining: float64(*b.Remaining),
-		Limit:     float64(*b.Limit),
-	}
-	if b.Reset != nil {
-		r.ResetAt = resetFromEpoch(*b.Reset)
-	}
-	return r.withFraction(), nil
 }
