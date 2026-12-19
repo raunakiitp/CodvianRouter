@@ -1886,6 +1886,11 @@ func New(engine Engine, opts ...Option) *Server {
 	for _, o := range opts {
 		o(s)
 	}
+	// Lane D1: cap management tokens issued before the default
+	// budget write existed (see management_tokens_api.go). Runs
+	// after options so the ledger is wired; failures are logged
+	// and the lazy ensure on authenticated use still fails closed.
+	s.backfillManagementTokenBudgets(context.Background())
 	// AK-2: mint the one-shot bootstrap token when bootstrap is
 	// pending (fresh install, or flipped back by revoke-all /
 	// config reset). main.go prints it to stdout at first boot.
@@ -2200,6 +2205,10 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "GET", "/api/quota-pools/{id}", s.handleAPIQuotaPool)
 	s.register(mux, "PATCH", "/api/quota-pools/{id}", s.handleAPIQuotaPool)
 	s.register(mux, "DELETE", "/api/quota-pools/{id}", s.handleAPIQuotaPool)
+	// Lane D1 key pools (GET/POST /admin/key-pools + GET/PATCH/DELETE /admin/key-pools/{id}).
+	s.registerKeyPoolRoutes(mux)
+	// Lane D1 management tokens (GET/POST /admin/management-tokens + GET/DELETE /admin/management-tokens/{id}).
+	s.registerManagementTokenRoutes(mux)
 	s.register(mux, "GET", "/api/quota/intelligence", s.handleQuotaIntelligence)
 	// M8.19 webhooks (guard rows first — registerWebhooksRoutes
 	// panics on a missing table entry, like s.register).
@@ -2890,6 +2899,34 @@ func (s *Server) resolvePrincipal(r *http.Request) *principal {
 		}
 		if got, known := s.oauthTokenScopes(raw); known {
 			p.Scopes, p.ScopesKnown = got, true
+		}
+	}
+	// Lane D1: a management token authenticates against the ledger's
+	// management tokens by SHA-256 hash lookup (the raw token is never
+	// stored). Its scopes ride the same principal, so requireScope
+	// enforces them on each route, and DELETE
+	// /admin/management-tokens/{id} revokes it: once the row is gone,
+	// VerifyManagementToken no longer matches and the next request
+	// answers 401.
+	if s.ledger != nil {
+		if tok, ok := s.ledger.VerifyManagementToken(r.Context(), raw); ok {
+			// Lane D1: a management token must always carry its
+			// spend cap. Backfill the default budget row if it is
+			// missing (legacy token, or a row deleted out of band);
+			// if the cap cannot be ensured, fail closed — the token
+			// does not authenticate rather than run uncapped.
+			if err := s.ensureManagementTokenBudget(r.Context(), tok.ID); err != nil {
+				s.logger.Printf("management token: budget ensure failed, refusing authentication: %v", err)
+				return p
+			}
+			p.Authenticated = true
+			p.KeyID = "mt:" + tok.ID
+			p.Scopes = tok.Scopes
+			p.ScopesKnown = true
+			// Touch last_used on every authenticated use (best effort:
+			// a failed write never fails the request).
+			_ = s.ledger.UpdateManagementTokenLastUsed(r.Context(), tok.ID, time.Now().UTC())
+			return p
 		}
 	}
 	return p
@@ -6306,6 +6343,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if refusedPools {
 		return
 	}
+	// Lane D1 key pools (fair-share + lease exclusivity): decided
+	// before the traffic check, right after the quota-pool gate.
+	stopGKeyPools := stageBegin("g_key_pools")
+	refusedKeyPools := s.checkKeyPools(w, r)
+	stopGKeyPools()
+	if refusedKeyPools {
+		return
+	}
 	// Quota schedules (M5.9): the caller's pools' time windows
 	// decide before the traffic check, right after the pool gate.
 	stopGSched := stageBegin("g_schedules")
@@ -6893,6 +6938,21 @@ func (s *Server) handleWebSocketChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if reservationID != "" {
 		defer s.settleReservation(reservationID)
+	}
+	// Pool gates (quota pools, key pools, quota schedules, internal budgets)
+	// Must run BEFORE the WebSocket upgrade so refusals carry HTTP status.
+	// Mirrors handleChatCompletions gate order.
+	if refused := s.checkQuotaPools(w, r); refused {
+		return
+	}
+	if refused := s.checkKeyPools(w, r); refused {
+		return
+	}
+	if refused := s.checkQuotaSchedules(w, r); refused {
+		return
+	}
+	if refused := s.checkInternalBudgets(w, r, req.Model); refused {
+		return
 	}
 	// Upgrade connection
 	up := s.wsUpgrader()

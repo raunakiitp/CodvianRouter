@@ -19,10 +19,15 @@ package server
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/raunakiitp/codvian-router/internal/ledger"
 )
 
 // ---------------------------------------------------------------------------
@@ -331,7 +336,295 @@ func (s *Server) registerB8KeyRoutes(mux *http.ServeMux) {
 	s.register(mux, "GET", "/dashboard/keys/{id}/routing", s.handleKeyRoutingPage)
 	s.register(mux, "GET", "/dashboard/keys/{id}/access", s.handleKeyAccessPage)
 
-	// Budget windows/warn/reset/templates, leases, management
-	// tokens, key pools and the global IP filter answer
-	// feature_unavailable: see unavailable_routes.go.
+	// Budget windows/warn/reset, lease (Lane D1):
+	s.registerKeyBudgetLeaseRoutes(mux)
+}
+
+// handleKeyBudget serves PATCH /admin/keys/{id}/budget: writes a REAL
+// key_budgets row through SetKeyBudgetConfig, the same enforced store
+// the dashboard's key-budgets surface uses.
+func (s *Server) handleKeyBudget(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := keyIDFromPath(r.URL.Path, "/admin/keys/", "/budget")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "key id required")
+		return
+	}
+	if s.ledger == nil {
+		writeError(w, http.StatusServiceUnavailable, "key budget unavailable: no ledger wired")
+		return
+	}
+	if s.cfg == nil {
+		writeError(w, http.StatusServiceUnavailable, "no config loaded")
+		return
+	}
+	if _, ok := s.cfg.FindGatewayKey(id); !ok {
+		writeError(w, http.StatusNotFound, "unknown gateway key "+id)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var in struct {
+		LimitUSD         *float64 `json:"limit_usd,omitempty"`
+		DailyLimitUSD    *float64 `json:"daily_limit_usd,omitempty"`
+		WeeklyLimitUSD   *float64 `json:"weekly_limit_usd,omitempty"`
+		MonthlyLimitUSD  *float64 `json:"monthly_limit_usd,omitempty"`
+		WarningThreshold *float64 `json:"warning_threshold,omitempty"`
+		ResetInterval    *string  `json:"reset_interval,omitempty"`
+		ResetTime        *string  `json:"reset_time,omitempty"`
+		UnpricedPolicy   *string  `json:"unpriced_policy,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid budget body")
+		return
+	}
+	existing, err := s.ledger.GetKeyBudget(r.Context(), id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		writeServerError(w, http.StatusInternalServerError, "could not read key budget")
+		return
+	}
+	b := ledger.KeyBudget{KeyID: id}
+	if err == nil {
+		b = existing
+	}
+	if in.LimitUSD != nil {
+		if *in.LimitUSD < 0 {
+			writeError(w, http.StatusBadRequest, "limit_usd must not be negative")
+			return
+		}
+		b.LimitUSD = *in.LimitUSD
+	}
+	if in.DailyLimitUSD != nil {
+		if *in.DailyLimitUSD <= 0 {
+			writeError(w, http.StatusBadRequest, "daily_limit_usd must be positive")
+			return
+		}
+		b.DailyLimitUSD = in.DailyLimitUSD
+	}
+	if in.WeeklyLimitUSD != nil {
+		if *in.WeeklyLimitUSD <= 0 {
+			writeError(w, http.StatusBadRequest, "weekly_limit_usd must be positive")
+			return
+		}
+		b.WeeklyLimitUSD = in.WeeklyLimitUSD
+	}
+	if in.MonthlyLimitUSD != nil {
+		if *in.MonthlyLimitUSD <= 0 {
+			writeError(w, http.StatusBadRequest, "monthly_limit_usd must be positive")
+			return
+		}
+		b.MonthlyLimitUSD = in.MonthlyLimitUSD
+	}
+	if in.WarningThreshold != nil {
+		warn := *in.WarningThreshold
+		if warn < 0 {
+			warn = 0
+		}
+		if warn > 1 {
+			warn = 1
+		}
+		b.WarningThreshold = warn
+	}
+	if in.ResetInterval != nil {
+		if iv, ok := ledger.NormalizeBudgetResetInterval(*in.ResetInterval); ok {
+			b.ResetInterval = iv
+		} else {
+			writeError(w, http.StatusBadRequest, "unknown reset_interval "+*in.ResetInterval)
+			return
+		}
+	}
+	if in.ResetTime != nil {
+		if rt, ok := ledger.NormalizeBudgetResetTime(*in.ResetTime); ok {
+			b.ResetTime = rt
+		} else {
+			writeError(w, http.StatusBadRequest, "malformed reset_time "+*in.ResetTime)
+			return
+		}
+	}
+	if in.UnpricedPolicy != nil {
+		if p, ok := ledger.NormalizeUnpricedPolicy(*in.UnpricedPolicy); ok {
+			b.UnpricedPolicy = ledger.UnpricedPolicy(p)
+		} else {
+			writeError(w, http.StatusBadRequest, "unknown unpriced_policy "+*in.UnpricedPolicy)
+			return
+		}
+	}
+	if err := s.ledger.SetKeyBudgetConfig(r.Context(), b); err != nil {
+		writeServerError(w, http.StatusInternalServerError, "could not set key budget: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"key_id": id, "budget": b})
+}
+
+// handleKeyBudgetWarn serves PATCH /admin/keys/{id}/budget-warn:
+// sets the warning threshold on the key's existing budget row.
+func (s *Server) handleKeyBudgetWarn(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := keyIDFromPath(r.URL.Path, "/admin/keys/", "/budget-warn")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "key id required")
+		return
+	}
+	if s.ledger == nil {
+		writeError(w, http.StatusServiceUnavailable, "key budget unavailable: no ledger wired")
+		return
+	}
+	if s.cfg == nil {
+		writeError(w, http.StatusServiceUnavailable, "no config loaded")
+		return
+	}
+	if _, ok := s.cfg.FindGatewayKey(id); !ok {
+		writeError(w, http.StatusNotFound, "unknown gateway key "+id)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var in struct {
+		WarningThreshold *float64 `json:"warning_threshold"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.WarningThreshold == nil {
+		writeError(w, http.StatusBadRequest, "expected {\"warning_threshold\": number}")
+		return
+	}
+	warn := *in.WarningThreshold
+	if warn < 0 {
+		warn = 0
+	}
+	if warn > 1 {
+		warn = 1
+	}
+	existing, err := s.ledger.GetKeyBudget(r.Context(), id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		writeServerError(w, http.StatusInternalServerError, "could not read key budget")
+		return
+	}
+	b := ledger.KeyBudget{KeyID: id, WarningThreshold: warn}
+	if err == nil {
+		b = existing
+		b.WarningThreshold = warn
+	}
+	if err := s.ledger.SetKeyBudgetConfig(r.Context(), b); err != nil {
+		writeServerError(w, http.StatusInternalServerError, "could not set key budget warn: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"key_id": id, "warning_threshold": warn})
+}
+
+// handleKeyBudgetReset serves PATCH /admin/keys/{id}/budget-reset:
+// sets the reset interval/time on the key's existing budget row.
+func (s *Server) handleKeyBudgetReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := keyIDFromPath(r.URL.Path, "/admin/keys/", "/budget-reset")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "key id required")
+		return
+	}
+	if s.cfg == nil {
+		writeError(w, http.StatusServiceUnavailable, "no config loaded")
+		return
+	}
+	if _, ok := s.cfg.FindGatewayKey(id); !ok {
+		writeError(w, http.StatusNotFound, "unknown gateway key "+id)
+		return
+	}
+	if s.ledger == nil {
+		writeError(w, http.StatusServiceUnavailable, "key budget unavailable: no ledger wired")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var in struct {
+		ResetInterval *string `json:"reset_interval,omitempty"`
+		ResetTime     *string `json:"reset_time,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid budget-reset body")
+		return
+	}
+	existing, err := s.ledger.GetKeyBudget(r.Context(), id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		writeServerError(w, http.StatusInternalServerError, "could not read key budget")
+		return
+	}
+	b := ledger.KeyBudget{KeyID: id}
+	if err == nil {
+		b = existing
+	}
+	if in.ResetInterval != nil {
+		if iv, ok := ledger.NormalizeBudgetResetInterval(*in.ResetInterval); ok {
+			b.ResetInterval = iv
+		} else {
+			writeError(w, http.StatusBadRequest, "unknown reset_interval "+*in.ResetInterval)
+			return
+		}
+	}
+	if in.ResetTime != nil {
+		if rt, ok := ledger.NormalizeBudgetResetTime(*in.ResetTime); ok {
+			b.ResetTime = rt
+		} else {
+			writeError(w, http.StatusBadRequest, "malformed reset_time "+*in.ResetTime)
+			return
+		}
+	}
+	if err := s.ledger.SetKeyBudgetConfig(r.Context(), b); err != nil {
+		writeServerError(w, http.StatusInternalServerError, "could not set key budget reset: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"key_id": id, "reset_interval": b.ResetInterval, "reset_time": b.ResetTime})
+}
+
+// handleKeyLease serves POST /admin/keys/{id}/lease: sets or clears the
+// exclusive-lease flag on a gateway key.
+func (s *Server) handleKeyLease(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id := keyIDFromPath(r.URL.Path, "/admin/keys/", "/lease")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "key id required")
+		return
+	}
+	if s.cfg == nil {
+		writeError(w, http.StatusServiceUnavailable, "no config loaded")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var in struct {
+		Lease *bool `json:"lease"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Lease == nil {
+		writeError(w, http.StatusBadRequest, "expected {\"lease\": bool}")
+		return
+	}
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
+	for i := range s.cfg.GatewayKeys {
+		if s.cfg.GatewayKeys[i].ID == id {
+			prev := s.cfg.GatewayKeys[i].Leased
+			s.cfg.GatewayKeys[i].Leased = *in.Lease
+			if err := s.persistConfig(); err != nil {
+				s.cfg.GatewayKeys[i].Leased = prev
+				writeError(w, http.StatusInternalServerError, "lease state was not persisted: "+err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"id": id, "leased": *in.Lease})
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "key not found: "+id)
+}
+
+// registerKeyBudgetLeaseRoutes registers the Lane D1 key budget and lease API.
+func (s *Server) registerKeyBudgetLeaseRoutes(mux *http.ServeMux) {
+	s.register(mux, "PATCH", "/admin/keys/{id}/budget", s.handleKeyBudget)
+	s.register(mux, "PATCH", "/admin/keys/{id}/budget-warn", s.handleKeyBudgetWarn)
+	s.register(mux, "PATCH", "/admin/keys/{id}/budget-reset", s.handleKeyBudgetReset)
+	s.register(mux, "POST", "/admin/keys/{id}/lease", s.handleKeyLease)
 }

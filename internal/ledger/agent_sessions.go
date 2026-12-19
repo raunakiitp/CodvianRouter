@@ -250,6 +250,57 @@ func upsertAgentSessionTx(ctx context.Context, tx *sql.Tx, r normalizedRow, now 
 	return nil
 }
 
+// agentSessionColumns is the canonical agent_sessions column list
+// for AgentSession scans, shared by AgentSessions and
+// AllAgentSessions so the two reads can never drift apart.
+const agentSessionColumns = `id, client_session_id, client_id, project_id, git_branch,
+       model, provider, requests, errors, input_tokens, output_tokens,
+       total_tokens, cost_usd, unpriced_count, created_at_ms, last_seen_ms`
+
+// queryAgentSessions runs one agent_sessions listing query (where
+// is "" or a WHERE clause) and scans the rows.
+func (l *Ledger) queryAgentSessions(ctx context.Context, where string, args ...any) ([]AgentSession, error) {
+	rows, err := l.rdb.QueryContext(ctx, `
+		SELECT `+agentSessionColumns+`
+		FROM agent_sessions `+where+`
+		ORDER BY last_seen_ms DESC
+		LIMIT ?`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("ledger: list agent sessions: %w", err)
+	}
+	defer rows.Close()
+	out := []AgentSession{}
+	for rows.Next() {
+		var sess AgentSession
+		var createdMs, lastSeenMs int64
+		if err := rows.Scan(
+			&sess.ID, &sess.ClientSessionID, &sess.ClientID, &sess.ProjectID, &sess.GitBranch,
+			&sess.Model, &sess.Provider, &sess.Requests, &sess.Errors, &sess.InputTokens, &sess.OutputTokens,
+			&sess.TotalTokens, &sess.CostUSD, &sess.UnpricedCount, &createdMs, &lastSeenMs); err != nil {
+			return nil, fmt.Errorf("ledger: scan agent session: %w", err)
+		}
+		sess.CreatedAt = time.UnixMilli(createdMs).UTC()
+		sess.LastSeen = time.UnixMilli(lastSeenMs).UTC()
+		out = append(out, sess)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ledger: list agent sessions: %w", err)
+	}
+	return out, nil
+}
+
+// clampAgentSessionLimit applies the shared listing bounds:
+// limit <= 0 means the default 100; the cap is 1000.
+func clampAgentSessionLimit(limit int) int {
+	if limit <= 0 {
+		return 100
+	}
+	if limit > 1000 {
+		return 1000
+	}
+	return limit
+}
+
 // AgentSessions returns the gateway key's agent sessions, most
 // recently active first. An empty key or a non-positive limit
 // returns no rows (limit <= 0 means the default 100); a key
@@ -260,40 +311,18 @@ func (l *Ledger) AgentSessions(ctx context.Context, keyID string, limit int) ([]
 	if l == nil || keyID == "" {
 		return []AgentSession{}, nil
 	}
-	if limit <= 0 {
-		limit = 100
+	return l.queryAgentSessions(ctx, "WHERE gateway_key_id = ?", keyID, clampAgentSessionLimit(limit))
+}
+
+// AllAgentSessions returns every key's agent sessions, most
+// recently active first, for the admin conversations feed. Unlike
+// AgentSessions it is not scoped to one key: the caller is an
+// admin-scoped management surface (the guard table enforces the
+// scope). Rows carry counts only, never conversation content —
+// transcripts are not recorded anywhere in the ledger.
+func (l *Ledger) AllAgentSessions(ctx context.Context, limit int) ([]AgentSession, error) {
+	if l == nil {
+		return []AgentSession{}, nil
 	}
-	if limit > 1000 {
-		limit = 1000
-	}
-	rows, err := l.rdb.QueryContext(ctx, `
-		SELECT id, client_session_id, client_id, project_id, git_branch,
-		       model, provider, requests, errors, input_tokens, output_tokens,
-		       total_tokens, cost_usd, unpriced_count, created_at_ms, last_seen_ms
-		FROM agent_sessions
-		WHERE gateway_key_id = ?
-		ORDER BY last_seen_ms DESC
-		LIMIT ?`, keyID, limit)
-	if err != nil {
-		return nil, fmt.Errorf("ledger: list agent sessions: %w", err)
-	}
-	defer rows.Close()
-	out := []AgentSession{}
-	for rows.Next() {
-		var s AgentSession
-		var createdMs, lastSeenMs int64
-		if err := rows.Scan(
-			&s.ID, &s.ClientSessionID, &s.ClientID, &s.ProjectID, &s.GitBranch,
-			&s.Model, &s.Provider, &s.Requests, &s.Errors, &s.InputTokens, &s.OutputTokens,
-			&s.TotalTokens, &s.CostUSD, &s.UnpricedCount, &createdMs, &lastSeenMs); err != nil {
-			return nil, fmt.Errorf("ledger: scan agent session: %w", err)
-		}
-		s.CreatedAt = time.UnixMilli(createdMs).UTC()
-		s.LastSeen = time.UnixMilli(lastSeenMs).UTC()
-		out = append(out, s)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("ledger: list agent sessions: %w", err)
-	}
-	return out, nil
+	return l.queryAgentSessions(ctx, "", clampAgentSessionLimit(limit))
 }

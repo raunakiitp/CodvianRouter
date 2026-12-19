@@ -147,13 +147,27 @@ func poolWindow(window string, now time.Time) (start, end time.Time, ok bool) {
 	}
 }
 
-// poolDimensionUsed sums one dimension's consumption for the
-// given keys (nil = all keys in the pool) inside [start, end):
-// requests counts rows, tokens sums total_tokens, usd sums
-// cost_usd. Successful rows only (ok = 1), shared rows excluded.
-func (l *Ledger) poolDimensionUsed(ctx context.Context, pool QuotaPool, dim QuotaDimension, keyIDs []string, start, end time.Time) (float64, error) {
+// PoolWindowReset returns the end of the window containing now for a
+// dimension window name: an honest retry bound for a blocked caller.
+// 5h rolls (now + 5h); calendar windows end at their boundary.
+func PoolWindowReset(window string, now time.Time) (time.Time, bool) {
+	_, end, ok := poolWindow(window, now)
+	if !ok {
+		return time.Time{}, false
+	}
+	if window == "5h" {
+		return now.Add(5 * time.Hour), true
+	}
+	return end, true
+}
+
+// poolDimensionUsed sums one dimension's consumption for the given
+// keyIDs inside [start, end): requests counts rows, tokens sums
+// total_tokens, usd sums cost_usd. Successful rows only (ok = 1),
+// shared rows excluded.
+func (l *Ledger) poolDimensionUsed(ctx context.Context, unit, window string, keyIDs []string, start, end time.Time) (float64, error) {
 	var selectExpr string
-	switch dim.Unit {
+	switch unit {
 	case "requests":
 		selectExpr = "COUNT(*)"
 	case "tokens":
@@ -161,7 +175,7 @@ func (l *Ledger) poolDimensionUsed(ctx context.Context, pool QuotaPool, dim Quot
 	case "usd":
 		selectExpr = "COALESCE(SUM(cost_usd), 0)"
 	default:
-		return 0, fmt.Errorf("ledger: unknown pool dimension unit %q", dim.Unit)
+		return 0, fmt.Errorf("ledger: unknown pool dimension unit %q", unit)
 	}
 	query := fmt.Sprintf(`SELECT %s FROM usage_events
 		WHERE ok = 1 AND shared = 0 AND ts >= ? AND ts < ?`, selectExpr)
@@ -231,11 +245,11 @@ func (l *Ledger) CheckPoolFairShare(ctx context.Context, keyID string, pool Quot
 		// M5.5: the dimension limit is per-account — the pool's
 		// real ceiling is limit × backing accounts.
 		effectiveLimit := pool.EffectiveLimit(dim)
-		consumed, err := l.poolDimensionUsed(ctx, pool, dim, []string{keyID}, start, end)
+		consumed, err := l.poolDimensionUsed(ctx, dim.Unit, dim.Window, []string{keyID}, start, end)
 		if err != nil {
 			return nil, false, err
 		}
-		total, err := l.poolDimensionUsed(ctx, pool, dim, members, start, end)
+		total, err := l.poolDimensionUsed(ctx, dim.Unit, dim.Window, members, start, end)
 		if err != nil {
 			return nil, false, err
 		}
@@ -295,12 +309,12 @@ func (l *Ledger) PoolKeyDimensionUsage(ctx context.Context, pool QuotaPool, dim 
 		return 0, 0, time.Time{}, fmt.Errorf("ledger: unknown pool window %q", dim.Window)
 	}
 	if keyID != "" {
-		usedByKey, err = l.poolDimensionUsed(ctx, pool, dim, []string{keyID}, start, end)
+		usedByKey, err = l.poolDimensionUsed(ctx, dim.Unit, dim.Window, []string{keyID}, start, end)
 		if err != nil {
 			return 0, 0, time.Time{}, err
 		}
 	}
-	usedTotal, err = l.poolDimensionUsed(ctx, pool, dim, poolMemberKeys(pool), start, end)
+	usedTotal, err = l.poolDimensionUsed(ctx, dim.Unit, dim.Window, poolMemberKeys(pool), start, end)
 	if err != nil {
 		return 0, 0, time.Time{}, err
 	}
