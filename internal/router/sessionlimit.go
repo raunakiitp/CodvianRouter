@@ -35,6 +35,11 @@ type sessionLimitSource interface {
 	// CooldownUntil reports the transient cooldown's end for a
 	// limit response that named no reset.
 	CooldownUntil(provider, key string, now time.Time) (until time.Time, ok bool)
+	// BackoffUntil reports the claim-attempt backoff's end: after a
+	// reset-credit claim attempt that could not complete, the
+	// credential is excluded for the backoff window (15 minutes)
+	// and no further attempt is made until it passes.
+	BackoffUntil(provider, key string, now time.Time) (until time.Time, ok bool)
 }
 
 // SetSessionLimits installs the tracker. Safe to call before serving;
@@ -104,6 +109,14 @@ func (e *Engine) filterSessionLimited(chain []Attempt, now time.Time) (kept, dro
 			reasons = append(reasons, fmt.Sprintf("session limit: a limit response named no reset, so the credential cools down until %s", until.UTC().Format(time.RFC3339)))
 			continue
 		}
+		if until, backingOff := t.BackoffUntil(att.ProviderID, att.KeyID, now); backingOff {
+			dropped = append(dropped, att)
+			reasons = append(reasons, fmt.Sprintf("session limit: the reset-credit claim attempt could not complete, so the credential backs off until %s", until.UTC().Format(time.RFC3339)))
+			if earliest.IsZero() || until.Before(earliest) {
+				earliest = until
+			}
+			continue
+		}
 		kept = append(kept, att)
 	}
 	return kept, dropped, reasons, earliest
@@ -113,7 +126,10 @@ func (e *Engine) filterSessionLimited(chain []Attempt, now time.Time) (kept, dro
 // limit response carried, so the credential is filtered out until the
 // reset the upstream itself named. A limit response that names no
 // reset earns only the tracker's transient cooldown — a reset instant
-// is never invented.
+// is never invented. Recording also triggers the tracker's
+// reset-credit claim attempt (profile organization UUID + credit
+// listing) off this path; an attempt that cannot complete records
+// the 15-minute backoff the filter above enforces.
 func (e *Engine) recordSessionLimit(att Attempt, sig *adaptive.RateLimitSignals) {
 	if sig == nil {
 		return

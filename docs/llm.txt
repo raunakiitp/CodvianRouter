@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 435
+# Routes: 438
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -190,6 +190,9 @@ DELETE /api/webhooks/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Removes
 PUT /api/webhooks/{id} | ALWAYS_PROTECTED | scopes=admin | auth=key | Updates a webhook registration (partial update: url, events and secret are each optional, only provided fields change; the URL is re-validated when changed). Persists to the config file and rebuilds the live dispatcher; unknown id is 404. Auth always required — it can re-point an operator alert channel.
 GET /api/usage/om-usage | MANAGEMENT | scopes=- | auth=key | Terminal-friendly usage command for the calling gateway key (@@om-usage): spend today / this week / this month, the active limit and next reset — plain text by default, JSON with ?format=json. Only for keys the operator enabled allow_usage_command on (403 otherwise). Gateway-key auth required.
 GET /api/cache/stats | MANAGEMENT | scopes=- | auth=exempt | Live cache analytics — per-layer entries/bytes/hits/misses/hit-ratio for the exact + semantic caches, totals, single-flight coalescing counters, and aggregated savings (tokens + USD) when a savings recorder is wired; savings omitted with a note when not. Counts only, no keys, no message content.
+GET /api/session-limits/reset-credits | MANAGEMENT | scopes=admin | auth=key | One credential's subscription session-limit state and reset-credit listing (provider + key query parameters): exclusion and claim-backoff instants, the memoised profile organization UUID, and the upstream-reported reset credits with per-credit availability. Management auth (admin scope) required; 503 when the session-limit tracker is not wired.
+POST /api/session-limits/reset-credits/refresh | ALWAYS_PROTECTED | scopes=admin | auth=key | Run one reset-credit claim attempt for a credential (JSON provider + key): reads the profile organization UUID and credit listing from the upstream account endpoints and answers with the fresh listing. Management auth (admin scope) required; 422 when the claim half does not apply, 429 inside the 15-minute backoff, 502 when the attempt cannot complete.
+POST /api/session-limits/reset-credits/claim | ALWAYS_PROTECTED | scopes=admin | auth=key | Run one reset-credit claim attempt and answer whether a credit is claimable for the limited credential, with the organization UUID and upstream redeem coordinates. The router never spends the credit automatically; the spend stays a first-party operator action. Management auth (admin scope) required.
 GET /api/telemetry/model-latency-stats | MANAGEMENT | scopes=- | auth=exempt | Per-(provider, model) measured latency percentiles p50/p95/p99 from recorded request samples, with sample counts; optional ?provider= / ?model= exact-match filters. Read-only counts and latencies, no keys, no message content.
 GET /api/pricing | MANAGEMENT | scopes=- | auth=exempt | Operator price book: per-(provider, model) rates with their source (ledger, book, synced, model fallback). Read-only, rates and sources only, no secrets.
 PATCH /api/pricing | ALWAYS_PROTECTED | scopes=admin | auth=key | Replaces price-book rates for (provider, model) pairs (all-or-nothing, validated, persisted to the config file with rollback). Auth always required — it changes what every request is charged.

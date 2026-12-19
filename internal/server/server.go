@@ -546,6 +546,11 @@ type Server struct {
 	// the ultra compression mode may use (G15). Nil (the default)
 	// keeps ultra heuristic-only.
 	compressionTier *compress.TierClient
+	// sessionLimits is the production subscription session-limit
+	// tracker (G11), the same instance the engine records into and
+	// filters with. It backs the operator reset-credit surface
+	// (sessionlimit_api.go). Nil leaves that surface answering 503.
+	sessionLimits *oauth.SessionLimitTracker
 	// registeredMeth records the (path -> methods) pairs actually wired
 	// through register(), in registration order. The OPTIONS handler and
 	// the method-not-allowed guard consult it: the guard TABLE
@@ -2233,6 +2238,9 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/api/settings/pii/preview", s.handlePIISettingsPreview)
 	s.register(mux, "GET", "/api/usage/om-usage", s.handleOmUsage)
 	s.register(mux, "GET", "/api/cache/stats", s.handleCacheStats)
+	s.register(mux, "GET", "/api/session-limits/reset-credits", s.handleSessionLimitResetCredits)
+	s.register(mux, "POST", "/api/session-limits/reset-credits/refresh", s.handleSessionLimitResetCreditRefresh)
+	s.register(mux, "POST", "/api/session-limits/reset-credits/claim", s.handleSessionLimitResetCreditClaim)
 	s.register(mux, "GET", "/api/telemetry/model-latency-stats", s.handleModelLatencyStats)
 	// M8.15 pricing + cache management.
 	s.register(mux, "GET", "/api/pricing", s.handleAPIPricing)
