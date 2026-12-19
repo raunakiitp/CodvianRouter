@@ -52,6 +52,7 @@ permissions:
 
 jobs:
   ci:
+    needs: [mutation-ratchet, baseline-gate]
     runs-on: ubuntu-24.04
     steps:
       - name: Check out
@@ -769,8 +770,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Plan the mutation matrix (buckets over the full scope)
+        # 6 files per bucket: the densest 12-file bucket measured
+        # 5421 s on a hosted runner and exhausted its 5400 s budget
+        # (the rest finished in 1585-2153 s), so the bucket size is set
+        # where even the densest one finishes well inside the budget.
         id: plan
-        run: bash scripts/mutation-plan.sh 12 plan.json gh >> "$GITHUB_OUTPUT"
+        run: bash scripts/mutation-plan.sh plan.json gh >> "$GITHUB_OUTPUT"
 
       - name: Upload the plan (the combine step verifies every job report)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
@@ -785,15 +790,19 @@ jobs:
       # compiles at a time, a per-mutant test timeout that fits a
       # loaded runner. Each job's budget is sized to finish; exceeding
       # it FAILS that job (never advisory).
-      MUTATION_BUDGET_SECONDS: "5400"
-      MUTATION_WORKERS: "2"
-      GOMAXPROCS: "2"
       GOFLAGS: "-buildvcs=false -p=2"
     strategy:
       fail-fast: false
+      # The hosted fleet shuts a runner down mid-measurement when the
+      # account holds too many runners at once (the observed deaths:
+      # "The runner has received a shutdown signal" + exit 143, after
+      # 1.5 and 46 minutes). Ten buckets at a time keeps the fleet
+      # pressure down; the SCOPE is unchanged - every bucket still
+      # runs, with the same files and the same measurement.
+      max-parallel: 10
       matrix: ${{ fromJSON(needs.mutation-plan.outputs.matrix) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 350
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -808,6 +817,15 @@ jobs:
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
 
       - name: Measure ${{ matrix.name }}
+        env:
+          # Per-bucket size: the planner scales the worker count and the
+          # measurement budget to the bucket's MEASURED mutant count
+          # (config/quality/mutation-density.json), so a dense bucket
+          # gets the parallelism and the time it needs and a light one
+          # does not hold a runner.
+          MUTATION_WORKERS: ${{ matrix.workers }}
+          MUTATION_BUDGET_SECONDS: ${{ matrix.budget }}
+          GOMAXPROCS: ${{ matrix.workers }}
         run: bash scripts/mutation-package.sh "mutation-report-${{ matrix.name }}.json" "${{ matrix.package }}" "${{ matrix.exclude }}"
 
       - name: Upload the ${{ matrix.name }} report
@@ -843,6 +861,14 @@ jobs:
         env:
           MUTATION_REPORT: combined/mutation-combined.json
         run: bash scripts/check-mutation.sh
+
+      - name: Upload the combined report (the umbrella baseline gate reuses it)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: mutation-combined
+          path: combined/mutation-combined.json
+          if-no-files-found: error
 
   docs-sync-gate:
     runs-on: ubuntu-24.04
@@ -913,6 +939,13 @@ jobs:
     # Umbrella: recomputes every tree metric and fails if any is worse than
     # the recorded baseline. Runs the same gate scripts above so a local
     # `bash scripts/check-baseline.sh` and this job agree.
+    #
+    # The mutation metric is NOT re-measured here: the matrix chain owns
+    # the measurement and its combined report is reused (MUTATION_REPORT),
+    # which is the cheap path check-baseline.sh documents. Re-measuring the
+    # whole scope inside this umbrella is what made this job a multi-hour
+    # run that died to runner shutdowns three times.
+    needs: [mutation-ratchet]
     env:
       # The umbrella coverage run executes the chromedp browser-driver tests;
       # they need the CI sandbox opt-in (same as the coverage job).
@@ -935,5 +968,13 @@ jobs:
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2 # 2026.2.2: v0.6.1 cannot read Go 1.27 export data
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
-      - name: Run the umbrella baseline check
+      - name: Download the mutation matrix's combined report
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: mutation-combined
+          path: mutation-combined
+
+      - name: Run the umbrella baseline check (mutation metric reused)
+        env:
+          MUTATION_REPORT: mutation-combined/mutation-combined.json
         run: bash scripts/check-baseline.sh
