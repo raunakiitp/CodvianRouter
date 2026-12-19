@@ -278,6 +278,70 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
+
+	// Packages-with-tests count: the "**N packages with tests**"
+	// figure is pinned to the real count, not left as prose.
+	readmeWithTests := readmePackagesWithTestsCount(text)
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
+	if readmeWithTests != wantWithTests {
+		t.Errorf("README.md says %d packages with tests, but the tree has %d", readmeWithTests, wantWithTests)
+	}
+}
+
+// countPackagesWithTests returns how many packages in the tree
+// carry at least one test file: a directory with at least one
+// non-test Go file (a package) and at least one _test.go file.
+// The test-only redteam harness directory is not a package by this
+// definition, and scripts/qualitymetrics has no tests — 74 of 76.
+func countPackagesWithTests(root string) int {
+	n := 0
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		hasGo, hasTest := false, false
+		for _, e := range entries {
+			if e.IsDir() {
+				name := e.Name()
+				if name == ".git" || name == "node_modules" {
+					continue
+				}
+				walk(filepath.Join(dir, name))
+				continue
+			}
+			if strings.HasSuffix(e.Name(), "_test.go") {
+				hasTest = true
+			} else if strings.HasSuffix(e.Name(), ".go") {
+				hasGo = true
+			}
+		}
+		if hasGo && hasTest {
+			n++
+		}
+	}
+	walk(root)
+	return n
+}
+
+// readmePackagesWithTestsCount parses the "**N packages with
+// tests**" figure from the README text.
+func readmePackagesWithTestsCount(text string) int {
+	marker := " packages with tests**"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := strings.LastIndex(text[:idx], "**")
+	if start < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
