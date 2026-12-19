@@ -73,6 +73,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/health"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
+	"github.com/raunakiitp/codvian-router/internal/loadshed"
 	"github.com/raunakiitp/codvian-router/internal/mcp"
 	"github.com/raunakiitp/codvian-router/internal/mcptools"
 	"github.com/raunakiitp/codvian-router/internal/metrics"
@@ -80,6 +81,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/modelsync"
 	"github.com/raunakiitp/codvian-router/internal/oauth"
 	"github.com/raunakiitp/codvian-router/internal/observability"
+	"github.com/raunakiitp/codvian-router/internal/ocr"
 	"github.com/raunakiitp/codvian-router/internal/plugins"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/quota"
@@ -6063,6 +6065,9 @@ func runServe(opts options) int {
 	}
 	srv := server.New(st.serving,
 		server.WithVersion(Version),
+		// (6) Provider label on GET /v1/models rows: production opts in so
+		// clients can display each model's provider without a second lookup.
+		server.WithModelProviderLabel(),
 		// Request tracing (Phase 2 observability): the build-tagged
 		// tracer; an operator-set tracing_otlp_endpoint exports root
 		// spans to that OTLP/HTTP collector. Empty endpoint = local
@@ -6073,6 +6078,43 @@ func runServe(opts options) int {
 			TimeoutMs: st.cfg.TracingOTLPTimeoutMs,
 		})),
 		server.WithHeadless(opts.headless),
+		// Host load shedding: real host CPU/memory signal, shed default and
+		// low priority traffic under pressure, never critical/high.
+		server.WithLoadShedder(loadshed.NewShedder(&loadshed.HostProber{}, 0.8, 0.9, loadshed.PriorityHigh, 5*time.Second)),
+		// OCR: the real executor registry (Mistral from the catalog config)
+		// plus the engine-backed fallback, run through the async job runner
+		// with a per-job execution timeout and key-attributed ledger spend.
+		server.WithOCRRunner(func() *ocr.Runner {
+			ocrReg := ocr.NewRegistry()
+			for _, p := range st.reg.List() {
+				if !p.Enabled || (p.ID != "mistral" && p.CatalogID != "mistral") {
+					continue
+				}
+				var apiKey string
+				for _, k := range p.EffectiveKeys() {
+					if k.Encrypted == "" {
+						continue
+					}
+					b, err := st.vault.Unseal(k.Encrypted)
+					if err == nil {
+						apiKey = string(b)
+						break
+					}
+				}
+				if apiKey == "" {
+					fmt.Fprintf(os.Stderr, "codvian-router: ocr: mistral provider %q has no usable key; OCR falls back to the engine passthrough\n", p.ID)
+					continue
+				}
+				ocrReg.Register("mistral", &ocr.Mistral{BaseURL: p.BaseURL, APIKey: apiKey, HTTP: &http.Client{Timeout: ocr.DefaultExecTimeout}})
+				break
+			}
+			return ocr.NewRunner(
+				ocr.NewRegistryExecutor(ocrReg, server.EngineOCRExecutor(st.engine)),
+				ocr.NewMemoryStore(1000, time.Hour),
+				ocr.WithExecTimeout(ocr.DefaultExecTimeout),
+				ocr.WithLedger(st.led, st.ledgerPrices),
+			)
+		}()),
 		server.WithConfig(st.cfg),
 		server.WithProviderRegistry(st.reg),
 		// P1.5 capability API: the same registry the routing gate
