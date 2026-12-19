@@ -112,6 +112,20 @@ bcase "a fix with no issue number does not link an issue" 1 body_links_issue 'Th
 echo "== test_exists =="
 bcase "existing test TestBenchComparePass exists" 0 test_exists "TestBenchComparePass"
 bcase "non-existent test StaleTestName does not exist" 1 test_exists "StaleTestName"
+bcase "existing *_test.go path entry exists as a file" 0 test_exists "cmd/bench-compare/main_test.go"
+bcase "missing *_test.go path entry does not exist" 1 test_exists "cmd/bench-compare/no_such_test.go"
+
+echo "== body_has_evidence entry shapes =="
+# name-only, path-only, name+path, mixed valid+bad, all-bad.
+bcase "name-only failing-then-passing evidence passes" 0 body_has_evidence 'Failing-then-passing test: TestBenchComparePass'
+bcase "path-only failing-then-passing evidence passes" 0 body_has_evidence 'Failing-then-passing test: cmd/bench-compare/main_test.go'
+bcase "name+path failing-then-passing evidence passes" 0 body_has_evidence 'Failing-then-passing test: TestBenchComparePass (cmd/bench-compare/main_test.go)'
+bcase "valid name plus bad entry still passes (bad reported, not poisoning)" 0 body_has_evidence 'Failing-then-passing test: TestBenchComparePass, also TestNoSuchTestAnywhere'
+bcase "valid path plus bad entry still passes (bad reported, not poisoning)" 0 body_has_evidence 'Failing-then-passing test: cmd/bench-compare/main_test.go and TestNoSuchTestAnywhere'
+bcase "all entries bad fails" 1 body_has_evidence 'Failing-then-passing test: TestNoSuchTestAnywhere, cmd/bench-compare/no_such_test.go'
+# Bad entries must be reported on stderr, not silently dropped.
+expect_out "bad entry is reported while valid entry passes" "does not exist in the repository" 0 \
+  call_fn body_has_evidence 'Failing-then-passing test: TestBenchComparePass, also TestNoSuchTestAnywhere'
 
 echo "== PR body end-to-end: gate fails without evidence, passes with it =="
 # pverdict <desc> <want_rc> <needle> <body> — mirrors the live path:
@@ -135,6 +149,12 @@ pverdict "production fix body without evidence FAILS" \
 pverdict "production fix body with failing-then-passing test PASSES" \
   0 "PASS" \
   $'Fixes #42\n\nFailing-then-passing test: TestBenchComparePass\n'
+pverdict "production fix body with path-only failing-then-passing test PASSES" \
+  0 "PASS" \
+  $'Fixes #42\n\nFailing-then-passing test: cmd/bench-compare/main_test.go\n'
+pverdict "production fix body with valid+bad entries PASSES" \
+  0 "PASS" \
+  $'Fixes #42\n\nFailing-then-passing test: TestBenchComparePass, also TestNoSuchTestAnywhere\n'
 pverdict "production fix body with documented live test PASSES" \
   0 "PASS" \
   $'Fixes #42\n\nDocumented live test:\n```\n$ go test -count=1 -run TestBenchComparePass ./cmd/bench-compare/\n--- PASS: TestBenchComparePass (0.02s)\nok   codvian-router/cmd/bench-compare\t0.025s\n```\n'

@@ -69,17 +69,35 @@ body_links_issue() {
   grep -Eq '#[0-9]+' <<<"$1"
 }
 
-# test_exists <test_name> — 0 when a test function with that name exists in
-# the repository (searched in *_test.go files). This fails closed: a stale or
-# non-existent test name is not evidence.
+# test_exists <entry> — 0 when the named test exists in the repository.
+# Two entry shapes are evidence:
+#   - a *_test.<ext> path (contains "/" or ends _test.<ext>): the file must
+#     exist in the repository (checked as file existence, repo-root relative
+#     or as given);
+#   - a TestXxx name: a test function with that name must exist (searched in
+#     *_test.go files, best-effort other languages).
+# This fails closed: a stale or non-existent entry is not evidence.
 test_exists() {
-  local test_name="$1"
-  # Search for Go test functions: func TestName(...)
-  if grep -r "func ${test_name}(" --include="*_test.go" . >/dev/null 2>&1; then
+  local entry="$1"
+  case "$entry" in
+    */*|*_test.go|*_test.py|*_test.ts|*_test.js|*_test.sh)
+      # Path entry: existence of the file itself is the evidence check.
+      if [ -f "$entry" ]; then
+        return 0
+      fi
+      # A bare *_test.<ext> filename (no directory) may live anywhere.
+      if find . -name "${entry##*/}" -type f -print -quit 2>/dev/null | grep -q .; then
+        return 0
+      fi
+      return 1
+      ;;
+  esac
+  # Name entry: search for Go test functions: func TestName(...)
+  if grep -r "func ${entry}(" --include="*_test.go" . >/dev/null 2>&1; then
     return 0
   fi
   # Also search for other language test patterns (best effort)
-  if grep -r "${test_name}" --include="*_test.py" --include="*_test.js" --include="*_test.ts" --include="*_test.sh" . >/dev/null 2>&1; then
+  if grep -r "${entry}" --include="*_test.py" --include="*_test.js" --include="*_test.ts" --include="*_test.sh" . >/dev/null 2>&1; then
     return 0
   fi
   return 1
@@ -100,15 +118,19 @@ body_has_evidence() {
     local test_names
     test_names=$(grep -oE 'Test[A-Za-z0-9_]{2,}|[A-Za-z0-9_./-]+_test\.(go|py|ts|js|sh)' <<<"$body" | sort -u)
     if [ -n "$test_names" ]; then
-      local all_exist=yes
+      # One valid entry is evidence. Non-existent entries are reported (so a
+      # stale name stays visible) but do not poison a body that also names a
+      # real test; the body fails only when zero entries exist.
+      local any_exist=no
       while IFS= read -r tn; do
         [ -z "$tn" ] && continue
-        if ! test_exists "$tn"; then
+        if test_exists "$tn"; then
+          any_exist=yes
+        else
           echo "pr-evidence: test '$tn' referenced in body does not exist in the repository" >&2
-          all_exist=no
         fi
       done <<<"$test_names"
-      if [ "$all_exist" = yes ]; then
+      if [ "$any_exist" = yes ]; then
         return 0
       fi
     fi

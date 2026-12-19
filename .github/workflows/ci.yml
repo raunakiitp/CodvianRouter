@@ -915,9 +915,9 @@ jobs:
   # Exit 1 fails the check, but this job is ADVISORY ONLY until a maintainer
   # adds it to the branch-protection required checks (Settings → Branches →
   # Branch protection rules → Require status checks to pass). The code cannot
-  # enforce that; it is a maintainer action. Docs-only PRs, PRs with no linked
-  # issue (unless they carry the 'evidence-override' label), and PRs with no
-  # production change are exempt and print their reason. Runs only on
+  # enforce that; it is a maintainer action. Docs-only PRs and PRs with no
+  # production change are exempt and print their reason. A PR with no linked
+  # issue FAILs unless it carries the 'evidence-override' label. Runs only on
   # pull_request events — a push has no PR body.
   pr-evidence:
     if: github.event_name == 'pull_request'
