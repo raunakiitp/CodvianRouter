@@ -1886,6 +1886,11 @@ func New(engine Engine, opts ...Option) *Server {
 	for _, o := range opts {
 		o(s)
 	}
+	// Lane D1: cap management tokens issued before the default
+	// budget write existed (see management_tokens_api.go). Runs
+	// after options so the ledger is wired; failures are logged
+	// and the lazy ensure on authenticated use still fails closed.
+	s.backfillManagementTokenBudgets(context.Background())
 	// AK-2: mint the one-shot bootstrap token when bootstrap is
 	// pending (fresh install, or flipped back by revoke-all /
 	// config reset). main.go prints it to stdout at first boot.
@@ -2905,6 +2910,15 @@ func (s *Server) resolvePrincipal(r *http.Request) *principal {
 	// answers 401.
 	if s.ledger != nil {
 		if tok, ok := s.ledger.VerifyManagementToken(r.Context(), raw); ok {
+			// Lane D1: a management token must always carry its
+			// spend cap. Backfill the default budget row if it is
+			// missing (legacy token, or a row deleted out of band);
+			// if the cap cannot be ensured, fail closed — the token
+			// does not authenticate rather than run uncapped.
+			if err := s.ensureManagementTokenBudget(r.Context(), tok.ID); err != nil {
+				s.logger.Printf("management token: budget ensure failed, refusing authentication: %v", err)
+				return p
+			}
 			p.Authenticated = true
 			p.KeyID = "mt:" + tok.ID
 			p.Scopes = tok.Scopes

@@ -35,10 +35,18 @@ func d1lgDecode(t *testing.T, rec *httptest.ResponseRecorder, v any) {
 func TestD1LogsFeeds(t *testing.T) {
 	srv := newTestServer(t, &fakeEngine{}, WithStaticKeys("test-key-123"))
 
-	// Proxy: no proxy log is recorded -> honest 501.
+	// Proxy: no ledger wired -> honest recorded:false, 200.
 	rec := d1lgCall(t, srv, http.MethodGet, "/api/logs/proxy", "", "test-key-123")
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("proxy status = %d, want 501: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("proxy status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var proxy struct {
+		Recorded bool  `json:"recorded"`
+		Entries  []any `json:"entries"`
+	}
+	d1lgDecode(t, rec, &proxy)
+	if proxy.Recorded || len(proxy.Entries) != 0 {
+		t.Errorf("proxy = %+v, want recorded:false with no entries (no ledger wired)", proxy)
 	}
 
 	// Console: no capture ring -> captured:false, 200.
@@ -54,34 +62,27 @@ func TestD1LogsFeeds(t *testing.T) {
 		t.Errorf("console captured = %v, want false (no ring attached)", console.Captured)
 	}
 
-	// Timeline: timelines are not recorded -> honest 404.
+	// Timeline: unknown id -> honest 404 (no such recorded event).
 	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/timeline/req-123", "", "test-key-123")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("timeline status = %d, want 404: %s", rec.Code, rec.Body.String())
 	}
 
-	// Activity: no activity feed is recorded -> honest 501.
-	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/activity", "", "test-key-123")
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("activity status = %d, want 501: %s", rec.Code, rec.Body.String())
-	}
-
-	// Conversations: transcripts live in the Responses API -> honest 501.
-	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/conversations", "", "test-key-123")
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("conversations status = %d, want 501: %s", rec.Code, rec.Body.String())
-	}
-
-	// Compression: no per-request compression log -> honest 501.
-	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/compression", "", "test-key-123")
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("compression status = %d, want 501: %s", rec.Code, rec.Body.String())
-	}
-
-	// Audit: this audit feed was never written -> honest 501.
-	rec = d1lgCall(t, srv, http.MethodGet, "/api/logs/audit", "", "test-key-123")
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("audit status = %d, want 501: %s", rec.Code, rec.Body.String())
+	// Activity / conversations / compression / audit: no ledger or
+	// audit store wired -> honest recorded:false, 200, empty list.
+	for _, path := range []string{"/api/logs/activity", "/api/logs/conversations", "/api/logs/compression", "/api/logs/audit"} {
+		rec = d1lgCall(t, srv, http.MethodGet, path, "", "test-key-123")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200: %s", path, rec.Code, rec.Body.String())
+		}
+		var feed struct {
+			Recorded bool  `json:"recorded"`
+			Entries  []any `json:"entries"`
+		}
+		d1lgDecode(t, rec, &feed)
+		if feed.Recorded || len(feed.Entries) != 0 {
+			t.Errorf("%s = %+v, want recorded:false with no entries", path, feed)
+		}
 	}
 }
 

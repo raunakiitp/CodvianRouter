@@ -45,10 +45,11 @@ func doLocalReq(t *testing.T, srv *Server, method, path, body, key string) *http
 // management tokens (POST /admin/management-tokens) issue a REAL
 // revocable token stored in the ledger that now authenticates against
 // the management tier (hash lookup, scope check, last_used update, DELETE
-// revokes); and the log feeds (GET /api/logs/proxy and friends) that
-// never recorded anything left the available list and answer an honest
-// 501 feature_unavailable instead of a fake 200-empty. The routes that
-// are still NOT built (the global IP filter) keep their honest 501.
+// revokes); and the log feeds (GET /api/logs/proxy and friends) serve
+// genuinely recorded data (ledger attempts, compression records,
+// conversation sessions, audit events) with an honest recorded:false
+// when their source is not wired. The routes that are still NOT
+// built (the global IP filter) keep their honest 501.
 func TestBlockB8DashboardPart2Gate(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfg := config.DefaultConfig(tmpDir)
@@ -234,10 +235,14 @@ func TestBlockB8DashboardPart2Gate(t *testing.T) {
 		if rec := doLocalReq(t, srv, http.MethodGet, "/api/logs/export", "", rawAdminKey); rec.Code != http.StatusOK {
 			t.Errorf("GET /api/logs/export: status %d", rec.Code)
 		}
-		// The proxy feed never recorded anything: it answers an honest
-		// 501 feature_unavailable, never a fake 200-empty.
-		if rec := doLocalReq(t, srv, http.MethodGet, "/api/logs/proxy", "", rawAdminKey); rec.Code != http.StatusNotImplemented {
-			t.Errorf("GET /api/logs/proxy: status %d, want 501 feature_unavailable: %s", rec.Code, rec.Body.String())
+		// The proxy feed serves recorded ledger attempts; this
+		// server's ledger has none yet, so it answers 200 with
+		// recorded:true and an empty entries list — real rows only,
+		// never invented ones.
+		if rec := doLocalReq(t, srv, http.MethodGet, "/api/logs/proxy", "", rawAdminKey); rec.Code != http.StatusOK {
+			t.Errorf("GET /api/logs/proxy: status %d, want 200 recorded feed: %s", rec.Code, rec.Body.String())
+		} else if !strings.Contains(rec.Body.String(), `"recorded":true`) {
+			t.Errorf("GET /api/logs/proxy: body %s, want recorded:true (ledger wired)", rec.Body.String())
 		}
 		// Scope enforcement holds on the live feed.
 		if rec := doLocalReq(t, srv, http.MethodGet, "/api/logs/export", "", ""); rec.Code != http.StatusUnauthorized {

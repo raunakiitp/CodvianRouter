@@ -4082,7 +4082,7 @@
     "path": "/api/logs/proxy",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (no proxy log is recorded). Use GET /dashboard/logs for the ledger-backed request log. Gateway-key auth required.",
+    "description": "Recorded upstream proxy attempts from the ledger, newest first (recorded:false when no ledger is wired). Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4106,7 +4106,7 @@
     "path": "/api/logs/timeline/{id}",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Per-request step timeline: returns 404 (timelines are not recorded). Use GET /dashboard/trace for the route trace of the last request. Gateway-key auth required.",
+    "description": "Recorded timeline of one ledger usage event (id from the proxy/activity feeds), built only from recorded fields; unknown ids return 404. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4118,7 +4118,7 @@
     "path": "/api/logs/activity",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (no activity feed is recorded). Use GET /dashboard/logs for request activity. Gateway-key auth required.",
+    "description": "Recorded request activity from the ledger with key/session attribution, newest first (recorded:false when no ledger is wired). Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4130,7 +4130,7 @@
     "path": "/api/logs/conversations",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (conversation transcripts are not recorded here). Use GET /v1/responses for stored Responses API conversations. Gateway-key auth required.",
+    "description": "Recorded conversation sessions from the ledger rollup (counts and cost only; message transcripts are not recorded), most recently active first. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4142,7 +4142,7 @@
     "path": "/api/logs/compression",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (no per-request compression log is recorded). Use GET /api/analytics/compression for compression analytics. Gateway-key auth required.",
+    "description": "Recorded per-request compression records from the ledger (prompt size before compression, tokens saved), newest first. Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"
@@ -4154,7 +4154,7 @@
     "path": "/api/logs/audit",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
-    "description": "Unavailable: answers 501 feature_unavailable, does nothing (this audit feed was never written). Use GET /dashboard/audit for the audit feed. Gateway-key auth required.",
+    "description": "Recorded audit events from the durable hash-chained audit store, newest first (recorded:false when no audit store is wired). Gateway-key auth required.",
     "auth_exempt": false,
     "scopes": [
       "admin"

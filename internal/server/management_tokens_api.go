@@ -8,9 +8,12 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -24,6 +27,51 @@ import (
 // be spend-capped. The default is conservative ($10 / 5h) and can be
 // overridden via POST /dashboard/key-budgets for the "mt:<id>" key ID.
 const defaultMTBudgetUSD = 10.0
+
+// ensureManagementTokenBudget makes sure the token's default spend
+// budget row ("mt:<id>", $10/5h, unpriced fail-closed) exists. An
+// existing row — including an operator override — is left exactly
+// as it is. A missing row is written; any other read or write
+// failure is returned so callers can fail closed instead of letting
+// the token run uncapped on data-plane routes.
+func (s *Server) ensureManagementTokenBudget(ctx context.Context, tokID string) error {
+	if s.ledger == nil {
+		return errors.New("management token budget: no ledger wired")
+	}
+	key := "mt:" + tokID
+	if _, err := s.ledger.GetKeyBudget(ctx, key); err == nil {
+		return nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return s.ledger.SetKeyBudgetConfig(ctx, ledger.KeyBudget{
+		KeyID:          key,
+		LimitUSD:       defaultMTBudgetUSD,
+		UnpricedPolicy: ledger.UnpricedFailClosed,
+	})
+}
+
+// backfillManagementTokenBudgets caps every management token that
+// has no budget row yet — tokens issued before the default-budget
+// write existed. It runs once when the server is built; the lazy
+// ensure on authenticated use (resolvePrincipal) covers a row that
+// goes missing later. Failures are logged, never silently waived:
+// the lazy ensure still fails closed for that token.
+func (s *Server) backfillManagementTokenBudgets(ctx context.Context) {
+	if s.ledger == nil {
+		return
+	}
+	tokens, err := s.ledger.ListManagementTokens(ctx)
+	if err != nil {
+		s.logger.Printf("management token budget backfill: list failed: %v", err)
+		return
+	}
+	for _, tok := range tokens {
+		if err := s.ensureManagementTokenBudget(ctx, tok.ID); err != nil {
+			s.logger.Printf("management token budget backfill: %s: %v", tok.ID, err)
+		}
+	}
+}
 
 // handleAPIManagementTokens serves GET /admin/management-tokens (list, 200)
 // and POST /admin/management-tokens (create, 201).
@@ -95,25 +143,27 @@ func (s *Server) handleAPIManagementTokensCreate(w http.ResponseWriter, r *http.
 		Scopes:    in.Scopes,
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := s.ledger.SetManagementToken(r.Context(), tok); err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not save management token")
-		return
-	}
-	// Create a default spend budget for this management token so it is
-	// capped on data-plane routes (chat, embeddings, images, etc.). The
-	// budget key is "mt:" + token ID, matching the KeyID assigned in
-	// resolvePrincipal. This default can be overridden via the key-budgets
-	// API using that key ID.
-	mtBudgetKey := "mt:" + tokID
+	// Write the default spend budget BEFORE the token row, and fail
+	// closed: a management token must never be issued uncapped on
+	// data-plane routes (chat, embeddings, images, etc.). The budget
+	// key is "mt:" + token ID, matching the KeyID assigned in
+	// resolvePrincipal; the default can be overridden afterwards via
+	// the key-budgets API using that key ID.
 	if err := s.ledger.SetKeyBudgetConfig(r.Context(), ledger.KeyBudget{
-		KeyID:          mtBudgetKey,
+		KeyID:          "mt:" + tokID,
 		LimitUSD:       defaultMTBudgetUSD,
 		UnpricedPolicy: ledger.UnpricedFailClosed,
 	}); err != nil {
-		// Non-fatal: log but don't fail the token creation. The token
-		// will be uncapped on data-plane (same as before this fix) but
-		// the admin can set a budget manually.
-		s.logger.Printf("management token: failed to create default budget for %s: %v", mtBudgetKey, err)
+		s.logger.Printf("management token: refused to issue uncapped token: budget write failed: %v", err)
+		writeServerError(w, http.StatusInternalServerError, "could not create management token budget")
+		return
+	}
+	if err := s.ledger.SetManagementToken(r.Context(), tok); err != nil {
+		// The token was not issued; drop its budget row so no orphan
+		// cap outlives a token that does not exist.
+		_ = s.ledger.DeleteKeyBudget(r.Context(), "mt:"+tokID)
+		writeServerError(w, http.StatusInternalServerError, "could not save management token")
+		return
 	}
 	// Return the raw token exactly once.
 	writeJSON(w, http.StatusCreated, map[string]any{

@@ -2273,17 +2273,7 @@ func (l *Ledger) RecentEvents(ctx context.Context, limit int, filter LogFilter) 
 		where = "WHERE ok = 0 AND cancelled = 0"
 	}
 	rows, err := l.rdb.QueryContext(ctx, `
-		SELECT id, ts, gateway_key_id, provider, model, endpoint,
-		       prompt_tokens,
-		       completion_tokens, total_tokens, cached_tokens,
-		       reasoning_tokens, cache_write_tokens,
-		       cache_write_tokens_5m, cache_write_tokens_1h,
-		       prompt_before_compression_tokens, compression_saved_tokens, cache_tokens_saved,
-		       local_estimate, local_estimate_prompt_tokens,
-		       tokens_split_known,
-		       cost_usd, ok, latency_ms, shared,
-		       reported_cost_usd, reported_cost_known, cost_delta_usd,
-		       service_tier, cancelled, session_id, project_id, client_id, auto_variant, kind
+		SELECT `+usageEventColumns+`
 		FROM usage_events `+where+`
 		ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
@@ -2292,31 +2282,9 @@ func (l *Ledger) RecentEvents(ctx context.Context, limit int, filter LogFilter) 
 	defer rows.Close()
 	events := []UsageEvent{}
 	for rows.Next() {
-		var e UsageEvent
-		var tsMs int64
-		var splitKnown, ok, shared, localEstimate int
-		var reportedKnown, cancelled int
-		var reportedCost float64
-		if err := rows.Scan(&e.ID, &tsMs, &e.GatewayKeyID, &e.Provider, &e.Model, &e.Endpoint,
-			&e.PromptTokens, &e.CompletionTokens, &e.TotalTokens, &e.CachedTokens,
-			&e.ReasoningTokens, &e.CacheWriteTokens,
-			&e.CacheWriteTokens5m, &e.CacheWriteTokens1h,
-			&e.PromptBeforeCompressionTokens, &e.CompressionSavedTokens, &e.CacheTokensSaved,
-			&localEstimate, &e.LocalEstimatePromptTokens, &splitKnown,
-			&e.CostUSD, &ok, &e.LatencyMS, &shared,
-			&reportedCost, &reportedKnown, &e.CostDeltaUSD,
-			&e.ServiceTier, &cancelled, &e.SessionID, &e.ProjectID, &e.ClientID, &e.AutoVariant, &e.Kind); err != nil {
+		e, err := scanUsageEventRow(rows.Scan)
+		if err != nil {
 			return nil, fmt.Errorf("ledger: recent events: %w", err)
-		}
-		e.TS = time.UnixMilli(tsMs).UTC()
-		e.SplitKnown = splitKnown != 0
-		e.OK = ok != 0
-		e.Shared = shared != 0
-		e.LocalEstimate = localEstimate != 0
-		e.Cancelled = cancelled != 0
-		if reportedKnown != 0 {
-			v := reportedCost
-			e.ReportedCostUSD = &v
 		}
 		events = append(events, e)
 	}
@@ -2333,6 +2301,64 @@ type AttributionFilter struct {
 	SessionID string
 	ProjectID string
 	ClientID  string
+}
+
+// usageEventColumns is the canonical usage_events column list for
+// UsageEvent scans, shared by RecentEvents and UsageEventByID so
+// the two reads can never drift apart.
+const usageEventColumns = `id, ts, gateway_key_id, provider, model, endpoint,
+       prompt_tokens,
+       completion_tokens, total_tokens, cached_tokens,
+       reasoning_tokens, cache_write_tokens,
+       cache_write_tokens_5m, cache_write_tokens_1h,
+       prompt_before_compression_tokens, compression_saved_tokens, cache_tokens_saved,
+       local_estimate, local_estimate_prompt_tokens,
+       tokens_split_known,
+       cost_usd, ok, latency_ms, shared,
+       reported_cost_usd, reported_cost_known, cost_delta_usd,
+       service_tier, cancelled, session_id, project_id, client_id, auto_variant, kind`
+
+// scanUsageEventRow scans one usage_events row in
+// usageEventColumns order into a UsageEvent.
+func scanUsageEventRow(scan func(dest ...any) error) (UsageEvent, error) {
+	var e UsageEvent
+	var tsMs int64
+	var splitKnown, ok, shared, localEstimate int
+	var reportedKnown, cancelled int
+	var reportedCost float64
+	if err := scan(&e.ID, &tsMs, &e.GatewayKeyID, &e.Provider, &e.Model, &e.Endpoint,
+		&e.PromptTokens, &e.CompletionTokens, &e.TotalTokens, &e.CachedTokens,
+		&e.ReasoningTokens, &e.CacheWriteTokens,
+		&e.CacheWriteTokens5m, &e.CacheWriteTokens1h,
+		&e.PromptBeforeCompressionTokens, &e.CompressionSavedTokens, &e.CacheTokensSaved,
+		&localEstimate, &e.LocalEstimatePromptTokens, &splitKnown,
+		&e.CostUSD, &ok, &e.LatencyMS, &shared,
+		&reportedCost, &reportedKnown, &e.CostDeltaUSD,
+		&e.ServiceTier, &cancelled, &e.SessionID, &e.ProjectID, &e.ClientID, &e.AutoVariant, &e.Kind); err != nil {
+		return UsageEvent{}, err
+	}
+	e.TS = time.UnixMilli(tsMs).UTC()
+	e.SplitKnown = splitKnown != 0
+	e.OK = ok != 0
+	e.Shared = shared != 0
+	e.LocalEstimate = localEstimate != 0
+	e.Cancelled = cancelled != 0
+	if reportedKnown != 0 {
+		v := reportedCost
+		e.ReportedCostUSD = &v
+	}
+	return e, nil
+}
+
+// UsageEventByID returns the single recorded usage event with the
+// given row id. A missing id returns sql.ErrNoRows. It backs the
+// per-request timeline feed: the timeline is built only from fields
+// recorded on this row, never from reconstructed steps.
+func (l *Ledger) UsageEventByID(ctx context.Context, id int64) (UsageEvent, error) {
+	return scanUsageEventRow(l.rdb.QueryRowContext(ctx, `
+		SELECT `+usageEventColumns+`
+		FROM usage_events
+		WHERE id = ?`, id).Scan)
 }
 
 // RecentEventsByAttribution returns the most recent usage events
@@ -2365,17 +2391,7 @@ func (l *Ledger) RecentEventsByAttribution(ctx context.Context, f AttributionFil
 	}
 	args = append(args, limit)
 	rows, err := l.rdb.QueryContext(ctx, `
-		SELECT id, ts, gateway_key_id, provider, model, endpoint,
-		       prompt_tokens,
-		       completion_tokens, total_tokens, cached_tokens,
-		       reasoning_tokens, cache_write_tokens,
-		       cache_write_tokens_5m, cache_write_tokens_1h,
-		       prompt_before_compression_tokens, compression_saved_tokens, cache_tokens_saved,
-		       local_estimate, local_estimate_prompt_tokens,
-		       tokens_split_known,
-		       cost_usd, ok, latency_ms, shared,
-		       reported_cost_usd, reported_cost_known, cost_delta_usd,
-		       service_tier, cancelled, session_id, project_id, client_id, auto_variant, kind
+		SELECT `+usageEventColumns+`
 		FROM usage_events `+where+`
 		ORDER BY id DESC LIMIT ?`, args...)
 	if err != nil {
@@ -2384,31 +2400,9 @@ func (l *Ledger) RecentEventsByAttribution(ctx context.Context, f AttributionFil
 	defer rows.Close()
 	events := []UsageEvent{}
 	for rows.Next() {
-		var e UsageEvent
-		var tsMs int64
-		var splitKnown, ok, shared, localEstimate int
-		var reportedKnown, cancelled int
-		var reportedCost float64
-		if err := rows.Scan(&e.ID, &tsMs, &e.GatewayKeyID, &e.Provider, &e.Model, &e.Endpoint,
-			&e.PromptTokens, &e.CompletionTokens, &e.TotalTokens, &e.CachedTokens,
-			&e.ReasoningTokens, &e.CacheWriteTokens,
-			&e.CacheWriteTokens5m, &e.CacheWriteTokens1h,
-			&e.PromptBeforeCompressionTokens, &e.CompressionSavedTokens, &e.CacheTokensSaved,
-			&localEstimate, &e.LocalEstimatePromptTokens, &splitKnown,
-			&e.CostUSD, &ok, &e.LatencyMS, &shared,
-			&reportedCost, &reportedKnown, &e.CostDeltaUSD,
-			&e.ServiceTier, &cancelled, &e.SessionID, &e.ProjectID, &e.ClientID, &e.AutoVariant, &e.Kind); err != nil {
+		e, err := scanUsageEventRow(rows.Scan)
+		if err != nil {
 			return nil, fmt.Errorf("ledger: recent events by attribution: %w", err)
-		}
-		e.TS = time.UnixMilli(tsMs).UTC()
-		e.SplitKnown = splitKnown != 0
-		e.OK = ok != 0
-		e.Shared = shared != 0
-		e.LocalEstimate = localEstimate != 0
-		e.Cancelled = cancelled != 0
-		if reportedKnown != 0 {
-			v := reportedCost
-			e.ReportedCostUSD = &v
 		}
 		events = append(events, e)
 	}

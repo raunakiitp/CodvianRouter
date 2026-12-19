@@ -402,11 +402,11 @@ reproducible and checked).
 | Structured output | Tool schemas (`parametersJsonSchema`) mapped and tested; response-side `responseSchema`/`responseMimeType` is **rejected with the field named** rather than silently dropped |
 | Usage accounting, cancellation, retry semantics, error mapping | Implemented and tested per surface |
 
-**58 routes answer `501 feature_unavailable` on purpose** — settings that
-were stored but never applied (budget templates, management tokens, key
-pools, global IP filters, feature flags, CORS, stickiness, log
-destinations, and others). Each answer names the route to use instead
-when one exists. The list is `internal/server/unavailable_routes.go`.
+**33 routes answer `501 feature_unavailable` on purpose** — settings that
+were stored but never applied (global IP filters, combo capabilities and
+tuning, feature flags, CORS, stickiness, pricing sync, and others). Each
+answer names the route to use instead when one exists. The list is
+`internal/server/unavailable_routes.go`.
 
 ## Multimodal
 
@@ -957,7 +957,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **74 packages with tests** (of **76** packages), **6,449 test functions** (6449 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **74 packages with tests** (of **76** packages), **6,457 test functions** (6457 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
@@ -979,7 +979,7 @@ an earlier row, and never back-filled with a guess.
 | Implemented, mock-tested upstream | Provider-specific wires (Anthropic, Gemini, Vertex, Bedrock, Cohere), audio, images, video, music, OCR and search passthroughs |
 | Supported with external login | Claude — you obtain the subscription token; the router dials with it and does not perform the login |
 | Metadata only | 120 catalog entries without a base URL and subscription-OAuth entries that would need an unbuilt sign-in flow; the 37 `web-cookie` entries have the web-cookie executor path above, but only execute live once their provider documents a cookie-session chat endpoint (otherwise the mock-surface contract is used by tests/self-hosted mocks and live origins are refused by the endpoint gate) |
-| Unsupported or deferred (`501 feature_unavailable`) | System service install, dynamic plugin loading, and 58 dashboard-era routes whose settings were never applied |
+| Unsupported or deferred (`501 feature_unavailable`) | System service install, dynamic plugin loading, and 33 dashboard-era routes whose settings were never applied |
 
 `scripts/audit-fake.sh` enforces this contract statically: a canned
 success, a fixed metric or an undocumented `501` fails the audit.

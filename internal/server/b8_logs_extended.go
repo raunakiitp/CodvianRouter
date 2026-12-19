@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,12 +141,19 @@ func (s *Server) registerB8LogsRoutes(mux *http.ServeMux) {
 	// captured:false otherwise.
 	s.register(mux, "GET", "/api/logs/console", s.handleLogsConsole)
 
-	// Visual request timeline (B8-24): honest 404, timelines are not recorded.
+	// Visual request timeline (B8-24): built only from the recorded
+	// usage-event row for the id; unknown ids answer 404.
 	s.register(mux, "GET", "/api/logs/timeline/{id}", s.handleLogsTimeline)
 
-	// Proxy, activity, conversations, compression and audit feeds never
-	// recorded anything — they answer 501 feature_unavailable via
-	// registerUnavailable, never an invented 200-empty.
+	// Proxy, activity, conversations, compression and audit feeds:
+	// each serves only genuinely recorded data (ledger usage events,
+	// the agent-session rollup, the durable audit store) and answers
+	// recorded:false with an empty list when its source is not wired.
+	s.register(mux, "GET", "/api/logs/proxy", s.handleLogsProxy)
+	s.register(mux, "GET", "/api/logs/activity", s.handleLogsActivity)
+	s.register(mux, "GET", "/api/logs/conversations", s.handleLogsConversations)
+	s.register(mux, "GET", "/api/logs/compression", s.handleLogsCompression)
+	s.register(mux, "GET", "/api/logs/audit", s.handleLogsAudit)
 
 	// Log export destinations (Lane D1): GET/POST /api/logs/destinations
 	// and GET/PATCH/DELETE /api/logs/destinations/{id}.
@@ -185,7 +193,187 @@ func (s *Server) handleLogsConsole(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---------------------------------------------------------------------------
-// GET /api/logs/timeline/{id} — per-request step timelines are not recorded.
+// Recorded log feeds (proxy / activity / conversations / compression /
+// audit) and the per-request timeline. Every row served here comes
+// from data the router actually records: ledger usage events (one
+// row per upstream attempt, including the per-attempt compression
+// record), the agent-session rollup (conversation counts, never
+// content), and the durable audit store. When a feed's source is
+// not wired the answer is recorded:false with an empty list — never
+// invented rows, never a bare 501 for a feed that does record.
+// ---------------------------------------------------------------------------
+
+// writeLogFeed writes the shared feed envelope: whether the source
+// is recording, the entries (newest first), their count, and a note
+// naming the recorded source so a reader can tell real rows from an
+// unwired feed.
+func writeLogFeed(w http.ResponseWriter, recorded bool, entries []map[string]any, note string) {
+	if entries == nil {
+		entries = []map[string]any{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"recorded": recorded,
+		"entries":  entries,
+		"total":    len(entries),
+		"note":     note,
+	})
+}
+
+// recentLogEvents is the shared ledger read for the event-backed
+// feeds. ok=false means no ledger is wired (feed not recording).
+func (s *Server) recentLogEvents(w http.ResponseWriter, r *http.Request) ([]ledger.UsageEvent, bool) {
+	if s.ledger == nil {
+		return nil, false
+	}
+	events, err := s.ledger.RecentEvents(r.Context(), parseIntQuery(r, "limit", 100, 500), ledger.LogAll)
+	if err != nil {
+		writeServerError(w, http.StatusInternalServerError, "could not read recorded log events")
+		return nil, false
+	}
+	return events, true
+}
+
+// handleLogsProxy serves GET /api/logs/proxy: the upstream proxy
+// attempt log — one entry per recorded provider attempt.
+func (s *Server) handleLogsProxy(w http.ResponseWriter, r *http.Request) {
+	events, ok := s.recentLogEvents(w, r)
+	if !ok {
+		if s.ledger == nil {
+			writeLogFeed(w, false, nil, "no ledger wired; proxy attempts are not being recorded")
+		}
+		return
+	}
+	entries := make([]map[string]any, 0, len(events))
+	for _, e := range events {
+		entries = append(entries, map[string]any{
+			"id": e.ID, "at": e.TS, "provider": e.Provider, "model": e.Model,
+			"endpoint": e.Endpoint, "ok": e.OK, "cancelled": e.Cancelled,
+			"latency_ms": e.LatencyMS, "prompt_tokens": e.PromptTokens,
+			"completion_tokens": e.CompletionTokens, "cost_usd": e.CostUSD,
+			"gateway_key_id": e.GatewayKeyID,
+		})
+	}
+	writeLogFeed(w, true, entries, "recorded upstream proxy attempts from the ledger, newest first")
+}
+
+// handleLogsActivity serves GET /api/logs/activity: recent recorded
+// request activity with its key/session attribution.
+func (s *Server) handleLogsActivity(w http.ResponseWriter, r *http.Request) {
+	events, ok := s.recentLogEvents(w, r)
+	if !ok {
+		if s.ledger == nil {
+			writeLogFeed(w, false, nil, "no ledger wired; request activity is not being recorded")
+		}
+		return
+	}
+	entries := make([]map[string]any, 0, len(events))
+	for _, e := range events {
+		entries = append(entries, map[string]any{
+			"id": e.ID, "at": e.TS, "gateway_key_id": e.GatewayKeyID,
+			"session_id": e.SessionID, "project_id": e.ProjectID, "client_id": e.ClientID,
+			"provider": e.Provider, "model": e.Model, "endpoint": e.Endpoint,
+			"ok": e.OK, "total_tokens": e.TotalTokens, "cost_usd": e.CostUSD,
+		})
+	}
+	writeLogFeed(w, true, entries, "recorded request activity from the ledger, newest first")
+}
+
+// handleLogsCompression serves GET /api/logs/compression: the
+// per-request compression record (prompt size before compression
+// and tokens saved) for attempts where compression actually ran.
+func (s *Server) handleLogsCompression(w http.ResponseWriter, r *http.Request) {
+	events, ok := s.recentLogEvents(w, r)
+	if !ok {
+		if s.ledger == nil {
+			writeLogFeed(w, false, nil, "no ledger wired; compression records are not being kept")
+		}
+		return
+	}
+	entries := make([]map[string]any, 0, len(events))
+	for _, e := range events {
+		if e.PromptBeforeCompressionTokens == 0 && e.CompressionSavedTokens == 0 {
+			continue
+		}
+		entries = append(entries, map[string]any{
+			"id": e.ID, "at": e.TS, "provider": e.Provider, "model": e.Model,
+			"prompt_before_compression_tokens": e.PromptBeforeCompressionTokens,
+			"compression_saved_tokens":         e.CompressionSavedTokens,
+			"prompt_tokens_sent":               e.PromptTokens,
+			"cache_tokens_saved":               e.CacheTokensSaved,
+		})
+	}
+	writeLogFeed(w, true, entries, "recorded per-request compression records from the ledger (local token estimates), newest first; attempts without compression are omitted")
+}
+
+// handleLogsConversations serves GET /api/logs/conversations: the
+// recorded conversation (agent-session) rollup. Counts and cost
+// only — message transcripts are not recorded anywhere, and the
+// note says so instead of implying content exists.
+func (s *Server) handleLogsConversations(w http.ResponseWriter, r *http.Request) {
+	if s.ledger == nil {
+		writeLogFeed(w, false, nil, "no ledger wired; conversations are not being recorded")
+		return
+	}
+	sessions, err := s.ledger.AllAgentSessions(r.Context(), parseIntQuery(r, "limit", 100, 1000))
+	if err != nil {
+		writeServerError(w, http.StatusInternalServerError, "could not read recorded conversations")
+		return
+	}
+	entries := make([]map[string]any, 0, len(sessions))
+	for _, sess := range sessions {
+		entries = append(entries, map[string]any{
+			"id": sess.ID, "client_session_id": sess.ClientSessionID,
+			"client_id": sess.ClientID, "project_id": sess.ProjectID,
+			"model": sess.Model, "provider": sess.Provider,
+			"requests": sess.Requests, "errors": sess.Errors,
+			"input_tokens": sess.InputTokens, "output_tokens": sess.OutputTokens,
+			"total_tokens": sess.TotalTokens, "cost_usd": sess.CostUSD,
+			"created_at": sess.CreatedAt, "last_seen": sess.LastSeen,
+		})
+	}
+	writeLogFeed(w, true, entries, "recorded conversation sessions from the ledger rollup, most recently active first; counts and cost only — message transcripts are not recorded")
+}
+
+// handleLogsAudit serves GET /api/logs/audit: the durable,
+// hash-chained request audit events. With no audit store wired the
+// feed honestly reports recorded:false.
+func (s *Server) handleLogsAudit(w http.ResponseWriter, r *http.Request) {
+	s.auditMu.Lock()
+	store := s.auditStore
+	s.auditMu.Unlock()
+	if store == nil {
+		writeLogFeed(w, false, nil, "no audit store wired; audit events are not being recorded (see WithAuditStore)")
+		return
+	}
+	events, total, err := store.List(parseIntQuery(r, "limit", 100, 500), parseIntQuery(r, "offset", 0, 100000))
+	if err != nil {
+		writeServerError(w, http.StatusInternalServerError, "could not read recorded audit events")
+		return
+	}
+	entries := make([]map[string]any, 0, len(events))
+	for _, e := range events {
+		entries = append(entries, map[string]any{
+			"at": time.UnixMilli(e.TS).UTC(), "correlation_id": e.CorrelationID,
+			"method": e.Method, "path": e.Path, "status_code": e.StatusCode,
+			"latency_ms": e.LatencyMs, "failure_class": e.FailureClass,
+			"actor_type": e.ActorType, "key_id_hash": e.KeyIDHash,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"recorded": true,
+		"entries":  entries,
+		"total":    total,
+		"note":     "recorded audit events from the durable hash-chained audit store, newest first",
+	})
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/logs/timeline/{id} — the recorded timeline of one usage
+// event (id = ledger usage-event id, as listed by the proxy and
+// activity feeds). Steps are derived only from fields recorded on
+// that row: attempt start (recorded time minus recorded latency),
+// the compression record when present, the provider attempt, and
+// its recorded outcome. An unknown id answers 404.
 // ---------------------------------------------------------------------------
 
 func (s *Server) handleLogsTimeline(w http.ResponseWriter, r *http.Request) {
@@ -193,28 +381,65 @@ func (s *Server) handleLogsTimeline(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	id := strings.TrimPrefix(r.URL.Path, "/api/logs/timeline/")
-	id = strings.TrimSpace(id)
+	id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/logs/timeline/"))
 	if id == "" {
 		writeError(w, http.StatusBadRequest, "timeline id is required")
 		return
 	}
-	writeError(w, http.StatusNotFound, "no timeline recorded for request "+id)
+	eventID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || eventID <= 0 {
+		writeError(w, http.StatusNotFound, "no timeline recorded for request "+id)
+		return
+	}
+	if s.ledger == nil {
+		writeError(w, http.StatusNotFound, "no timeline recorded for request "+id)
+		return
+	}
+	e, err := s.ledger.UsageEventByID(r.Context(), eventID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "no timeline recorded for request "+id)
+		return
+	}
+	if err != nil {
+		writeServerError(w, http.StatusInternalServerError, "could not read recorded timeline")
+		return
+	}
+	started := e.TS.Add(-time.Duration(e.LatencyMS) * time.Millisecond)
+	steps := []map[string]any{
+		{"step": "attempt_started", "at": started, "endpoint": e.Endpoint, "gateway_key_id": e.GatewayKeyID},
+	}
+	if e.PromptBeforeCompressionTokens > 0 || e.CompressionSavedTokens > 0 {
+		steps = append(steps, map[string]any{
+			"step": "compression_applied", "at": started,
+			"prompt_before_compression_tokens": e.PromptBeforeCompressionTokens,
+			"compression_saved_tokens":         e.CompressionSavedTokens,
+		})
+	}
+	steps = append(steps, map[string]any{
+		"step": "provider_attempt", "at": started,
+		"provider": e.Provider, "model": e.Model,
+	})
+	outcome := "attempt_completed"
+	if e.Cancelled {
+		outcome = "attempt_cancelled"
+	} else if !e.OK {
+		outcome = "attempt_failed"
+	}
+	steps = append(steps, map[string]any{
+		"step": outcome, "at": e.TS, "latency_ms": e.LatencyMS,
+		"prompt_tokens": e.PromptTokens, "completion_tokens": e.CompletionTokens,
+		"total_tokens": e.TotalTokens, "cost_usd": e.CostUSD,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":    e.ID,
+		"steps": steps,
+		"note":  "timeline built only from fields recorded on the ledger usage-event row",
+	})
 }
 
 // ---------------------------------------------------------------------------
 // Log export destinations (CRUD).
 // ---------------------------------------------------------------------------
-
-// logExportDestination is one configured log export destination.
-type logExportDestination struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	URL       string   `json:"url"`
-	Secret    string   `json:"secret,omitempty"`
-	Scopes    []string `json:"scopes"`
-	CreatedAt string   `json:"created_at"`
-}
 
 // handleLogsDestinations serves GET /api/logs/destinations (list)
 // and POST /api/logs/destinations (create).
