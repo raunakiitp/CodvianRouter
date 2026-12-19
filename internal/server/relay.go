@@ -514,6 +514,14 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	// whose degrade wrapper honours the same field.
 	req.CacheControls = parseCacheControls(r)
 
+	// Per-key routing overrides (B18): apply the authenticated key's
+	// stored override before the relay decision. If an override sets a
+	// strategy, force translation so the engine honours it — the verbatim
+	// path bypasses the engine and cannot apply per-key strategy overrides.
+	strategyBefore := req.Strategy
+	s.applyKeyRoutingOverrides(&req)
+	overrideApplied := req.Strategy != strategyBefore
+
 	// Guardrails first, exactly as on /v1/chat/completions: a
 	// blocking toggle means the prompt must be inspected before
 	// anything is served — including a cached answer. The translate
@@ -529,6 +537,11 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		// keeps the verbatim path contract-free by
 		// construction — a contract can never reach it.
 		RoutingPresent: contractPresent,
+	}
+	// If a per-key routing override was applied, force translation by
+	// treating it as a canonical-form need (like a routing contract).
+	if overrideApplied {
+		features.MultiAttempt = true
 	}
 
 	// Cache next, in canonical form (lookup-then-relay): a hit is
@@ -1836,6 +1849,10 @@ func (s *Server) handleMessagesTranslated(w http.ResponseWriter, ctx context.Con
 	} else {
 		ctx = newCtx
 	}
+	// Per-key routing overrides (B18): apply the authenticated
+	// key's stored model-to-strategy override to this request only.
+	// After plugins so a model rewrite is honoured.
+	s.applyKeyRoutingOverrides(&req)
 	// Request-scoped attribution (CHECKLIST 317-318): the
 	// engine publishes this request's decision + trace into
 	// the sink on ctx, so recordMetrics / setAutoRouteHeader

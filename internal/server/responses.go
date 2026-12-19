@@ -1136,6 +1136,10 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ctx = newCtx
 	}
+	// Per-key routing overrides (B18): apply the authenticated
+	// key's stored model-to-strategy override to this request only.
+	// After plugins so a model rewrite is honoured.
+	s.applyKeyRoutingOverrides(&chat)
 	// Per-key access schedule (M5.10): a key outside its allowed
 	// hours is refused with a 403 here, before any budget is
 	// touched.
