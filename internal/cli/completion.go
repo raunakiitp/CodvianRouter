@@ -21,7 +21,7 @@ import (
 var cliVerbs = []string{
 	"serve", "init", "wizard", "run", "keygen", "eval", "eval-feedback",
 	"validate", "tray", "doctor", "configure", "setup", "completion",
-	"repl", "tui", "api", "launch", "gateway", "service", "mcp",
+	"repl", "tui", "api", "launch", "gateway", "desktop", "service", "mcp",
 	"provider", "catalog", "verify-release", "release", "db", "keys",
 	"orgs", "guardrails", "webhooks", "strategies", "budgets", "models",
 	"cache", "status", "stop", "restart", "logs", "health", "update",
