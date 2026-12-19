@@ -308,6 +308,13 @@ func TestComboPromptTextAndEstimate(t *testing.T) {
 	if got := comboPromptText(req); got != "last" {
 		t.Fatalf("comboPromptText = %q, want last user message", got)
 	}
+	onlyFirst := provider.ChatRequest{Messages: []provider.Message{
+		{Role: RoleUser, Content: "only"},
+		{Role: "assistant", Content: "reply"},
+	}}
+	if got := comboPromptText(onlyFirst); got != "only" {
+		t.Fatalf("comboPromptText user at index 0 = %q, want only", got)
+	}
 	noUser := provider.ChatRequest{Messages: []provider.Message{
 		{Role: "system", Content: "sys"},
 		{Role: "assistant", Content: "  "},
