@@ -22,7 +22,7 @@
     "result": {
       "content": [
         {
-          "text": "{\"healthy\":true,\"files\":[{\"name\":\"ledger.db\",\"exists\":true,\"size_bytes\":4096,\"modified_at\":\"2026-12-10T20:57:35.2918052Z\",\"rows\":{\"usage_events\":4}},{\"name\":\"feedback.db\",\"exists\":false,\"modified_at\":\"0001-01-01T00:00:00Z\"}]}",
+          "text": "{\"healthy\":true,\"files\":[{\"name\":\"ledger.db\",\"exists\":true,\"size_bytes\":4096,\"modified_at\":\"2026-12-16T11:17:43.8562381Z\",\"rows\":{\"usage_events\":4}},{\"name\":\"feedback.db\",\"exists\":false,\"modified_at\":\"0001-01-01T00:00:00Z\"}]}",
           "type": "text"
         }
       ],
@@ -33,7 +33,7 @@
             "name": "ledger.db",
             "exists": true,
             "size_bytes": 4096,
-            "modified_at": "2026-12-10T20:57:35.2918052Z",
+            "modified_at": "2026-12-16T11:17:43.8562381Z",
             "rows": {
               "usage_events": 4
             }

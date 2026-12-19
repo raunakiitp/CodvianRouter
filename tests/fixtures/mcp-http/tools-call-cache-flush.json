@@ -22,7 +22,7 @@
     "result": {
       "content": [
         {
-          "text": "{\"flushed\":0,\"note\":\"Only entries stored under the caller's own tenant were evicted; other tenants' entries are untouched.\",\"scope\":\"caller-only\",\"tenant\":\"gk_02eb3f4fb7e20aef\"}",
+          "text": "{\"flushed\":0,\"note\":\"Only entries stored under the caller's own tenant were evicted; other tenants' entries are untouched.\",\"scope\":\"caller-only\",\"tenant\":\"gk_9ff88b8b7f09ab44\"}",
           "type": "text"
         }
       ],
@@ -30,7 +30,7 @@
         "flushed": 0,
         "note": "Only entries stored under the caller's own tenant were evicted; other tenants' entries are untouched.",
         "scope": "caller-only",
-        "tenant": "gk_02eb3f4fb7e20aef"
+        "tenant": "gk_9ff88b8b7f09ab44"
       }
     }
   },

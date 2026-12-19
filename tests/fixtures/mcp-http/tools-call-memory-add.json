@@ -24,13 +24,13 @@
     "result": {
       "content": [
         {
-          "text": "{\"created_at\":\"2026-12-10T20:56:43Z\",\"id\":\"33d1e452943a0b19\",\"text\":\"prefers dark mode\"}",
+          "text": "{\"created_at\":\"2026-12-16T11:17:07Z\",\"id\":\"0171fc90c3a738ee\",\"text\":\"prefers dark mode\"}",
           "type": "text"
         }
       ],
       "structuredContent": {
-        "created_at": "2026-12-10T20:56:43Z",
-        "id": "33d1e452943a0b19",
+        "created_at": "2026-12-16T11:17:07Z",
+        "id": "0171fc90c3a738ee",
         "text": "prefers dark mode"
       }
     }

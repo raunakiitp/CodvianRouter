@@ -40,42 +40,26 @@
           }
         },
         {
-          "name": "best_combo_for_task",
-          "description": "Recommend a combo for a task, ranked on measured ledger metrics (success rate, cost per request, mean latency) and the task's strategy preference (coding tasks prefer code, fast tasks fastest, cheap tasks cheapest). A combo with no history ranks on strategy match alone and is reported as metrics-unknown. A cost/latency constraint a combo cannot be checked against (unknown price, no latency) does not exclude it — the result reports the constraint as not applied for that combo.",
+          "name": "agent_skills_get",
+          "description": "One registered agent skill by name, with its full live entry.",
           "inputSchema": {
             "properties": {
-              "max_cost_usd": {
-                "description": "Optional maximum estimated cost per request in USD (0 or omitted = no cap).",
-                "type": "number"
-              },
-              "max_latency_ms": {
-                "description": "Optional maximum mean latency in milliseconds (0 or omitted = no cap).",
-                "type": "number"
-              },
-              "task": {
-                "description": "Task description, e.g. \"coding\", \"fast chat\", \"cheapest summarisation\".",
+              "name": {
+                "description": "Skill name (required)",
                 "type": "string"
               }
             },
             "required": [
-              "task"
+              "name"
             ],
             "type": "object"
           }
         },
         {
-          "name": "budget_forecasting",
-          "description": "Burn-rate forecast for one gateway key: 24h spend, active window limit, projected exhaustion time, and status (ok/projected/exhausted/insufficient_data). Computed purely from real ledger spend + stored limit; never fabricates a forecast.",
+          "name": "agent_skills_list",
+          "description": "Every registered agent skill from the live skill index: name, description, hooks, enabled flag, and adapter target.",
           "inputSchema": {
-            "properties": {
-              "key_id": {
-                "description": "Gateway key id (required).",
-                "type": "string"
-              }
-            },
-            "required": [
-              "key_id"
-            ],
+            "properties": {},
             "type": "object"
           }
         }
@@ -97,9 +81,9 @@
       "result.tools.2.inputSchema": null,
       "result.tools.2.name": "model_list",
       "result.tools.3.inputSchema": null,
-      "result.tools.3.name": "best_combo_for_task",
+      "result.tools.3.name": "agent_skills_get",
       "result.tools.4.inputSchema": null,
-      "result.tools.4.name": "budget_forecasting"
+      "result.tools.4.name": "agent_skills_list"
     },
     "json_lengths": {
       "result.tools": 5

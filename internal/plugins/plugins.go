@@ -204,6 +204,7 @@ type PluginStats struct {
 	Name        string                 `json:"name"`
 	Description string                 `json:"description"`
 	Builtin     bool                   `json:"builtin"`
+	Enabled     bool                   `json:"enabled"`
 	Hooks       []HookKind             `json:"hooks"`
 	Stats       map[HookKind]hookStats `json:"stats"`
 	Recent      []ResponseEvent        `json:"recent,omitempty"`
@@ -214,6 +215,7 @@ type registered struct {
 	plugin  Plugin
 	builtin bool
 	stats   map[HookKind]*hookStats
+	enabled bool // enabled == true (default) means the plugin's hooks are active
 }
 
 // Registry holds the plugins for one gateway process, in
@@ -275,7 +277,7 @@ func (r *Registry) Register(p Plugin, builtin bool) error {
 	if _, ok := r.byName[name]; ok {
 		return fmt.Errorf("plugins: duplicate plugin name %q", name)
 	}
-	reg := &registered{plugin: p, builtin: builtin, stats: map[HookKind]*hookStats{}}
+	reg := &registered{plugin: p, builtin: builtin, stats: map[HookKind]*hookStats{}, enabled: true}
 	for _, h := range hooks {
 		reg.stats[h] = &hookStats{}
 	}
@@ -295,6 +297,46 @@ func (r *Registry) Len() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.plugins)
+}
+
+// Enable flips a plugin's enabled flag to true. Returns an error
+// when the plugin is not registered.
+func (r *Registry) Enable(name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	reg, ok := r.byName[name]
+	if !ok {
+		return fmt.Errorf("plugins: no plugin %q", name)
+	}
+	reg.enabled = true
+	return nil
+}
+
+// Disable flips a plugin's enabled flag to false. A disabled
+// plugin's hooks are not run (pre-request hooks are skipped as if
+// the plugin were not registered; post-response hooks are skipped
+// and never counted). Returns an error when the plugin is not
+// registered.
+func (r *Registry) Disable(name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	reg, ok := r.byName[name]
+	if !ok {
+		return fmt.Errorf("plugins: no plugin %q", name)
+	}
+	reg.enabled = false
+	return nil
+}
+
+// Enabled reports whether a plugin is currently enabled.
+func (r *Registry) Enabled(name string) (bool, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	reg, ok := r.byName[name]
+	if !ok {
+		return false, false
+	}
+	return reg.enabled, true
 }
 
 // CostCap reports the cost-cap plugin's per-request cap in USD and
@@ -352,6 +394,9 @@ func (r *Registry) PreRequest(ctx context.Context, req *Request) PreRequestOutco
 	}
 	r.mu.Unlock()
 	for _, reg := range chain {
+		if !reg.enabled {
+			continue
+		}
 		deny, reason, err, panicked := r.callPreRequest(ctx, reg, req)
 		if panicked != nil {
 			return PreRequestOutcome{Plugin: reg.plugin.Name(), Panic: panicked}
@@ -417,6 +462,9 @@ func (r *Registry) PostResponse(ctx context.Context, req *Request, resp *provide
 	r.mu.Unlock()
 	var failures []error
 	for _, reg := range chain {
+		if !reg.enabled {
+			continue
+		}
 		if err := r.callPostResponse(ctx, reg, req, resp); err != nil {
 			failures = append(failures, err)
 		}
@@ -527,6 +575,7 @@ func (r *Registry) Snapshot() []PluginStats {
 			Name:        reg.plugin.Name(),
 			Description: reg.plugin.Description(),
 			Builtin:     reg.builtin,
+			Enabled:     reg.enabled,
 			Hooks:       hooks,
 			Stats:       stats,
 		}

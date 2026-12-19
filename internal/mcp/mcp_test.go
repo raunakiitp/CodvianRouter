@@ -554,12 +554,13 @@ func TestToolsList(t *testing.T) {
 	out := call(t, newTestServer(), `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	result, _ := out["result"].(map[string]any)
 	tools, _ := result["tools"].([]any)
-	// 110 tools: 24 baseline (3 built-in + 9 routing + 3 cost + 7 ops + 2 search),
+	// 124 tools: 24 baseline (3 built-in + 9 routing + 3 cost + 7 ops + 2 search),
 	// 8 P1.2 ecosystem-expansion tools, 3 A5-C8 RTK family tools, and the
-	// 75 G30 family tools (22 vault + 6 kb + 8 gamification + 8 plugins +
-	// 6 pool + 3 corpus + 3 repo + 3 web + 3 proxy + 6 ccr + 7 singles).
-	if len(tools) != 110 {
-		t.Fatalf("tools/list returned %d tools, want 110: %v", len(tools), tools)
+	// 89 G30-family tools (22 vault + 6 kb + 8 gamification + 8 plugins +
+	// 6 pool + 3 corpus + 3 repo + 3 web + 3 proxy + 6 ccr + 7 singles +
+	// 3 agent-skills + 3 skills + 3 radar + 4 compression-configure + 2 new).
+	if len(tools) != 124 {
+		t.Fatalf("tools/list returned %d tools, want 124: %v", len(tools), tools)
 	}
 	want := map[string]bool{"router_status": true, "provider_list": true, "model_list": true,
 		"list_combos": true, "create_combo": true, "switch_combos": true, "get_combo_metrics": true,
@@ -592,10 +593,11 @@ func TestToolsList(t *testing.T) {
 		"gamification_leaderboard": true, "gamification_badges": true,
 		"gamification_streak": true, "gamification_stats": true,
 		"gamification_rules": true, "gamification_reset": true,
-		// G30 plugins family (8).
+		// G30 plugins family (10).
 		"plugin_list": true, "plugin_get": true, "plugin_hook_counts": true,
 		"plugin_recent": true, "plugin_health": true, "plugin_errors": true,
 		"plugin_adapters": true, "plugin_summary": true,
+		"plugin_disable": true, "plugin_enable": true,
 		// G30 pool family (6).
 		"pool_list": true, "pool_get": true, "pool_key_usage": true,
 		"pool_saturation": true, "schedule_list": true, "schedule_verdict": true,
@@ -613,7 +615,15 @@ func TestToolsList(t *testing.T) {
 		// G30 single tools (7).
 		"session_snapshot": true, "resilience_profile": true, "pricing_sync": true,
 		"provider_metrics": true, "route_request": true, "test_combo": true,
-		"research_query": true}
+		"research_query": true,
+		// G30 agent-skills family (3).
+		"agent_skills_list": true, "agent_skills_get": true, "agent_skills_register": true,
+		// G30 skills family (3).
+		"skills_list": true, "skills_get": true, "skills_run": true,
+		// G30 radar family (3).
+		"radar_status": true, "radar_alerts": true, "radar_metrics": true,
+		// G30 compression-configure family (3).
+		"compression_configure": true, "compression_status": true, "compression_tiers": true}
 	for _, tool := range tools {
 		m, _ := tool.(map[string]any)
 		name, _ := m["name"].(string)
@@ -742,8 +752,8 @@ func TestServeStdioRoundTrip(t *testing.T) {
 		t.Fatalf("third response is not JSON: %v", err)
 	}
 	result, _ := third["result"].(map[string]any)
-	if tools, _ := result["tools"].([]any); len(tools) != 110 {
-		t.Errorf("tools/list via Serve returned %d tools, want 110", len(tools))
+	if tools, _ := result["tools"].([]any); len(tools) != 124 {
+		t.Errorf("tools/list via Serve returned %d tools, want 124", len(tools))
 	}
 	if !strings.Contains(lines[1], "Coder") {
 		t.Errorf("provider_list via Serve does not carry live data: %s", lines[1])

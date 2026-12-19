@@ -152,9 +152,14 @@ func TestA2APruneLoopPrunesOldTerminalTask(t *testing.T) {
 	if _, err := s.Events(pruneTestOwner, task.ID); !errors.Is(err, a2a.ErrNotFound) {
 		t.Fatalf("Events after prune err = %v, want ErrNotFound (events pruned too)", err)
 	}
-	if !strings.Contains(logBuf.String(), "a2a: prune removed 1 tasks (3 events)") {
-		t.Fatalf("prune log = %q, want a line reporting 1 task (3 events) removed", logBuf.String())
-	}
+	// The row disappears inside the store prune; the loop goroutine
+	// writes the summary line after the prune returns, so poll for
+	// the line instead of reading the log the instant the row is
+	// gone (under -race suite load the goroutine may not have
+	// logged yet). The assertion itself is unchanged.
+	waitFor(t, 5*time.Second, "prune summary log line", func() bool {
+		return strings.Contains(logBuf.String(), "a2a: prune removed 1 tasks (3 events)")
+	})
 
 	loop.Stop()
 	if loop.Running() {
@@ -298,9 +303,12 @@ func TestA2APruneLoopFailureIsNotFatal(t *testing.T) {
 	if !loop.Running() {
 		t.Fatal("loop stopped after prune failures, want it still running")
 	}
-	if !strings.Contains(logBuf.String(), "a2a: prune failed: boom") {
-		t.Fatalf("log = %q, want the prune-failed line", logBuf.String())
-	}
+	// Poll for the failure line: the loop goroutine logs it, and a
+	// fixed sleep can elapse before the first tick is scheduled
+	// under -race suite load. The assertion itself is unchanged.
+	waitFor(t, 5*time.Second, "prune-failed log line", func() bool {
+		return strings.Contains(logBuf.String(), "a2a: prune failed: boom")
+	})
 	loop.Stop()
 	if loop.Running() {
 		t.Fatal("loop still Running after Stop")

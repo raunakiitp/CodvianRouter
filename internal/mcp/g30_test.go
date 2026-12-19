@@ -279,10 +279,37 @@ func (f *fakeSource) MCPStrategyKnown(name string) bool {
 // plugin capability, backed by a REAL plugins.Registry.
 type g30PluginFake struct {
 	*fakeSource
-	reg *plugins.Registry
+	reg     *plugins.Registry
+	enabled map[string]bool // plugin name -> enabled state
 }
 
 func (f *g30PluginFake) MCPPluginStats() []plugins.PluginStats { return f.reg.Snapshot() }
+
+func (f *g30PluginFake) PluginEnable(name string) error {
+	for _, p := range f.reg.Snapshot() {
+		if p.Name == name {
+			if f.enabled == nil {
+				f.enabled = map[string]bool{}
+			}
+			f.enabled[name] = true
+			return nil
+		}
+	}
+	return fmt.Errorf("plugin %q not found", name)
+}
+
+func (f *g30PluginFake) PluginDisable(name string) error {
+	for _, p := range f.reg.Snapshot() {
+		if p.Name == name {
+			if f.enabled == nil {
+				f.enabled = map[string]bool{}
+			}
+			f.enabled[name] = false
+			return nil
+		}
+	}
+	return fmt.Errorf("plugin %q not found", name)
+}
 
 func TestG30PluginsFamily(t *testing.T) {
 	reg := plugins.New()
@@ -628,7 +655,7 @@ func TestG30SingleTools(t *testing.T) {
 	scopes := []string{ScopeReadQuota, ScopeReadCost, ScopeReadRouting, ScopeReadCapabilities}
 
 	snap := g30Result(t, s, scopes, "session_snapshot", nil)
-	if snap["server_name"] != ServerName || snap["tools_advertised"] != float64(110) {
+	if snap["server_name"] != ServerName || snap["tools_advertised"] != float64(124) {
 		t.Fatalf("session_snapshot = %v, want the live server facts", snap)
 	}
 	profile := g30Result(t, s, scopes, "resilience_profile", nil)

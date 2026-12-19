@@ -461,6 +461,10 @@ type registryMCPSource struct {
 	// activeCombo is the session-active combo (M9.3; see Source).
 	activeMu    sync.Mutex
 	activeCombo string
+	// agentSkills is the one cached AgentSkillStore instance for the
+	// stdio process. Created lazily on first access so concurrent
+	// register calls share a single store.
+	agentSkills *mcp.AgentSkillStore
 }
 
 func (s *registryMCPSource) Providers() []mcp.ProviderInfo {
@@ -2764,4 +2768,29 @@ func (s *registryMCPSource) MCPScheduleVerdict(ctx context.Context, poolID strin
 // the same validator the routing engine uses.
 func (s *registryMCPSource) MCPStrategyKnown(name string) bool {
 	return strategy.IsValid(name)
+}
+
+// PluginEnable enables a registered plugin in the live registry.
+func (s *registryMCPSource) PluginEnable(name string) error {
+	// stdio has no plugin registry (plugins are configured in serve
+	// mode only); enabling is not available.
+	return fmt.Errorf("plugins: no plugin registry wired in this stdio process")
+}
+
+// PluginDisable disables a registered plugin in the live registry.
+func (s *registryMCPSource) PluginDisable(name string) error {
+	return fmt.Errorf("plugins: no plugin registry wired in this stdio process")
+}
+
+// agentSkills is the one cached AgentSkillStore instance for the
+// stdio process. Created lazily on first access so concurrent
+// register calls share a single store.
+func (s *registryMCPSource) MCPAgentSkillStore() *mcp.AgentSkillStore {
+	if s.cfg == nil || s.cfg.DataDir == "" {
+		return nil
+	}
+	if s.agentSkills == nil {
+		s.agentSkills = mcp.NewAgentSkillStore(filepath.Join(s.cfg.DataDir, "mcp", "agent-skills.json"))
+	}
+	return s.agentSkills
 }

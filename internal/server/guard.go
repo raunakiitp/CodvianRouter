@@ -355,6 +355,7 @@ var guardRouteTable = []GuardRoute{
 	{Method: "POST", Path: "/v1beta/models/{rest...}", Tier: TierManagement, Description: "Gemini-native generateContent / streamGenerateContent — gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/chat/completions", Tier: TierManagement, Description: "Chat completions — gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/antigravity/chat/completions", Tier: TierManagement, Description: "Antigravity client intake — Antigravity-format requests translated to canonical OpenAI at the server edge. Gateway-key auth required.", Scopes: []string{"chat"}},
+	{Method: "POST", Path: "/v1/antigravity/chat/completions:streamGenerateContent", Tier: TierManagement, Description: "Antigravity client intake stream — Antigravity-format streaming requests translated to canonical OpenAI at the server edge and streamed back as Antigravity SSE. Gateway-key auth required.", Scopes: []string{"chat"}},
 	// G32 inbound Telegram chat bot webhook. The caller is
 	// Telegram's webhook delivery, not an API client: it can never
 	// present a gateway key, so this route is deliberately

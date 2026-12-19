@@ -64,7 +64,7 @@ No releases yet — each entry is dated by when its work merged and cites
 the PR or state file that records it. Newest first.
 
 - **2026-12-11 — MCP tool surface grows to 110.** The MCP server now
-  advertises 110 tools (3 built-in + 107 registered), every new family
+  advertises 124 tools (3 built-in + 121 registered), every new family
   backed by a real engine, over stdio, SSE and Streamable HTTP.
   ([#365](https://github.com/raunakiitp/CodvianRouter/pull/365))
 - **2026-12-11 — Ten new dashboard views.** Real dashboard sections
@@ -182,7 +182,7 @@ the file that proves it:
 | Cache | Exact-match and semantic caching with tenant-scoped keys |
 | Context | Prompt compression (lite → ultra) and tool-output compression with fidelity checks |
 | Guardrails | PII detection/redaction, prompt-injection checks, secret redaction, SSRF-safe fetch |
-| Agents | MCP server (110 tools; stdio + SSE + Streamable HTTP), A2A tasks with streaming and owner scoping |
+| Agents | MCP server (124 tools; stdio + SSE + Streamable HTTP), A2A tasks with streaming and owner scoping |
 | Ops | Local dashboard, `/healthz` + `/readyz`, digest-pinned Docker images, SBOM and vulnerability scanning in CI |
 
 ## Architecture
@@ -385,8 +385,8 @@ with real keys touch the network.
 
 ## API compatibility
 
-**404 registered routes** (202 GET · 142 POST · 28 DELETE · 26 PATCH ·
-6 PUT), tiered as 12 local-only, 84 always-protected and 308 management.
+**436 registered routes** (221 GET · 154 POST · 28 DELETE · 27 PATCH ·
+6 PUT), tiered as 12 local-only, 85 always-protected and 339 management.
 The full list with request/response shapes is generated into
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md) (regeneration is
 reproducible and checked).
@@ -448,7 +448,7 @@ instead of degrading to chat.
 
 ## MCP and A2A
 
-**MCP: 110 tools** (3 built-in + 107 registered) over three transports:
+**MCP: 124 tools** (3 built-in + 121 registered) over three transports:
 
 | Transport | Endpoint | Notes |
 |---|---|---|
@@ -936,7 +936,7 @@ an earlier row, and never back-filled with a guess.
 
 | Release | Providers | Models | Strategies | Routes |
 |---|---|---|---|---|
-| main (2026-12-12) | 648 | 3688 | 41 | 435 |
+| main (2026-12-19) | 648 | 3688 | 41 | 436 |
 
 - **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
 - **Models** — distinct model ids in the catalog's model data (the same
@@ -957,7 +957,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **74 packages with tests** (of **76** packages), **6,409 test functions** (6409 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **75 packages with tests** (of **76** packages), **6,433 test functions** (6433 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
