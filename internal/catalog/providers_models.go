@@ -316,7 +316,16 @@ var staticModelsByID = map[string][]string{
 	"volcengine":             {"deepseek-v4-1-flash-260910", "deepseek-v4-1-flash-261017", "deepseek-v4-1-flash-economy-261017", "deepseek-v4-flash-ga-260731", "deepseek-v4-pro-ga-260813", "doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428", "doubao-seed-2-0-pro-260215", "doubao-seed-2-1-lite-260915", "doubao-seed-2-1-pro-260628", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-turbo-260628", "doubao-seed-character-260628", "doubao-seed-evolving", "doubao-seed-translation-250915", "glm-5-2-260617", "glm-5-3-flash-260828", "glm-5-4-261123", "kimi-k3-1-pro-261024"},
 	"volcengine-agent-plan":  {"deepseek-v4-1-flash-260910", "deepseek-v4-1-flash-261017", "deepseek-v4-1-flash-economy-261017", "deepseek-v4-flash-ga-260731", "deepseek-v4-pro-ga-260813", "doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428", "doubao-seed-2-0-pro-260215", "doubao-seed-2-1-lite-260915", "doubao-seed-2-1-pro-260628", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-turbo-260628", "doubao-seed-character-260628", "doubao-seed-evolving", "doubao-seed-translation-250915", "glm-5-2-260617", "glm-5-3-flash-260828", "glm-5-4-261123", "kimi-k3-1-pro-261024"},
 	"volcengine-coding-plan": {"deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v4.1-flash-economy", "doubao-seed-2.0-mini", "doubao-seed-2.1-lite", "doubao-seed-2.1-pro", "doubao-seed-evolving", "glm-5.3", "glm-5.3-flash", "glm-5.4", "kimi-k2.8-preview", "kimi-k3", "kimi-k3.1-pro"},
-	"voyage-ai":              {"voyage-2", "voyage-3", "voyage-3.5", "voyage-3.5-lite", "voyage-3-large", "voyage-3-lite", "voyage-4", "voyage-4-large", "voyage-4-lite", "voyage-4-nano", "voyage-code-3", "voyage-code-4", "voyage-finance-2", "voyage-large-2", "voyage-large-2-instruct", "voyage-law-2", "voyage-multilingual-2"},
+	// voyage-ai scope: current plus older non-deprecated TEXT-embedding API
+	// models only (official docs, see staticModelSource). Explicitly out of
+	// scope and intentionally unseeded: deprecated voyage-lite-02-instruct,
+	// voyage-02, voyage-01, voyage-lite-01, voyage-lite-01-instruct;
+	// multimodal voyage-multimodal-3.5, voyage-multimodal-3; contextualized
+	// voyage-context-4, voyage-context-3; rerankers rerank-3, rerank-3-lite,
+	// rerank-2.5, rerank-2.5-lite, rerank-2, rerank-2-lite, rerank-1,
+	// rerank-lite-1. voyage-4-nano is open-weight/local-only, not API-servable,
+	// so it is excluded too. TestVoyageAIStaticModelsPinned pins this scope.
+	"voyage-ai":              {"voyage-2", "voyage-3", "voyage-3.5", "voyage-3.5-lite", "voyage-3-large", "voyage-3-lite", "voyage-4", "voyage-4-large", "voyage-4-lite", "voyage-code-3", "voyage-code-4", "voyage-finance-2", "voyage-large-2", "voyage-large-2-instruct", "voyage-law-2", "voyage-multilingual-2"},
 	"vultr":                  {"deepseek-v4.1-flash", "glm-5.3", "glm-5.3-flash", "mimo-v2.6-flash-rl", "mimo-v2.6-pro-rl", "nemotron-3-nano-omni-30b-a3b-reasoning", "nemotron-3.5-content-safety", "qwen3.8-27b", "qwen3.8-flash-next"},
 	"wafer":                  {"DeepSeek-V4-Flash-0423", "DeepSeek-V4-Flash-0731-Fast", "DeepSeek-V4-Pro", "DeepSeek-V4.1-Flash", "DeepSeek-V4.1-Flash-1017", "GLM-5.2", "GLM-5.3", "GLM-5.3-Flash", "Kimi-K3", "Kimi-K3.1-Pro", "Qwen3.8-27B"},
 	"wallaby":                {"moonshotai/kimi-k3", "moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro-highspeed"},
