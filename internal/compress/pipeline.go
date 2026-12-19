@@ -106,6 +106,11 @@ type StackedConfig struct {
 	// includes lossless). A plain bool cannot default to true,
 	// so this is phrased as the opt-out.
 	SkipLossless bool
+	// VisionCapable affirmatively reports that every target that
+	// could serve the request accepts image input; it gates the
+	// context-image stage's PNG rendering (see EngineContext).
+	// False keeps context as text.
+	VisionCapable bool
 	// Availability names which engines may run. Nil means
 	// "unset": DefaultAvailability() from modes.go. A
 	// non-nil pointer is used as given — including a pointer
@@ -241,18 +246,27 @@ func skipStage(engine, reason string, tokens int) StageResult {
 }
 
 // finalGates runs the two whole-pipeline gates on candidate:
-// CheckLossy (fidelity) against fidelityOriginal — the
-// post-lossless output, per the M7.2 contract that the gate
-// runs on the lossy transform only — first, then
-// CheckNoInflation (inflation) against inflationOriginal —
-// the pipeline's original input, since total cost must not
-// exceed the original prompt. Same order as Apply, so a result
-// refused by both is reported as a fidelity refusal. It
-// returns refused=true plus the gate name and reason on refusal.
-// A counting failure inside the inflation guard fails closed
-// (refused, gate "inflation").
-func finalGates(model string, fidelityOriginal, candidate, inflationOriginal []provider.Message) (refused bool, gate, reason string) {
-	if ok, reasons := CheckLossy(fidelityOriginal, candidate); !ok {
+// CheckLossy (fidelity) first, then CheckNoInflation (inflation)
+// against inflationOriginal — the pipeline's original input, since
+// total cost must not exceed the original prompt. The fidelity
+// check runs in two hops, each of which must pass: the lossy core
+// (fidelityOriginal, the post-lossless output per the M7.2
+// contract, to preG16, the post-Caveman output) and the G16 lane
+// (preG16 to candidate), whose rendered context-image groups the
+// gate verifies by content sha and byte-identical re-render. The
+// two-hop form vouches exactly what the single-hop form did — no
+// fence, JSON value, URL, identifier or part boundary damaged by
+// either transform — while letting the G16 lane render the text
+// the lossy core actually produced. Same order as Apply, so a
+// result refused by both gates is reported as a fidelity refusal.
+// It returns refused=true plus the gate name and reason on
+// refusal. A counting failure inside the inflation guard fails
+// closed (refused, gate "inflation").
+func finalGates(model string, fidelityOriginal, preG16, candidate, inflationOriginal []provider.Message) (refused bool, gate, reason string) {
+	if ok, reasons := CheckLossy(fidelityOriginal, preG16); !ok {
+		return true, "fidelity", fmt.Sprintf("fidelity gate refused stacked result: %s", strings.Join(reasons, "; "))
+	}
+	if ok, reasons := CheckLossy(preG16, candidate); !ok {
 		return true, "fidelity", fmt.Sprintf("fidelity gate refused stacked result: %s", strings.Join(reasons, "; "))
 	}
 	if inflated, before, after := CheckNoInflation(model, inflationOriginal, candidate); inflated {
@@ -353,12 +367,18 @@ func RunStacked(msgs []provider.Message, cfg StackedConfig) StackedResult {
 	// llm) — lossless context compaction that runs after the RTK
 	// -> Caveman core. Lossless engines never inflate, so applyStage
 	// never skips them on cost; finalGates still run afterward to
-	// vouch for the whole result.
+	// vouch for the whole result. preG16 snapshots the post-core
+	// output: the fidelity gate's second hop verifies the G16 lane
+	// (including rendered context-image groups) against the text
+	// the lossy core actually produced.
+	preG16 := cur
 	for _, stage := range []struct {
 		engine string
 		apply  func([]provider.Message) []provider.Message
 	}{
-		{EngineContextImage, func(in []provider.Message) []provider.Message { return runContextImage(in, EngineContext{}) }},
+		{EngineContextImage, func(in []provider.Message) []provider.Message {
+			return runContextImage(in, EngineContext{Model: cfg.Model, VisionCapable: cfg.VisionCapable})
+		}},
 		{EngineReadLifecycle, func(in []provider.Message) []provider.Message { return runReadLifecycle(in, EngineContext{}) }},
 		{EngineLLM, func(in []provider.Message) []provider.Message { return runLLM(in, EngineContext{}) }},
 	} {
@@ -385,7 +405,7 @@ func RunStacked(msgs []provider.Message, cfg StackedConfig) StackedResult {
 	// inflation guard compares against the ORIGINAL input
 	// (total cost must not exceed the original prompt). On
 	// either refusal the ORIGINAL messages are returned.
-	if refused, gate, reason := finalGates(cfg.Model, losslessOut, cur, orig); refused {
+	if refused, gate, reason := finalGates(cfg.Model, losslessOut, preG16, cur, orig); refused {
 		return StackedResult{
 			Messages: orig, Stages: res.Stages,
 			Refused: true, RefusalGate: gate, RefusalReason: reason,

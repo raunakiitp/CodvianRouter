@@ -4,8 +4,9 @@
 // lossy pair, the lossy headroom engines (Ionizer + Relevance) and the
 // B4-33 heuristic pruner (heuristic.go). That pipeline is deterministic
 // and runs with no external dependency, but on its own it does NOT beat
-// the aggressive mode on the fixed A7.2 corpus (measured ultra 0.690 vs
-// aggressive 0.599 — see evalharness/compression_budget.json).
+// the aggressive mode on the fixed A7.2 corpus unless the heuristic is
+// strengthened: measured ultra 0.577 vs aggressive 0.599 after the G16
+// heuristic rework — see evalharness/compression_budget.json.
 //
 // This file adds the optional SLM/LLM refine tier that closes that gap:
 // after heuristic pruning, each eligible message is offered to a small

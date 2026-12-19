@@ -67,6 +67,17 @@ type ApplyOptions struct {
 	// cache_control marker. True freezes the system prompt
 	// under mode "whenNoCache".
 	HasCacheControl bool
+	// VisionCapable affirmatively reports that every target that
+	// could serve this request accepts image input (see
+	// EngineContext.VisionCapable). It gates context-image PNG
+	// rendering: false keeps context as text. Supplied by the
+	// caller from capability evidence, never guessed from the
+	// model name — the same caller-supplied pattern as
+	// IsCachingProvider. The router supplies it from its
+	// capability hooks over the request's fallback chain
+	// (CompressionVisionCapable); the server lane forwards the
+	// engine's answer through the same seam.
+	VisionCapable bool
 	// PreserveSystemPromptMode is "always" (default), "whenNoCache"
 	// or "never" (see SystemPromptMode). "" means "always".
 	// The per-request field preserve_system_prompt_mode wins
