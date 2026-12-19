@@ -39,6 +39,18 @@ type prefixFreezeEngine interface {
 	AnyCachingProvider() bool
 }
 
+// compressionVisionEngine is optionally implemented by engines
+// that can affirmatively report whether every target that could
+// serve a model accepts image input (router
+// Engine.CompressionVisionCapable). The server lane forwards the
+// answer into ApplyWithOptions so context-image PNG rendering is
+// gated identically at both compression points; an engine without
+// it yields the zero value — rendering stays off, context stays
+// text.
+type compressionVisionEngine interface {
+	CompressionVisionCapable(model string) bool
+}
+
 // applyCompression compresses req in place (messages + stamp).
 // The per-request opt-in rides on req.Compression; the operator's
 // per-model list rides on the server config.
@@ -84,6 +96,13 @@ func (s *Server) applyCompression(req *provider.ChatRequest) {
 	if eng, ok := s.engine.(*router.Engine); ok && eng.CompressionPool() != nil {
 		opts.Pool = eng.CompressionPool()
 	}
+	// Vision gate: forward the engine's affirmative vision
+	// capability for this model so context-image rendering only
+	// happens when every chain target accepts image input. Set
+	// after the prefixFreeze branch, which rebuilds opts.
+	if ve, ok := s.engine.(compressionVisionEngine); ok {
+		opts.VisionCapable = ve.CompressionVisionCapable(req.Model)
+	}
 	// Row B4-25: the per-request RTK level rides on
 	// req.Compression (body field rtk_level, or the
 	// X-Codvian-RTK-Level header stashed there by
@@ -105,7 +124,7 @@ func (s *Server) applyCompression(req *provider.ChatRequest) {
 	// nothing is reported (a style must never silently drop
 	// content outside the opt-in).
 	if req.Compression != nil && req.Compression.OutputStyle != "" && req.Compression.LossyMaxPromptTokens > 0 {
-		styled, styleRes := compress.ApplyWithEngines(req.Model, msgs, req.Compression, losslessModels, res, []string{req.Compression.OutputStyle}, engineContext(req.Compression))
+		styled, styleRes := compress.ApplyWithEngines(req.Model, msgs, req.Compression, losslessModels, res, []string{req.Compression.OutputStyle}, s.engineContext(req.Model, req.Compression))
 		req.Messages = styled
 		if styleRes != nil {
 			req.Compressed = styleRes
@@ -113,11 +132,15 @@ func (s *Server) applyCompression(req *provider.ChatRequest) {
 	}
 }
 
-// engineContext builds an EngineContext from the per-request
-// compression options: RTK level for engines that honor it
-// (headroom tables).
-func engineContext(c *provider.CompressionRequest) compress.EngineContext {
-	ctx := compress.EngineContext{}
+// engineContext builds an EngineContext for the registry
+// pre-pass: the request model for token counting, the engine's
+// affirmative vision capability for the context-image gate, and
+// the RTK level for engines that honor it (headroom tables).
+func (s *Server) engineContext(model string, c *provider.CompressionRequest) compress.EngineContext {
+	ctx := compress.EngineContext{Model: model}
+	if ve, ok := s.engine.(compressionVisionEngine); ok {
+		ctx.VisionCapable = ve.CompressionVisionCapable(model)
+	}
 	if c != nil && c.RTKLevel != "" {
 		if level, ok := compress.ParseRTKLevel(c.RTKLevel); ok {
 			ctx.RTKLevel = level

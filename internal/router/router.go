@@ -4996,6 +4996,7 @@ func (e *Engine) maybeCompress(req provider.ChatRequest) provider.ChatRequest {
 		// one is configured. Nil keeps ultra heuristic-only.
 		Tier:              e.cfg.CompressionTier,
 		IsCachingProvider: e.anyCachingProvider(),
+		VisionCapable:     e.CompressionVisionCapable(req.Model),
 		HasCacheControl:   false,
 		FrozenPrefix:      e.prefixFreezeChecker,
 		SessionID:         sessionID,
@@ -5027,6 +5028,33 @@ func (e *Engine) anyCachingProvider() bool {
 		}
 	}
 	return false
+}
+
+// CompressionVisionCapable reports whether context-image PNG
+// rendering is safe for model: true only when the model's fallback
+// chain is non-empty and EVERY attempt in it is confirmed
+// vision-capable (known && capable via the VisionCapability hook).
+// The compression stamp is decided once and shared across every
+// attempt in the chain — there is no single resolved target at
+// compression time — so the conservative rule mirrors
+// anyCachingProvider: render only when no attempt could reject the
+// image parts. An unknown attempt, a confirmed text-only attempt,
+// an empty chain, or a missing capability hook all keep context as
+// text. The server lane reads the same answer through its
+// compressionVisionEngine seam, so both compression points gate
+// identically.
+func (e *Engine) CompressionVisionCapable(model string) bool {
+	chain := e.chainFor(model)
+	if len(chain) == 0 {
+		return false
+	}
+	for _, att := range chain {
+		capable, known := e.modelVisionCapable(att.ProviderID, att.Model)
+		if !known || !capable {
+			return false
+		}
+	}
+	return true
 }
 
 // traceCompression converts a stamped compression result into the

@@ -256,10 +256,32 @@ func structuralKey(m provider.Message) string {
 // of original under structuralKey (order preserved, nothing
 // reordered, fabricated or re-identified), part-carrying messages
 // must match byte-identically, and the last message must keep its
-// role and identifiers.
+// role and identifiers. One deliberate exception: a context-image
+// rendered group (rendered-marker messages in their original
+// roles, followed by one user-role message carrying their PNG
+// images) matches the plain-text originals it renders when every
+// marker binds by content sha to its original and every image is
+// byte-identical to the deterministic re-render of that original
+// text — the gate re-derives the render, so a substituted,
+// tampered or misplaced image fails like any other fabrication.
 func checkStructure(original, compressed []provider.Message, reasons *[]string) {
 	j := 0
-	for ci, cm := range compressed {
+	lastPairVerified := false
+	for ci := 0; ci < len(compressed); {
+		cm := compressed[ci]
+		if _, isRendered := parseContextImageRendered(cm.Content); isRendered && len(cm.Parts) == 0 {
+			consumed, matched := matchRenderedGroup(original, compressed, j, ci)
+			if !matched {
+				*reasons = append(*reasons, fmt.Sprintf("compressed message %d (role %q, tool_call_id %q) is a context-image rendered marker whose image does not verify against the original text (sha binding or rendered bytes differ)", ci, cm.Role, cm.ToolCallID))
+				return
+			}
+			if j+consumed == len(original) && ci+consumed+1 == len(compressed) {
+				lastPairVerified = true
+			}
+			j += consumed
+			ci += consumed + 1
+			continue
+		}
 		matched := -1
 		for k := j; k < len(original); k++ {
 			if structuralKey(original[k]) != structuralKey(cm) {
@@ -278,10 +300,68 @@ func checkStructure(original, compressed []provider.Message, reasons *[]string) 
 			return
 		}
 		j = matched + 1
+		ci++
 	}
-	if structuralKey(compressed[len(compressed)-1]) != structuralKey(original[len(original)-1]) {
+	if !lastPairVerified && structuralKey(compressed[len(compressed)-1]) != structuralKey(original[len(original)-1]) {
 		*reasons = append(*reasons, "last message changed role or identifiers (role, tool-call id or part structure differ from the original last message)")
 	}
+}
+
+// matchRenderedGroup verifies a context-image rendered group at
+// compressed[ci:]: one or more consecutive rendered-marker
+// messages (a tool-result run renders as consecutive markers)
+// followed by one user-role message carrying their PNG images in
+// order. Each marker must bind by content sha to the next
+// original message in order (same structural key, plain text),
+// and each image must be byte-identical to the deterministic
+// render of that original text under the engine's render config.
+// It returns the number of original messages consumed.
+func matchRenderedGroup(original, compressed []provider.Message, j, ci int) (int, bool) {
+	run := 0
+	for ci+run < len(compressed) {
+		if _, ok := parseContextImageRendered(compressed[ci+run].Content); !ok || len(compressed[ci+run].Parts) > 0 {
+			break
+		}
+		run++
+	}
+	if run == 0 || ci+run >= len(compressed) {
+		return 0, false
+	}
+	imageMsg := compressed[ci+run]
+	if imageMsg.Role != "user" {
+		return 0, false
+	}
+	// The image message must carry exactly the engine's part
+	// sequence: for each rendered original, its caption text part
+	// followed by its image part — nothing else rides along.
+	if len(imageMsg.Parts) != 2*run {
+		return 0, false
+	}
+	for t := 0; t < run; t++ {
+		k := j + t
+		if k >= len(original) {
+			return 0, false
+		}
+		marker := compressed[ci+t]
+		sha, _ := parseContextImageRendered(marker.Content)
+		if structuralKey(original[k]) != structuralKey(marker) || len(original[k].Parts) > 0 {
+			return 0, false
+		}
+		fullSHA := dedupContentSHA(original[k].Role, original[k].Content)
+		if !strings.HasPrefix(fullSHA, sha) {
+			return 0, false
+		}
+		captionPart := imageMsg.Parts[2*t]
+		if captionPart.Type != "text" || captionPart.Text != contextImageCaption(original[k].Role, fullSHA) {
+			return 0, false
+		}
+		imagePart := imageMsg.Parts[2*t+1]
+		want, ok := contextImageDataURL(original[k].Content, contextImageRenderCfg)
+		if !ok || imagePart.Type != "image_url" || imagePart.ImageURL == nil || imagePart.ImageURL.URL != want {
+			return 0, false
+		}
+	}
+	return run, true
 }
 
 // extractAllFences extracts fence blocks and unclosed fence tails

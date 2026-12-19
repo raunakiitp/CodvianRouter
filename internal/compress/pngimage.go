@@ -272,21 +272,31 @@ func estimateImageTokens(width, height int) int {
 	return tilesW*tilesH*85 + 85
 }
 
-// renderPNGMessage replaces m's text content with an image_url part carrying a
-// data: PNG URL of the rendered text, and returns true. The caller must have
-// already decided rendering is profitable. The image part carries the rendered
-// PNG as a base64 data URL (the shape the provider wires accept).
-func renderPNGMessage(m provider.Message, text string, cfg RenderConfig) (provider.Message, bool) {
+// renderPNGPart renders text as a PNG image_url content part
+// carrying a base64 data: PNG URL (the shape the provider wires
+// accept). The part is role-neutral: the caller places it on a
+// user-role message, the only role real providers accept image
+// parts in. The caller must have already decided rendering is
+// profitable.
+func renderPNGPart(text string, cfg RenderConfig) (provider.ContentPart, bool) {
 	pngBytes, err := RenderTextToPNG(text, cfg)
 	if err != nil || len(pngBytes) == 0 {
-		return m, false
+		return provider.ContentPart{}, false
 	}
-	out := m
-	out.Content = ""
-	out.Parts = []provider.ContentPart{
-		{Type: "image_url", ImageURL: &wire.ImageURLPart{URL: "data:image/png;base64," + encodeBase64(pngBytes)}},
+	return provider.ContentPart{Type: "image_url", ImageURL: &wire.ImageURLPart{URL: "data:image/png;base64," + encodeBase64(pngBytes)}}, true
+}
+
+// contextImageDataURL returns the exact data: URL a render of text
+// produces under cfg. Rendering is deterministic, so the fidelity
+// gate re-derives this value to verify that a rendered image is
+// byte-identical to the render of the original text it claims to
+// replace.
+func contextImageDataURL(text string, cfg RenderConfig) (string, bool) {
+	part, ok := renderPNGPart(text, cfg)
+	if !ok {
+		return "", false
 	}
-	return out, true
+	return part.ImageURL.URL, true
 }
 
 // encodeBase64 encodes b as standard base64 with no line breaks.
@@ -325,10 +335,19 @@ func encodeBase64(b []byte) string {
 // text itself. It is the profitability gate: render only when it measurably
 // wins. textTokens must be the tokencount.CountPrompt result for the text.
 func renderPNGProfitable(textTokens int, width, height int) bool {
+	return renderPNGProfitableWithOverhead(textTokens, width, height, 0)
+}
+
+// renderPNGProfitableWithOverhead is renderPNGProfitable with the
+// rendered marker + caption text charged against the win: the
+// image estimate plus overheadTokens must stay below the real BPE
+// text cost, so a render only happens when the whole rendered form
+// (image message included) is cheaper than the text it replaces.
+func renderPNGProfitableWithOverhead(textTokens, width, height, overheadTokens int) bool {
 	if textTokens <= 0 {
 		return false
 	}
-	return estimateImageTokens(width, height) < textTokens
+	return estimateImageTokens(width, height)+overheadTokens < textTokens
 }
 
 // contextImagePartSize estimates the rendered PNG pixel dimensions for text

@@ -30,8 +30,11 @@ const (
 	// EngineContextImage is the context-image engine: repeated message
 	// blocks (same role + content) within one request are replaced by a
 	// [context-image:ref sha=...] marker naming the first occurrence, so
-	// repeated context is not transmitted twice. Image parts are left
-	// untouched — the engine never guesses at multimodal content.
+	// repeated context is not transmitted twice, and long assistant or
+	// tool context is rendered as a PNG image when the target is
+	// affirmatively vision-capable and rendering measurably wins (see
+	// runContextImage). Client-supplied image parts are left untouched
+	// — the engine never guesses at multimodal content.
 	EngineContextImage = "context-image"
 	// EngineReadLifecycle is the read-lifecycle engine: consecutive
 	// duplicate lines within a plain-text message are collapsed to a
@@ -133,28 +136,158 @@ func readPath(m provider.Message) string {
 	return ""
 }
 
-// runContextImage runs the context-image engine. Each eligible message block is
-// either kept as text, rendered as a PNG image (when the profitability gate
-// shows the estimated image token cost is below the real tokencount BPE text
-// cost), or — for a stale re-read of an already-rendered path — collapsed to a
-// reference marker so the same file is not transmitted twice. User messages are
-// never touched; part-carrying messages are left alone; already-marked
+// contextImageRenderedMarker renders the marker a rendered message
+// keeps in its original role: the message's text was rendered as a
+// PNG image carried by a following user-role message (image parts
+// only ever ride on user messages — real providers reject them in
+// system, assistant and tool messages). The sha is the first 16 hex
+// chars of dedupContentSHA(role, original content), binding the
+// marker to the exact text that was rendered; the fidelity gate
+// re-derives the render from that binding.
+func contextImageRenderedMarker(sha string) string {
+	if len(sha) > 16 {
+		sha = sha[:16]
+	}
+	return "[context-image:rendered sha=" + sha + "]"
+}
+
+// parseContextImageRendered reports whether s is exactly a
+// context-image rendered marker and returns its sha.
+func parseContextImageRendered(s string) (string, bool) {
+	const prefix = "[context-image:rendered sha="
+	if !strings.HasPrefix(s, prefix) || !strings.HasSuffix(s, "]") {
+		return "", false
+	}
+	sha := s[len(prefix) : len(s)-1]
+	if sha == "" {
+		return "", false
+	}
+	return sha, true
+}
+
+// contextImageCaption is the text part that precedes a rendered
+// image in its user-role message, naming the role and content hash
+// of the message the image renders.
+func contextImageCaption(role, sha string) string {
+	if len(sha) > 16 {
+		sha = sha[:16]
+	}
+	return "[context-image: rendered " + role + " context sha=" + sha + "]"
+}
+
+// contextImageRenderable reports whether m may be rendered under
+// ctx: the vision gate must be affirmatively open, the role must be
+// assistant or tool (system/developer instructions keep their
+// privilege and text form, user turns are never rendered), and an
+// assistant turn carrying tool calls is never rendered (its
+// following tool results must answer it directly).
+func contextImageRenderable(m provider.Message, ctx EngineContext) bool {
+	if !ctx.VisionCapable {
+		return false
+	}
+	switch m.Role {
+	case "assistant":
+		return len(m.ToolCalls) == 0
+	case "tool":
+		return true
+	default:
+		return false
+	}
+}
+
+// contextImageOverheadTokens counts the real BPE cost of the
+// rendered marker plus the image caption: the text a render adds
+// back, charged against the profitability gate so a render only
+// wins when image + marker + caption together cost less than the
+// original text.
+func contextImageOverheadTokens(model, marker, caption string) (int, error) {
+	markerTokens, err := textTokenCount(model, marker)
+	if err != nil {
+		return 0, err
+	}
+	captionTokens, err := textTokenCount(model, caption)
+	if err != nil {
+		return 0, err
+	}
+	return markerTokens + captionTokens, nil
+}
+
+// runContextImage runs the context-image engine. Each eligible
+// message block is either kept as text, rendered as a PNG image, or
+// — for a duplicate block or a stale re-read of an already-seen
+// path — collapsed to a reference marker so the same context is
+// not transmitted twice.
+//
+// Wire shape: image parts only ever ride on user-role messages.
+// Real providers reject image_url parts in system, assistant and
+// tool messages (the Anthropic wire refuses non-text content in
+// system/tool messages outright, and assistant image blocks are
+// not accepted), so a rendered assistant or tool message keeps its
+// original role, tool_call_id and tool calls as a
+// [context-image:rendered sha=...] text marker, and the PNG itself
+// travels in a user-role message inserted after it — after the
+// whole tool-result run, so tool pairing order is preserved, with
+// a caption naming each rendered message. User messages are never
+// touched; part-carrying messages are left alone; already-marked
 // messages are left alone (idempotent).
+//
+// Vision gate: rendering happens only when ctx.VisionCapable
+// affirmatively reports that every target that could serve the
+// request accepts image input. Without that evidence the engine
+// keeps text — a text-only target would reject the image parts.
+// The profitability gate still applies on top: render only when
+// the estimated image token cost plus the marker and caption text
+// is below the real tokencount BPE text cost.
 func runContextImage(in []provider.Message, ctx EngineContext) []provider.Message {
-	out := make([]provider.Message, len(in))
-	copy(out, in)
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]provider.Message, 0, len(in))
 	seenPath := map[string]bool{}
 	seenContent := map[string]bool{}
-	for i, m := range out {
+	type pendingImage struct {
+		caption string
+		part    provider.ContentPart
+	}
+	var pending []pendingImage
+	flush := func() {
+		if len(pending) == 0 {
+			return
+		}
+		msg := provider.Message{Role: "user"}
+		captions := make([]string, 0, len(pending))
+		for _, p := range pending {
+			msg.Parts = append(msg.Parts, provider.ContentPart{Type: "text", Text: p.caption}, p.part)
+			captions = append(captions, p.caption)
+		}
+		msg.Content = strings.Join(captions, "\n")
+		out = append(out, msg)
+		pending = nil
+	}
+	for _, m := range in {
+		if m.Role != "tool" {
+			// Rendered images queued from a tool-result run ride
+			// immediately after that run, before the next non-tool
+			// message, so tool pairing order is preserved.
+			flush()
+		}
 		if m.Role == "user" || len(m.Parts) > 0 || m.Content == "" {
+			out = append(out, m)
 			continue
 		}
 		if _, isMarker := parseContextImageRef(m.Content); isMarker {
+			out = append(out, m)
+			continue
+		}
+		if _, isRendered := parseContextImageRendered(m.Content); isRendered {
+			out = append(out, m)
 			continue
 		}
 		sha := dedupContentSHA(m.Role, m.Content)
 		if seenContent[sha] {
-			out[i].Content = contextImageRefMarker(sha)
+			marked := m
+			marked.Content = contextImageRefMarker(sha)
+			out = append(out, marked)
 			continue
 		}
 		seenContent[sha] = true
@@ -163,24 +296,46 @@ func runContextImage(in []provider.Message, ctx EngineContext) []provider.Messag
 		// instead of being re-rendered / re-transmitted.
 		if path := readPath(m); path != "" {
 			if seenPath[path] {
-				out[i].Content = contextImageRefMarker(sha)
+				marked := m
+				marked.Content = contextImageRefMarker(sha)
+				out = append(out, marked)
 				continue
 			}
 			seenPath[path] = true
 		}
-		// Profitability gate: render as PNG only when it measurably wins
-		// against the real BPE text cost.
+		if !contextImageRenderable(m, ctx) {
+			out = append(out, m)
+			continue
+		}
 		textTokens, err := textTokenCount(ctx.Model, m.Content)
 		if err != nil {
+			out = append(out, m)
+			continue
+		}
+		marker := contextImageRenderedMarker(sha)
+		caption := contextImageCaption(m.Role, sha)
+		overhead, err := contextImageOverheadTokens(ctx.Model, marker, caption)
+		if err != nil {
+			out = append(out, m)
 			continue
 		}
 		w, h := contextImagePartSize(m.Content, contextImageRenderCfg)
-		if renderPNGProfitable(textTokens, w, h) {
-			if rendered, ok := renderPNGMessage(m, m.Content, contextImageRenderCfg); ok {
-				out[i] = rendered
-			}
+		if !renderPNGProfitableWithOverhead(textTokens, w, h, overhead) {
+			out = append(out, m)
+			continue
 		}
+		part, ok := renderPNGPart(m.Content, contextImageRenderCfg)
+		if !ok {
+			out = append(out, m)
+			continue
+		}
+		marked := m
+		marked.Content = marker
+		marked.Parts = nil
+		out = append(out, marked)
+		pending = append(pending, pendingImage{caption: caption, part: part})
 	}
+	flush()
 	return out
 }
 
