@@ -281,13 +281,18 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
 
-	// Packages-with-tests count. This figure rotted once (README said 74
-	// while the tree had 75) because only the total was pinned; pin it
-	// the same way so it cannot drift again.
-	readmeWithTests := readmePackagesWithTestsCount(text)
+	// Packages with tests: the "**N packages with tests**" figure is a
+	// separate number from the total above, and it is the one an
+	// operator reads as "how much of the tree is covered by go test".
+	// It is counted the same way — go list over ./... — restricted to
+	// the packages that carry a _test.go file.
+	readmeWithTests := readmePackagesWithTests(text)
 	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
 	if readmeWithTests != wantWithTests {
-		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with tests", readmeWithTests, wantWithTests)
+		t.Errorf("README.md says %d packages with tests, but the tree has %d", readmeWithTests, wantWithTests)
+	}
+	if wantWithTests > wantPkgs {
+		t.Errorf("packages with tests (%d) exceeds the package total (%d)", wantWithTests, wantPkgs)
 	}
 
 	// Metadata-only catalog count. The catalog table was corrected to
@@ -309,87 +314,6 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 			t.Errorf("README.md figure at %q is %d, but the executed catalog has %d metadata-only entries (total %d, with base URL %d)", phrase, got, wantMetadataOnly, cov.Total, cov.WithBaseURL)
 		}
 	}
-}
-
-// readmeFigureBefore extracts the integer immediately before marker
-// (e.g. "81 catalog entries ..."), or -1 when absent/unparseable.
-func readmeFigureBefore(text, marker string) int {
-	idx := strings.Index(text, marker)
-	if idx < 0 {
-		return -1
-	}
-	start := idx
-	for start > 0 && text[start-1] >= '0' && text[start-1] <= '9' {
-		start--
-	}
-	if start == idx {
-		return -1
-	}
-	n, err := strconv.Atoi(text[start:idx])
-	if err != nil {
-		return -1
-	}
-	return n
-}
-
-// readmeFigureAfter extracts the integer immediately after marker
-// (e.g. "| **81**"), or -1 when absent/unparseable.
-func readmeFigureAfter(text, marker string) int {
-	idx := strings.Index(text, marker)
-	if idx < 0 {
-		return -1
-	}
-	start := idx + len(marker)
-	end := start
-	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
-		end++
-	}
-	if end == start {
-		return -1
-	}
-	n, err := strconv.Atoi(text[start:end])
-	if err != nil {
-		return -1
-	}
-	return n
-}
-
-// countPackagesWithTests counts packages carrying at least one test
-// file (internal or external test package), via go list.
-func countPackagesWithTests(root string) int {
-	cmd := exec.Command("go", "list", "-buildvcs=false", "-f", "{{if or .TestGoFiles .XTestGoFiles}}T{{end}}", "./...")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
-	out, err := cmd.Output()
-	if err != nil {
-		return -1
-	}
-	n := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.TrimSpace(line) == "T" {
-			n++
-		}
-	}
-	return n
-}
-
-// readmePackagesWithTestsCount extracts N from "**N packages with
-// tests**" in the README text.
-func readmePackagesWithTestsCount(text string) int {
-	marker := " packages with tests**"
-	idx := strings.Index(text, marker)
-	if idx < 0 {
-		return -1
-	}
-	start := strings.LastIndex(text[:idx], "**")
-	if start < 0 {
-		return -1
-	}
-	n, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
-	if err != nil {
-		return -1
-	}
-	return n
 }
 
 // countTestFuncs walks root (the repo root) and returns the number of
@@ -457,6 +381,85 @@ func readmePackageCount(text string) int {
 		return -1
 	}
 	n, err := strconv.Atoi(strings.ReplaceAll(text[end+2:start], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// readmePackagesWithTests reads the leading "**N packages with tests**"
+// figure — a different number from the package total that
+// readmePackageCount pins, so it needs its own reader.
+func readmePackagesWithTests(text string) int {
+	marker := " packages with tests**"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := strings.LastIndex(text[:idx], "**")
+	if start < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests counts the packages `go list ./...` reports
+// that carry a _test.go file (in-package or external test package) —
+// the same go list invocation countPackages uses, so the two numbers
+// are measured the same way and cannot drift apart by toolchain.
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f",
+		"{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	return len(strings.Fields(string(out)))
+}
+
+// readmeFigureBefore extracts the integer immediately before marker
+// (e.g. "81 catalog entries ..."), or -1 when absent/unparseable.
+func readmeFigureBefore(text, marker string) int {
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := idx
+	for start > 0 && text[start-1] >= '0' && text[start-1] <= '9' {
+		start--
+	}
+	if start == idx {
+		return -1
+	}
+	n, err := strconv.Atoi(text[start:idx])
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// readmeFigureAfter extracts the integer immediately after marker
+// (e.g. "| **81**"), or -1 when absent/unparseable.
+func readmeFigureAfter(text, marker string) int {
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := idx + len(marker)
+	end := start
+	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+		end++
+	}
+	if end == start {
+		return -1
+	}
+	n, err := strconv.Atoi(text[start:end])
 	if err != nil {
 		return -1
 	}
