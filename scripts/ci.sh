@@ -99,6 +99,28 @@ run_step "scripts/mutation-plan.test.sh (mutation plan price test)" bash scripts
 run_step "scripts/mutation-plan-argv.test.sh (mutation plan invocation test)" \
   bash scripts/mutation-plan-argv.test.sh
 
+# A2-fix: the mutation budget floor invariant. The budget must cover
+# ceil(mutants/workers) * COST_PER_MUTANT_SECONDS (60s) up to the 19000s
+# ceiling, with a floor of 2700s. The budget test takes the GENERATED
+# plan as its first argument and exits 1 without one, so this step
+# generates the plan first and passes it - invoking the test bare made
+# the step fail on a missing plan file instead of on the invariant.
+mutation_budget_test() {
+  local plan
+  plan="$(mktemp)"
+  if ! bash scripts/mutation-plan.sh "$plan" >/dev/null; then
+    rm -f "$plan"
+    echo "FAIL: mutation-plan.sh refused to generate the plan for the budget test"
+    return 1
+  fi
+  bash scripts/mutation-budget.test.sh "$plan"
+  local rc=$?
+  rm -f "$plan"
+  return $rc
+}
+run_step "scripts/mutation-budget.test.sh (mutation budget floor test)" \
+  mutation_budget_test
+
 # --- otel build tag (AUD-TEST-002): the tagged sources only compile with
 # -tags otel, and nothing in CI ever built them.
 run_step "go build -tags otel ./..." go build -tags otel ./...
