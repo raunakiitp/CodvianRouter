@@ -181,6 +181,32 @@ type GatewayKey struct {
 	// so a caller is never served a different model than the
 	// one it asked for without knowing.
 	ForcedModel string `json:"forced_model,omitempty"`
+	// RoutingOverrides stores this key's routing-strategy overrides.
+	// The map key is a requested model ID; "*" is the fallback for
+	// every model without an exact entry. The value is one known
+	// routing strategy name. The setting is persisted with the key
+	// and is applied only to requests authenticated as this key, so
+	// another key on the same request path keeps the global/chain
+	// strategy. An explicit per-request strategy still wins; this
+	// map overrides the global and per-chain configuration.
+	RoutingOverrides map[string]string `json:"routing_overrides,omitempty"`
+}
+
+// ValidateRoutingOverrides reports whether a per-key routing override
+// map is well formed. Every map key is a requested model ID (or "*" for
+// the fallback) and every value names a known routing strategy. The
+// config package keeps its own strategy allowlist because it cannot
+// import internal/strategy without an import cycle.
+func ValidateRoutingOverrides(overrides map[string]string) error {
+	for model, strategy := range overrides {
+		if strings.TrimSpace(model) == "" {
+			return errors.New("routing_overrides has an empty model key")
+		}
+		if !isStrategyName(strategy) {
+			return fmt.Errorf("routing_overrides[%q] = %q is not a known strategy", model, strategy)
+		}
+	}
+	return nil
 }
 
 // AccessScheduleConfig is one key's allowed-hours window
