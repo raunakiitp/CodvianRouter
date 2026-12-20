@@ -35,8 +35,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Plan the mutation matrix (buckets over the full scope)
+        # 6 files per bucket: the densest 12-file bucket measured
+        # 5421 s on a hosted runner and exhausted its 5400 s budget
+        # (the rest finished in 1585-2153 s), so the bucket size is set
+        # where even the densest one finishes well inside the budget.
         id: plan
-        run: bash scripts/mutation-plan.sh 12 plan.json gh >> "$GITHUB_OUTPUT"
+        run: bash scripts/mutation-plan.sh plan.json gh >> "$GITHUB_OUTPUT"
 
       - name: Upload the plan (the combine step verifies every job report)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
@@ -47,15 +51,19 @@ jobs:
   mutation-gate:
     needs: mutation-plan
     env:
-      MUTATION_BUDGET_SECONDS: "5400"
-      MUTATION_WORKERS: "2"
-      GOMAXPROCS: "2"
       GOFLAGS: "-buildvcs=false -p=2"
     strategy:
       fail-fast: false
+      # The hosted fleet shuts a runner down mid-measurement when the
+      # account holds too many runners at once (the observed deaths:
+      # "The runner has received a shutdown signal" + exit 143, after
+      # 1.5 and 46 minutes). Ten buckets at a time keeps the fleet
+      # pressure down; the SCOPE is unchanged - every bucket still
+      # runs, with the same files and the same measurement.
+      max-parallel: 10
       matrix: ${{ fromJSON(needs.mutation-plan.outputs.matrix) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 350
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,6 +78,15 @@ jobs:
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
 
       - name: Measure ${{ matrix.name }}
+        env:
+          # Per-bucket size: the planner scales the worker count and the
+          # measurement budget to the bucket's MEASURED mutant count
+          # (config/quality/mutation-density.json), so a dense bucket
+          # gets the parallelism and the time it needs and a light one
+          # does not hold a runner.
+          MUTATION_WORKERS: ${{ matrix.workers }}
+          MUTATION_BUDGET_SECONDS: ${{ matrix.budget }}
+          GOMAXPROCS: ${{ matrix.workers }}
         run: bash scripts/mutation-package.sh "mutation-report-${{ matrix.name }}.json" "${{ matrix.package }}" "${{ matrix.exclude }}"
 
       - name: Upload the ${{ matrix.name }} report

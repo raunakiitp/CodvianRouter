@@ -911,10 +911,11 @@ type Server struct {
 	// restarts). keyMu serialises the key-mutation endpoints
 	// (update + rotate) against each other, so two concurrent
 	// rotations can never issue from the same stale key list —
-	// and it guards the limiter's lazy backstop. It does NOT
-	// guard reads: auth and the traffic check read s.cfg live.
+	// and it guards the limiter's lazy backstop. Its read lock also
+	// protects the per-key routing-override map; ordinary auth and
+	// traffic checks continue to read s.cfg live.
 	traffic *keyTrafficLimiter
-	keyMu   sync.Mutex
+	keyMu   sync.RWMutex
 	// keySessions is the in-memory concurrent-session tracker
 	// (M5.10, maxSessions): never nil after New; counts live
 	// since server start, not across restarts.
@@ -6200,6 +6201,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ctx = newCtx
 	}
+	// Per-key routing overrides (B18): apply the authenticated
+	// key's stored model-to-strategy override to this request only.
+	// After plugins so a model rewrite is honoured.
+	s.applyKeyRoutingOverrides(&req)
 	// Lossless-first compression (CHECKLIST 183): after
 	// guardrails (which saw the original prompt) and before
 	// every budget gate, so the pre-send prompt-cost checks
@@ -6895,6 +6900,9 @@ func (s *Server) handleWebSocketChat(w http.ResponseWriter, r *http.Request) {
 	// engine cannot attribute the attempt, the ledger row or the
 	// spend to the tenant that made the request.
 	req.CallerID = s.callerKeyID(r)
+	// Per-key routing overrides (B18): the authenticated key's stored
+	// model-to-strategy override applies to this WebSocket request.
+	s.applyKeyRoutingOverrides(&req)
 	// AUD-API-005: budget parity with the HTTP surface. The HTTP
 	// path reserves the prompt cost before the provider call and
 	// settles it afterwards; the WebSocket path must do the same or
