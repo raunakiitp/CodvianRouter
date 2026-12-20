@@ -208,7 +208,7 @@ const maxExactCountBytes = 4 * 1024 * 1024
 // once. The merge cost is governed by the longest regex piece
 // it can see, so maxPieceBytes caps every run the pre-tokenizer
 // could emit as one piece (a long letter / punctuation /
-// whitespace run) at 32 bytes: total work is then O(n *
+// whitespace run) at 4096 bytes: total work is then O(n *
 // maxPieceBytes) — linear-ish in the input — at the cost of a
 // small, measured boundary drift (a split can cost a token or
 // two where a merge would have crossed the boundary; see
@@ -231,7 +231,7 @@ const maxExactCountBytes = 4 * 1024 * 1024
 // against the vendored tables; that is recorded as leftover
 // work, not done silently.
 const chunkThresholdBytes = 64 * 1024
-const maxPieceBytes = 32
+const maxPieceBytes = 4096
 
 // encodingForModel resolves the tiktoken encoding for a model name:
 // tiktoken-go's own model/prefix table first, then the known
@@ -370,6 +370,15 @@ func countExact(encoding string, fallback bool, text string) (int, error) {
 // chunked path still goes through countExact, whose per-piece
 // lookup is not a duplicate (each piece is keyed separately).
 func countExactUncached(encoding string, fallback bool, text string, sum [32]byte) (int, error) {
+	// Fast heap-merge encoder first (identical tokens to the
+	// vendored EncodeOrdinary, pinned by
+	// TestFastEncodeMatchesVendored); the vendored encoder is
+	// the fallback if a fast encoder cannot be built.
+	if fast, ferr := getFastEncoder(encoding); ferr == nil {
+		n := fast.countOrdinary(text)
+		memoStore(encoding, fallback, sum, TokenCount{Tokens: n, Encoding: encoding, Fallback: fallback})
+		return n, nil
+	}
 	enc, err := getEncoder(encoding)
 	if err != nil {
 		return 0, fmt.Errorf("tokencount: load %s encoding: %w", encoding, err)

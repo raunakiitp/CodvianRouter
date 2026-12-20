@@ -313,14 +313,15 @@ func TestCountChunkedParallelMatchesSequential(t *testing.T) {
 	}
 }
 
-// The 32-byte piece cap (maxPieceBytes) trades a bounded
-// overcount on pathological unbroken runs for a 4x merge-cost
-// cut. This guard pins that trade: on a 256 KiB distinct-letter
-// run, the chunked count must stay within 2% of a 128-byte-piece
-// reference encode and must never undercount it (extra splits
-// can only prevent merges, so the capped count is the safe,
-// higher side for quota budgeting). Prose drift is pinned
-// separately by TestCountChunkedMatchesUnchunked.
+// The 4096-byte piece cap (maxPieceBytes) trades a bounded
+// overcount on pathological unbroken runs for parallel piece
+// counting. This guard pins that trade: on a 256 KiB
+// distinct-letter run, the chunked count must stay within 2%
+// of the unchunked fast encode (feasible now that the heap
+// merge is O(n log n)) and must never undercount it (extra
+// splits can only prevent merges, so the capped count is the
+// safe, higher side for quota budgeting). Prose drift is
+// pinned separately by TestCountChunkedMatchesUnchunked.
 func TestCountLongRunDriftBounded(t *testing.T) {
 	r := rand.New(rand.NewSource(13))
 	var lb strings.Builder
@@ -328,28 +329,95 @@ func TestCountLongRunDriftBounded(t *testing.T) {
 		lb.WriteByte(byte('a' + r.Intn(26)))
 	}
 	text := lb.String()
-	enc, err := getEncoder("cl100k_base")
+	fast, err := getFastEncoder("cl100k_base")
 	if err != nil {
-		t.Fatalf("getEncoder: %v", err)
+		t.Fatalf("getFastEncoder: %v", err)
 	}
-	ref := 0
-	for i := 0; i < len(text); i += 128 {
-		end := i + 128
-		if end > len(text) {
-			end = len(text)
-		}
-		ref += len(enc.EncodeOrdinary(text[i:end]))
-	}
+	ref := fast.countOrdinary(text)
 	got, err := Count("gpt-4", text)
 	if err != nil {
 		t.Fatalf("Count: %v", err)
 	}
 	if got.Tokens < ref {
-		t.Errorf("chunked count %d undercounts 128-byte-piece reference %d", got.Tokens, ref)
+		t.Errorf("chunked count %d undercounts unchunked reference %d", got.Tokens, ref)
 	}
 	drift := float64(got.Tokens-ref) / float64(ref)
-	t.Logf("long-run drift: chunked %d vs 128-piece reference %d (%.3f%%)", got.Tokens, ref, drift*100)
+	t.Logf("long-run drift: chunked %d vs unchunked reference %d (%.3f%%)", got.Tokens, ref, drift*100)
 	if drift > 0.02 {
 		t.Errorf("long-run drift %.3f%% exceeds 2%% budget (chunked %d, reference %d)", drift*100, got.Tokens, ref)
+	}
+}
+
+// The heap-merge fast encoder must produce token-for-token
+// the vendored tiktoken-go EncodeOrdinary output: same
+// pre-tokenizer patterns, same merge rule (lowest rank,
+// leftmost on ties). This corpus covers prose, contractions,
+// numbers, code, JSON, CJK, emoji, combining marks,
+// whitespace runs, long unbroken runs (where merge order and
+// tie-breaking bite), invalid UTF-8, and seeded random rune
+// soup, under both vendored encodings.
+func TestFastEncodeMatchesVendored(t *testing.T) {
+	corpus := []string{
+		"",
+		"a",
+		"hello world",
+		"The quick brown fox jumps over the lazy dog.",
+		"don't can't we'll they've I'm o'clock",
+		"1234567890 3.14159 1,000,000",
+		"func main() { fmt.Println(\"hi\\n\") } // comment",
+		`{"key": "value", "n": [1, 2, 3], "nested": {"a": true}}`,
+		"こんにちは世界これはテストです",
+		"emoji test 🎉🚀✨ done",
+		"combining e\u0301 a\u0308 o\u0303 marks",
+		"tabs\tand\nnewlines\r\n\r\n  spaces   ",
+		strings.Repeat("a", 5000),
+		strings.Repeat("ab", 3000),
+		strings.Repeat("The quick brown fox jumps over the lazy dog. ", 300),
+		"supercalifragilisticexpialidocious antidisestablishmentarianism",
+		"invalid \xff\xfe utf8 \x80\x80 bytes",
+		"mixed CASE With UPPER lower CamelCase snake_case kebab-case",
+		"email user@example.com and url https://example.com/path?q=1&r=2",
+	}
+	r := rand.New(rand.NewSource(42))
+	for i := 0; i < 40; i++ {
+		var sb strings.Builder
+		n := 50 + r.Intn(2000)
+		for j := 0; j < n; j++ {
+			sb.WriteRune(rune(r.Intn(0x3000)))
+		}
+		corpus = append(corpus, sb.String())
+	}
+	for i := 0; i < 20; i++ {
+		var sb strings.Builder
+		n := 100 + r.Intn(5000)
+		for j := 0; j < n; j++ {
+			sb.WriteByte(byte('a' + r.Intn(26)))
+		}
+		corpus = append(corpus, sb.String())
+	}
+	for _, encoding := range []string{"cl100k_base", "o200k_base"} {
+		fast, err := getFastEncoder(encoding)
+		if err != nil {
+			t.Fatalf("getFastEncoder(%s): %v", encoding, err)
+		}
+		vendored, err := getEncoder(encoding)
+		if err != nil {
+			t.Fatalf("getEncoder(%s): %v", encoding, err)
+		}
+		for i, text := range corpus {
+			want := vendored.EncodeOrdinary(text)
+			got := fast.encodeOrdinary(text)
+			if len(got) != len(want) {
+				t.Fatalf("%s corpus[%d] (len %d): fast %d tokens, vendored %d", encoding, i, len(text), len(got), len(want))
+			}
+			for j := range want {
+				if got[j] != want[j] {
+					t.Fatalf("%s corpus[%d] token %d: fast %d, vendored %d", encoding, i, j, got[j], want[j])
+				}
+			}
+			if c := fast.countOrdinary(text); c != len(want) {
+				t.Fatalf("%s corpus[%d]: countOrdinary %d, want %d", encoding, i, c, len(want))
+			}
+		}
 	}
 }
