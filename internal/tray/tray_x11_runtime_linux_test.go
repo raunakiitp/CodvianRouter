@@ -233,7 +233,7 @@ func (m *fakeTrayManager) sendEvent(dest uint32, ev []byte) {
 	buf[0] = xOpSendEvent
 	m.conn.order.PutUint16(buf[2:], 11) // 44 bytes / 4
 	m.conn.order.PutUint32(buf[4:], dest)
-	m.conn.order.PutUint32(buf[8:], xMaskNoEvent)
+	m.conn.order.PutUint32(buf[8:], eventMaskNoEvent)
 	copy(buf[12:], ev)
 	_ = m.conn.write(buf)
 }

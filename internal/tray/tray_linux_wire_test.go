@@ -14,6 +14,7 @@ package tray
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,48 @@ func TestTraySelectionAtomName(t *testing.T) {
 		}
 		if !strings.HasPrefix(got, "_NET_SYSTEM_TRAY_S") {
 			t.Fatalf("traySelectionAtom(%d) = %q, not a _NET_SYSTEM_TRAY selection name", screen, got)
+		}
+	}
+
+	// The protocol constants the Linux backend sends must carry the
+	// spec values: the opcode atom name from the system-tray spec and
+	// X.h's NoEventMask (0) for SendEvent delivery to the window's
+	// creator.
+	if trayOpcodeName != "_NET_SYSTEM_TRAY_OPCODE" {
+		t.Fatalf("trayOpcodeName = %q, want _NET_SYSTEM_TRAY_OPCODE", trayOpcodeName)
+	}
+	if eventMaskNoEvent != 0 {
+		t.Fatalf("eventMaskNoEvent = %d, want 0 (X.h NoEventMask)", eventMaskNoEvent)
+	}
+
+	// Call-site guard: the tag-free helpers above are only honest if
+	// the Linux backend (tray_gui_linux.go, //go:build tray && linux)
+	// actually calls them. Without this pin the backend can drift
+	// back to inlined literals / a duplicate mask constant and the
+	// wire helpers become dead code again (the U1000 findings this
+	// guard exists to prevent). The source file is present in the
+	// package directory on every platform, so this runs tag-free.
+	src, err := os.ReadFile("tray_gui_linux.go")
+	if err != nil {
+		t.Fatalf("read tray_gui_linux.go: %v", err)
+	}
+	backend := string(src)
+	for _, want := range []string{
+		"internAtom(trayOpcodeName",
+		"internAtom(traySelectionAtom(0)",
+		"PutUint32(buf[8:], eventMaskNoEvent)",
+	} {
+		if !strings.Contains(backend, want) {
+			t.Fatalf("tray_gui_linux.go missing call site %q: wire helpers must stay wired into the Linux backend", want)
+		}
+	}
+	for _, banned := range []string{
+		`internAtom("_NET_SYSTEM_TRAY_OPCODE"`,
+		`internAtom("_NET_SYSTEM_TRAY_S0"`,
+		"xMaskNoEvent",
+	} {
+		if strings.Contains(backend, banned) {
+			t.Fatalf("tray_gui_linux.go contains %q: use the tag-free wire helpers instead of inlined duplicates", banned)
 		}
 	}
 }

@@ -78,7 +78,6 @@ const (
 	// Event-mask bits from X.h: KeyPress 0, KeyRelease 1, ButtonPress 2,
 	// ButtonRelease 3, EnterWindow 4, LeaveWindow 5, PointerMotion 6,
 	// Exposure 15, StructureNotify 17.
-	xMaskNoEvent         = 0
 	xMaskButtonPress     = 1 << 2
 	xMaskButtonRelease   = 1 << 3
 	xMaskEnterWindow     = 1 << 4
@@ -482,7 +481,7 @@ func (c *x11Conn) sendEvent(dest uint32, event []byte, propagate bool) error {
 	c.order.PutUint32(buf[4:], dest)
 	// Event mask 0: deliver to the client that created the destination
 	// window (the tray manager), as XSendEvent does for ClientMessage.
-	c.order.PutUint32(buf[8:], xMaskNoEvent)
+	c.order.PutUint32(buf[8:], eventMaskNoEvent)
 	copy(buf[12:], event)
 	return c.write(buf)
 }
@@ -1079,13 +1078,13 @@ func trayWindowFor(sup *Supervisor) (trayWindow, error) {
 		return nil, err
 	}
 	t := &linuxTray{sup: sup, port: sup.Port(), conn: conn}
-	opcode, err := conn.internAtom("_NET_SYSTEM_TRAY_OPCODE", false)
+	opcode, err := conn.internAtom(trayOpcodeName, false)
 	if err != nil {
 		conn.close()
 		return nil, err
 	}
 	t.opcode = opcode
-	selection, err := conn.internAtom("_NET_SYSTEM_TRAY_S0", false)
+	selection, err := conn.internAtom(traySelectionAtom(0), false)
 	if err != nil {
 		conn.close()
 		return nil, err
