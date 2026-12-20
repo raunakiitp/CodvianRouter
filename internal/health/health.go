@@ -429,6 +429,10 @@ func (c *Checker) Check(ctx context.Context, providerID string) Status {
 	if timeout <= 0 {
 		timeout = DefaultCheckTimeout
 	}
+	// Anchor the latency clock before arming the deadline: the probe's
+	// reported latency must cover the whole timed attempt, so a check
+	// that times out at N ms never reports less than N ms.
+	start := time.Now()
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -460,7 +464,6 @@ func (c *Checker) Check(ctx context.Context, providerID string) Status {
 		return fail(p.Name, hint, errors.New("client factory returned a nil client"), 0)
 	}
 
-	start := time.Now()
 	testErr := client.TestKey(checkCtx)
 	latencyMs := time.Since(start).Milliseconds()
 
