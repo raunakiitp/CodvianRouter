@@ -428,7 +428,15 @@ func (s *Server) handleOperatorDisabled(w http.ResponseWriter, r *http.Request, 
 	if disabled {
 		// Disabling an account ends every session bound to it at once.
 		if dst, derr := s.dashboardAuth(); derr == nil && dst != nil {
-			dst.InvalidateOperatorSessions(name)
+			if err := dst.InvalidateOperatorSessions(name); err != nil {
+				s.logger.Printf("operators: revoke sessions for disabled operator %q failed: %v", name, err)
+				// The disabled flag is already durable; record the failed
+				// revocation so the surviving sessions stay visible in the
+				// audit log instead of disappearing with the 500 response.
+				s.auditOperator(r, "operator.disable.revoke_failed", name, "session revocation could not be persisted")
+				writeServerError(w, http.StatusInternalServerError, "could not revoke sessions: operator disabled but old sessions may remain valid until expiry")
+				return
+			}
 		}
 		s.auditOperator(r, "operator.disable", name, "")
 	} else {
@@ -466,7 +474,15 @@ func (s *Server) handleOperatorsPassword(w http.ResponseWriter, r *http.Request)
 	}
 	// A password reset ends that operator's existing sessions.
 	if dst, derr := s.dashboardAuth(); derr == nil && dst != nil {
-		dst.InvalidateOperatorSessions(name)
+		if err := dst.InvalidateOperatorSessions(name); err != nil {
+			s.logger.Printf("operators: revoke sessions for password reset of %q failed: %v", name, err)
+			// The password is already durable; record the failed
+			// revocation so the surviving sessions stay visible in the
+			// audit log instead of disappearing with the 500 response.
+			s.auditOperator(r, "operator.password.reset.revoke_failed", name, "session revocation could not be persisted")
+			writeServerError(w, http.StatusInternalServerError, "could not revoke sessions: password set but old sessions may remain valid until expiry")
+			return
+		}
 	}
 	s.auditOperator(r, "operator.password.reset", name, "")
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "password_set": true})
