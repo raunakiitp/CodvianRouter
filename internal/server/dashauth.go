@@ -340,8 +340,9 @@ func (st *dashAuthStore) saveJWTStateLocked() error {
 	tmp := st.stateFile + ".tmp"
 	// Write through a handle we then Sync: on Windows, Sync on a
 	// read-only handle fails, so the sync must ride the writing
-	// handle. The caller learns of any durability failure — the
-	// revoke paths log it; nothing is silently dropped on disk.
+	// handle. Callers must check the returned error: if persistence
+	// fails the revocation must not be reported as done, because the
+	// token must stay valid if its revocation could not be persisted.
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
@@ -493,8 +494,8 @@ func (st *dashAuthStore) NewSession() (string, time.Time, error) {
 // (disable or password reset via the A11 operator API): records each
 // jti as revoked, persisted, so re-enabling the account does not
 // resurrect its tokens.
-func (st *dashAuthStore) InvalidateOperatorSessions(operator string) {
-	st.RevokeOperatorTokens(operator)
+func (st *dashAuthStore) InvalidateOperatorSessions(operator string) error {
+	return st.RevokeOperatorTokens(operator)
 }
 
 // RevokeToken ends one named dashboard token (logout): jti is its
@@ -502,32 +503,45 @@ func (st *dashAuthStore) InvalidateOperatorSessions(operator string) {
 // live-token index). The token answers 401 even though its signature
 // and expiry are still valid. Revocations are bounded (pruned at one
 // token lifetime) and persisted, so a restart does not resurrect them.
-func (st *dashAuthStore) RevokeToken(jti, fullTok string) {
+// If persistence fails, the revocation is NOT reported as done: the
+// error is returned and the token stays valid.
+func (st *dashAuthStore) RevokeToken(jti, fullTok string) error {
 	if jti == "" {
-		return
+		return nil
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	// Persist first; only update in-memory state once the revocation
+	// record is durable. If the save fails, nothing changes in memory
+	// and the caller sees the error.
+	st.revoked[jti] = time.Now()
+	if err := st.saveJWTStateLocked(); err != nil {
+		delete(st.revoked, jti)
+		return err
+	}
 	delete(st.tokens, fullTok)
 	delete(st.orgSelections, fullTok)
 	// Lane G36: the logged-out session leaves the session list too.
 	delete(st.sessions, jti)
-	st.revoked[jti] = time.Now()
-	_ = st.saveJWTStateLocked()
+	return nil
 }
 
 // RevokeOperatorTokens ends every token bound to one operator
 // (disable or password reset via the API): records each jti as
 // revoked, persisted, so re-enabling the account does not resurrect
-// its tokens.
-func (st *dashAuthStore) RevokeOperatorTokens(operator string) {
+// its tokens. Returns an error if the revocation record could not be
+// persisted; in that case no revocation is reported as done and
+// nothing changes in memory.
+func (st *dashAuthStore) RevokeOperatorTokens(operator string) error {
 	if operator == "" {
-		return
+		return nil
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	revoked := false
 	now := time.Now()
+	var revokedJTIs []string    // jtis recorded as revoked (rolled back on save failure)
+	var deleteFullToks []string // fullToks to drop from the live index after save
+	revoked := false
 	for fullTok, op := range st.tokens {
 		if op != operator {
 			continue
@@ -535,13 +549,24 @@ func (st *dashAuthStore) RevokeOperatorTokens(operator string) {
 		claims, err := oauth.VerifyDashboardJWT(st.jwtKey, fullTok, st.epoch, now)
 		if err == nil {
 			st.revoked[claims.ID] = now
+			revokedJTIs = append(revokedJTIs, claims.ID)
 		}
-		delete(st.tokens, fullTok)
-		delete(st.orgSelections, fullTok)
+		deleteFullToks = append(deleteFullToks, fullTok)
 		revoked = true
 	}
 	if revoked {
-		_ = st.saveJWTStateLocked()
+		if err := st.saveJWTStateLocked(); err != nil {
+			// Roll back the in-memory revocation records: the
+			// revocation did not persist, so nothing changed.
+			for _, jti := range revokedJTIs {
+				delete(st.revoked, jti)
+			}
+			return err
+		}
+	}
+	for _, fullTok := range deleteFullToks {
+		delete(st.tokens, fullTok)
+		delete(st.orgSelections, fullTok)
 	}
 	// Lane G36: the disabled/reset operator's sessions leave the
 	// session list as well; their jtis were recorded as revoked above.
@@ -550,6 +575,7 @@ func (st *dashAuthStore) RevokeOperatorTokens(operator string) {
 			delete(st.sessions, jti)
 		}
 	}
+	return nil
 }
 
 // InvalidateAllSessions ends every dashboard token (password change).
@@ -742,7 +768,9 @@ func (s *Server) dashSessionOperator(r *http.Request) (string, bool) {
 	}
 	operator := strings.TrimPrefix(claims.Subject, oauth.DashboardSubjectPrefix)
 	if operator != "" && !s.operatorIsEnabled(operator) {
-		st.RevokeToken(claims.ID, c.Value)
+		if err := st.RevokeToken(claims.ID, c.Value); err != nil {
+			s.logger.Printf("dashboard: revoke token for disabled operator %q failed: %v", operator, err)
+		}
 		return "", false
 	}
 	// Lane G36: every authenticated dashboard request is the session's
@@ -1047,7 +1075,11 @@ func (s *Server) handleDashAuthLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	if c, cerr := r.Cookie(dashSessionCookie); cerr == nil {
 		if claims, perr := st.parseDashboardJWT(c.Value, time.Now()); perr == nil {
-			st.RevokeToken(claims.ID, c.Value)
+			if err := st.RevokeToken(claims.ID, c.Value); err != nil {
+				s.logger.Printf("dashboard: logout revoke failed for jti %q: %v", claims.ID, err)
+				writeServerError(w, http.StatusInternalServerError, "could not revoke session")
+				return
+			}
 		}
 	}
 	clearDashSessionCookie(w, r)
