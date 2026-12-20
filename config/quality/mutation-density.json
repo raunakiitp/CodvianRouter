@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "measured_on": "2026-12-19",
- "source": "gremlins v0.8.0 bucketed full-scope run 50472334640 (PR #410 deciding run, head b5a6ec9) combined report over ./internal/router ./internal/strategy ./internal/compress/evalharness (3,251 mutants; killed 2299 / lived 562 / timed out 25 / not covered 255 / not viable 110); census recount 2026-12-20, scope files unchanged since b5a6ec9",
+ "source": "gremlins v0.8.0 bucketed full-scope run 50472334640 (PR #410 deciding run, head b5a6ec9) combined report over ./internal/router ./internal/strategy ./internal/compress/evalharness (3,251 mutants; killed 2299 / lived 562 / timed out 25 / not covered 255 / not viable 110); census recount 2026-12-20, scope files unchanged since b5a6ec9; breaker_prober.go row re-measured 2026-12-20 on lane/breaker-prober-claim-age via gremlins v0.8.0 dry-run over ./internal/router with a -skip TestQualityLoopRankingCostBenchmark coverage profile (6 -> 10 mutants; every other router row reproduced exactly by the same dry-run; total 3,251 -> 3,255)",
  "files": {
   "internal/compress/evalharness/benchmark.go": 53,
   "internal/compress/evalharness/corpus.go": 0,
@@ -16,7 +16,7 @@
   "internal/router/audio_passthrough.go": 14,
   "internal/router/autodefault.go": 12,
   "internal/router/autodispatch.go": 67,
-  "internal/router/breaker_prober.go": 6,
+  "internal/router/breaker_prober.go": 10,
   "internal/router/breaker_profile.go": 25,
   "internal/router/breaker_store.go": 16,
   "internal/router/budgetdegrade.go": 28,
