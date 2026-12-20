@@ -80,7 +80,8 @@ func isComboStrategy(strategy string) bool {
 // judge / thread: the last user message, falling back to all
 // non-empty message contents joined (never an invented prompt).
 func comboPromptText(req provider.ChatRequest) string {
-	for i := len(req.Messages) - 1; i >= 0; i-- {
+	for j := range len(req.Messages) {
+		i := len(req.Messages) - 1 - j
 		if req.Messages[i].Role == RoleUser {
 			return req.Messages[i].Content
 		}
@@ -309,7 +310,12 @@ func (e *Engine) runComboStrategy(ctx context.Context, ordered []Attempt, req pr
 		}
 		if loops := e.cfg.PipelineMaxReflectionLoops; loops > 0 && len(ordered) > 0 {
 			reflTarget := ordered[len(ordered)-1]
-			for k := 1; k <= loops; k++ {
+			// Range-over-int: no increment statement for a
+			// mutant to reverse into an unbounded append loop
+			// (the k++ form let an INCREMENT_DECREMENT mutant
+			// grow stages without bound and kill the runner).
+			for i := range loops {
+				k := i + 1
 				stages = append(stages, PipelineStage{
 					Name:     fmt.Sprintf("reflection-%d", k),
 					Target:   reflTarget,
