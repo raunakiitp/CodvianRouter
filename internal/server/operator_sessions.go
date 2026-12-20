@@ -217,6 +217,7 @@ func (s *Server) handleOperatorSessionRevoke(w http.ResponseWriter, r *http.Requ
 	}
 	revoked, err := st.RevokeSessionByJTI(jti, time.Now())
 	if err != nil {
+		s.logger.Printf("operator sessions: revoke of jti %q failed: %v", jti, err)
 		writeServerError(w, http.StatusInternalServerError, "session revocation failed to persist: "+errSafe(err))
 		return
 	}
