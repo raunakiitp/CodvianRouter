@@ -18,6 +18,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/reasoning"
 	"github.com/raunakiitp/codvian-router/internal/stage"
+	"github.com/raunakiitp/codvian-router/internal/translate/webtool"
 	"github.com/raunakiitp/codvian-router/internal/wire"
 )
 
@@ -2408,6 +2409,28 @@ func (c *openAIClient) toChatCompletionRequest(req ChatRequest) (chatCompletionR
 		}
 		messages = append(messages, wm)
 	}
+	// A provider whose chat surface cannot execute tools (the
+	// DeepSeek quirk) receives the tool definitions inside the
+	// system prompt as XML and never sees a tools array; the model's
+	// <tool-call> answer is parsed back in the response path. Every
+	// other provider is untouched.
+	tools := req.Tools
+	toolChoice := req.ToolChoice
+	if c.quirks.BindWebTools {
+		webTools, nativeTools := splitWebTools(req.Tools)
+		if len(webTools) > 0 {
+			bound, bErr := webtool.BindWebTools("", webTools)
+			if bErr != nil {
+				return chatCompletionRequest{}, bErr
+			}
+			messages = bindToolsIntoSystem(messages, bound)
+			tools = nativeTools
+			// The tool choice may name a bound web tool, which the
+			// surface cannot execute: the choice is dropped and the
+			// model decides from the prompt.
+			toolChoice = nil
+		}
+	}
 	out := chatCompletionRequest{
 		Model:           req.Model,
 		Messages:        messages,
@@ -2417,8 +2440,8 @@ func (c *openAIClient) toChatCompletionRequest(req ChatRequest) (chatCompletionR
 		TopP:            req.TopP,
 		ReasoningEffort: req.ReasoningEffort,
 		Stop:            req.Stop,
-		Tools:           req.Tools,
-		ToolChoice:      req.ToolChoice,
+		Tools:           tools,
+		ToolChoice:      toolChoice,
 		PromptCacheKey:  c.cacheKeyField(req),
 	}
 	// G1: ask for the final usage chunk on every OpenAI-wire
@@ -2520,11 +2543,15 @@ func (c *openAIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse
 		return nil, &UpstreamError{StatusCode: http.StatusOK, Retryable: false, Body: "upstream returned no choices"}
 	}
 	choice := decoded.Choices[0]
+	toolCalls := choice.Message.ToolCalls
+	if c.quirks.BindWebTools && len(toolCalls) == 0 && choice.Message.Content != "" {
+		toolCalls = parseBoundToolCalls(choice.Message.Content)
+	}
 	return &ChatResponse{
 		Content:      choice.Message.Content,
 		Usage:        decoded.usage(),
 		Model:        decoded.Model,
-		ToolCalls:    choice.Message.ToolCalls,
+		ToolCalls:    toolCalls,
 		FinishReason: choice.FinishReason,
 		Reasoning:    choice.Message.Reasoning,
 		RateLimit:    &signals,
@@ -2836,6 +2863,9 @@ func (c *openAIClient) ChatStreamChunks(ctx context.Context, req ChatRequest, on
 			SourceModel: model,
 		}
 	}
+	if c.quirks.BindWebTools && len(toolCalls) == 0 && full.Len() > 0 {
+		toolCalls = parseBoundToolCalls(full.String())
+	}
 	return &ChatResponse{Content: full.String(), Usage: usage, Model: model, ToolCalls: toolCalls, FinishReason: finishReason, Reasoning: state, RateLimit: &streamSignals}, nil
 }
 
@@ -2870,4 +2900,101 @@ func (c *openAIClient) ListModels(ctx context.Context) ([]string, error) {
 func (c *openAIClient) TestKey(ctx context.Context) error {
 	_, err := c.ListModels(ctx)
 	return err
+}
+
+// bindToolsIntoSystem appends the bound tool definitions to the first
+// system message of the request (or adds one) so a provider that
+// cannot execute tools itself still sees them.
+func bindToolsIntoSystem(msgs []chatMessageWire, bound string) []chatMessageWire {
+	if strings.TrimSpace(bound) == "" {
+		return msgs
+	}
+	for i := range msgs {
+		if msgs[i].Role != "system" {
+			continue
+		}
+		text := ""
+		if len(msgs[i].Content) > 0 {
+			var decoded string
+			if err := json.Unmarshal(msgs[i].Content, &decoded); err == nil {
+				text = decoded
+			}
+		}
+		merged := strings.TrimSpace(text)
+		if merged != "" {
+			merged = merged + "\n\n" + bound
+		} else {
+			merged = bound
+		}
+		msgs[i].Content = mustJSONRaw(merged)
+		return msgs
+	}
+	out := make([]chatMessageWire, 0, len(msgs)+1)
+	out = append(out, chatMessageWire{Role: "system", Content: mustJSONRaw(bound)})
+	return append(out, msgs...)
+}
+
+// parseBoundToolCalls parses the <tool-call> blocks a bound-tool
+// provider emitted back into tool calls. A malformed block is ignored
+// (the provider's own text is still returned), and every call gets a
+// stable id when the provider did not supply one.
+func parseBoundToolCalls(content string) []ToolCall {
+	parsed, err := webtool.ParseToolCalls(content)
+	if err != nil || len(parsed) == 0 {
+		return nil
+	}
+	out := make([]ToolCall, 0, len(parsed))
+	for i, call := range parsed {
+		if call.ID == "" {
+			call.ID = fmt.Sprintf("call_%s_%d", sanitizeToolCallName(call.Function.Name), i)
+		}
+		if call.Type == "" {
+			call.Type = "function"
+		}
+		out = append(out, call)
+	}
+	return out
+}
+
+// sanitizeToolCallName reduces a tool name to the characters a tool
+// call id may carry.
+func sanitizeToolCallName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "tool"
+	}
+	return b.String()
+}
+
+// webToolNames mark the tools that are web-search tools: a provider
+// whose surface cannot execute web tools (the DeepSeek quirk) receives
+// them inside the system prompt, while every OTHER function tool stays
+// native - DeepSeek's own function calling is documented and must keep
+// working exactly as before.
+var webToolNames = map[string]bool{
+	"web_search":                    true,
+	"web_search_preview":            true,
+	"web_search_preview_2025_03_05": true,
+	"web_search_20250305":           true,
+}
+
+// splitWebTools splits the tool definitions into the web-search tools
+// (bound into the prompt) and the tools the provider executes itself.
+func splitWebTools(tools []wire.ToolDefinition) (webTools, native []wire.ToolDefinition) {
+	for _, tool := range tools {
+		if webToolNames[tool.Function.Name] {
+			webTools = append(webTools, tool)
+			continue
+		}
+		native = append(native, tool)
+	}
+	return webTools, native
 }

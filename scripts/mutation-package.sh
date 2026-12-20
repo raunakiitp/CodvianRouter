@@ -30,6 +30,20 @@ set +e
 timeout "${BUDGET}s" "$GREMLINS" "${ARGS[@]}" "$PKG"
 GRC=$?
 set -e
+# One bounded retry when the measurement process was TERMINATED from
+# the outside (SIGTERM 143 / SIGKILL 137) and wrote no report: the
+# hosted fleet has been observed to shut a runner down mid-measurement
+# (both #410 runs lost two buckets that way, with
+# "The runner has received a shutdown signal" in the job log). The
+# retry is ONCE, it never hides a budget failure (124) or a gremlins
+# error (any other code), and it is reported in the log.
+if { [ "$GRC" = "143" ] || [ "$GRC" = "137" ]; } && [ ! -s "$REPORT" ]; then
+  echo "mutation: the measurement of $PKG was terminated externally (exit $GRC) with no report; retrying once" >&2
+  set +e
+  timeout "${BUDGET}s" "$GREMLINS" "${ARGS[@]}" "$PKG"
+  GRC=$?
+  set -e
+fi
 if [ "$GRC" = "124" ]; then
   echo "mutation: budget of ${BUDGET}s exceeded before the report was written for $PKG" >&2
   echo "mutation: the job FAILS - the measurement must complete, it is not advisory" >&2
