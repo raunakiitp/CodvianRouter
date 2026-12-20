@@ -829,11 +829,48 @@ func convertGeminiParts(raw json.RawMessage, index int) ([]GeminiPart, error) {
 				return nil, err
 			}
 			out = append(out, part)
+		case "video":
+			if p.VideoURL == nil || strings.TrimSpace(p.VideoURL.URL) == "" {
+				return nil, unrep("messages[%d].content[%d] is a video part with no video url", index, i)
+			}
+			part, err := VideoPartToGeminiPart(p)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, part)
 		default:
-			return nil, unrep("messages[%d].content[%d].type %q is not supported (only \"text\" and \"image_url\")", index, i, p.Type)
+			return nil, unrep("messages[%d].content[%d].type %q is not supported (only \"text\", \"image_url\" and \"video\")", index, i, p.Type)
 		}
 	}
 	return out, nil
+}
+
+// VideoPartToGeminiPart converts one OpenAI content part of type
+// "video" into a Gemini video part carrying base64 video data. The
+// video url must be a base64 data: url; arbitrary http(s) urls and
+// missing payloads are unrepresentable on the Gemini wire and return
+// *UnrepresentableError. This is the single implementation of the
+// video-part rule, called by ConvertGeminiRequest's parts switch so a
+// video part is accepted (not refused) on the OpenAI -> Gemini path.
+func VideoPartToGeminiPart(p ContentPart) (GeminiPart, error) {
+	if p.Type != "video" || p.VideoURL == nil || strings.TrimSpace(p.VideoURL.URL) == "" {
+		return GeminiPart{}, &UnrepresentableError{Reason: "wire: video part has no video url"}
+	}
+	url := strings.TrimSpace(p.VideoURL.URL)
+	if !strings.HasPrefix(url, "data:") {
+		return GeminiPart{}, &UnrepresentableError{Reason: fmt.Sprintf("wire: video url %q is not a base64 data url", url)}
+	}
+	rest := strings.TrimPrefix(url, "data:")
+	semi := strings.Index(rest, ";base64,")
+	if semi < 0 {
+		return GeminiPart{}, &UnrepresentableError{Reason: fmt.Sprintf("wire: video url %q is not a base64 data url", url)}
+	}
+	mimeType := rest[:semi]
+	data := rest[semi+len(";base64,"):]
+	if strings.TrimSpace(data) == "" {
+		return GeminiPart{}, &UnrepresentableError{Reason: fmt.Sprintf("wire: video url %q has empty video data", url)}
+	}
+	return GeminiPart{VideoData: &GeminiVideoData{MimeType: mimeType, Data: data}}, nil
 }
 
 // convertGeminiImagePart converts one OpenAI image_url value to a

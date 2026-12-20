@@ -377,8 +377,8 @@ func TestWaitBudgetWaitsInsteadOfFailingOver(t *testing.T) {
 
 // TestWaitBudgetHonoursHint: a 429 with a 7 s hint is waited out
 // (floored to 10 s) on the same target instead of failing over.
-// Slow by construction (the 10 s floor) — the one test that proves
-// the hint path end to end.
+// The wait runs on the engine's clock seam, so the test proves the
+// hint path end to end without spending 10 s of suite time.
 func TestWaitBudgetHonoursHint(t *testing.T) {
 	ctx := context.Background()
 	calls := 0
@@ -393,14 +393,13 @@ func TestWaitBudgetHonoursHint(t *testing.T) {
 	cfg := testConfig()
 	cfg.WaitBudgets = WaitBudgetConfig{Enabled: true}
 	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, cfg)
-	start := time.Now()
+	_, waits := installFakeClock(t, eng)
 	resp, _, err := eng.ChatWithChain(ctx, chainFor("a", "b"), coolReq("m"))
-	elapsed := time.Since(start)
 	if err != nil || resp.Content != "a-ok" {
 		t.Fatalf("chat = %v, %v, want a-ok + nil (hint waited out on A)", resp, err)
 	}
-	if elapsed < 10*time.Second {
-		t.Fatalf("request took %v, want >= 10s (the 7s hint floored to 10s was actually slept)", elapsed)
+	if got := waits.total(); got != 10*time.Second {
+		t.Fatalf("waited %v, want 10s (the 7s hint floored to 10s was really waited)", got)
 	}
 	if calls != 2 {
 		t.Fatalf("provider A called %d times, want 2 (initial + 1 waited retry)", calls)
@@ -482,6 +481,11 @@ func TestPreferredFailoverRotatesToSibling(t *testing.T) {
 	cfg := testConfig()
 	cfg.PreferredFailoverAfter = 200 * time.Millisecond
 	eng := NewEngine(clients, nil, cfg)
+	// The response-start deadline runs on the engine's clock seam
+	// (see clock.go): the rotation is a real 200 ms wait, and a wall
+	// clock wait is suite time that can drift towards the mutation
+	// gate's timeout.
+	_, waits := installFakeClock(t, eng)
 	chain := []Attempt{
 		{ProviderID: "a", Model: "m", KeyID: "key_1"},
 		{ProviderID: "a", Model: "m", KeyID: "key_2"},
@@ -511,13 +515,21 @@ func TestPreferredFailoverRotatesToSibling(t *testing.T) {
 	if k2.streamCalls() != 1 {
 		t.Fatalf("sibling streamed %d times, want 1", k2.streamCalls())
 	}
+	// The rotation waited exactly the configured response-start deadline.
+	if got := waits.all(); len(got) != 1 || got[0] != 200*time.Millisecond {
+		t.Fatalf("engine waits = %v, want exactly one 200ms response-start deadline", got)
+	}
 }
 
 // TestPreferredFailoverOffByDefault: with no deadline configured, a
 // stalled preferred account does NOT rotate — the request dies on
-// the caller's 1 s deadline with the sibling never tried.
+// the caller's deadline with the sibling never tried.
 func TestPreferredFailoverOffByDefault(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	// The caller's deadline is the backstop that ends the stalled
+	// request. It is short on purpose: nothing else ends the stream,
+	// and a long deadline is suite time that can drift towards the
+	// mutation gate's timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
 	k1 := stallStreamClient("")
 	k2 := streamClient([]string{"bee"}, nil)
@@ -607,7 +619,11 @@ func TestPreferredFailoverDisarmedByFirstByte(t *testing.T) {
 // when the sibling ALSO stalls, there is no second rotation to the
 // third account; the request dies on the caller's deadline.
 func TestPreferredFailoverOnlyOneSibling(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// The caller's deadline is the backstop that ends the stalled
+	// request. It is short on purpose: nothing else ends the stream,
+	// and a long deadline is suite time that can drift towards the
+	// mutation gate's timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
 	defer cancel()
 	k1 := stallStreamClient("")
 	k2 := stallStreamClient("")
@@ -620,6 +636,11 @@ func TestPreferredFailoverOnlyOneSibling(t *testing.T) {
 	cfg := testConfig()
 	cfg.PreferredFailoverAfter = 200 * time.Millisecond
 	eng := NewEngine(clients, nil, cfg)
+	// The response-start deadline runs on the engine's clock seam
+	// (see clock.go): the rotation is a real 200 ms wait, and a wall
+	// clock wait is suite time that can drift towards the mutation
+	// gate's timeout.
+	_, waits := installFakeClock(t, eng)
 	chain := []Attempt{
 		{ProviderID: "a", Model: "m", KeyID: "key_1"},
 		{ProviderID: "a", Model: "m", KeyID: "key_2"},
@@ -643,5 +664,10 @@ func TestPreferredFailoverOnlyOneSibling(t *testing.T) {
 	}
 	if k2.streamCalls() != 1 {
 		t.Fatalf("sibling streamed %d times, want 1 (the rotation reached it)", k2.streamCalls())
+	}
+	// Exactly ONE rotation: the response-start deadline fired once,
+	// and there is no second one for the stalled sibling.
+	if got := waits.all(); len(got) != 1 || got[0] != 200*time.Millisecond {
+		t.Fatalf("engine waits = %v, want exactly one 200ms response-start deadline", got)
 	}
 }
