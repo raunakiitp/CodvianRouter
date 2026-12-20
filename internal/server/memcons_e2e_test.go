@@ -29,11 +29,34 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/config"
 )
+
+// memconsLogBuffer is a mutex-guarded bytes.Buffer. os/exec copies
+// the child's stdout/stderr into the buffer from its own goroutine
+// while the test reads it (startup line, failure dumps); a plain
+// bytes.Buffer is not safe for that concurrent use and the race
+// detector flags it, so every access goes through the mutex.
+type memconsLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *memconsLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *memconsLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 // memconsProc is one spawned router process (pid + captured output).
 // Exactly one goroutine reaps the process (done), which makes early
@@ -41,7 +64,7 @@ import (
 // 60 s timeout.
 type memconsProc struct {
 	cmd     *exec.Cmd
-	logs    *bytes.Buffer
+	logs    *memconsLogBuffer
 	addr    string
 	done    chan error
 	waited  bool
@@ -74,7 +97,7 @@ func startRouterProcess(t *testing.T, bin, cfgPath, addr string) *memconsProc {
 		// Isolate the process from the operator's real home/data dirs.
 		"CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1",
 	)
-	logs := &bytes.Buffer{}
+	logs := &memconsLogBuffer{}
 	cmd.Stdout = logs
 	cmd.Stderr = logs
 	if err := cmd.Start(); err != nil {

@@ -244,15 +244,10 @@ func TestCatalogListVerb(t *testing.T) {
 	}
 }
 
-// TestCLIDocsReadmeTestFuncCount pins the README's measured tree
-// numbers to the real tree: the test-function count (every
-// standard-signature func TestX(t *testing.T) plus the single
-// non-standard TestMain in cmd/codvian-router/main_testmain_test.go,
-// stated separately), the package total, AND the number of packages
-// that actually carry tests. The with-tests figure is parsed as the
-// full "**N packages with tests** (of **M** packages)" phrase: it
-// used to be unpinned, so 74 could drift to 75 (or anything) without
-// a failure. It walks the whole repo so none of the numbers can rot.
+// TestCLIDocsReadmeTestFuncCount pins the README's test-function count to
+// the real count: every standard-signature func TestX(t *testing.T) plus
+// the single non-standard TestMain (cmd/codvian-router/main_testmain_test.go),
+// stated separately. It walks the whole repo so the number cannot rot.
 func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
 	if err != nil {
@@ -277,34 +272,27 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 		t.Errorf("README.md says %d test functions, but the tree has %d (%d standard func TestX(t *testing.T) + TestMain)", readmeNum, want, want)
 	}
 
-	// Package counts: the with-tests figure AND the total are both
-	// pinned to the live tree.
-	m := cliReadmeTestPackages.FindStringSubmatch(text)
-	if m == nil {
-		t.Fatalf("README.md does not state the package counts as **N packages with tests** (of **M** packages)")
+	// Package count.
+	readmePkgs := readmePackageCount(text)
+	wantPkgs := countPackages(filepath.Join("..", ".."))
+	if readmePkgs != wantPkgs {
+		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
-	readmeWithTests, err := strconv.Atoi(m[1])
-	if err != nil {
-		t.Fatalf("README.md with-tests package count %q is not a number", m[1])
-	}
-	readmeTotal, err := strconv.Atoi(m[2])
-	if err != nil {
-		t.Fatalf("README.md total package count %q is not a number", m[2])
-	}
-	root := filepath.Join("..", "..")
-	wantWithTests := countPackagesWithTests(root)
+
+	// Packages with tests: the "**N packages with tests**" figure is a
+	// separate number from the total above, and it is the one an
+	// operator reads as "how much of the tree is covered by go test".
+	// It is counted the same way — go list over ./... — restricted to
+	// the packages that carry a _test.go file.
+	readmeWithTests := readmePackagesWithTests(text)
+	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
 	if readmeWithTests != wantWithTests {
-		t.Errorf("README.md says %d packages with tests, but the tree has %d packages with tests", readmeWithTests, wantWithTests)
+		t.Errorf("README.md says %d packages with tests, but the tree has %d", readmeWithTests, wantWithTests)
 	}
-	wantTotal := countPackages(root)
-	if readmeTotal != wantTotal {
-		t.Errorf("README.md says %d packages, but the tree has %d packages", readmeTotal, wantTotal)
+	if wantWithTests > wantPkgs {
+		t.Errorf("packages with tests (%d) exceeds the package total (%d)", wantWithTests, wantPkgs)
 	}
 }
-
-// cliReadmeTestPackages matches the README's full package-count
-// phrase, so both the with-tests number and the total are pinned.
-var cliReadmeTestPackages = regexp.MustCompile(`\*\*(\d+) packages with tests\*\* \(of \*\*(\d+)\*\* packages\)`)
 
 // countTestFuncs walks root (the repo root) and returns the number of
 // standard-signature func TestX(t *testing.T) test functions across the
@@ -355,29 +343,62 @@ func countPackages(root string) int {
 	return len(strings.Fields(string(out)))
 }
 
-// countPackagesWithTests returns how many of the tree's packages
-// carry at least one test file (in-package *_test.go or an external
-// _test package). It asks the go tool, so build constraints are
-// honoured exactly as `go test ./...` sees them.
+func readmePackageCount(text string) int {
+	marker := " packages"
+	idx := strings.LastIndex(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	before := text[:idx]
+	start := strings.LastIndex(before, "**")
+	if start < 0 {
+		return -1
+	}
+	end := strings.LastIndex(before[:start], "**")
+	if end < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[end+2:start], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// readmePackagesWithTests reads the leading "**N packages with tests**"
+// figure — a different number from the package total that
+// readmePackageCount pins, so it needs its own reader.
+func readmePackagesWithTests(text string) int {
+	marker := " packages with tests**"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := strings.LastIndex(text[:idx], "**")
+	if start < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests counts the packages `go list ./...` reports
+// that carry a _test.go file (in-package or external test package) —
+// the same go list invocation countPackages uses, so the two numbers
+// are measured the same way and cannot drift apart by toolchain.
 func countPackagesWithTests(root string) int {
-	cmd := exec.Command("go", "list", "-buildvcs=false", "-f", "{{len .TestGoFiles}} {{len .XTestGoFiles}}", "./...")
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f",
+		"{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}", "./...")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
 	out, err := cmd.Output()
 	if err != nil {
 		return -1
 	}
-	withTests := 0
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			continue
-		}
-		if fields[0] != "0" || fields[1] != "0" {
-			withTests++
-		}
-	}
-	return withTests
+	return len(strings.Fields(string(out)))
 }
 
 func isStandardTestFunc(line string) bool {
