@@ -244,13 +244,15 @@ func TestRunnerSubmitAndPoll(t *testing.T) {
 		t.Fatal("Submit returned empty id")
 	}
 
-	// Initially accepted.
+	// Initially non-terminal: Submit creates the job "accepted" and the
+	// execution goroutine flips it to "running" as soon as it is
+	// scheduled, so the first poll may legitimately observe either.
 	job, ok := runner.Poll(jobID, "key-a")
 	if !ok {
 		t.Fatal("Poll missing submitted job")
 	}
-	if job.Status != JobStatusAccepted {
-		t.Fatalf("status = %v, want accepted", job.Status)
+	if job.Status != JobStatusAccepted && job.Status != JobStatusRunning {
+		t.Fatalf("status = %v, want accepted or running", job.Status)
 	}
 
 	// Poll until succeeded (executor is synchronous but runs in a goroutine).
@@ -305,10 +307,12 @@ func TestRunnerExecutionTimeout(t *testing.T) {
 		t.Fatalf("Submit: %v", err)
 	}
 
-	// The job is accepted at submit time...
+	// The job starts non-terminal at submit time ("accepted", flipping
+	// to "running" once the execution goroutine is scheduled — either
+	// may be observed first)...
 	j, ok := runner.Poll(jobID, "key-a")
-	if !ok || j.Status != JobStatusAccepted {
-		t.Fatalf("initial job = %+v ok=%v, want accepted", j, ok)
+	if !ok || (j.Status != JobStatusAccepted && j.Status != JobStatusRunning) {
+		t.Fatalf("initial job = %+v ok=%v, want accepted or running", j, ok)
 	}
 	// ...but never stays accepted: the execution context times out.
 	deadline := time.Now().Add(5 * time.Second)
