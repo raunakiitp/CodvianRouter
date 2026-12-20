@@ -24,8 +24,10 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -558,38 +560,70 @@ func toolWebSearch(s *Server, args map[string]any) (map[string]any, string) {
 	if msg != "" {
 		return nil, "query: " + msg
 	}
+	hits, err := WebSearchResults(context.Background(), query)
+	if err != nil {
+		return nil, err.Error()
+	}
+	results := make([]map[string]any, 0, len(hits))
+	for _, hit := range hits {
+		row := map[string]any{"title": hit.Title, "url": hit.URL}
+		if hit.Snippet != "" {
+			row["snippet"] = hit.Snippet
+		}
+		results = append(results, row)
+	}
+	return toolResult(map[string]any{"query": query, "count": len(results), "results": results}), ""
+}
+
+// WebSearchResult is one web-search hit.
+type WebSearchResult struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Snippet string `json:"snippet,omitempty"`
+}
+
+// WebSearchResults runs the router's web search against the configured
+// search endpoint (WEB_SEARCH_API_BASE, the public HTML endpoint by
+// default) and returns the hits.
+//
+// The router owns this call: a client that asks the gateway for a
+// server-side web search never reaches a search engine itself.
+func WebSearchResults(ctx context.Context, query string) ([]WebSearchResult, error) {
+	if strings.TrimSpace(query) == "" {
+		return nil, errors.New("the web-search query is empty")
+	}
 	form := url.Values{"q": {query}}.Encode()
-	req, rErr := http.NewRequest("POST", g30EnvBase("WEB_SEARCH_API_BASE", "https://html.duckduckgo.com/html/"),
-		strings.NewReader(form))
+	req, rErr := http.NewRequestWithContext(ctx, http.MethodPost,
+		g30EnvBase("WEB_SEARCH_API_BASE", "https://html.duckduckgo.com/html/"), strings.NewReader(form))
 	if rErr != nil {
-		return nil, fmt.Sprintf("building request: %v", rErr)
+		return nil, fmt.Errorf("building request: %v", rErr)
 	}
 	req.Header.Set("User-Agent", "codvian-router-mcp")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := g30HTTPClient(20 * time.Second).Do(req)
 	if err != nil {
-		return nil, err.Error()
+		return nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return nil, fmt.Sprintf("reading response body: %v", err)
+		return nil, fmt.Errorf("reading response body: %v", err)
 	}
 	page := string(raw)
 	links := webResultLinkRe.FindAllStringSubmatch(page, -1)
 	snippets := webResultSnippetRe.FindAllStringSubmatch(page, -1)
-	results := []map[string]any{}
+	results := make([]WebSearchResult, 0, len(links))
 	for i, m := range links {
-		row := map[string]any{
-			"title": strings.TrimSpace(html.UnescapeString(webHTMLTagRe.ReplaceAllString(m[2], ""))),
-			"url":   webDecodeResultURL(m[1]),
+		hit := WebSearchResult{
+			Title: strings.TrimSpace(html.UnescapeString(webHTMLTagRe.ReplaceAllString(m[2], ""))),
+			URL:   webDecodeResultURL(m[1]),
 		}
 		if i < len(snippets) {
-			row["snippet"] = strings.TrimSpace(html.UnescapeString(webHTMLTagRe.ReplaceAllString(snippets[i][1], "")))
+			hit.Snippet = strings.TrimSpace(html.UnescapeString(webHTMLTagRe.ReplaceAllString(snippets[i][1], "")))
 		}
-		results = append(results, row)
+		results = append(results, hit)
 	}
-	return toolResult(map[string]any{"query": query, "count": len(results), "results": results}), ""
+	return results, nil
 }
 
 func toolSocialSearch(s *Server, args map[string]any) (map[string]any, string) {
