@@ -42,6 +42,7 @@ internal/config/gatewaykey.go line 67
 | `AllowedEndpoints` | `[]string` | `allowed_endpoints` | zero value (omitted from the default JSON) | AllowedEndpoints restricts which request paths the key may call (exact paths, or a trai... |
 | `KeyGroups` | `[]string` | `key_groups` | zero value (omitted from the default JSON) | KeyGroups names the key groups this key belongs to (AK-1, GAP-TRACK §14): group IDs, r... |
 | `ForcedModel` | `string` | `forced_model` | zero value (omitted from the default JSON) | ForcedModel pins the key to one model: a request naming any other model is refused with... |
+| `RoutingOverrides` | `map[string]string` | `routing_overrides` | zero value (omitted from the default JSON) | RoutingOverrides stores this key's routing-strategy overrides. The map key is a request... |
 
 ## Used by
 

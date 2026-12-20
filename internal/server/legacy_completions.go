@@ -375,6 +375,10 @@ func (s *Server) handleLegacyCompletions(w http.ResponseWriter, r *http.Request)
 	} else {
 		ctx = newCtx
 	}
+	// Per-key routing overrides (B18): apply the authenticated
+	// key's stored model-to-strategy override to this request only.
+	// After plugins so a model rewrite is honoured.
+	s.applyKeyRoutingOverrides(&req)
 	// Lossless-first compression, as on chat: guardrails saw
 	// the original prompt, budgets price the prompt as sent.
 	// The registry pre-pass (session-dedup, CCR, Codex) runs

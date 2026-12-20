@@ -83,7 +83,7 @@ are real config-file keys and are documented here like any other.
 | --- | --- | --- | --- |
 | [`Config`](types/Config.md) | 41 | config struct | internal/config/config.go:68 |
 | [`A2AConfig`](types/A2AConfig.md) | 3 | config struct | internal/config/config.go:1044 |
-| [`AccessScheduleConfig`](types/AccessScheduleConfig.md) | 5 | config struct | internal/config/gatewaykey.go:191 |
+| [`AccessScheduleConfig`](types/AccessScheduleConfig.md) | 5 | config struct | internal/config/gatewaykey.go:217 |
 | [`AgentGuardConfig`](types/AgentGuardConfig.md) | 4 | config struct | internal/config/config.go:1171 |
 | [`ArenaEloConfig`](types/ArenaEloConfig.md) | 4 | config struct | internal/config/config.go:569 |
 | [`AutoRouterConfig`](types/AutoRouterConfig.md) | 12 | config struct | internal/config/config.go:871 |
@@ -97,7 +97,7 @@ are real config-file keys and are documented here like any other.
 | [`EffortBudgetTable`](types/EffortBudgetTable.md) | 3 | config struct | internal/config/effort_budgets.go:67 |
 | [`ExternalGuardrailConfig`](types/ExternalGuardrailConfig.md) | 5 | config struct | internal/config/config.go:1213 |
 | [`ForcedEffortPolicy`](types/ForcedEffortPolicy.md) | 3 | config struct | internal/config/forced_effort.go:49 |
-| [`GatewayKey`](types/GatewayKey.md) | 27 | config struct | internal/config/gatewaykey.go:67 |
+| [`GatewayKey`](types/GatewayKey.md) | 28 | config struct | internal/config/gatewaykey.go:67 |
 | [`GroupModelRule`](types/GroupModelRule.md) | 3 | config struct | internal/config/keygroups.go:67 |
 | [`GuardrailsConfig`](types/GuardrailsConfig.md) | 13 | config struct | internal/config/config.go:1115 |
 | [`IntentTierConfig`](types/IntentTierConfig.md) | 2 | config struct | internal/config/config.go:943 |
@@ -136,7 +136,7 @@ are real config-file keys and are documented here like any other.
 | [`PoolConfig`](types/PoolConfig.md) | 5 | provider type | internal/provider/pool.go:87 |
 | [`ProviderConfig`](types/ProviderConfig.md) | 17 | provider type | internal/provider/provider.go:327 |
 | [`ProviderKey`](types/ProviderKey.md) | 5 | provider type | internal/provider/keys.go:61 |
-| [`Node`](types/Node.md) | 4 | strategytree type | internal/strategytree/tree.go:70 |
+| [`Node`](types/Node.md) | 4 | strategytree type | internal/strategytree/tree.go:71 |
 
 ## Validation rules
 

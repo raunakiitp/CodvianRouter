@@ -13,7 +13,7 @@ AccessScheduleConfig is one key's allowed-hours window (the sector baseline Acce
 
 ## Defined in
 
-internal/config/gatewaykey.go line 191
+internal/config/gatewaykey.go line 217
 
 ## Fields
 

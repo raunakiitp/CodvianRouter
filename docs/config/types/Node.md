@@ -13,7 +13,7 @@ Node is one node of a strategy tree.  Strategy names the strategy this node pick
 
 ## Defined in
 
-internal/strategytree/tree.go line 70
+internal/strategytree/tree.go line 71
 
 ## Fields
 
