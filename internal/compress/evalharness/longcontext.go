@@ -70,7 +70,10 @@ func LongContextCorpus() []Case {
 func longContextDocument() string {
 	const paraCount = 90
 	paras := make([]string, 0, paraCount)
-	for i := 0; i < paraCount; i++ {
+	// Range-over-int on purpose: there is no increment statement and
+	// no loop condition, so the loop is bounded by construction and
+	// cannot run away appending paragraphs.
+	for i := range paraCount {
 		paras = append(paras, fmt.Sprintf(
 			"Section %d. The routing ledger records attempt %d for provider pool %d; "+
 				"the quota schedule window %d resets at midnight UTC, and the fallback chain "+

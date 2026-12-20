@@ -279,21 +279,18 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
 	}
 
-	// Packages with tests: pin the README's separate "N packages with
-	// tests" figure to the real count. The total package count (76) and
-	// this figure (75) can drift independently, so checking only the
-	// total would let a stale with-tests number ship.
-	readmeWithTests := readmeWithTestsPackageCount(text)
-	if readmeWithTests < 0 {
-		t.Fatalf("README.md does not state the package-with-tests count as **N packages with tests**")
-	}
+	// Packages with tests: the "**N packages with tests**" figure is a
+	// separate number from the total above, and it is the one an
+	// operator reads as "how much of the tree is covered by go test".
+	// It is counted the same way — go list over ./... — restricted to
+	// the packages that carry a _test.go file.
+	readmeWithTests := readmePackagesWithTests(text)
 	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
-	if wantWithTests < 0 {
-		t.Fatalf("go list failed while counting packages with tests")
-	}
 	if readmeWithTests != wantWithTests {
-		t.Errorf("README.md says %d packages with tests, but %d packages have test files",
-			readmeWithTests, wantWithTests)
+		t.Errorf("README.md says %d packages with tests, but the tree has %d", readmeWithTests, wantWithTests)
+	}
+	if wantWithTests > wantPkgs {
+		t.Errorf("packages with tests (%d) exceeds the package total (%d)", wantWithTests, wantPkgs)
 	}
 }
 
@@ -346,44 +343,6 @@ func countPackages(root string) int {
 	return len(strings.Fields(string(out)))
 }
 
-// readmeWithTestsRe captures the README's "N packages with tests" figure.
-var readmeWithTestsRe = regexp.MustCompile(`\*\*(\d[\d,]*) packages with tests\*\*`)
-
-// readmeWithTestsPackageCount parses that figure; -1 means the README does
-// not state it in the pinned form.
-func readmeWithTestsPackageCount(text string) int {
-	m := readmeWithTestsRe.FindStringSubmatch(text)
-	if m == nil {
-		return -1
-	}
-	n, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
-	if err != nil {
-		return -1
-	}
-	return n
-}
-
-// countPackagesWithTests counts packages (from `go list ./...`) that carry
-// at least one test file, including external test packages. It returns -1
-// when the package list cannot be computed.
-func countPackagesWithTests(root string) int {
-	cmd := exec.Command("go", "list", "-buildvcs=false",
-		"-f", `{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}`, "./...")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
-	out, err := cmd.Output()
-	if err != nil {
-		return -1
-	}
-	n := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.TrimSpace(line) != "" {
-			n++
-		}
-	}
-	return n
-}
-
 func readmePackageCount(text string) int {
 	marker := " packages"
 	idx := strings.LastIndex(text, marker)
@@ -404,6 +363,42 @@ func readmePackageCount(text string) int {
 		return -1
 	}
 	return n
+}
+
+// readmePackagesWithTests reads the leading "**N packages with tests**"
+// figure — a different number from the package total that
+// readmePackageCount pins, so it needs its own reader.
+func readmePackagesWithTests(text string) int {
+	marker := " packages with tests**"
+	idx := strings.Index(text, marker)
+	if idx < 0 {
+		return -1
+	}
+	start := strings.LastIndex(text[:idx], "**")
+	if start < 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(text[start+2:idx], ",", ""))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// countPackagesWithTests counts the packages `go list ./...` reports
+// that carry a _test.go file (in-package or external test package) —
+// the same go list invocation countPackages uses, so the two numbers
+// are measured the same way and cannot drift apart by toolchain.
+func countPackagesWithTests(root string) int {
+	cmd := exec.Command("go", "list", "-buildvcs=false", "-f",
+		"{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.Output()
+	if err != nil {
+		return -1
+	}
+	return len(strings.Fields(string(out)))
 }
 
 func isStandardTestFunc(line string) bool {
