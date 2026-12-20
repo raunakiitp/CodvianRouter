@@ -21,6 +21,8 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -253,5 +255,43 @@ func TestOperatorSessions(t *testing.T) {
 		"/dashboard/operator-sessions/no-such-jti/revoke", "{}", adminKey, "")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("revoke unknown jti status = %d, want 404 (body %q)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestOperatorSessionRevokeSaveFailureReturns500 is the call-site
+// guard test: when the state file cannot be written, the revoke
+// handler must surface the error (500) instead of reporting the
+// session as revoked. If the error check at the call site is removed,
+// this test fails because the handler returns 200 while the session
+// stays live.
+func TestOperatorSessionRevokeSaveFailureReturns500(t *testing.T) {
+	srv, adminKey, _ := newOperatorSessionsServer(t)
+
+	// Log in bob through the real flow, then make the state file
+	// read-only to force a save failure on revoke.
+	cb := opSessionsLogin(t, srv, "bob", "bob-password-12345678")
+	jtiBob := dashVerifyToken(t, srv, cb.Value).ID
+
+	// Make the .tmp path a directory to force a save failure.
+	// saveJWTStateLocked opens tmp with O_WRONLY|O_CREATE|O_TRUNC,
+	// which fails on both POSIX (EISDIR) and Windows when tmp is a directory.
+	dir := srv.cfg.DataDir
+	statePath := filepath.Join(dir, dashJWTStateFile)
+	tmpPath := statePath + ".tmp"
+	if err := os.Mkdir(tmpPath, 0700); err != nil {
+		t.Fatalf("mkdir tmp path: %v", err)
+	}
+	defer os.Remove(tmpPath)
+
+	// Revoke must surface the save failure: 500, not 200.
+	rec := dashReq(t, srv, http.MethodPost,
+		"/dashboard/operator-sessions/"+jtiBob+"/revoke", "{}", adminKey, "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("revoke with save failure status = %d, want 500 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// The session must still be live: the revoke did not persist.
+	if rec := feedWithCookie(t, srv, cb); rec.Code != http.StatusOK {
+		t.Fatalf("feed with session after failed revoke status = %d, want 200 (session stayed live)", rec.Code)
 	}
 }
