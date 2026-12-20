@@ -30,9 +30,8 @@ import (
 // the first call answers with the session-limit response (naming a
 // reset that has already passed), every later call succeeds.
 type bankedResetStackClient struct {
-	calls    atomic.Int32
-	resetAt  time.Time
-	sessions bool
+	calls   atomic.Int32
+	resetAt time.Time
 }
 
 func (c *bankedResetStackClient) Chat(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {

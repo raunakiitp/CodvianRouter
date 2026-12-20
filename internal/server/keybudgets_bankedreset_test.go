@@ -74,7 +74,6 @@ func (c *bankedAtCapUpstream) TestKey(ctx context.Context) error                
 // gate enforces the same ledger.
 type bankedAtCapStack struct {
 	srv   *Server
-	eng   *router.Engine
 	led   *ledger.Ledger
 	gwKey string
 	raw   string
@@ -138,7 +137,6 @@ func newBankedAtCapStack(t *testing.T, bank bool) *bankedAtCapStack {
 	s := &bankedAtCapStack{
 		srv: newTestServer(t, eng, WithConfig(cfg), WithLedger(led), WithPriceBook(book),
 			WithLedgerPrices(prices), WithTimeout(10*time.Second)),
-		eng:   eng,
 		led:   led,
 		gwKey: gwKey,
 		raw:   raw,
