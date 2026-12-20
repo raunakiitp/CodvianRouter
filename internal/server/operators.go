@@ -433,8 +433,10 @@ func (s *Server) handleOperatorDisabled(w http.ResponseWriter, r *http.Request, 
 				// The disabled flag is already durable and the
 				// disabled check refuses the operator's requests,
 				// but the revocation could not be persisted:
-				// record it in the audit log and answer 500
-				// instead of reporting a clean disable while the
+				// record the failed revocation in the audit log
+				// (so it stays visible instead of disappearing
+				// with the 500 response) and answer 500 instead
+				// of reporting a clean disable while the
 				// unpersisted revocation may not survive a
 				// restart (mirrors the password-reset surfacing).
 				s.auditOperator(r, "operator.disable.revoke_failed", name, "session revocation could not be persisted")
