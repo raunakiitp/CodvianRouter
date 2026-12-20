@@ -108,11 +108,15 @@ func TestBreakerProberClearsStaleProbeOnSchedule(t *testing.T) {
 	}
 	eng := NewEngine(map[string]provider.Client{"a": okClient("aye")}, nil, cfg)
 	// The default prober runs every ten seconds; the schedule test
-	// shortens it so the scan is observable in milliseconds.
+	// shortens it so the scan is observable in milliseconds. The
+	// shortened prober is started only AFTER the probe slot is
+	// claimed and observed held: with the prober already ticking,
+	// its next scan can clear the slot between breakerAllow
+	// returning and the held check below, so the assertion races
+	// the tick phase and fails intermittently under -race on
+	// loaded runners.
 	eng.Stop()
 	eng.proberInterval = 10 * time.Millisecond
-	eng.proberStop = eng.startBreakerProber()
-	defer eng.Stop()
 
 	for i := 0; i < 8; i++ {
 		eng.breakerFailure("a", "boom")
@@ -122,16 +126,18 @@ func TestBreakerProberClearsStaleProbeOnSchedule(t *testing.T) {
 	if !eng.breakerAllow("a") {
 		t.Fatal("breakerAllow after the window elapsed = false, want true (the probe slot is claimable)")
 	}
-	// The slot is now held: the lazy path would keep it held until a
-	// read refreshes it.
+	// The slot is now held: no prober is running yet, and the lazy
+	// path would keep it held until a read refreshes it.
 	eng.mu.Lock()
 	held := eng.breakers["a"].probeInFlight
 	eng.mu.Unlock()
 	if !held {
 		t.Fatal("the probe slot was not held after breakerAllow claimed it")
 	}
-	// Now wait for the prober's scan. NO read of the breaker happens
-	// from here on.
+	// Start the background prober and wait for its scan. NO read of
+	// the breaker happens from here on.
+	eng.proberStop = eng.startBreakerProber()
+	defer eng.Stop()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		eng.mu.Lock()
