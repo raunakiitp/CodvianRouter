@@ -422,6 +422,7 @@ func TestContractNoSilentFallback(t *testing.T) {
 	// silently fall back to mid or pricey.
 	clients, fakes := contractClients(t, map[string]error{"cheap": &provider.RateLimitError{}})
 	e := NewEngine(clients, nil, Config{})
+	_, _ = installFakeClock(t, e)
 	_, _, err := e.ChatWithChain(context.Background(), contractChain(), contractReq(&provider.RequestRouting{
 		Only: []string{"cheap"},
 	}))
