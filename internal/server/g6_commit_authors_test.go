@@ -29,6 +29,11 @@ func TestCheckCommitAuthorsSeededBadAuthor(t *testing.T) {
 	for _, ident := range []string{
 		`[ "${1:-}" = "raunakiitp" ] && [ "${2:-}" = "raunakiitp@users.noreply.github.com" ] && return 0`,
 		`[ "${1:-}" = "Raunak yadav" ] && [ "${2:-}" = "yadavraunak2004@gmail.com" ] && return 0`,
+		// The owner's canonical GitHub noreply identity (user id
+		// 226301300 = raunakiitp): git mode must accept the same
+		// owner the --pr login check accepts, or API-authored
+		// owner commits fail the push-CI authorship step.
+		`[ "${1:-}" = "Raunak yadav" ] && [ "${2:-}" = "226301300+raunakiitp@users.noreply.github.com" ] && return 0`,
 	} {
 		if !strings.Contains(text, ident) {
 			t.Errorf("script missing acceptance for identity: %s", ident)
