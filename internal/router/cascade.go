@@ -331,7 +331,7 @@ func applyCascadeOrder(chain []Attempt, tierFn func(Attempt) (autorouter.Cascade
 // per autovariants.go, so it is disallowed off chat like every
 // other non-listed combo strategy).
 var comboStrategyNames = func() map[string]bool {
-	names := make(map[string]bool, len(autorouter.AllComboStrategies)+2)
+	names := make(map[string]bool)
 	for _, s := range autorouter.AllComboStrategies {
 		names[s] = true
 	}

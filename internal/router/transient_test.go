@@ -31,6 +31,7 @@ func TestTransientRetryRecovers(t *testing.T) {
 	a := flaky502Client(2, "a-ok")
 	b := okClient("bee")
 	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, Config{HedgeDelay: -1})
+	_, _ = installFakeClock(t, eng)
 	resp, trace, err := eng.ChatWithChain(ctx, chainFor("a", "b"), coolReq("m"))
 	if err != nil || resp.Content != "a-ok" {
 		t.Fatalf("transient recovery = %v, %v, want a-ok + nil", resp, err)
@@ -54,6 +55,7 @@ func TestTransientRetryMaxThree(t *testing.T) {
 	a := errClient(&provider.UpstreamError{StatusCode: 503, Retryable: true, Body: "unavailable"})
 	b := okClient("bee")
 	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, Config{HedgeDelay: -1})
+	_, _ = installFakeClock(t, eng)
 	resp, _, err := eng.ChatWithChain(ctx, chainFor("a", "b"), coolReq("m"))
 	if err != nil || resp.Content != "bee" {
 		t.Fatalf("max-three failover = %v, %v, want bee + nil", resp, err)
@@ -147,6 +149,7 @@ func TestTransientRetryStream(t *testing.T) {
 	}}
 	b := okClient("bee")
 	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, Config{HedgeDelay: -1})
+	_, _ = installFakeClock(t, eng)
 	ch, err := eng.ChatStreamWithChain(ctx, chainFor("a", "b"), coolReq("m"))
 	if err != nil {
 		t.Fatalf("stream start: %v", err)

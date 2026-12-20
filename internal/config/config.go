@@ -2138,8 +2138,11 @@ func (c *Config) Validate() error {
 	// ranking as balanced at request time. A nil Routing block
 	// means defaults and is always valid.
 	if rc := c.Routing; rc != nil {
-		if rc.GlobalStrategy != "" && !isStrategyName(rc.GlobalStrategy) {
-			return fmt.Errorf("config: routing.global_strategy %q is not a known strategy (priority, balanced, cheapest, fastest, most-reliable, least-latency, weighted, custom-weights, code, round-robin, random, strict-random, fill-first, least-used, p2c, quota-weighted, headroom, expiry-first, reset-aware, reset-window, lkgp, context-optimized, cache-optimized, context-relay, cost-optimized, ship-fast, cost-saver, quality-first, offline-friendly, reliability-first, chaos-mode, cascade, zero-spend)", rc.GlobalStrategy)
+		if rc.GlobalStrategy != "" && !isChatRouteStrategy(rc.GlobalStrategy) {
+			if nonChatRouteStrategies[strings.ToLower(strings.TrimSpace(rc.GlobalStrategy))] {
+				return fmt.Errorf("config: routing.global_strategy %q is an internal-only strategy, not a chat-route strategy: the router would ignore it and fall back to priority order (accepted values: %s)", rc.GlobalStrategy, strategyNamesForError())
+			}
+			return fmt.Errorf("config: routing.global_strategy %q is not a known strategy (accepted values: %s)", rc.GlobalStrategy, strategyNamesForError())
 		}
 		// Cooldown modes: "" (default = hard), "hard" or
 		// "soft-demote". The engine itself resolves unknown
@@ -2586,8 +2589,11 @@ func (c *Config) Validate() error {
 			if model == "" {
 				return errors.New("config: routing.chain_strategies has an empty model key")
 			}
-			if !isStrategyName(s) {
-				return fmt.Errorf("config: routing.chain_strategies[%q] = %q is not a known strategy (priority, balanced, cheapest, fastest, most-reliable, least-latency, weighted, custom-weights, code, round-robin, random, strict-random, fill-first, least-used, p2c, quota-weighted, headroom, expiry-first, reset-aware, reset-window, lkgp, context-optimized, cache-optimized, context-relay, cost-optimized, ship-fast, cost-saver, quality-first, offline-friendly, reliability-first, chaos-mode, cascade, fusion, zero-spend)", model, s)
+			if !isChatRouteStrategy(s) {
+				if nonChatRouteStrategies[strings.ToLower(strings.TrimSpace(s))] {
+					return fmt.Errorf("config: routing.chain_strategies[%q] = %q is an internal-only strategy, not a chat-route strategy: the router would ignore it and fall back to priority order (accepted values: %s)", model, s, strategyNamesForError())
+				}
+				return fmt.Errorf("config: routing.chain_strategies[%q] = %q is not a known strategy (accepted values: %s)", model, s, strategyNamesForError())
 			}
 		}
 		// Nestable strategy trees (CHECKLIST 177): each tree is
@@ -2936,6 +2942,9 @@ func (c *Config) Validate() error {
 		}
 		if k.MaxSessions < 0 {
 			return fmt.Errorf("config: gateway key %q max_sessions must not be negative (got %d)", k.ID, k.MaxSessions)
+		}
+		if err := ValidateRoutingOverrides(k.RoutingOverrides); err != nil {
+			return fmt.Errorf("config: gateway key %q: %w", k.ID, err)
 		}
 		// M5.10 access schedule: from/until are HH:MM (required
 		// when enabled), days are weekdays 0-6, tz must load.
@@ -3351,20 +3360,75 @@ func (c *Config) Validate() error {
 // (canonical name or alias, case-insensitive). It is a local
 // allowlist mirroring internal/strategy — config must not import
 // the strategy package (that would pull the router into config).
+//
+// This is the strategytree vocabulary: every name a tree node may
+// carry. It is NOT by itself the set of names the operator may put
+// in routing.global_strategy or routing.chain_strategies — those
+// two fields are handed verbatim to internal/strategy.Parse on the
+// request path, so they must also pass isChatRouteStrategy.
 func isStrategyName(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "priority", "balanced", "cheapest", "cheap", "fastest", "fast",
 		"most-reliable", "reliable", "least-latency", "latency", "weighted", "custom-weights", "custom", "code",
 		"round-robin", "random", "strict-random", "fill-first", "least-used", "p2c",
-		"quota-weighted", "headroom", "expiry-first", "reset-aware", "reset-window",
+		"quota-weighted", "quota-share", "headroom", "expiry-first", "reset-aware", "reset-window",
 		"lkgp", "context-optimized", "cache-optimized", "context-relay",
 		"cost-optimized", "eco", "ship-fast", "cost-saver", "quality-first",
 		"offline-friendly", "reliability-first", "chaos-mode", "cascade", "fusion",
-		"zero-spend", "zerospend":
+		"zero-spend", "zerospend",
+		"auto", "budget", "budget-aware", "jev", "latency-aware", "nadir", "pipeline", "sla", "sla-aware":
 		return true
 	default:
 		return false
 	}
+}
+
+// nonChatRouteStrategies are the vocabulary names that are NOT
+// chat-route strategies: internal-only selectors that never reach
+// internal/strategy.Parse. "quota-share" is the engine's own DRR
+// pool ordering (internal/router/cascade.go quotaShareStrategy,
+// strategy.SelectQuotaShare) — the engine intercepts it before the
+// StrategyHook when it mints a "qtSd/<group>" pool, and
+// internal/autorouter/autovariants.go documents it as "never a
+// chat-route strategy". Naming it in routing.global_strategy or
+// routing.chain_strategies would therefore validate here and then
+// be silently ignored by the router (strategy.Parse refuses it and
+// the engine falls back to priority order) — exactly the false
+// acceptance this list prevents.
+var nonChatRouteStrategies = map[string]bool{
+	"quota-share": true,
+}
+
+// isChatRouteStrategy reports whether s may be named in the two
+// config fields that feed internal/strategy.Parse on the request
+// path: routing.global_strategy and routing.chain_strategies.
+// A name accepted here is guaranteed to be one Parse accepts, so
+// config can never accept a strategy the router will silently
+// ignore. Pinned by TestB18ConfigGlobalStrategyParsedByRouter.
+func isChatRouteStrategy(s string) bool {
+	norm := strings.ToLower(strings.TrimSpace(s))
+	return isStrategyName(norm) && !nonChatRouteStrategies[norm]
+}
+
+// strategyNamesForError renders the accepted routing strategy names
+// for a validation error: the chat-route subset of isStrategyName,
+// sorted, with quota-share called out as internal-only so an
+// operator who tries it learns why it is refused.
+func strategyNamesForError() string {
+	names := []string{
+		"priority", "balanced", "cheapest", "cheap", "fastest", "fast",
+		"most-reliable", "reliable", "least-latency", "latency", "latency-aware", "weighted",
+		"custom-weights", "custom", "code",
+		"round-robin", "random", "strict-random", "fill-first", "least-used", "p2c",
+		"quota-weighted", "headroom", "expiry-first", "reset-aware", "reset-window",
+		"lkgp", "context-optimized", "cache-optimized", "context-relay",
+		"cost-optimized", "eco", "ship-fast", "cost-saver", "quality-first",
+		"offline-friendly", "reliability-first", "chaos-mode", "cascade", "fusion",
+		"zero-spend", "zerospend",
+		"auto", "budget", "budget-aware", "jev", "nadir", "pipeline", "sla", "sla-aware",
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }
 
 // isAccountFallbackStrategy reports whether s names a known
@@ -3945,6 +4009,12 @@ func (c *Config) Clone() *Config {
 			}
 			if k.Guardrails != nil {
 				k.Guardrails = append([]string(nil), k.Guardrails...)
+			}
+			if k.RoutingOverrides != nil {
+				k.RoutingOverrides = make(map[string]string, len(k.RoutingOverrides))
+				for model, strategy := range k.RoutingOverrides {
+					k.RoutingOverrides[model] = strategy
+				}
 			}
 			// Deep-copy the expiry pointer (CHECKLIST 195):
 			// a clone that shared it would let a watcher move

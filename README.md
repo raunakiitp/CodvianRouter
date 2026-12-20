@@ -957,7 +957,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **76 packages with tests** (of **79** packages), **6,413 test functions** (6413 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **76 packages with tests** (of **79** packages), **6,534 test functions** (6534 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - The figure is re-measured by `TestReadmeFigurePin` (`internal/growth`);
   changing the tree without re-pinning the number (or the reverse) fails CI.
