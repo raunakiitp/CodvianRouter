@@ -68,16 +68,16 @@
       "floor_percent": 96.3
     },
     "./internal/prebudget": {
-      "mutants": 106,
-      "killed": 43,
-      "lived": 49,
-      "timed_out": 3,
-      "not_covered": 10,
-      "not_viable": 1,
-      "killed_rate_percent": 46.74,
+      "mutants": 97,
+      "killed": 72,
+      "lived": 11,
+      "timed_out": 7,
+      "not_covered": 5,
+      "not_viable": 2,
+      "killed_rate_percent": 86.75,
       "files": {
         "prebudget.go": {
-          "mutants": 106,
+          "mutants": 97,
           "total_seconds": 122.4
         }
       },
@@ -125,12 +125,12 @@
     },
     "./internal/degrade": {
       "mutants": 227,
-      "killed": 159,
-      "lived": 38,
+      "killed": 175,
+      "lived": 25,
       "timed_out": 0,
-      "not_covered": 25,
+      "not_covered": 22,
       "not_viable": 5,
-      "killed_rate_percent": 80.71,
+      "killed_rate_percent": 87.5,
       "files": {
         "degrade.go": {
           "mutants": 208,
