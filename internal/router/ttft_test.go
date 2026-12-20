@@ -12,16 +12,21 @@ import (
 
 // slowFirstByteStream streams after d — its TTFT is ~d. Its Chat
 // path serves the same content immediately (chat has no TTFT).
-func slowFirstByteStream(d time.Duration, content string) *fakeClient {
+//
+// The delay is taken on the engine's clock seam (see clock.go): the
+// same fake clock the engine measures the TTFT on, so the sample is
+// exactly d and the test costs no wall time.
+func slowFirstByteStream(clk *fakeClock, d time.Duration, content string) *fakeClient {
 	return &fakeClient{
 		chatFn: func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
 			return &provider.ChatResponse{Content: content}, nil
 		},
 		streamFn: func(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
+			timer := clk.newTimer(d)
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-time.After(d):
+			case <-timer.C():
 			}
 			if onDelta != nil {
 				if err := onDelta(content); err != nil {
@@ -58,17 +63,28 @@ func seedTTFT(t *testing.T, eng *Engine, chain []Attempt, n int) {
 	}
 }
 
+// ttftEngine builds an engine on a fake clock with a slow provider "a"
+// whose first byte lands after d, and a fast sibling "b".
+func ttftEngine(t *testing.T, d time.Duration, cfg Config) (*Engine, *fakeClock, *fakeClient, *fakeClient) {
+	t.Helper()
+	clk, _, seam := newFakeClockSeam()
+	driveFakeClock(t, clk)
+	a := slowFirstByteStream(clk, d, "slow")
+	b := okClient("bee")
+	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, cfg)
+	eng.clock = seam
+	return eng, clk, a, b
+}
+
 // TestPredictiveTTFTSkipsSlowTarget: 5 streams at ~300 ms TTFT from
 // A, threshold 100 ms — the next chat request skips A and serves
 // from B without dialling A at all.
 func TestPredictiveTTFTSkipsSlowTarget(t *testing.T) {
 	ctx := context.Background()
-	a := slowFirstByteStream(300*time.Millisecond, "slow")
-	b := okClient("bee")
-	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, Config{HedgeDelay: -1, PredictiveTtftMs: 100})
+	eng, _, a, b := ttftEngine(t, 300*time.Millisecond, Config{HedgeDelay: -1, PredictiveTtftMs: 100})
 	seedTTFT(t, eng, chainFor("a"), 5)
-	if avg, n := eng.PredictiveTTFT("a"); n != 5 || avg < 250 || avg > 450 {
-		t.Fatalf("PredictiveTTFT(a) = %.1f ms / %d samples, want ~300 ms / 5", avg, n)
+	if avg, n := eng.PredictiveTTFT("a"); n != 5 || avg != 300 {
+		t.Fatalf("PredictiveTTFT(a) = %.1f ms / %d samples, want exactly 300 ms / 5", avg, n)
 	}
 	resp, trace, err := eng.ChatWithChain(ctx, chainFor("a", "b"), coolReq("m"))
 	if err != nil || resp.Content != "bee" {
@@ -95,15 +111,13 @@ func TestPredictiveTTFTSkipsSlowTarget(t *testing.T) {
 // to trust the prediction — A still serves.
 func TestPredictiveTTFTNeedsFiveSamples(t *testing.T) {
 	ctx := context.Background()
-	a := slowFirstByteStream(300*time.Millisecond, "slow")
-	b := okClient("bee")
-	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, Config{HedgeDelay: -1, PredictiveTtftMs: 100})
+	eng, _, _, _ := ttftEngine(t, 300*time.Millisecond, Config{HedgeDelay: -1, PredictiveTtftMs: 100})
 	seedTTFT(t, eng, chainFor("a"), 4)
 	resp, _, err := eng.ChatWithChain(ctx, chainFor("a", "b"), coolReq("m"))
 	if err != nil || resp.Content != "slow" {
 		t.Fatalf("chat = %v, %v, want slow + nil (4 samples: prediction not trusted yet)", resp, err)
 	}
-	if got := a.chatCalls(); got != 1 {
+	if got := engLastClientCalls(t, eng, "a"); got != 1 {
 		t.Fatalf("provider A chat-called %d times, want 1", got)
 	}
 }
@@ -112,8 +126,11 @@ func TestPredictiveTTFTNeedsFiveSamples(t *testing.T) {
 // alternative still serves — slow beats failing.
 func TestPredictiveTTFTLoneSlowProviderServes(t *testing.T) {
 	ctx := context.Background()
-	a := slowFirstByteStream(300*time.Millisecond, "slow")
+	clk, _, seam := newFakeClockSeam()
+	driveFakeClock(t, clk)
+	a := slowFirstByteStream(clk, 300*time.Millisecond, "slow")
 	eng := NewEngine(map[string]provider.Client{"a": a}, nil, Config{HedgeDelay: -1, PredictiveTtftMs: 100})
+	eng.clock = seam
 	seedTTFT(t, eng, chainFor("a"), 5)
 	resp, _, err := eng.ChatWithChain(ctx, chainFor("a"), coolReq("m"))
 	if err != nil || resp.Content != "slow" {
@@ -126,22 +143,22 @@ func TestPredictiveTTFTLoneSlowProviderServes(t *testing.T) {
 // the 20-sample mean to ~75 ms, below the 100 ms threshold.
 func TestPredictiveTTFTRecovery(t *testing.T) {
 	ctx := context.Background()
-	a := slowFirstByteStream(300*time.Millisecond, "slow")
-	b := okClient("bee")
-	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, Config{HedgeDelay: -1, PredictiveTtftMs: 100})
+	eng, _, a, _ := ttftEngine(t, 300*time.Millisecond, Config{HedgeDelay: -1, PredictiveTtftMs: 100})
 	seedTTFT(t, eng, chainFor("a"), 5)
 	// Fast streams: swap in a fast streamer for the same provider.
-	a.streamFn = func(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
+	// The swap goes through the fake client's lock, so the write
+	// cannot race the provider goroutine's read of the handler.
+	a.setStreamFn(func(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
 		if onDelta != nil {
 			if err := onDelta("fast"); err != nil {
 				return nil, err
 			}
 		}
 		return &provider.ChatResponse{Content: "fast"}, nil
-	}
+	})
 	seedTTFT(t, eng, chainFor("a"), 15)
-	if avg, n := eng.PredictiveTTFT("a"); n != 20 || avg > 100 {
-		t.Fatalf("PredictiveTTFT(a) after recovery = %.1f ms / %d samples, want <100 ms / 20", avg, n)
+	if avg, n := eng.PredictiveTTFT("a"); n != 20 || avg != 75 {
+		t.Fatalf("PredictiveTTFT(a) after recovery = %.1f ms / %d samples, want exactly 75 ms / 20", avg, n)
 	}
 	resp, _, err := eng.ChatWithChain(ctx, chainFor("a", "b"), coolReq("m"))
 	if err != nil || resp.Content != "slow" {
@@ -153,9 +170,7 @@ func TestPredictiveTTFTRecovery(t *testing.T) {
 // provider is never skipped, however many slow samples exist.
 func TestPredictiveTTFTOffByDefault(t *testing.T) {
 	ctx := context.Background()
-	a := slowFirstByteStream(300*time.Millisecond, "slow")
-	b := okClient("bee")
-	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, Config{HedgeDelay: -1})
+	eng, _, _, _ := ttftEngine(t, 300*time.Millisecond, Config{HedgeDelay: -1})
 	seedTTFT(t, eng, chainFor("a"), 5)
 	resp, _, err := eng.ChatWithChain(ctx, chainFor("a", "b"), coolReq("m"))
 	if err != nil || resp.Content != "slow" {

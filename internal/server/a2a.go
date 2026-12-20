@@ -700,6 +700,10 @@ func (s *Server) a2aAdmit(ctx context.Context, r *http.Request, keyID string, ms
 		return fail(rec, "plugin", "")
 	}
 	runCtx = pluginCtx
+	// Per-key routing overrides (B18): apply the authenticated
+	// key's stored model-to-strategy override to this request only.
+	// After plugins so a model rewrite is honoured.
+	s.applyKeyRoutingOverrides(chatReq)
 	collect(rec)
 	// Lossless-first compression, after guardrails (which saw
 	// the original prompt) and before every budget gate, so
