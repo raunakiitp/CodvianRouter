@@ -62,6 +62,13 @@ func TestFailoverChaosMatrix(t *testing.T) {
 			"rate-limited": rateLimitedClient,
 			"fallback":     fallbackClient,
 		}, nil, Config{HedgeDelay: -1})
+		// The 429 path backs off on the engine's clock seam (see
+		// clock.go): the matrix runs 50 requests, and a real
+		// backoff wait per request is suite time that can drift
+		// towards the mutation gate's timeout. The property under
+		// test is that the router waits for NOTHING before failing
+		// over, which the recorded waits state exactly.
+		_, waits := installFakeClock(t, eng)
 
 		const n = 50
 		var switchTimes []time.Duration
@@ -86,17 +93,26 @@ func TestFailoverChaosMatrix(t *testing.T) {
 		if p50 > 10*time.Millisecond {
 			t.Fatalf("failover switch time %v exceeds 10ms threshold", p50)
 		}
+		// The router waited for nothing: a 429 without a hint is
+		// absorbed by failing over, never by parking the request.
+		if got := waits.total(); got != 0 {
+			t.Fatalf("engine waited %v before failing over, want 0 (a 429 must not park the request)", got)
+		}
 	})
 
 	// 3. Provider goes slow (hangs past hedge delay)
 	t.Run("ProviderGoesSlowHedge", func(t *testing.T) {
+		// The slow provider and the hedge timer share the engine's
+		// clock seam (see clock.go): the matrix runs 10 requests and
+		// a real 150 ms hedge per request is suite time that can
+		// drift towards the mutation gate's timeout. The slow
+		// provider never answers on its own here — the hedge always
+		// wins — so it simply waits for the cancellation.
+		clk, waits, seam := newFakeClockSeam()
+		driveFakeClock(t, clk)
 		slowClient := &fakeClient{chatFn: func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
-			select {
-			case <-time.After(500 * time.Millisecond):
-				return &provider.ChatResponse{Content: "slow-response"}, nil
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
+			<-ctx.Done()
+			return nil, ctx.Err()
 		}}
 		fastFallback := okClient("fast-hedge-winner")
 
@@ -105,13 +121,14 @@ func TestFailoverChaosMatrix(t *testing.T) {
 			"slow": slowClient,
 			"fast": fastFallback,
 		}, nil, Config{HedgeDelay: 150 * time.Millisecond})
+		eng.clock = seam
 
 		const n = 10
 		var switchTimes []time.Duration
 		for i := 0; i < n; i++ {
-			start := time.Now()
+			start := clk.now()
 			resp, _, err := eng.ChatWithChain(ctx, chainFor("slow", "fast"), coolReq("m"))
-			elapsed := time.Since(start)
+			elapsed := clk.now().Sub(start)
 			if err != nil {
 				t.Fatalf("run %d: error: %v", i, err)
 			}
@@ -121,9 +138,19 @@ func TestFailoverChaosMatrix(t *testing.T) {
 			switchTimes = append(switchTimes, elapsed)
 		}
 		p50 := medianDuration(switchTimes)
-		t.Logf("ProviderGoesSlowHedge: n=%d hedged p50=%v (expected ~150-180ms, far below 500ms)", n, p50)
+		t.Logf("ProviderGoesSlowHedge: n=%d hedged p50=%v (expected the 150ms hedge delay, far below the slow provider's 500ms)", n, p50)
 		if p50 > 300*time.Millisecond {
 			t.Fatalf("hedging failed to prevent slow provider latency: p50 = %v", p50)
+		}
+		// Every request hedged exactly once, at the configured delay.
+		got := waits.all()
+		if len(got) != n {
+			t.Fatalf("engine waits = %d, want one hedge timer per request (%d)", len(got), n)
+		}
+		for i, d := range got {
+			if d != 150*time.Millisecond {
+				t.Fatalf("engine wait %d = %v, want the 150ms hedge delay", i, d)
+			}
 		}
 	})
 
