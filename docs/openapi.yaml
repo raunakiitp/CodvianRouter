@@ -23078,6 +23078,73 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /v1/antigravity/chat/completions:streamGenerateContent:
+    post:
+      summary: Antigravity client intake stream — Antigravity-format streaming requests translated to canonical OpenAI at the server edge and streamed back as Antigravity SSE. Gateway-key auth required.
+      tags:
+        - MANAGEMENT
+      requestBody:
+        required: false
+        description: JSON request body; the route summary and docs/API_REFERENCE.md carry the shape.
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing or invalid gateway key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Gateway key authenticated but lacks a required scope (chat).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/audio/speech:
     post:
       summary: "Audio speech (text-to-speech) — OpenAI-compatible, routed through the same engine as chat completions but replay-exempt: exactly one upstream attempt, never replayed onto another target. Gateway-key auth required."
