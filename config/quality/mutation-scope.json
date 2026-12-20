@@ -19,49 +19,49 @@
     "killed": 2020,
     "survived": 683,
     "source": "docs/mutation-baseline.json and config/quality/quality-baseline.json - UNCHANGED by any widening; the scope ratchet fails if this floor drifts from the quality baseline",
-    "census_source": "CI run 49303626107 (head 71eedcb), its 34 bucket reports, plus the internal/compress/evalharness bucket that run lost (its mutation-gate job failed), measured locally on the real tree with the same command and the same bucket",
+    "census_source": "CI run 50472334640 (the #410 deciding run, main 5659e7c), its combined bucket reports; baseline-package sources unchanged between 5659e7c and current main 092d8ad (verified by git diff), so this is the current tree census",
     "census": {
       "internal/router": {
-        "mutants": 2565,
-        "killed": 1644,
-        "lived": 514,
-        "timed_out": 143,
-        "not_covered": 187,
+        "mutants": 2558,
+        "killed": 1866,
+        "lived": 420,
+        "timed_out": 22,
+        "not_covered": 173,
         "not_viable": 77,
-        "killed_rate_percent": 76.18
+        "killed_rate_percent": 81.63
       },
       "internal/strategy": {
         "mutants": 507,
-        "killed": 306,
-        "lived": 103,
+        "killed": 326,
+        "lived": 83,
         "timed_out": 0,
         "not_covered": 80,
         "not_viable": 18,
-        "killed_rate_percent": 74.82
+        "killed_rate_percent": 79.71
       },
       "internal/compress/evalharness": {
-        "mutants": 192,
-        "killed": 93,
-        "lived": 72,
-        "timed_out": 5,
-        "not_covered": 7,
+        "mutants": 186,
+        "killed": 107,
+        "lived": 59,
+        "timed_out": 3,
+        "not_covered": 2,
         "not_viable": 15,
-        "killed_rate_percent": 56.36
+        "killed_rate_percent": 64.46
       }
     }
   },
   "packages": {
     "./internal/strategytree": {
-      "mutants": 27,
-      "killed": 26,
-      "lived": 1,
+      "mutants": 25,
+      "killed": 25,
+      "lived": 0,
       "timed_out": 0,
       "not_covered": 0,
       "not_viable": 0,
-      "killed_rate_percent": 96.3,
+      "killed_rate_percent": 100.0,
       "files": {
         "tree.go": {
-          "mutants": 27,
+          "mutants": 25,
           "total_seconds": 42.4
         }
       },
@@ -85,12 +85,12 @@
     },
     "./internal/capability": {
       "mutants": 62,
-      "killed": 17,
-      "lived": 20,
-      "timed_out": 0,
-      "not_covered": 17,
+      "killed": 35,
+      "lived": 3,
+      "timed_out": 1,
+      "not_covered": 15,
       "not_viable": 8,
-      "killed_rate_percent": 45.95,
+      "killed_rate_percent": 92.11,
       "files": {
         "capability.go": {
           "mutants": 6,

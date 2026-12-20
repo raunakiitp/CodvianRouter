@@ -141,7 +141,7 @@ jobs:
           # The anchor commit the floors are checked against. Empty on a
           # scheduled run - the guard then falls back to the merge-base
           # with the default branch.
-          MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha }}
+          MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
           MUTATION_SCOPE_ANCHOR_REF: ${{ github.event.pull_request.base.ref }}
         run: bash scripts/mutation.sh >> mutation-run.log 2>&1
 

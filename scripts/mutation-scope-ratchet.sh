@@ -104,6 +104,7 @@ print("  %-34s %8d %8d %8s %8.2f%% %9s" % ("WHOLE MEASURED SCOPE", tk, tl, "-", 
 if failed:
     for f in failed:
         print("mutation-scope: FAIL - %s" % f, file=sys.stderr)
+        print("::error title=mutation-scope::%s" % f)
     raise SystemExit(1)
 print("mutation-scope: PASS - the baseline population is at or above its recorded baseline and every widened package is at or above its own measured floor")
 PY

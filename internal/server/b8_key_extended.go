@@ -215,23 +215,55 @@ func (s *Server) handleKeyDevices(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 // handleKeyRoutingPage serves GET /dashboard/keys/{id}/routing —
-// returns the effective routing strategy and overrides for a key.
+// returns the global routing strategy and this key's persisted
+// per-model strategy overrides. The optional model query parameter
+// also reports the strategy that would be effective for that model.
 func (s *Server) handleKeyRoutingPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	if s.cfg == nil {
+		writeError(w, http.StatusServiceUnavailable, "no config loaded")
+		return
+	}
 	id := strings.TrimPrefix(r.URL.Path, "/dashboard/keys/")
 	id = strings.TrimSuffix(id, "/routing")
+	id = strings.TrimSpace(id)
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "key id required")
+		return
+	}
+
+	s.keyMu.RLock()
+	key, ok := s.cfg.FindGatewayKey(id)
+	s.keyMu.RUnlock()
+	if !ok {
+		writeError(w, http.StatusNotFound, "key not found: "+id)
+		return
+	}
+	overrides := make(map[string]string, len(key.RoutingOverrides))
+	for model, strategyName := range key.RoutingOverrides {
+		overrides[model] = strategyName
+	}
 	globalStrategy := ""
-	if s.cfg != nil && s.cfg.Routing != nil {
-		globalStrategy = s.cfg.Routing.GlobalStrategy
+	if rc := s.routingConfig(); rc != nil {
+		globalStrategy = rc.GlobalStrategy
+	}
+	effectiveStrategy := globalStrategy
+	model := strings.TrimSpace(r.URL.Query().Get("model"))
+	if model != "" {
+		if strategyName := strings.TrimSpace(overrides[model]); strategyName != "" {
+			effectiveStrategy = strategyName
+		} else if strategyName := strings.TrimSpace(overrides["*"]); strategyName != "" {
+			effectiveStrategy = strategyName
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"key_id":          id,
-		"global_strategy": globalStrategy,
-		"overrides":       map[string]any{},
-		"note":            "per-key strategy overrides not yet configured",
+		"key_id":             id,
+		"global_strategy":    globalStrategy,
+		"effective_strategy": effectiveStrategy,
+		"overrides":          overrides,
 	})
 }
 

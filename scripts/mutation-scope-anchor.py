@@ -31,8 +31,13 @@ Usage:
 The anchor is resolved from --anchor, then MUTATION_SCOPE_ANCHOR_COMMIT,
 then MUTATION_SCOPE_ANCHOR_REF, then GITHUB_BASE_REF (the base branch
 of the pull request), then the merge-base with the default branch. The
-CI workflows set the first two explicitly and check out with
-fetch-depth: 0, so the base commit is always in the job.
+CI workflows set the first two explicitly (the pull request's base
+commit, or github.event.before on a push) and check out with
+fetch-depth: 0, so the base commit is always in the job. A candidate
+that resolves to HEAD itself is never accepted for a committed change
+(it would anchor the change to itself); resolution steps back to
+HEAD^1 instead, which is what a schedule run - no base, no before -
+anchors to.
 
 Exit codes:
   0  the floors and the scope match the anchor (widening is allowed)
@@ -103,8 +108,46 @@ def anchor_json(root, anchor, rel_path):
         return None
 
 
-def resolve_anchor(root, explicit):
-    """The commit the floors are anchored to: the base of the change."""
+def resolve_anchor(root, explicit, watched_paths=()):
+    """The commit the floors are anchored to: the base of the change.
+
+    A candidate that resolves to HEAD itself is the change anchoring
+    ITSELF - its scope file is part of the change, so a floor lowered
+    in that commit would pass. That is exactly what a push or schedule
+    event produces when the workflow passes only the pull-request base
+    (empty outside a pull request): the merge-base of a pushed default
+    branch with itself is HEAD. So a HEAD candidate is accepted ONLY
+    when the working tree's watched files differ from HEAD (an
+    uncommitted change, whose anchor files are genuinely not part of
+    it); otherwise resolution steps back to HEAD^1, the commit before
+    the change - on a push event that is the pre-push tip
+    (github.event.before, which the workflows now pass explicitly),
+    and on a schedule it is the previous commit on the branch. An
+    all-zero revision (a push that creates a branch) names no commit
+    and is skipped.
+    """
+    rc, out = git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], root)
+    head = out.strip() if rc == 0 else None
+
+    def usable(sha):
+        if not sha:
+            return False
+        if sha != head:
+            return True
+        # HEAD as its own anchor: usable only for an uncommitted
+        # change - the watched files in the working tree must differ
+        # from HEAD's versions.
+        for path in watched_paths:
+            rc_cat, _ = git(["cat-file", "-e", "%s:%s" % (head, path)], root)
+            if rc_cat != 0:
+                if os.path.isfile(os.path.join(root, path)):
+                    return True
+                continue
+            rc_diff, _ = git(["diff", "--quiet", head, "--", path], root)
+            if rc_diff == 1:
+                return True
+        return False
+
     tries = []
     if explicit:
         tries.append(explicit)
@@ -119,15 +162,23 @@ def resolve_anchor(root, explicit):
         tries.append("origin/" + base_ref)
         tries.append(base_ref)
     for rev in tries:
+        if set(rev) <= {"0"}:
+            continue  # an all-zero sha (branch-creating push) names no commit
         rc, out = git(["rev-parse", "--verify", "--quiet", rev + "^{commit}"], root)
-        if rc == 0 and out.strip():
+        if rc == 0 and out.strip() and usable(out.strip()):
             return out.strip(), rev
     # The fallback: the merge-base with the default branch. On a branch
     # that is not a pull request this is the closest common ancestor.
     for ref in ("origin/HEAD", "origin/main"):
         rc, out = git(["merge-base", "HEAD", ref], root)
-        if rc == 0 and out.strip():
+        if rc == 0 and out.strip() and usable(out.strip()):
             return out.strip(), "merge-base HEAD %s" % ref
+    # A push or schedule run on the default branch: HEAD is the change
+    # itself, so the independent source is the commit before it.
+    if head:
+        rc, out = git(["rev-parse", "--verify", "--quiet", "HEAD^1^{commit}"], root)
+        if rc == 0 and out.strip():
+            return out.strip(), "HEAD^1 (the commit before the change)"
     return None, None
 
 
@@ -178,7 +229,10 @@ def main(argv):
     quality = load_json(args.quality)
     baseline = load_json(args.baseline) if os.path.isfile(args.baseline) else None
 
-    anchor, anchor_rev = resolve_anchor(root, args.anchor)
+    watched = [rel_to_root(root, args.scope) or DEFAULT_SCOPE,
+               rel_to_root(root, args.quality) or DEFAULT_QUALITY,
+               rel_to_root(root, args.baseline) or DEFAULT_BASELINE]
+    anchor, anchor_rev = resolve_anchor(root, args.anchor, watched)
     if not anchor:
         print("mutation-anchor: no anchor commit could be resolved - the "
               "floors have no independent source to check against. Set "

@@ -105,6 +105,20 @@ func (f *fakeClient) ChatStream(ctx context.Context, req provider.ChatRequest, o
 	return &provider.ChatResponse{Content: "ok"}, nil
 }
 
+// setStreamFn swaps the streaming handler under the same lock the
+// ChatStream path reads it with.
+//
+// A test that swaps the handler between runs (the predictive-TTFT
+// recovery test does) must not write the field while a provider
+// goroutine may still read it: the write and the read would be two
+// unordered accesses to the same word, which is a data race even when
+// the timing happens to line up.
+func (f *fakeClient) setStreamFn(fn func(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streamFn = fn
+}
+
 // ListModels and TestKey complete the provider.Client interface; the
 // router never calls them.
 func (f *fakeClient) ListModels(ctx context.Context) ([]string, error) { return nil, nil }

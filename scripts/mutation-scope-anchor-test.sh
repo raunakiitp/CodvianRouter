@@ -18,6 +18,8 @@
 #     scope (the scope may widen, it may not shrink)  -> FAIL
 #   * a new package with its own first measured floor  -> PASS
 #   * a genuine per-package regression below the floor  -> FAIL
+#   * a push/schedule event anchoring the change to itself -> FAIL
+#     (the guard steps back to the commit before the change)
 #
 # Every case runs in a throwaway git repository whose ANCHOR COMMIT holds
 # the scope file with the real floors, so the anchor is a commit the
@@ -42,6 +44,9 @@ git config user.name "Raunak yadav"
 git add config docs scripts
 git commit -qm "anchor: the measured scope with its floors"
 ANCHOR="$(git rev-parse HEAD)"
+# The change under test is a SECOND commit, so HEAD is never the anchor
+# commit itself - exactly the shape a pull request (and a push) has.
+git commit -q --allow-empty -m "change: the commit under test"
 
 # The packages the scope names must exist in the tree (the anchor guard
 # checks that), so the fixture has their directories.
@@ -178,6 +183,55 @@ run_case "case 6: a new package added with its own floor" 0 add_package
 REGRESS_PKG="internal/degrade"
 run_case "case 7: a genuine per-package regression below the floor" 1 true
 unset REGRESS_PKG
+
+# 8-10. Push and schedule events have no pull-request base. The
+# workflows pass github.event.before (empty on a schedule, all-zero on
+# a branch-creating push), and the merge-base of a pushed default
+# branch with itself is HEAD - the change anchoring ITSELF. The guard
+# must step back to the commit before the change instead.
+run_push_case() {
+  local name="$1"; shift
+  local expected="$1"; shift
+  local anchor_env="$1"; shift
+  build_report ""
+  local out rc
+  out="$(MUTATION_SCOPE_ANCHOR_COMMIT="$anchor_env" MUTATION_SCOPE_ANCHOR_REF="" bash scripts/mutation-scope-ratchet.sh report.json 2>&1)"
+  rc=$?
+  echo "=== $name ==="
+  echo "$out" | sed 's/^/  /'
+  echo "exit=$rc (expected $expected)"
+  if [ "$rc" != "$expected" ]; then
+    echo "  !! the case did not behave as it must"
+    FAILED=$((FAILED + 1))
+  fi
+  echo ""
+}
+
+# 8. A lowered floor COMMITTED and pushed: no base, no before, and
+#    origin/main is HEAD itself. Anchoring to HEAD would pass; the
+#    guard must anchor to the commit before the change and FAIL.
+lower_package_floor
+git add config
+git commit -qm "push: a lowered floor, committed"
+git update-ref refs/remotes/origin/main HEAD
+run_push_case "case 8: push event, lowered floor committed (self-anchor refused)" 1 ""
+git reset -q --hard HEAD^1
+
+# 9. The same push shape with honest floors -> PASS (the commit before
+#    the change holds the same floors).
+git commit -q --allow-empty -m "push: an honest change"
+git update-ref refs/remotes/origin/main HEAD
+run_push_case "case 9: push event, honest floors" 0 ""
+git reset -q --hard HEAD^1
+
+# 10. A branch-creating push passes an all-zero before: it names no
+#     commit and must fall through to the commit before the change.
+lower_package_floor
+git add config
+git commit -qm "push: a lowered floor on a new branch"
+git update-ref refs/remotes/origin/main HEAD
+run_push_case "case 10: all-zero before falls through" 1 "0000000000000000000000000000000000000000"
+git reset -q --hard HEAD^1
 
 echo "=================================================================="
 if [ "$FAILED" -ne 0 ]; then

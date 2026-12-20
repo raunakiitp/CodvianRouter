@@ -860,6 +860,9 @@ jobs:
       - name: The anchor proofs (lowered floor / removed package must FAIL)
         run: bash scripts/mutation-scope-anchor-test.sh
 
+      - name: The census proofs (population exact, timeout flips tolerated)
+        run: bash scripts/mutation-scope-census-test.sh
+
   mutation-ratchet:
     needs: [mutation-plan, mutation-gate]
     runs-on: ubuntu-24.04
@@ -907,9 +910,12 @@ jobs:
           # The anchor commit the floors are checked against: the base
           # of the pull request (its scope file is not part of the
           # change, so lowering a floor in the change fails the gate).
-          # Empty on a push - the guard then falls back to the
-          # merge-base with the default branch.
-          MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha }}
+          # On a push the pull-request base is empty and
+          # github.event.before (the pre-push tip) anchors instead;
+          # on a schedule both are empty and the guard steps back
+          # to the commit before the change - HEAD never anchors
+          # itself.
+          MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
           MUTATION_SCOPE_ANCHOR_REF: ${{ github.event.pull_request.base.ref }}
         run: bash scripts/check-mutation.sh
 
@@ -1005,7 +1011,7 @@ jobs:
       # report, and that gate's floors are anchored to the base of the
       # pull request - the base commit's scope file is not part of the
       # change, so lowering a floor in the change fails the gate.
-      MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha }}
+      MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
       MUTATION_SCOPE_ANCHOR_REF: ${{ github.event.pull_request.base.ref }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120

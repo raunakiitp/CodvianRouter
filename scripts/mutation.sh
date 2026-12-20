@@ -57,10 +57,19 @@ else
     WORK="$(mktemp -d)"
     trap 'rm -rf "$WORK"' EXIT
     PLAN="$WORK/plan.json"
-    # The planner takes the plan file as its first argument (the second is
-    # the GitHub Actions output form); passing the bucket size here wrote
-    # the plan to a file named "12" and left $PLAN empty, so the combine
-    # below read no plan at all.
+    # The planner's contract is [plan-out.json] [gh]: the plan file is
+    # its FIRST argument and "gh" (the GitHub Actions step-output form)
+    # its second. This call used the bucket size first and the plan
+    # path second, so the plan was written to a file named "12" and
+    # $WORK/plan.json never existed - the python below that reads the
+    # plan died, and the whole local (and nightly) measurement run went
+    # red before a single mutant was measured. The local path wants the
+    # PLAN FILE, not the workflow matrix form, so it passes no second
+    # argument at all; every other knob (MUTATION_BUCKET_MUTANTS,
+    # MUTATION_BUCKET_COST_SECONDS, MUTATION_BUCKET_FILES,
+    # MUTATION_BUDGET_SECONDS, MUTATION_WORKERS, MUTATION_DENSITY_FILE,
+    # MUTATION_COST_FILE, MUTATION_SCOPE_FILE) comes from the
+    # environment, exactly as the planner reads it.
     bash scripts/mutation-plan.sh "$PLAN" > /dev/null
     JOBS="$(python3 -c 'import json,sys; [print(j["name"]+"\t"+j["package"]+"\t"+j.get("exclude","")) for j in json.load(open(sys.argv[1]))["include"]]' "$PLAN")"
     while IFS=$'\t' read -r jname jpkg jexclude; do

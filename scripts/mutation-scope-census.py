@@ -18,7 +18,9 @@ Usage:
 
 Without --update the script VERIFIES: the census it measures from the
 reports must equal the census recorded in the scope file (the recorded
-numbers are the measured ones, never estimates). With --update it
+numbers are the measured ones, never estimates) - exact on the mutant
+population, tolerant only to a mutant reclassifying into or out of
+TIMED OUT between two measurements of the same tree. With --update it
 rewrites the recorded census from the measurement, keeps every floor
 that was already recorded, and gives a package that has no floor yet
 the floor of its FIRST measured rate.
@@ -140,6 +142,30 @@ def main(argv):
 
     if not update:
         # VERIFY: the recorded census must be the measured one.
+        #
+        # What stays EXACT, because it is what the census proves about
+        # scope completeness: the plan's packages are exactly the
+        # declared packages (checked above), and per package the
+        # mutant population (mutants), the not-covered count and the
+        # not-viable count match the record mutant for mutant - a
+        # shrunken or grown population cannot hide.
+        #
+        # What is tolerant, and only this: a mutant whose test run
+        # crosses the 60 s timeout boundary between two measurements
+        # of the SAME tree reclassifies between killed/lived and
+        # timed_out. That is runner load, not a test-strength change,
+        # and exact equality on timed_out made one such flip fail the
+        # census. So the executed bucket (killed+lived+timed_out)
+        # must match exactly, and each of killed/lived may move only
+        # as far as the timed_out movement explains: killed may drop
+        # by at most the timeout increase (flips INTO timeout) and
+        # rise by at most the timeout decrease (flips OUT of it), and
+        # lived symmetrically. A killed->lived flip with the timeout
+        # count unchanged moves lived up with no timeout decrease to
+        # explain it and still FAILS. The recorded rate must also be
+        # the rate its own recorded counts imply; the floors
+        # themselves are enforced by the ratchet, not re-litigated
+        # here.
         bad = []
         recorded = dict(scope.get("baseline", {}).get("census", {}))
         for pkg, entry in scope.get("packages", {}).items():
@@ -149,18 +175,44 @@ def main(argv):
             if rec is None:
                 bad.append("%s is measured but not recorded in %s" % (pkg, scope_path))
                 continue
-            for key in ("mutants", "killed", "lived", "timed_out", "not_covered", "not_viable"):
+            for key in ("mutants", "not_covered", "not_viable"):
                 if int(rec.get(key, -1)) != int(c[key]):
                     bad.append("%s: recorded %s=%s, measured %s" % (pkg, key, rec.get(key), c[key]))
-            if abs(float(rec.get("killed_rate_percent", -1)) - c["killed_rate_percent"]) > 0.005:
-                bad.append("%s: recorded rate %s, measured %s"
-                           % (pkg, rec.get("killed_rate_percent"), c["killed_rate_percent"]))
+            rk, rl, rt = (int(rec.get("killed", -1)), int(rec.get("lived", -1)),
+                          int(rec.get("timed_out", -1)))
+            mk, ml, mt = c["killed"], c["lived"], c["timed_out"]
+            if rk + rl + rt != mk + ml + mt:
+                bad.append("%s: recorded executed (killed+lived+timed_out)=%d, measured %d"
+                           % (pkg, rk + rl + rt, mk + ml + mt))
+            dt = mt - rt
+            if mk < rk - max(0, dt):
+                bad.append("%s: killed fell %d -> %d, more than the timed_out change (%d -> %d) explains"
+                           % (pkg, rk, mk, rt, mt))
+            if mk > rk + max(0, -dt):
+                bad.append("%s: killed rose %d -> %d, more than the timed_out change (%d -> %d) explains"
+                           % (pkg, rk, mk, rt, mt))
+            if ml > rl + max(0, -dt):
+                bad.append("%s: lived rose %d -> %d, more than the timed_out change (%d -> %d) explains - a killed mutant now lives"
+                           % (pkg, rl, ml, rt, mt))
+            if ml < rl - max(0, dt):
+                bad.append("%s: lived fell %d -> %d, more than the timed_out change (%d -> %d) explains"
+                           % (pkg, rl, ml, rt, mt))
+            if abs(float(rec.get("killed_rate_percent", -1)) - rate(rk, rl)) > 0.005:
+                bad.append("%s: recorded rate %s is not the rate its recorded counts imply (%s)"
+                           % (pkg, rec.get("killed_rate_percent"), rate(rk, rl)))
         if bad:
             for b in bad:
                 print("mutation-census: MISMATCH %s" % b, file=sys.stderr)
+                # A workflow-command annotation: the mismatch is then
+                # readable through the check-runs annotations API,
+                # not only in the job log.
+                print("::error title=mutation-census::%s" % b)
+            print("::notice title=mutation-census measured::%s"
+                  % json.dumps(census, sort_keys=True))
             return 1
         print("")
-        print("mutation-census: PASS - the recorded census equals the measured census")
+        print("mutation-census: PASS - the recorded census equals the measured census "
+              "(exact on population; tolerant only to timed-out reclassification)")
         return 0
 
     # UPDATE: rewrite the recorded census from the measurement. The

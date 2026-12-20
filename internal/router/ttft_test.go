@@ -146,14 +146,16 @@ func TestPredictiveTTFTRecovery(t *testing.T) {
 	eng, _, a, _ := ttftEngine(t, 300*time.Millisecond, Config{HedgeDelay: -1, PredictiveTtftMs: 100})
 	seedTTFT(t, eng, chainFor("a"), 5)
 	// Fast streams: swap in a fast streamer for the same provider.
-	a.streamFn = func(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
+	// The swap goes through the fake client's lock, so the write
+	// cannot race the provider goroutine's read of the handler.
+	a.setStreamFn(func(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
 		if onDelta != nil {
 			if err := onDelta("fast"); err != nil {
 				return nil, err
 			}
 		}
 		return &provider.ChatResponse{Content: "fast"}, nil
-	}
+	})
 	seedTTFT(t, eng, chainFor("a"), 15)
 	if avg, n := eng.PredictiveTTFT("a"); n != 20 || avg != 75 {
 		t.Fatalf("PredictiveTTFT(a) after recovery = %.1f ms / %d samples, want exactly 75 ms / 20", avg, n)

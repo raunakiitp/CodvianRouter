@@ -14,6 +14,7 @@ package router
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"testing"
 	"time"
@@ -21,6 +22,20 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/chaos"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 )
+
+// chaosReleaseKey is the private context key that carries the slow
+// provider's release channel from the test goroutine to the provider
+// goroutine.
+//
+// The channel travels in the REQUEST context, never in a variable the
+// test goroutine reassigns: the provider goroutine reads the release
+// channel while the test goroutine writes the NEXT request's channel
+// into the same variable — a data race (the race detector reports it
+// as a write at the assignment against a read in the provider
+// goroutine) — and the timer callback, which captured the VARIABLE,
+// would close the next request's channel instead of its own: a logic
+// bug on top of the race.
+type chaosReleaseKey struct{}
 
 // medianDuration returns the median of d (d is sorted in place).
 func medianDuration(d []time.Duration) time.Duration {
@@ -136,8 +151,15 @@ func TestChaosHedgeCutsP99(t *testing.T) {
 	const slowDelay = 500 * time.Millisecond
 	run := func(hedge time.Duration) []time.Duration {
 		clk, waits, seam := newFakeClockSeam()
-		var release chan struct{}
 		slowFn := func(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+			// The release channel comes from the REQUEST context, so
+			// the provider goroutine reads the channel of THIS
+			// request. There is no shared variable: the test goroutine
+			// never writes anything the provider goroutine reads.
+			release, _ := ctx.Value(chaosReleaseKey{}).(chan struct{})
+			if release == nil {
+				return nil, errors.New("chaos hedge gate: the request context carries no release channel")
+			}
 			select {
 			case <-release:
 				return &provider.ChatResponse{Content: "slow"}, nil
@@ -153,7 +175,17 @@ func TestChaosHedgeCutsP99(t *testing.T) {
 		driveFakeClock(t, clk)
 		var lat []time.Duration
 		for i := 0; i < n; i++ {
-			release = make(chan struct{})
+			// One channel per request. The timer callback closes THIS
+			// channel (the value it captured, not a variable the next
+			// iteration overwrites), and the provider goroutine finds
+			// the same channel in the request context.
+			release := make(chan struct{})
+			reqCtx := context.WithValue(ctx, chaosReleaseKey{}, release)
+			// The request's start is read BEFORE the release timer is
+			// armed, so the measured latency is exactly the slow
+			// delay whatever order the clock driver fires the timer
+			// in (the fake clock only moves when a timer fires).
+			start := clk.now()
 			if hedge <= 0 {
 				// No hedge: the slow provider is the only answer, so
 				// the test releases it after the slow delay. The
@@ -161,8 +193,7 @@ func TestChaosHedgeCutsP99(t *testing.T) {
 				// deadline is known before the engine arms anything.
 				clk.afterFunc(slowDelay, func() { close(release) })
 			}
-			start := clk.now()
-			resp, _, err := eng.ChatWithChain(ctx, chainFor("slow", "fast"), coolReq("m"))
+			resp, _, err := eng.ChatWithChain(reqCtx, chainFor("slow", "fast"), coolReq("m"))
 			if err != nil {
 				t.Fatalf("hedge run (delay %v) req %d: %v", hedge, i, err)
 			}
@@ -189,6 +220,17 @@ func TestChaosHedgeCutsP99(t *testing.T) {
 	unhedged := p99Duration(run(-1))
 	hedged := p99Duration(run(150 * time.Millisecond))
 	t.Logf("chaos hedge gate: n=%d unhedged p99=%v hedged p99=%v cut=%.1f%%", n, unhedged, hedged, 100*float64(unhedged-hedged)/float64(unhedged))
+	// The fake clock makes both numbers exact: the unhedged request
+	// waits out the slow provider's full delay, the hedged one waits
+	// out the hedge delay and nothing more. Pinning them keeps the
+	// gate honest — a drift in either number is a failure, not a
+	// rounding detail.
+	if unhedged != slowDelay {
+		t.Fatalf("unhedged p99 %v, want exactly %v (the slow provider's delay on the fake clock)", unhedged, slowDelay)
+	}
+	if hedged != 150*time.Millisecond {
+		t.Fatalf("hedged p99 %v, want exactly 150ms (the hedge delay on the fake clock)", hedged)
+	}
 	if hedged > unhedged/2 {
 		t.Fatalf("hedged p99 %v > 50%% of unhedged p99 %v (want >= 50%% cut)", hedged, unhedged)
 	}

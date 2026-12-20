@@ -3889,7 +3889,7 @@ func (e *Engine) breakerAllow(provider string) bool {
 	if st.openedAt.IsZero() {
 		return true
 	}
-	if time.Since(st.openedAt) >= e.openForOf(provider, st) {
+	if e.clk().now().Sub(st.openedAt) >= e.openForOf(provider, st) {
 		if st.probeInFlight {
 			return false
 		}
