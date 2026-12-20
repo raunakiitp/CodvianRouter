@@ -18,7 +18,7 @@ The trailing-slash comparison loophole let docs-root fallbacks slip through as "
 - go test ./internal/catalog/ -run TestKeyCreation -count=1 PASS (63 specific / 449 fallback executed).
 - go test ./internal/provider/ -run TestRegistryDashboardProviders -count=1 PASS.
 - go test ./internal/server/ -run 'TestDashboardProvidersKeyLinkServedHTML|TestG35FreeTiersView' -count=1 PASS.
-- go test ./cmd/codvian-router/ -run TestCLIDocsReadmeTestFuncCount -count=1 PASS (75/76 packages, 6,533 test functions on the tree rebased onto main 092d8ad).
+- go test ./cmd/codvian-router/ -run TestCLIDocsReadmeTestFuncCount -count=1 PASS (75/76 packages, 6,542 test functions on the tree merged with main aa45bfc).
 - Bite proofs (break, FAIL, restore, PASS): UI mapping drops key_creation_fallback; KeyCreationLinkFor returns fallback=false; provider feed drops fallback status; free-tiers feed drops fallback status; README 63->64 drift; UI labels every link "Get API key".
 
 ## Commit
