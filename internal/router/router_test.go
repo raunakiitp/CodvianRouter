@@ -105,6 +105,20 @@ func (f *fakeClient) ChatStream(ctx context.Context, req provider.ChatRequest, o
 	return &provider.ChatResponse{Content: "ok"}, nil
 }
 
+// setStreamFn swaps the streaming handler under the same lock the
+// ChatStream path reads it with.
+//
+// A test that swaps the handler between runs (the predictive-TTFT
+// recovery test does) must not write the field while a provider
+// goroutine may still read it: the write and the read would be two
+// unordered accesses to the same word, which is a data race even when
+// the timing happens to line up.
+func (f *fakeClient) setStreamFn(fn func(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streamFn = fn
+}
+
 // ListModels and TestKey complete the provider.Client interface; the
 // router never calls them.
 func (f *fakeClient) ListModels(ctx context.Context) ([]string, error) { return nil, nil }
@@ -654,9 +668,11 @@ func TestChatRetryAfterHonoured(t *testing.T) {
 		if n == 1 {
 			// A 30ms hint is floored to the 10s floor
 			// (CHECKLIST 168): the same-target retry waits
-			// 10s, not 30ms — this test takes ~10s by design
-			// and proves the floor is actually slept, not
-			// just computed.
+			// 10s, not 30ms. The wait runs on the engine's
+			// clock seam, so the test proves the floor was
+			// really waited without spending 10 s of suite
+			// time — a wall-clock wait here could drift
+			// towards the mutation gate's 60 s timeout.
 			return nil, &provider.RateLimitError{RetryAfter: 30 * time.Millisecond, RetryAfterPresent: true}
 		}
 		return &provider.ChatResponse{Content: "a-ok"}, nil
@@ -664,20 +680,16 @@ func TestChatRetryAfterHonoured(t *testing.T) {
 	cfg := testConfig()
 	cfg.MaxAttempts = 3
 	eng := NewEngine(map[string]provider.Client{"a": a}, nil, cfg)
-	start := time.Now()
+	_, waits := installFakeClock(t, eng)
 	resp, _, err := eng.ChatWithChain(context.Background(), []Attempt{{ProviderID: "a", Model: "m"}}, testReq())
-	elapsed := time.Since(start)
 	if err != nil || resp.Content != "a-ok" {
 		t.Fatalf("Chat: resp=%q err=%v", resp.Content, err)
 	}
 	if a.chatCalls() != 2 {
 		t.Fatalf("calls = %d, want 2", a.chatCalls())
 	}
-	if elapsed < 9*time.Second {
-		t.Fatalf("elapsed = %v, want >= 9s (Retry-After 30ms floored to 10s)", elapsed)
-	}
-	if elapsed > 60*time.Second {
-		t.Fatalf("elapsed = %v, want < 60s (a floored retry must not park the request)", elapsed)
+	if got := waits.total(); got != 10*time.Second {
+		t.Fatalf("waited %v, want 10s (Retry-After 30ms floored to the 10s floor)", got)
 	}
 }
 
