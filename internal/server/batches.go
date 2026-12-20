@@ -825,6 +825,10 @@ func (s *Server) runBatchWorker(b *Batch) {
 		req.Stream = false
 		req.Endpoint = provider.EndpointChatCompletions
 		req.CallerID = b.OwnerKeyID
+		// Per-key routing overrides (B18): the batch owner's stored
+		// model-to-strategy override applies to every line this worker
+		// executes for the batch, exactly as on an interactive request.
+		s.applyKeyRoutingOverrides(&req)
 		// P1.6 org/team policy, per item: the batch owner's key is
 		// resolved to its team exactly as an interactive request is,
 		// so a batch cannot smuggle a model the team is not allowed
