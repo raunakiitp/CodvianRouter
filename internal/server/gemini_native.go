@@ -1176,6 +1176,9 @@ func (s *Server) geminiGenerate(w http.ResponseWriter, r *http.Request, model st
 		return
 	}
 	req.CallerID = s.callerKeyID(r)
+	// Per-key routing overrides (B18): the authenticated key's stored
+	// model-to-strategy override applies to this Gemini request.
+	s.applyKeyRoutingOverrides(&req)
 	req.CacheControls = parseCacheControls(r)
 	req.Stream = stream
 	req.Endpoint = provider.EndpointGeminiGenerateContent

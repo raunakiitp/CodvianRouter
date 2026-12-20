@@ -9,6 +9,10 @@
 #   * GitHub login raunakiitp                 (--pr / CI mode, from gh API)
 #   * name/email "Raunak yadav <yadavraunak2004@gmail.com>"  (merge commits included)
 #   * name/email raunakiitp <raunakiitp@users.noreply.github.com>  (owner git identity)
+#   * name/email "Raunak yadav <226301300+raunakiitp@users.noreply.github.com>"
+#     (owner's canonical GitHub noreply identity: 226301300 is raunakiitp's
+#     GitHub user id, so this is the same owner the --pr login check accepts;
+#     git mode must accept it too or API-authored owner commits fail push CI)
 #
 # Frozen exception (recorded, never re-authored: main is protected and
 # history rewrite is forbidden):
@@ -33,6 +37,7 @@ accept_git_identity() {
   # $1 = author name, $2 = author email
   [ "${1:-}" = "raunakiitp" ] && [ "${2:-}" = "raunakiitp@users.noreply.github.com" ] && return 0
   [ "${1:-}" = "Raunak yadav" ] && [ "${2:-}" = "yadavraunak2004@gmail.com" ] && return 0
+  [ "${1:-}" = "Raunak yadav" ] && [ "${2:-}" = "226301300+raunakiitp@users.noreply.github.com" ] && return 0
   return 1
 }
 
@@ -49,7 +54,7 @@ check_git_commit() {
     return 0
   fi
   echo "FAIL: $sha not authored by an accepted identity (name=$name email=$email)"
-  echo "      accepted: GitHub login $OWNER, or Raunak yadav <yadavraunak2004@gmail.com>, or raunakiitp <raunakiitp@users.noreply.github.com>"
+  echo "      accepted: GitHub login $OWNER, or Raunak yadav <yadavraunak2004@gmail.com>, or raunakiitp <raunakiitp@users.noreply.github.com>, or Raunak yadav <226301300+raunakiitp@users.noreply.github.com>"
   return 1
 }
 

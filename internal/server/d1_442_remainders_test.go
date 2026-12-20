@@ -213,12 +213,15 @@ func TestD1KeyPoolGateCallSitesPinned(t *testing.T) {
 // "packages with tests / packages / test functions" figures from the
 // live tree and fails when the README disagrees, so the counts
 // cannot rot. A package is a directory holding .go files (a
-// test-only directory counts as a package); "with tests" holds
-// both non-test and _test.go files.
+// test-only directory counts as a package); a package is "with
+// tests" when it holds _test.go files, test-only packages
+// included — the same quantity main's canonical go-list counter
+// pins (countPackagesWithTests in
+// cmd/codvian-router/a10_l6c_cli_docs_test.go), so the two pins
+// measure one number and cannot drift apart.
 func TestReadmePackageAndTestCountsPinned(t *testing.T) {
 	root := findRepoRoot(t)
 	pkgs := map[string]bool{}
-	withTests := map[string]bool{}
 	testDirs := map[string]bool{}
 	testFuncs := 0
 	testMains := 0
@@ -248,23 +251,16 @@ func TestReadmePackageAndTestCountsPinned(t *testing.T) {
 			}
 			testFuncs += len(testRe.FindAllSubmatch(body, -1))
 			testMains += len(mainRe.FindAllSubmatch(body, -1))
-			return nil
 		}
-		withTests[dir] = true
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("walk tree: %v", err)
 	}
-	// withTests tracks dirs holding non-test .go files; a package
-	// "with tests" holds both kinds.
+	// A package is "with tests" when it holds _test.go files;
+	// every testDirs entry is already in pkgs by construction.
 	pkgCount := len(pkgs)
-	withCount := 0
-	for d := range pkgs {
-		if withTests[d] && testDirs[d] {
-			withCount++
-		}
-	}
+	withCount := len(testDirs)
 
 	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
 	if err != nil {
