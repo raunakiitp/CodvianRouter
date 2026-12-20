@@ -290,10 +290,9 @@ func (e *Engine) CooldownTargets() []CoolingTarget {
 		if st == nil || !now.Before(st.until) {
 			continue
 		}
+		// until is after now (checked above), so the ceiling of
+		// the positive span is at least 1.
 		remaining := int64(math.Ceil(st.until.Sub(now).Seconds()))
-		if remaining < 1 {
-			remaining = 1
-		}
 		providerID, keyID := SplitClientKey(key)
 		out = append(out, CoolingTarget{
 			ProviderID:       providerID,
@@ -309,10 +308,9 @@ func (e *Engine) CooldownTargets() []CoolingTarget {
 		if !now.Before(until) {
 			continue
 		}
+		// until is after now (checked above), so the ceiling of
+		// the positive span is at least 1.
 		remaining := int64(math.Ceil(until.Sub(now).Seconds()))
-		if remaining < 1 {
-			remaining = 1
-		}
 		providerID, keyID := SplitClientKey(key)
 		out = append(out, CoolingTarget{
 			ProviderID:       providerID,

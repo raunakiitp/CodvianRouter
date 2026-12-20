@@ -6,7 +6,6 @@ package router
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
 )
@@ -96,17 +95,18 @@ func TestConcurrency429NoBackoffClimb(t *testing.T) {
 	ctx := context.Background()
 	conc := &provider.RateLimitError{Body: "concurrency limit reached"}
 	eng := NewEngine(map[string]provider.Client{"a": errClient(conc)}, nil, Config{HedgeDelay: -1, MaxAttempts: 2})
-	start := time.Now()
+	_, waits := installFakeClock(t, eng)
 	_, _, err := eng.ChatWithChain(ctx, chainFor("a"), coolReq("m"))
-	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatalf("lone concurrency 429: want an error, got nil")
 	}
 	if got := engLastClientCalls(t, eng, "a"); got != 2 {
 		t.Fatalf("provider called %d times, want 2 (initial + one 1s-cool retry)", got)
 	}
-	if elapsed < 900*time.Millisecond || elapsed > 5*time.Second {
-		t.Fatalf("elapsed = %v, want ~1s (the 1s concurrency cool, not 200ms backoff)", elapsed)
+	// The cool is taken on the engine's clock seam, so the assertion
+	// is on the duration the engine waited for, not on the wall clock.
+	if got := waits.total(); got != ConcurrencyLimitCooldown {
+		t.Fatalf("waited %v, want the %v concurrency cool (not the 200ms backoff)", got, ConcurrencyLimitCooldown)
 	}
 }
 
