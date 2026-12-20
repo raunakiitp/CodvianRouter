@@ -284,64 +284,17 @@ func RestoreToolHistory(store *responses.Store, previousID, owner string) ([]wir
 }
 
 // ========================================================================
-// 5. DeepSeek web-tool prompt binding
-// ========================================================================
-
-// ErrWebToolBinding is the typed error returned when web tools cannot be
-// bound into a DeepSeek prompt.
-type ErrWebToolBinding struct {
-	Reason string
-}
-
-func (e *ErrWebToolBinding) Error() string {
-	return "translate: deepseek web tool binding: " + e.Reason
-}
-
-// BindDeepSeekWebTools binds web-tool definitions into the system prompt
-// DeepSeek receives, as XML tool definitions. DeepSeek's OpenAI-wire
-// surface does not execute web tools on the mock-surface executor, so the
-// tools are bound into the prompt instead and parsed back from the model's
-// response with the XML tool-call parser. Every tool must carry a name,
-// otherwise binding is refused with *ErrWebToolBinding.
-func BindDeepSeekWebTools(systemPrompt string, tools []wire.ToolDefinition) (string, error) {
-	for _, t := range tools {
-		if strings.TrimSpace(t.Function.Name) == "" {
-			return "", &ErrWebToolBinding{Reason: "tool has no function name"}
-		}
-	}
-	bound := strings.TrimSpace(systemPrompt)
-	if len(tools) > 0 {
-		bound = bound + "\n\n" + MarshalToolsXML(tools)
-	}
-	return bound, nil
-}
+// 5. DeepSeek web-tool prompt binding moved DOWN into
+// internal/translate/webtool as BindWebTools and wired into the
+// provider client (internal/provider/client.go): a provider whose
+// surface cannot execute tools (the DeepSeek quirk) receives the tool
+// definitions inside the system prompt and its <tool-call> answer is
+// parsed back. The rule lives on the live path rather than in a dead
+// helper here.
 
 // ========================================================================
-// 6. Video-part conversion to Gemini video-part shape
-// ========================================================================
-
-// ConvertVideoPartToGemini converts one OpenAI content part of type
-// "video" into a Gemini video part carrying base64 video data. The video
-// url must be a base64 data: url; arbitrary http(s) urls and missing
-// payloads are unrepresentable on the Gemini wire and return
-// *wire.UnrepresentableError.
-func ConvertVideoPartToGemini(p wire.ContentPart) (wire.GeminiPart, error) {
-	if p.Type != "video" || p.VideoURL == nil || strings.TrimSpace(p.VideoURL.URL) == "" {
-		return wire.GeminiPart{}, &wire.UnrepresentableError{Reason: "translate: video part has no video url"}
-	}
-	url := strings.TrimSpace(p.VideoURL.URL)
-	if !strings.HasPrefix(url, "data:") {
-		return wire.GeminiPart{}, &wire.UnrepresentableError{Reason: fmt.Sprintf("translate: video url %q is not a base64 data url", url)}
-	}
-	rest := strings.TrimPrefix(url, "data:")
-	semi := strings.Index(rest, ";base64,")
-	if semi < 0 {
-		return wire.GeminiPart{}, &wire.UnrepresentableError{Reason: fmt.Sprintf("translate: video url %q is not a base64 data url", url)}
-	}
-	mimeType := rest[:semi]
-	data := rest[semi+len(";base64,"):]
-	if strings.TrimSpace(data) == "" {
-		return wire.GeminiPart{}, &wire.UnrepresentableError{Reason: fmt.Sprintf("translate: video url %q has empty video data", url)}
-	}
-	return wire.GeminiPart{VideoData: &wire.GeminiVideoData{MimeType: mimeType, Data: data}}, nil
-}
+// (6. Video-part conversion moved into internal/wire as
+// VideoPartToGeminiPart and wired into ConvertGeminiRequest's parts
+// switch: the OpenAI -> Gemini request conversion now ACCEPTS a
+// base64 "video" part instead of refusing it, so the rule lives on
+// the live path rather than in a dead helper here.)
