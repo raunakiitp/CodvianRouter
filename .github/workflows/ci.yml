@@ -885,6 +885,9 @@ jobs:
       - name: Docs-sync gate (regenerate from the guard route table; fail on diff)
         run: bash scripts/check-docs-sync.sh
 
+      - name: README figures gate (catalog, diagram, split, testing, routes)
+        run: bash scripts/check-readme-figures.sh
+
   i18n-gate:
     runs-on: ubuntu-24.04
     steps:
