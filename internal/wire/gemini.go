@@ -1174,9 +1174,16 @@ func TranslateGeminiStream(r io.Reader, emit func(ChatChunk) error) (StreamResul
 			switch {
 			case p.Thought:
 				// Thought text is internal reasoning, never
-				// visible content — accumulated, not emitted.
+				// visible content — accumulated for the
+				// reassembled state and streamed to the
+				// client as reasoning deltas (never as
+				// content), so a reasoning-only chunk is a
+				// real chunk, not an empty one.
 				if p.Text != "" {
 					thoughtBuf.WriteString(p.Text)
+					if err := emitChunk(ChunkDelta{Reasoning: p.Text}, nil, nil); err != nil {
+						return err
+					}
 				}
 				if p.ThoughtSignature != "" {
 					thoughtSig = p.ThoughtSignature
