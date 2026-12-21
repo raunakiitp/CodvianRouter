@@ -71,12 +71,23 @@ const (
 	ModeOff            Mode = "off"
 	ModeLite           Mode = "lite"
 	ModeCodexResponses Mode = "codex-responses"
-	ModeStandard       Mode = "standard"
-	ModeAggressive     Mode = "aggressive"
-	ModeUltra          Mode = "ultra"
-	ModeRTK            Mode = "rtk"
-	ModeStacked        Mode = "stacked"
-	ModeContextImage   Mode = "context-image"
+	// ModePanContent is the every-content mode: on top of the lossless
+	// prefix it runs every available content engine (the codex
+	// Responses tool-output engine, the RTK tool-output filter and the
+	// Caveman prose condenser), so it compresses tool output, prose and
+	// tables alike. Apply's headroom step adds the headroom tabular
+	// engines (SmartCrusher columnar rewrite, Ionizer row sampling,
+	// Relevance sentence scoring — see headroomEngines in compress.go)
+	// under the same lossy opt-in, so tables are covered too. It is
+	// explicit-only (not in AllModes): the dial never auto-selects it,
+	// a request names it outright.
+	ModePanContent   Mode = "pan-content"
+	ModeStandard     Mode = "standard"
+	ModeAggressive   Mode = "aggressive"
+	ModeUltra        Mode = "ultra"
+	ModeRTK          Mode = "rtk"
+	ModeStacked      Mode = "stacked"
+	ModeContextImage Mode = "context-image"
 	// ModeLeanContext is the G64 tool-output-heavy mode: the
 	// lean-context engine compacts tool output hard and skeletonises
 	// prose, preserving tool-call structure and argument fidelity.
@@ -87,13 +98,12 @@ const (
 // which is also the order the budget dial walks. RTK is NOT in this
 // order: it is orthogonal (tool-output filtering), selected by the
 // auto-trigger for tool-heavy prompts, not by strength. codex-responses
-// is NOT in this order either: it shares lite's measured factor
-// (lossless plus the RTK tool-output filter, which changes nothing on
-// the fixed corpus), so the dial never prefers it over lite. Stacked is
+// is NOT in this order either: it runs the codex Responses engine on
+// the lossless prefix, so the dial never prefers it over lite. Stacked is
 // strongest because it runs the most engines. context-image is NOT in
 // this order: its engine (G16) has not landed, so the mode is known by
 // name but not available to the dial until G16 lands and its factor is
-// measured.
+// measured. pan-content is explicit-only and not dial-walked.
 var AllModes = []Mode{ModeOff, ModeLite, ModeStandard, ModeAggressive, ModeUltra, ModeStacked}
 
 // modeRank is the strength order index; -1 for unknown (RTK is
@@ -114,10 +124,10 @@ func modeRank(m Mode) int {
 func ParseMode(s string) (Mode, error) {
 	norm := Mode(strings.ToLower(strings.TrimSpace(s)))
 	switch norm {
-	case ModeOff, ModeLite, ModeCodexResponses, ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked, ModeContextImage, ModeLeanContext:
+	case ModeOff, ModeLite, ModeCodexResponses, ModePanContent, ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked, ModeContextImage, ModeLeanContext:
 		return norm, nil
 	default:
-		return "", fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, standard, aggressive, ultra, rtk, stacked, context-image, lean-context)", s)
+		return "", fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, pan-content, standard, aggressive, ultra, rtk, stacked, context-image, lean-context)", s)
 	}
 }
 
@@ -152,6 +162,7 @@ type EngineAvailability struct {
 	HeuristicPruning  bool // ultra: score-based token pruning
 	SLMTier           bool // ultra: optional SLM/LLM refine tier (no-op without an operator endpoint)
 	LeanContext       bool // G64: tool-output-heavy compaction with optional sidecar offload
+	Codex             bool // B4-26: Codex Responses tool-output engine (ANSI strip, duplicate-line collapse, head+tail truncation)
 }
 
 // DefaultAvailability returns the engines that exist in this repo
@@ -185,6 +196,7 @@ func DefaultAvailability() EngineAvailability {
 		HeuristicPruning:  true,
 		SLMTier:           true,
 		LeanContext:       true,
+		Codex:             true,
 	}
 }
 
@@ -217,6 +229,8 @@ func (a EngineAvailability) engineAvailable(engine string) bool {
 		return a.Lossless
 	case EngineLeanContext:
 		return a.LeanContext
+	case EngineCodex:
+		return a.Codex
 	default:
 		return false
 	}
@@ -254,6 +268,8 @@ func (a EngineAvailability) unavailableReason(engine string) string {
 		return engine + " engine not available under this availability"
 	case EngineLeanContext:
 		return "lean-context engine not available under this availability"
+	case EngineCodex:
+		return "Codex Responses tool-output engine not available under this availability"
 	default:
 		return fmt.Sprintf("unknown engine %q", engine)
 	}
@@ -410,11 +426,26 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 			buildStep(EngineCaveman, 0, avail, false))
 	case ModeCodexResponses:
 		// codex-responses: lossless cleanup (whitespace, system-dedupe,
-		// tool-result canonicalisation) followed by the RTK tool-output
-		// filter — suited to codex/responses-style coding prompts rich
-		// in tool output. Runs on existing engines; no lossy budget
-		// is needed because RTK filters whole lines without a cap.
-		steps = append(losslessSteps(avail), buildStep(EngineRTK, 0, avail, true))
+		// tool-result canonicalisation) followed by the Codex Responses
+		// tool-output engine (B4-26: ANSI strip, duplicate-line collapse,
+		// head+tail truncation) — suited to codex/responses-style coding
+		// prompts rich in tool output. Runs on its dedicated codex engine,
+		// not RTK; no lossy budget is needed because the engine only
+		// truncates when a budget is opted into.
+		steps = append(losslessSteps(avail), buildStep(EngineCodex, 0, avail, true))
+	case ModePanContent:
+		// pan-content: the lossless prefix, then every available content
+		// engine — the codex Responses tool-output engine, the RTK
+		// tool-output filter and the Caveman prose condenser — so it
+		// compresses tool output, prose and tables alike; Apply's headroom
+		// step runs the headroom tabular engines on top (SmartCrusher,
+		// Ionizer, Relevance — see headroomEngines) under the same lossy
+		// opt-in. Lossy, so the whole pipeline runs only under the lossy
+		// opt-in.
+		steps = append(losslessSteps(avail),
+			buildStep(EngineCodex, 0, avail, true),
+			buildStep(EngineRTK, 0, avail, true),
+			buildStep(EngineCaveman, 0, avail, true))
 	case ModeContextImage:
 		// context-image depends on the G16 context-image engine, which
 		// has not landed. The mode is known by name (ParseMode accepts
@@ -428,7 +459,7 @@ func ResolveMode(mode Mode, budgetTokens int, avail EngineAvailability) (ModePip
 		// lossy and therefore runs only under the lossy opt-in.
 		steps = append(losslessSteps(avail), buildStep(EngineLeanContext, 0, avail, true))
 	default:
-		return ModePipeline{}, fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, standard, aggressive, ultra, rtk, stacked, context-image, lean-context)", string(mode))
+		return ModePipeline{}, fmt.Errorf("unknown compression mode %q (valid: off, lite, codex-responses, pan-content, standard, aggressive, ultra, rtk, stacked, context-image, lean-context)", string(mode))
 	}
 	p := ModePipeline{Mode: mode, Steps: steps, Available: true}
 	for _, s := range steps {
@@ -631,8 +662,15 @@ func estimatedFactor(mode Mode) (float64, string) {
 		// (internal/compress/evalharness/corpus.go) by
 		// TestMeasureModeTotalsPinned / TestCompressionBudgetGate.
 		// Re-measure and refresh compression_budget.json if the
-		// pipeline changes.
+		// pipeline changes. Measured with no lossy budget, so the
+		// reported factor reflects the lossless prefix; the codex
+		// engine runs only under the lossy opt-in.
 		return 0.902, EstimateMeasured
+	case ModePanContent:
+		// Not measured on the fixed corpus: pan-content is explicit-only
+		// and not dial-walked, so it has no pinned factor. The estimator
+		// reports unknown (1.0) and never claims a saving for it.
+		return 1.0, EstimateUnknown
 	case ModeContextImage:
 		// MEASURED on the fixed 13-case real-BPE corpus
 		// (internal/compress/evalharness/corpus.go) by
