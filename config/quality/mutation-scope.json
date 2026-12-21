@@ -19,7 +19,7 @@
     "killed": 2020,
     "survived": 683,
     "source": "docs/mutation-baseline.json and config/quality/quality-baseline.json - UNCHANGED by any widening; the scope ratchet fails if this floor drifts from the quality baseline",
-    "census_source": "CI run 50472334640 (the #410 deciding run, main 5659e7c), its combined bucket reports; baseline-package sources unchanged between 5659e7c and current main 092d8ad (verified by git diff), so this is the current tree census",
+    "census_source": "CI run 50472334640 (the #410 deciding run, main 5659e7c), its combined bucket reports; baseline-package production sources unchanged between 5659e7c and current main f68853b4 (verified by git diff: aa45bfc..f68853b4 touches only test files in internal/router, plus internal/tray which is outside the measured scope), so this is the current tree census",
     "census": {
       "internal/router": {
         "mutants": 2558,
