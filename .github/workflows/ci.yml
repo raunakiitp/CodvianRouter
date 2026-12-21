@@ -885,6 +885,9 @@ jobs:
       - name: Docs-sync gate (regenerate from the guard route table; fail on diff)
         run: bash scripts/check-docs-sync.sh
 
+      - name: Config reference prover (code-derived census, defaults, links)
+        run: go run scripts/check-config-docs.go
+
   i18n-gate:
     runs-on: ubuntu-24.04
     steps:

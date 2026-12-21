@@ -818,7 +818,9 @@ with `--config`). The pieces you will actually touch:
 
 Settings that exist but are not honoured answer `501` instead of silently
 doing nothing. Route-by-route reference:
-[docs/API_REFERENCE.md](docs/API_REFERENCE.md).
+[docs/API_REFERENCE.md](docs/API_REFERENCE.md). Field-by-field
+configuration reference (generated from the config code, so it cannot
+drift): [docs/config/index.md](docs/config/index.md).
 
 ## Provider setup examples
 
@@ -957,7 +959,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **75 packages with tests** (of **76** packages), **6,539 test functions** (6539 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **75 packages with tests** (of **76** packages), **6,543 test functions** (6543 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
