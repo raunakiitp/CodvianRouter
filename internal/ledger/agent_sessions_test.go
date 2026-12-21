@@ -92,6 +92,11 @@ func TestAgentSessionsRollup(t *testing.T) {
 	if len(sessions) != 2 {
 		t.Fatalf("after 31-min idle gap: %d sessions, want 2", len(sessions))
 	}
+	// The new window is a row of its own: its id folds the window
+	// start, so it must differ from the expired window's id.
+	if sessions[0].ID == sessions[1].ID {
+		t.Fatalf("the new idle window must have its own row id, got %q twice", sessions[0].ID)
+	}
 
 	// (d) A non-chat endpoint is never rolled up.
 	record(Usage{GatewayKeyID: "key-3", Provider: "p1", Model: "model-a",

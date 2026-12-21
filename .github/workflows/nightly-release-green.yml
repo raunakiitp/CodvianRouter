@@ -1,0 +1,91 @@
+# Codvian Router — release-green sweep nightly (G39).
+#
+# Sweeps the release path nightly to prove it stays green: the release
+# verification engine tests run against real fixtures, a CycloneDX SBOM
+# is generated from the current tree and validated, every workflow
+# action pin is confirmed to resolve to a real commit, and the router
+# binary itself builds the way release.yml builds it. No tag is pushed,
+# no image is published — this is a green-state sweep of the release
+# machinery, not a release.
+#
+# PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
+# full 40-char commit SHA of a tagged release, with the version in a
+# comment. Go is pinned to the exact patch release.yml pins (1.27.5);
+# the runner is pinned to ubuntu-24.04.
+name: release-green
+
+on:
+  schedule:
+    - cron: "0 0 * * *" # 00:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-green:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Run the release verification engine tests
+        # internal/release/... verifies checksums, SBOMs, Sigstore
+        # bundles, cosign signatures and attestations — the engine that
+        # `codvian-router release verify` (and scripts/verify-release.sh)
+        # is built on. These run against committed fixtures, offline.
+        run: go test -count=1 ./internal/release/... > release-green-run.log 2>&1
+
+      - name: Generate and validate a CycloneDX SBOM for the current tree
+        # scripts/release-sbom.sh runs `go run ./cmd/release-sbom` — the
+        # dependency-free LOCAL fallback (its own header says so). The
+        # release pipeline itself installs syft and GoReleaser's SBOM
+        # step shells out to syft, so this sweep exercises the local
+        # fallback path, not the release pipeline's syft path.
+        # The SBOM is validated as CycloneDX 1.6 shape — required fields
+        # bomFormat, specVersion, version, components — not merely as
+        # well-formed JSON: {"foo":1} is valid JSON and is not an SBOM.
+        # The check is release.ValidateCycloneDXSBOM, run through
+        # `release-sbom --validate`; it is covered by `go test
+        # ./internal/release/...` and ./cmd/release-sbom/..., so the
+        # shape the sweep enforces cannot drift from the tree it
+        # validates.
+        run: |
+          go run ./cmd/release-sbom --version 0.0.0-dev --out /tmp/sbom.cyclonedx.json
+          go run ./cmd/release-sbom --validate /tmp/sbom.cyclonedx.json
+
+      - name: Validate every workflow action pin resolves to a real commit
+        # scripts/verify-action-pins.sh checks every `uses:` pin in
+        # .github/workflows is a full 40-char SHA that resolves via the
+        # GitHub API — a green sweep means no drifted or unpinned actions.
+        env:
+          # gh reads GH_TOKEN; supplying the run token makes
+          # verify-action-pins.sh resolve every pin against the GitHub API
+          # (its documented full check) instead of skipping. Without it a
+          # fabricated 40-hex SHA is SKIPPED and passes (bite-proven).
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-action-pins.sh
+
+      - name: Build the router binary (release build path)
+        # Mirrors release.yml's build step so a broken release build is
+        # caught here, not at tag time.
+        run: go build -buildvcs=false -o /tmp/codvian-router ./cmd/codvian-router
+
+      - name: Print the run log on failure
+        if: failure()
+        run: cat release-green-run.log
+
+      - name: Upload the release-green run log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3
+        with:
+          name: release-green-run-log
+          path: release-green-run.log
+          if-no-files-found: error
