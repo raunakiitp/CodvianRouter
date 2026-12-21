@@ -441,11 +441,12 @@ func TestG22BudgetDial(t *testing.T) {
 		t.Fatalf("without the dial option the prompt must stay bare, got mode %q", res.Mode)
 	}
 	// Nothing fits: the dial falls back to the strongest
-	// available mode and reports it honestly.
+	// available mode (lean-context, the strongest measured lossy
+	// mode) and reports it honestly.
 	req = &provider.CompressionRequest{Lossless: boolPtr(true), LossyMaxPromptTokens: 100}
 	_, res = ApplyWithOptions("gpt-4o", msgs, req, nil, nil, ApplyOptions{UseBudgetDial: true})
-	if res.Mode != "stacked" {
-		t.Fatalf("budget dial with no fitting mode must fall back to stacked, got %q", res.Mode)
+	if res.Mode != "lean-context" {
+		t.Fatalf("budget dial with no fitting mode must fall back to lean-context, got %q", res.Mode)
 	}
 }
 

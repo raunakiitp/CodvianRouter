@@ -25,6 +25,7 @@ func TestMeasureModeTotalsPinned(t *testing.T) {
 		"rtk":             0.680,
 		"stacked":         0.677,
 		"context-image":   0.902,
+		"lean-context":    0.353,
 	}
 	if len(totals) != len(want) {
 		t.Fatalf("got %d modes, want %d", len(totals), len(want))

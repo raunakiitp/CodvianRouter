@@ -98,9 +98,35 @@ func TestNamedCompressionModes(t *testing.T) {
 		}
 	}
 
-	// Nine named modes are measurable: the seven sector-typical modes,
-	// codex-responses and context-image (G16 engine landed).
-	if len(measuredModes) != 9 {
-		t.Fatalf("measuredModes = %d, want 9", len(measuredModes))
+	// lean-context (G64): available, measurable over the corpus, and its
+	// measured factor is at or below the 0.48 target — measured here,
+	// matching the compression_budget.json pin.
+	lc, err := compress.ResolveMode(compress.ModeLeanContext, 0, compress.DefaultAvailability())
+	if err != nil {
+		t.Fatalf("ResolveMode(lean-context): %v", err)
+	}
+	if !lc.Available {
+		t.Fatalf("lean-context pipeline unavailable: %v", lc.Unavailable)
+	}
+	if !hasStepEngine(lc.Steps, compress.EngineLeanContext) {
+		t.Fatalf("lean-context pipeline must run the lean-context engine, steps=%v", lc.Steps)
+	}
+	for _, tm := range measured {
+		if tm.Mode != "lean-context" {
+			continue
+		}
+		if tm.InputTokens == 0 || tm.Factor > 0.48 {
+			t.Errorf("lean-context measured factor = %.6f, want <= 0.48", tm.Factor)
+		}
+		if math.Abs(tm.Factor-0.353) > 0.0005 {
+			t.Errorf("lean-context measured factor = %.6f, want 0.353 (re-measure: the pipeline changed)", tm.Factor)
+		}
+	}
+
+	// Ten named modes are measurable: the seven sector-typical modes,
+	// codex-responses, context-image (G16 engine landed) and
+	// lean-context (G64 engine landed, measured into the G23 ratchet).
+	if len(measuredModes) != 10 {
+		t.Fatalf("measuredModes = %d, want 10", len(measuredModes))
 	}
 }
