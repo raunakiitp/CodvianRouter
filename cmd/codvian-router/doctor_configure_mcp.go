@@ -2471,6 +2471,26 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 		hbPath = filepath.Join(cfg.DataDir, "mcp", "heartbeat.json")
 	}
 	srv.WithHeartbeatPath(hbPath)
+	// M13: wire consolidation from the data dir and start it. The
+	// stdio transport is a production path; without this, memory_add
+	// would store raw memory with no consolidation and facts_only
+	// would answer "not wired". The memory_add tool path calls
+	// Request immediately; the default 5m ticker sweeps any other
+	// writer. A facts-file failure is logged and stdio still serves
+	// raw memory.
+	if cfg.DataDir != "" {
+		if c, err := mcp.NewConsolidator(
+			mcp.NewMemoryStore(filepath.Join(cfg.DataDir, "mcp", "memory.jsonl")),
+			filepath.Join(cfg.DataDir, "mcp", "memory-facts.jsonl"),
+			0, // 0 = default 5m periodic; request path fires immediately
+		); err != nil {
+			fmt.Fprintf(os.Stderr, "codvian-router mcp: consolidation disabled (%v); raw memory still works\n", err)
+		} else {
+			srv.WithMemoryConsolidator(c)
+			c.Start()
+			defer c.Close()
+		}
+	}
 	fmt.Fprintf(os.Stderr, "codvian-router mcp: stdio transport, %d tools (config %s)\n", len(mcp.Tools()), path)
 	if err := srv.Serve(in, out); err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: mcp: %v\n", err)
