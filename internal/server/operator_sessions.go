@@ -111,12 +111,15 @@ func (st *dashAuthStore) ListActiveSessions(now time.Time) []dashSessionRecord {
 }
 
 // RevokeSessionByJTI revokes exactly one dashboard session by token
-// id. It reports false when no live session carries jti (the handler
-// answers 404) and never touches any other session. The revocation is
-// recorded and persisted exactly like a logout, so the revoked
-// session's next request fails auth and a restart does not resurrect
-// it. If persistence fails the revocation is NOT reported as done:
-// the error is returned and the session stays live.
+// id. It returns (false, nil) when no live session carries jti (the handler
+// answers 404), (true, nil) on success, and (false, error) when the
+// revocation cannot be persisted — in that case the session stays live
+// and a restart cannot resurrect a revocation that never persisted.
+// The revocation is persisted BEFORE it is reported as done: the jti is
+// recorded in the revoked set, saveJWTStateLocked is called, and only
+// on success are the in-memory session and token indices updated. On
+// save failure the in-memory revocation is rolled back and the error
+// is returned to the caller.
 func (st *dashAuthStore) RevokeSessionByJTI(jti string, now time.Time) (bool, error) {
 	if jti == "" {
 		return false, nil
@@ -125,16 +128,17 @@ func (st *dashAuthStore) RevokeSessionByJTI(jti string, now time.Time) (bool, er
 	defer st.mu.Unlock()
 	rec, ok := st.sessions[jti]
 	if !ok {
-		return false, nil
+		return false, nil // 404: no live session with this jti
 	}
-	// Persist first; only update in-memory state once the revocation
-	// record is durable. If the save fails, nothing changes in memory
-	// and the caller sees the error.
+	// Persist first: record the revocation and attempt to save.
+	// If the save fails, roll back the in-memory revocation and
+	// return the error so the caller knows nothing changed.
 	st.revoked[jti] = now
 	if err := st.saveJWTStateLocked(); err != nil {
 		delete(st.revoked, jti)
 		return false, err
 	}
+	// Save succeeded — now commit the in-memory cleanup.
 	delete(st.sessions, jti)
 	delete(st.tokens, rec.FullTok)
 	delete(st.orgSelections, rec.FullTok)
@@ -211,11 +215,13 @@ func (s *Server) handleOperatorSessionRevoke(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusForbidden, "operator sessions: only an owner or admin may revoke sessions")
 		return
 	}
-	if ok, err := st.RevokeSessionByJTI(jti, time.Now()); err != nil {
+	revoked, err := st.RevokeSessionByJTI(jti, time.Now())
+	if err != nil {
 		s.logger.Printf("operator sessions: revoke of jti %q failed: %v", jti, err)
-		writeServerError(w, http.StatusInternalServerError, "could not revoke session")
+		writeServerError(w, http.StatusInternalServerError, "session revocation failed to persist: "+errSafe(err))
 		return
-	} else if !ok {
+	}
+	if !revoked {
 		writeError(w, http.StatusNotFound, "no active operator session with that token id")
 		return
 	}

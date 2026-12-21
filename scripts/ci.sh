@@ -80,8 +80,8 @@ run_step "scripts/check-naming.py (whole-tree naming gate)" gate_naming
 run_step "scripts/check-commit-authors.sh (commit authorship gate)" bash scripts/check-commit-authors.sh
 
 # G44: unit-test the pr-evidence gate's fixture + decision logic on every
-# push. The PR-level enforcement is the pr-evidence job in
-# .github/workflows/ci.yml.
+# push (scripts/check-pr-evidence.test.sh). There is no pr-evidence job in
+# .github/workflows/ci.yml; enforcement is this CI step alone.
 run_step "scripts/check-pr-evidence.test.sh (pr-evidence unit test)" bash scripts/check-pr-evidence.test.sh
 
 # A2-fix: the mutation plan's own test. A cost row that observed NO

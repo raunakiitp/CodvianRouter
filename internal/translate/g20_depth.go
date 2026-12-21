@@ -12,11 +12,13 @@
 //  5. DeepSeek web-tool prompt binding         (BindDeepSeekWebTools)
 //  6. Video-part conversion to Gemini shape    (ConvertVideoPartToGemini)
 //
-// Helpers 1–3 are wired into the live OpenAI -> target translation path
-// through applyRequestDepth so a malformed request is refused with a
-// typed error before any provider is dialled. Helpers 4–6 are primitives
-// callers (Responses continuation, DeepSeek client, Gemini client) invoke
-// explicitly.
+// applyRequestDepth wires helpers 2 and 3 into the live OpenAI -> target
+// translation path (tool-schema budget enforcement and strict tool-call
+// normalisation, each refusing malformed requests with a typed error before
+// any provider is dialled). Helper 1 (BridgeClaudeWebSearch) and helpers
+// 4–6 (RestoreToolHistory, BindDeepSeekWebTools, ConvertVideoPartToGemini)
+// are pure, testable primitives with no production caller; they are
+// exercised only by g20_depth_test.go.
 package translate
 
 import (
