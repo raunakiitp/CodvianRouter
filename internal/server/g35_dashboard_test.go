@@ -213,6 +213,53 @@ func TestG35FreeTiersView(t *testing.T) {
 	if len(pools) == 0 {
 		t.Error("pools empty — the catalog's pools must come through")
 	}
+	// Every entry's key_creation_fallback must mirror the catalog
+	// flag for that provider, so the view can label website
+	// fallbacks as provider-site links instead of key pages. The
+	// feed must actually exercise both buckets when the catalog
+	// ranking contains both, or the label branch is unproven.
+	wantFallback := map[string]bool{}
+	wantSpecific, wantFallbackN := 0, 0
+	for _, cp := range catalog.FreeTierRanking() {
+		wantFallback[cp.ID] = cp.KeyCreationFallback
+		if cp.KeyCreationURL != "" {
+			if cp.KeyCreationFallback {
+				wantFallbackN++
+			} else {
+				wantSpecific++
+			}
+		}
+	}
+	gotSpecific, gotFallbackN := 0, 0
+	for _, raw := range entries {
+		e, _ := raw.(map[string]any)
+		if e == nil {
+			t.Fatal("free-tiers entry is not an object")
+		}
+		id, _ := e["id"].(string)
+		fb, present := e["key_creation_fallback"].(bool)
+		if !present {
+			t.Errorf("entry %q missing boolean key_creation_fallback", id)
+			continue
+		}
+		if fb != wantFallback[id] {
+			t.Errorf("entry %q key_creation_fallback = %v, want catalog flag %v", id, fb, wantFallback[id])
+		}
+		if u, _ := e["key_creation_url"].(string); u != "" {
+			if fb {
+				gotFallbackN++
+			} else {
+				gotSpecific++
+			}
+		}
+	}
+	if gotSpecific != wantSpecific || gotFallbackN != wantFallbackN {
+		t.Errorf("free-tiers key-link split = %d specific / %d fallback, want catalog's %d / %d",
+			gotSpecific, gotFallbackN, wantSpecific, wantFallbackN)
+	}
+	if wantFallbackN == 0 {
+		t.Error("catalog free-tier ranking has no fallback key link — fallback labelling unproven")
+	}
 }
 
 func got2(t *testing.T, v any) float64 {
