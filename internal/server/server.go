@@ -5548,6 +5548,18 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// MetricsHandler returns an http.Handler serving only GET /metrics from
+// this server's recorder/collector, with NO authentication. The main
+// server's /metrics route (handleMetrics) stays gateway-key protected
+// (see guard.go); this handler is for a separate scraper listener that
+// must not carry the gateway key (e.g. Fly's [metrics] scraper). Bind it
+// to an internal port and do not publish it.
+func (s *Server) MetricsHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	return mux
+}
+
 // ---------------------------------------------------------------------------
 // Metrics recording (best-effort telemetry; never fails a request).
 // ---------------------------------------------------------------------------
