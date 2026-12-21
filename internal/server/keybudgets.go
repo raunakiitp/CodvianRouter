@@ -165,6 +165,36 @@ func (s *Server) checkKeyTokenLimits(w http.ResponseWriter, r *http.Request, pro
 	return true
 }
 
+// redeemDueBanksForCapRefusal redeems the account's due banked resets
+// when the budget check refused it for its cap (A10).
+//
+// The gate must not refuse a request that a reset already gave the
+// account back: the engine redeems a due bank before its dial, but
+// this gate runs before the engine and would answer 402 first, leaving
+// the account at its cap with a bank it is owed still unredeemed.
+// Redeeming here moves the credit before the cap is enforced, so the
+// caller re-runs its check once and the request is admitted when the
+// bank restores the headroom it needs. A cap refusal with no due bank
+// (or with one that restores nothing) is not a reason to hold the
+// request, so this returns false and the original refusal stands.
+//
+// The redemption is the ledger's durable, exactly-once claim: a retry
+// after a partial failure credits the account once, and a later engine
+// redemption finds the bank already redeemed.
+func (s *Server) redeemDueBanksForCapRefusal(ctx context.Context, keyID string, err error) bool {
+	var be *ledger.BudgetExceededError
+	if !errors.As(err, &be) || s.ledger == nil || keyID == "" {
+		return false
+	}
+	amount, credited, rerr := s.ledger.RedeemDueBankedResetsForAccount(ctx, keyID, time.Now())
+	if rerr != nil {
+		s.logger.Printf("key-budget: redeem banked reset for caller %q failed: %v",
+			guardrails.RedactLogLine(keyID), rerr)
+		return false
+	}
+	return credited && amount > 0
+}
+
 // checkKeyBudgetForModel enforces one key's rolling budget for a
 // request to the given concrete model ("" = model unknown, and
 // "auto/*" virtual models count as unknown here: the relay path
@@ -187,6 +217,16 @@ func (s *Server) checkKeyBudgetForModel(w http.ResponseWriter, r *http.Request, 
 	err := s.ledger.CheckKeyBudget(r.Context(), keyID, models, s.modelPriced, time.Now())
 	if err == nil {
 		return false
+	}
+	// A10: a due banked reset restores the account's allowance. Redeem
+	// it before the 402 so the gate never beats the engine's pre-dial
+	// redemption to the refusal.
+	if s.redeemDueBanksForCapRefusal(r.Context(), keyID, err) {
+		if err2 := s.ledger.CheckKeyBudget(r.Context(), keyID, models, s.modelPriced, time.Now()); err2 == nil {
+			return false
+		} else {
+			err = err2
+		}
 	}
 	var be *ledger.BudgetExceededError
 	if errors.As(err, &be) {
@@ -241,6 +281,17 @@ func (s *Server) reserveKeyBudget(w http.ResponseWriter, r *http.Request, req *p
 	stopRes()
 	if err == nil {
 		return id, false
+	}
+	// A10: a due banked reset restores the account's allowance. Redeem
+	// it before the 402 so the gate never beats the engine's pre-dial
+	// redemption to the refusal, then re-run the check+reserve once so
+	// the credit is actually enforced.
+	if s.redeemDueBanksForCapRefusal(r.Context(), keyID, err) {
+		if id2, err2 := s.ledger.ReserveSpend(r.Context(), keyID, s.budgetCheckModels(req), s.modelPriced, estimate, time.Now()); err2 == nil {
+			return id2, false
+		} else {
+			err = err2
+		}
 	}
 	var be *ledger.BudgetExceededError
 	if errors.As(err, &be) {
