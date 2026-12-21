@@ -136,6 +136,10 @@ type fakeTrayManager struct {
 	win    uint32
 	opcode uint32
 
+	// done is closed when the readEvents goroutine exits, so cleanup
+	// can join it before closing the connection.
+	done chan struct{}
+
 	mu        sync.Mutex
 	embeds    int
 	activates int
@@ -180,17 +184,32 @@ func newFakeTrayManager(t *testing.T, display string) *fakeTrayManager {
 	if _, _, _, _, err := conn.getGeometry(conn.root); err != nil {
 		t.Fatalf("fake tray manager: sync: %v", err)
 	}
-	go m.readEvents()
-	t.Cleanup(func() { _ = conn.close() })
+	// Capture the fd before starting the reader goroutine: the
+	// goroutine must never read conn.fd while cleanup writes it in
+	// conn.close() (a data race the race detector reports). Cleanup
+	// shuts the socket down to wake the blocked Read, joins the
+	// goroutine, and only then closes the connection, so the fd
+	// cannot be reused under a still-running reader either.
+	fd := conn.fd
+	m.done = make(chan struct{})
+	go m.readEvents(fd)
+	t.Cleanup(func() {
+		_ = unix.Shutdown(fd, unix.SHUT_RDWR)
+		<-m.done
+		_ = conn.close()
+	})
 	return m
 }
 
 // readEvents drains the manager's socket and counts the embed messages.
-func (m *fakeTrayManager) readEvents() {
+// It reads from the fd captured by newFakeTrayManager, never from
+// m.conn.fd, so it cannot race cleanup's conn.close().
+func (m *fakeTrayManager) readEvents(fd int) {
+	defer close(m.done)
 	buf := make([]byte, 0, 64)
 	tmp := make([]byte, 32)
 	for {
-		n, err := unix.Read(m.conn.fd, tmp)
+		n, err := unix.Read(fd, tmp)
 		if err != nil || n == 0 {
 			return
 		}
