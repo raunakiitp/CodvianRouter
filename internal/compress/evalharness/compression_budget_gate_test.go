@@ -321,14 +321,29 @@ func updateCompressionBudget(t *testing.T, pin compressionBudgetPin, measured ma
 		t.Fatalf("compression budget gate: refusing to rewrite compression_budget.json: the ratchet would change (%s) and COMPRESSION_BUDGET_REASON is empty. Set the reason and include it in the PR.",
 			strings.Join(changes, "; "))
 	}
+	// Re-measure the tier-active ultra factor so the ratchet keeps a
+	// current proof that the tier beats aggressive offline (G15).
+	tierUltra, tierErr := measureTierUltraFactor()
+	tierUltraFactor := 0.0
+	tierUltraNote := "ultra with the documented SLM/LLM tier stub configured; must stay strictly below the pinned aggressive factor (G15)"
+	if tierErr != nil {
+		t.Logf("compression budget gate: could not re-measure tier-active ultra: %v; preserving prior pin", tierErr)
+		tierUltraFactor = pin.TierUltraFactor
+		tierUltraNote = pin.TierUltraNote
+	} else {
+		tierUltraFactor = tierUltra
+		tierUltraNote = "ultra with the documented SLM/LLM tier stub configured; must stay strictly below the pinned aggressive factor (G15)"
+	}
 	newPin := compressionBudgetPin{
-		Schema:      pin.Schema,
-		Model:       pin.Model,
-		Corpus:      pin.Corpus,
-		CorpusCases: len(Corpus()),
-		MeasuredOn:  time.Now().UTC().Format("2006-01-02"),
-		LastReason:  reason,
-		Modes:       updated,
+		Schema:          pin.Schema,
+		Model:           pin.Model,
+		Corpus:          pin.Corpus,
+		CorpusCases:     len(Corpus()),
+		MeasuredOn:      time.Now().UTC().Format("2006-01-02"),
+		LastReason:      reason,
+		Modes:           updated,
+		TierUltraFactor: tierUltraFactor,
+		TierUltraNote:   tierUltraNote,
 	}
 	data, err := json.MarshalIndent(newPin, "", "  ")
 	if err != nil {

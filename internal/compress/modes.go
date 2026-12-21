@@ -43,7 +43,7 @@
 //     on the fixed A7.2 corpus (internal/compress/evalharness/corpus.go,
 //     13 cases, real tokencount BPE counts), not a published planning
 //     number: off 1.0, lite 0.902, standard 0.631, aggressive 0.599,
-//     ultra 0.690, rtk 0.680, stacked 0.677. Per-prompt savings vary
+//     ultra 0.577, rtk 0.680, stacked 0.677. Per-prompt savings vary
 //     widely, so a factor is a planning estimate, never a per-request
 //     promise. The reference ladder's published values were deleted
 //     because each one was replaceable by a measurement.
@@ -621,7 +621,7 @@ func estimatedFactor(mode Mode) (float64, string) {
 	case ModeAggressive:
 		return 0.599, EstimateMeasured
 	case ModeUltra:
-		return 0.690, EstimateMeasured
+		return 0.577, EstimateMeasured
 	case ModeRTK:
 		return 0.680, EstimateMeasured
 	case ModeStacked:

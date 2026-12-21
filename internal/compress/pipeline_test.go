@@ -341,7 +341,7 @@ func TestApplyStageInflationSkip(t *testing.T) {
 func TestFinalGatesInflation(t *testing.T) {
 	orig := []provider.Message{{Role: "user", Content: "What is caching?"}}
 	candidate := []provider.Message{{Role: "user", Content: "What is caching? " + strings.Repeat("Extra repeated filler sentence that adds tokens. ", 10)}}
-	refused, gate, reason := finalGates("gpt-4o", orig, candidate, orig)
+	refused, gate, reason := finalGates("gpt-4o", orig, orig, candidate, orig)
 	if !refused {
 		t.Fatalf("inflated candidate not refused")
 	}
@@ -350,7 +350,7 @@ func TestFinalGatesInflation(t *testing.T) {
 	}
 	// Toggle: an equal-cost candidate passes the inflation gate.
 	same := []provider.Message{{Role: "user", Content: "What is caching?"}}
-	if refused, _, _ := finalGates("gpt-4o", orig, same, orig); refused {
+	if refused, _, _ := finalGates("gpt-4o", orig, orig, same, orig); refused {
 		t.Errorf("identical candidate refused by final gates")
 	}
 }
@@ -361,7 +361,7 @@ func TestFinalGatesInflation(t *testing.T) {
 func TestFinalGatesFidelity(t *testing.T) {
 	orig := []provider.Message{{Role: "user", Content: `The config is {"alpha": "1234567890abcdef", "beta": "ghijklmnopqrstuv"} end.`}}
 	cut := []provider.Message{{Role: "user", Content: `The config is {"alpha": "1234567890abc end.`}}
-	refused, gate, reason := finalGates("gpt-4o", orig, cut, orig)
+	refused, gate, reason := finalGates("gpt-4o", orig, orig, cut, orig)
 	if !refused {
 		t.Fatalf("fidelity-cut candidate not refused")
 	}
@@ -370,7 +370,7 @@ func TestFinalGatesFidelity(t *testing.T) {
 	}
 	// Toggle: dropping the JSON value whole passes.
 	dropped := []provider.Message{{Role: "user", Content: `The config is end.`}}
-	if refused, gate, reason := finalGates("gpt-4o", orig, dropped, orig); refused {
+	if refused, gate, reason := finalGates("gpt-4o", orig, orig, dropped, orig); refused {
 		t.Errorf("whole-drop candidate refused by gate %q: %s", gate, reason)
 	}
 }

@@ -330,7 +330,7 @@ func TestEstimateAfterTokens(t *testing.T) {
 		mode Mode
 		want int
 	}{
-		{ModeStandard, 6310}, {ModeAggressive, 5990}, {ModeUltra, 6899},
+		{ModeStandard, 6310}, {ModeAggressive, 5990}, {ModeUltra, 5770},
 		{ModeRTK, 6800}, {ModeStacked, 6770},
 	} {
 		after, src = EstimateAfterTokens(tc.mode, 10000)
