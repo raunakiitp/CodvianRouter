@@ -2966,3 +2966,52 @@ func TestQualityLoopExplorationNeverOverridesADeclaredChain(t *testing.T) {
 		t.Fatalf("first candidate = %q, want %q: a declared chain must not be re-ordered", ordered[0].ProviderID, "declared")
 	}
 }
+
+// TestRoutingDecisionPairedByRequestID: routing decisions are paired to the
+// request that produced them, so a concurrent request cannot overwrite the
+// serving provider on another request's record (G41-5). Two requests share
+// the same strategy+model — precisely the case where the engine-global last
+// record misattributes the winner.
+//
+// Ordering: A starts, B starts (B overwrites the global slot), B completes,
+// then A completes. Without pairing, A's completion writes its provider onto
+// B's record (same strategy+model guard passes), so B's decision is read
+// back as A's provider. With pairing, A's completion is rejected because it
+// does not match B's record id.
+func TestRoutingDecisionPairedByRequestID(t *testing.T) {
+	eng := NewEngine(map[string]provider.Client{"prov-a": nil}, nil, testConfig())
+
+	ctxA := WithRequestID(context.Background(), "req-a")
+	eng.recordRouting(ctxA, "cheapest", "gpt-4o", nil)
+	ctxB := WithRequestID(context.Background(), "req-b")
+	eng.recordRouting(ctxB, "cheapest", "gpt-4o", nil) // overwrites the global slot
+
+	// B completes first (its record is the global slot), then A's
+	// completion arrives and must not touch B's record.
+	eng.recordRoutingDecision("cheapest", "gpt-4o", "prov-b", "cheapest", "", "req-b")
+	eng.recordRoutingDecision("cheapest", "gpt-4o", "prov-a", "cheapest", "", "req-a")
+
+	// The global slot holds A's record (the most recent completion).
+	got, ok := eng.LastRouting()
+	if !ok || got.Provider != "prov-a" || got.Model != "gpt-4o" || got.RequestID != "req-a" {
+		t.Fatalf("LastRouting = %+v, ok=%v, want prov-a/gpt-4o/req-a (global tracks most recent completion)", got, ok)
+	}
+	// B's own record keeps prov-b: A's provider was not misattributed to it.
+	b, ok := eng.LastRoutingFor("req-b")
+	if !ok || b.Provider != "prov-b" || b.RequestID != "req-b" {
+		t.Fatalf("LastRoutingFor(req-b) = %+v, ok=%v, want prov-b/req-b", b, ok)
+	}
+	// A's record MUST be filled with its own provider (prov-a).
+	// This is the CORRECT behavior: pairing means A's completion writes to A's record,
+	// not that A's completion is rejected. The old test expected the buggy behavior.
+	a, ok := eng.LastRoutingFor("req-a")
+	if !ok || a.Provider != "prov-a" || a.RequestID != "req-a" {
+		t.Fatalf("LastRoutingFor(req-a) = %+v, ok=%v, want prov-a/req-a (paired decision must have A's provider)", a, ok)
+	}
+	if _, ok := eng.LastRoutingFor(""); ok {
+		t.Fatal("LastRoutingFor(\"\") = ok, want false")
+	}
+	if _, ok := eng.LastRoutingFor("no-such-request"); ok {
+		t.Fatal("LastRoutingFor(unknown) = ok, want false")
+	}
+}

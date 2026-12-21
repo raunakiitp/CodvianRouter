@@ -1,17 +1,33 @@
-A15 Phase 3 Quality loop v2 implementation:
+# G41 lane C3: recorded-traffic router-decision replay operator surface, free-text redaction, retention, decision pairing — corrections round
 
 ## Changes
 
-1. Per-(provider, model) outcome stats with hierarchical fallback (pair -> provider -> neutral 0.5)
-2. Real quality signal instead of error-free completion rate
-3. Observed cost per outcome including cached-token discounts
-4. Prompt-cache warmth per pair
-5. Cold-start epsilon exploration
-6. Data-driven Quality weight measurement
-7. Degradation drill test
-8. Ranking-cost benchmark
+1. **Decision pairing correct under concurrency (G41-5 fix)** — `recordRoutingDecision` in `internal/router/decision.go` now uses the per-request-id index (`lastRoutingByID`) instead of the engine-global `lastRouting` slot. A concurrent request with the same strategy+model no longer causes an earlier request's completion to be rejected or misattributed. Each request's paired decision (via `LastRoutingFor(id)`) now correctly holds its own provider. The global `LastRouting()` tracks the most recent completion. Probe: two requests A then B share strategy+model; B completes, then A completes — A's paired decision now has provider="prov-a" (was empty). Bite: neutralising the fix (reverting to global-only guard) makes A's provider empty again.
+
+2. **Replay isolation: replay gets its own request end-to-end** — `ReplayTraffic` in `internal/server/traffic_record.go` now generates a unique request ID for each replay (`replay-<recorded-id>`), calls the engine with `router.WithRequestID`, and reads back the replayed decision via `LastRoutingFor(replayReqID)`. The live request's paired decision (`LastRoutingFor(liveID)`) is never overwritten. Probe: record live request, verify its paired decision accessible, replay it — live request's paired decision still intact, replay's decision stored separately. Bite: reverting to `LastRouting()` makes the live record's provider disappear after replay. New test: `TestTrafficReplayIsolation`.
+
+3. **Retention enforced at runtime with immediate re-prune** — `SetTrafficRetention` in `internal/ledger/traffic.go` now prunes immediately after setting the age and count caps, so the operator's configured values take effect without a restart. `Open` still prunes at startup with the configured values. Probe: configure `traffic_retention_count: 2`, insert 5 rows, call `SetTrafficRetention(7, 2)` — only 2 newest rows remain immediately. Bite: removing the prune calls from `SetTrafficRetention` leaves rows unpruned until restart. New test: `TestTrafficSetTrafficRetentionPrunes`.
+
+4. **Redaction covers bare JWTs, URL userinfo passwords, and xai-/gsk_/hf_ key shapes** — `trafficContentRedactors` in `internal/ledger/traffic.go` now includes patterns for:
+   - xAI API keys: `xai-[A-Za-z0-9]{16,}`
+   - Groq API keys: `gsk_[A-Za-z0-9]{16,}`
+   - Hugging Face tokens: `hf_[A-Za-z0-9]{16,}`
+   - Bare JWTs (three base64url parts): `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`
+   - URL userinfo passwords: `://[^:@/]+:[^@/]+@` (redacts the password in `://user:pass@host`)
+   Existing patterns (Bearer, sk-, AKIA, AIza, github_pat_, gh*, glpat-, xox*) unchanged. Probe: each shape embedded in a message content is stored as `[redacted]` while surrounding text survives. Bite: removing any one pattern lets its shape leak verbatim.
+
+5. **Remove DEBUG log line and dead helper** — `internal/server/decision.go:262` (the `DEBUG stream header` printf) and the inline helper that fetched the global `LastRouting` solely for that log line are removed. No functional change; the log line was a development artifact.
+
+6. **Remove stray C428_BODY.txt** — the old PR body file at the repo root is deleted. This file (G41_BODY.txt) replaces it as the truthful description of the current head.
 
 ## Verification
-- go build ./... ✓
-- go test ./internal/scoring/... ./internal/router/... ✓
-- git ls-files | python3 scripts/check-naming.py ✓
+
+- `gofmt -w` (no changes needed)
+- `go build ./...` → rc 0
+- `go vet ./...` → rc 0
+- `go test ./internal/router/... ./internal/ledger/... ./internal/server/...` — all green
+- Key tests: `TestRoutingDecisionPairedByRequestID`, `TestTrafficRetentionPrunesByAge`, `TestTrafficRetentionCapsCount`, `TestTrafficSetTrafficRetentionPrunes`, `TestTrafficBodyRedactsContentSecrets`, `TestTrafficRecordReplayDiffsDecision`, `TestTrafficReplayIsolation`, `TestDecisionHeader*` all pass.
+
+## Commit author
+
+Every commit is authored Raunak yadav <yadavraunak2004@gmail.com> (G6 gate).

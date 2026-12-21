@@ -1360,10 +1360,11 @@ type providerStats struct {
 // LastRouting; it is an honest last-request record, never a summary
 // or a sample.
 type RoutingInfo struct {
-	Strategy string
-	Model    string
-	Provider string
-	Reason   string
+	Strategy  string
+	Model     string
+	Provider  string
+	Reason    string
+	RequestID string // the id of the request this record is paired with; "" when the engine was not given one
 	// RegionStep names the region-aware failover step of the
 	// attempt that served this request (CHECKLIST 257-258):
 	// "cross-region", "equivalent-model" or "self-hosted" (see
@@ -1587,8 +1588,21 @@ type Engine struct {
 	// request). Read via LastAutoDecision.
 	lastAutoDecision *autorouter.Decision
 	// lastRouting is the routing record of the most recent request
-	// (strategy, model, serving provider). Read via LastRouting.
-	lastRouting RoutingInfo
+	// (strategy, model, serving provider). Read via LastRouting. It is
+	// a pointer: recordRoutingDecision fills in the serving provider of
+	// the exact record it belongs to, and per-id entries in
+	// lastRoutingByID point at the same records. Nil before any request
+	// has run.
+	lastRouting *RoutingInfo
+	// lastRoutingByID pairs routing records to the request ids that
+	// produced them (KeyCheck G41-5): under concurrency the engine-global
+	// last record can be overwritten by a concurrent request before the
+	// server reads it, so a decision is only ever returned to the caller
+	// that produced it, keyed by request id. Bounded; oldest entries are
+	// evicted first.
+	lastRoutingByID      map[string]*RoutingInfo
+	lastRoutingByIDOrder []string
+	lastRoutingByIDCap   int
 	// lastRoutingOK is false before any request has run.
 	lastRoutingOK bool
 	// lastContextFit is the fit-check decision of the most
@@ -1798,6 +1812,9 @@ func NewEngine(clients map[string]provider.Client, ledger Ledger, cfg Config) *E
 		quotaShare:            make(map[string]*quotaSharePool),
 		runtimeChains:         make(map[string]string),
 		fallbackChains:        make(map[string][]FallbackEntry),
+		lastRoutingByID:       make(map[string]*RoutingInfo),
+		lastRoutingByIDOrder:  []string(nil),
+		lastRoutingByIDCap:    64,
 		attemptStats:          make(map[string]*providerStats),
 		outputQuality:         make(map[string]*outputQualityStat),
 		keyAttempts:           make(map[string]int),
@@ -2639,20 +2656,71 @@ func (e *Engine) StrategyState() (global string, chains map[string]string) {
 
 // LastRouting returns the routing record of the most recent request
 // (strategy, model, serving provider) and whether any request has
-// run yet. The returned value is a copy.
+// run yet. The returned value is a copy. Under concurrency it names
+// only the best-effort last request: pair by request id with
+// LastRoutingFor when the caller needs its own decision.
 func (e *Engine) LastRouting() (RoutingInfo, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.lastRouting, e.lastRoutingOK
+	if e.lastRouting == nil {
+		return RoutingInfo{}, false
+	}
+	return *e.lastRouting, true
+}
+
+// LastRoutingFor returns the routing record paired with the given
+// request id, or ok=false when no record is paired with that id (the
+// engine was never given an id for it, or the record was evicted from
+// the bounded id index). It is the call site's guard against
+// attributing a concurrent request's decision to this request.
+func (e *Engine) LastRoutingFor(requestID string) (RoutingInfo, bool) {
+	if requestID == "" {
+		return RoutingInfo{}, false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rec, ok := e.lastRoutingByID[requestID]
+	if !ok {
+		return RoutingInfo{}, false
+	}
+	return *rec, true
+}
+
+// lastRoutingByIDAdd stores rec in the id index, keyed by the record's
+// own request id ("" when the engine was not given one), evicting the
+// oldest entry once the index is full.
+func (e *Engine) lastRoutingByIDAdd(rec *RoutingInfo) {
+	if e.lastRoutingByID == nil {
+		e.lastRoutingByID = make(map[string]*RoutingInfo)
+		e.lastRoutingByIDCap = 64
+	}
+	id := rec.RequestID
+	if _, ok := e.lastRoutingByID[id]; !ok {
+		e.lastRoutingByIDOrder = append(e.lastRoutingByIDOrder, id)
+		if len(e.lastRoutingByIDOrder) > e.lastRoutingByIDCap {
+			old := e.lastRoutingByIDOrder[0]
+			e.lastRoutingByIDOrder = e.lastRoutingByIDOrder[1:]
+			delete(e.lastRoutingByID, old)
+		}
+	}
+	e.lastRoutingByID[id] = rec
 }
 
 // recordRouting stores the routing record for a request that just
-// started (provider "" until a provider serves it).
-func (e *Engine) recordRouting(strategy, model string, bridge *BridgeTrace) {
+// started (provider "" until a provider serves it). The request id
+// rides the context (WithRequestID); the record is tagged with it so
+// the server can pair the decision back to this request instead of
+// reading a concurrent request's record off the global slot.
+func (e *Engine) recordRouting(ctx context.Context, strategy, model string, bridge *BridgeTrace) {
+	rec := &RoutingInfo{Strategy: strategy, Model: model, Bridge: bridge, At: time.Now()}
+	if requestID, ok := RequestIDFromCtx(ctx); ok {
+		rec.RequestID = requestID
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.lastRouting = RoutingInfo{Strategy: strategy, Model: model, Bridge: bridge, At: time.Now()}
+	e.lastRouting = rec
 	e.lastRoutingOK = true
+	e.lastRoutingByIDAdd(rec)
 }
 
 // ModalityStats returns the engine's bridge stats sink, or nil
@@ -5870,7 +5938,7 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 	// replayed — no hedge, exactly one attempt. Decided once per
 	// request, from req.
 	exempt := ReplayExemption(req)
-	e.recordRouting(strategy, req.Model, nil)
+	e.recordRouting(ctx, strategy, req.Model, nil)
 	// The per-combo deadline budget bounds the whole chain:
 	// attempt, backoff and hedge runs under bctx, so the budget
 	// cannot be outrun by retrying. The caller's own ctx is kept
@@ -6344,7 +6412,7 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 				if launched && r2 != nil {
 					e.noteHedgedLoser(trace, *r2, req.CallerID)
 				}
-				e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, r1.att.Model, r1.att.ProviderID)
+				e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, r1.att.Model, r1.att.ProviderID, RequestIDString(ctx))
 				noteTreeServed(trace, tree, r1.att.ProviderID, r1.att.Model, treeRoot)
 				e.setLastTrace(trace)
 				return e.finishAndStore(ctx, r1, req), trace, nil
@@ -6404,7 +6472,7 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 			if r2 != nil {
 				if r2.err == nil {
 					e.noteSuccess(trace, *r2, req)
-					e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, r2.att.Model, r2.att.ProviderID)
+					e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, r2.att.Model, r2.att.ProviderID, RequestIDString(ctx))
 					noteTreeServed(trace, tree, r2.att.ProviderID, r2.att.Model, treeRoot)
 					e.setLastTrace(trace)
 					return e.finishAndStore(ctx, *r2, req), trace, nil
@@ -6499,7 +6567,7 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 			if refusalMode {
 				e.noteRefusalServed()
 			}
-			e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, res.att.Model, res.att.ProviderID)
+			e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, res.att.Model, res.att.ProviderID, RequestIDString(ctx))
 			noteTreeServed(trace, tree, res.att.ProviderID, res.att.Model, treeRoot)
 			e.setLastTrace(trace)
 			return e.finishAndStore(ctx, res, req), trace, nil
@@ -7429,7 +7497,7 @@ func (e *Engine) runStream(parentCtx, ctx context.Context, chain []Attempt, req 
 	// replayed — no preread buffer, no hedge, exactly one attempt.
 	// The exemption is decided once per request, from req.
 	exempt := ReplayExemption(req)
-	e.recordRouting(strategy, req.Model, nil)
+	e.recordRouting(ctx, strategy, req.Model, nil)
 
 	// An explicit contract order is final (CHECKLIST 157): no
 	// scoring may re-rank it — same rule as the non-streaming path.
@@ -7948,7 +8016,7 @@ attemptLoop:
 		// fallback instead, with the failed attempt counted in
 		// the trace (fallback-after-N).
 		onCommit := func() {
-			e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, streamAtt.Model, streamAtt.ProviderID)
+			e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, streamAtt.Model, streamAtt.ProviderID, RequestIDString(ctx))
 			// Predictive TTFT (M4.7a): the first byte just
 			// reached the client — record how long it took.
 			e.recordTTFT(streamAtt.ProviderID, e.clk().now().Sub(ttftStart))
@@ -8086,7 +8154,7 @@ attemptLoop:
 			if refusalMode {
 				e.noteRefusalServed()
 			}
-			e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, streamAtt.Model, streamAtt.ProviderID)
+			e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, streamAtt.Model, streamAtt.ProviderID, RequestIDString(ctx))
 			noteTreeServed(trace, e.strategyTreeFor(req.Model), streamAtt.ProviderID, streamAtt.Model, strategy)
 			// Context-relay (Phase D, D5): feed the successful
 			// stream outcome into the relay. The request ends
@@ -8656,7 +8724,7 @@ func (e *Engine) Chat(ctx context.Context, req provider.ChatRequest) (*provider.
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
 	stopChain()
-	e.recordRouting(reqStrategy, req.Model, bridge)
+	e.recordRouting(ctx, reqStrategy, req.Model, bridge)
 	if !coalescing.Coalescable(req) {
 		resp, _, err := e.chatWithChainStrategy(ctx, chain, req, reqStrategy, autoDisp.OrderedExplicit)
 		return resp, err
@@ -8720,7 +8788,7 @@ func (e *Engine) ChatStream(ctx context.Context, req provider.ChatRequest, onDel
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
 	stopChain()
-	e.recordRouting(reqStrategy, req.Model, bridge)
+	e.recordRouting(ctx, reqStrategy, req.Model, bridge)
 	return e.chatStreamDrain(ctx, chain, req, 0, onDelta, reqStrategy, autoDisp.OrderedExplicit)
 }
 
@@ -8755,7 +8823,7 @@ func (e *Engine) ChatStreamFrom(ctx context.Context, req provider.ChatRequest, s
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
 	stopChain()
-	e.recordRouting(reqStrategy, req.Model, bridge)
+	e.recordRouting(ctx, reqStrategy, req.Model, bridge)
 	return e.chatStreamDrain(ctx, chain, req, skipChars, onDelta, reqStrategy, autoDisp.OrderedExplicit)
 }
 
@@ -8788,7 +8856,7 @@ func (e *Engine) ChatStreamChunks(ctx context.Context, req provider.ChatRequest,
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
 	stopChain()
-	e.recordRouting(reqStrategy, req.Model, bridge)
+	e.recordRouting(ctx, reqStrategy, req.Model, bridge)
 	return e.chatStreamDrainChunks(ctx, chain, req, 0, onChunk, reqStrategy, autoDisp.OrderedExplicit)
 }
 
@@ -8819,7 +8887,7 @@ func (e *Engine) ChatStreamFromChunks(ctx context.Context, req provider.ChatRequ
 	}
 	chain, req = e.withForcedEffort(chain, req, requestedModel, clientEffort)
 	stopChain()
-	e.recordRouting(reqStrategy, req.Model, bridge)
+	e.recordRouting(ctx, reqStrategy, req.Model, bridge)
 	return e.chatStreamDrainChunks(ctx, chain, req, skipChars, onChunk, reqStrategy, autoDisp.OrderedExplicit)
 }
 
