@@ -1485,6 +1485,11 @@ func (s *configProviderStore) Save(cfgs []provider.ProviderConfig) error {
 // request.
 type ledgerAdapter struct {
 	w *ledger.AsyncWriter
+	// l is the ledger behind the async writer. The banked-reset claim
+	// rides it directly: a session-limit reset is rare (one per
+	// reset), and the claim must be durable when the request
+	// returns — the batch writer would delay it.
+	l *ledger.Ledger
 }
 
 // RecordAttemptForKey records one attempt against the gateway key
@@ -1672,6 +1677,38 @@ func (a *ledgerAdapter) RecordShared(providerName, model string, ok bool, latenc
 		return
 	}
 	a.w.RecordShared(providerName, model, ok, latencyMs)
+}
+
+// RecordBankedReset banks a subscription session-limit reset durably
+// (router.bankedResetClaimer): the unused remainder of the old window
+// is banked in the ledger, so a banked reset survives a restart and
+// can be redeemed once the reset has passed.
+//
+// The write is synchronous on purpose: a session-limit reset is rare,
+// and the bank must be durable when the request returns — the batch
+// writer would delay it. A ledger without one banks nothing (the
+// path stays closed, never faked).
+func (a *ledgerAdapter) RecordBankedReset(ctx context.Context, providerID, providerKeyID, gatewayKeyID string, resetAt time.Time) error {
+	if a == nil || a.l == nil {
+		return nil
+	}
+	return a.l.RecordBankedReset(ctx, providerID, providerKeyID, gatewayKeyID, resetAt)
+}
+
+// RedeemBankedReset redeems the due banked resets of one (provider,
+// provider key, gateway key) triple (router.bankedResetClaimer): the
+// old window's unused remainder is claimed and credited back to the
+// account the window belonged to, so the account's budget changes.
+//
+// The redemption rides the ledger directly: it is rare (one per
+// reset), and the credit must be durable when the request returns —
+// the batch writer would delay it. A ledger without one redeems
+// nothing (the path stays closed, never faked).
+func (a *ledgerAdapter) RedeemBankedReset(ctx context.Context, providerID, providerKeyID, gatewayKeyID string, now time.Time) (claimedUSD float64, credited bool, err error) {
+	if a == nil || a.l == nil {
+		return 0, false, nil
+	}
+	return a.l.RedeemBankedReset(ctx, providerID, providerKeyID, gatewayKeyID, now)
 }
 
 // stack is the fully wired router: config, vault, ledger, registry,
@@ -5060,7 +5097,7 @@ func openStack(opts options) (*stack, error) {
 		return float64(promptTokens)*in/1e6 + float64(completionTokens)*out/1e6
 	}
 	asyncLed := ledger.NewAsyncWriter(led, ledgerPrices, ledger.AsyncWriterConfig{})
-	engine = router.NewEngine(clients, &ledgerAdapter{w: asyncLed}, engCfg)
+	engine = router.NewEngine(clients, &ledgerAdapter{w: asyncLed, l: led}, engCfg)
 	// G11: install the subscription session-limit tracker on the
 	// engine that actually serves. A plan-limit response from an OAuth
 	// coding credential then records the reset the upstream named, the
