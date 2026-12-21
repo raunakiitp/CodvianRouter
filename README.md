@@ -957,8 +957,10 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **75 packages with tests** (of **76** packages), **6,539 test functions** (6539 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **76 packages with tests** (of **79** packages), **6,543 test functions** (6543 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
+- The figure is re-measured by `TestReadmeFigurePin` (`internal/growth`);
+  changing the tree without re-pinning the number (or the reverse) fails CI.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
   music) are tested against deterministic mock upstreams, and this README

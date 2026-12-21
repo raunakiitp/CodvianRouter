@@ -5004,7 +5004,8 @@ func (e *Engine) maybeCompress(req provider.ChatRequest) provider.ChatRequest {
 // anyCachingProvider reports whether any provider client configured
 // on this engine is known to honour a prompt-cache marker
 // (cache.SupportsPromptCacheMarker — the canonical set; the
-// strategy mirror must stay in lockstep with it). The compression
+// strategy package reads the same accessor, so there is no mirror to
+// drift out of lockstep). The compression
 // stamp is decided once and shared across every attempt in the
 // fallback chain — there is no single resolved target provider at
 // compression time (chainFor tries the model against every

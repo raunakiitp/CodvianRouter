@@ -58,6 +58,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/raunakiitp/codvian-router/internal/handoff"
 )
 
 // AffinityTarget is the minimal identity of one chain target: enough to match an
@@ -645,33 +647,24 @@ func (r *RelayState) HasHandoff(now time.Time) bool {
 }
 
 // BuildHandoffText renders a handoff summary as the <context_handoff>
-// block the sector baseline injects (buildHandoffSystemMessage), with XML escaping.
+// block the next attempt receives. The canonical rendering is the single
+// implementation in internal/handoff (handoff.Render); this package adapts
+// its HandoffSummary to handoff.HandoffBlock so the strategy and router
+// render sites can never drift. A strategy handoff is always summarised,
+// so no transfer note is emitted.
 func BuildHandoffText(s HandoffSummary) string {
-	esc := strings.NewReplacer(
-		`&`, "&amp;",
-		`<`, "&lt;",
-		`>`, "&gt;",
-		`"`, "&quot;",
-		`'`, "&apos;",
-	)
-	decisions := make([]string, len(s.KeyDecisions))
-	for i, d := range s.KeyDecisions {
-		decisions[i] = "  - " + esc.Replace(d)
-	}
-	var b strings.Builder
-	b.WriteString("<context_handoff>\n")
-	b.WriteString("<transfer_reason>Account quota transfer - continuing from previous session</transfer_reason>\n")
-	b.WriteString("<session_summary>" + esc.Replace(s.Summary) + "</session_summary>\n")
-	b.WriteString("<task_progress>" + esc.Replace(s.TaskProgress) + "</task_progress>\n")
-	b.WriteString("<key_decisions>\n" + strings.Join(decisions, "\n") + "\n</key_decisions>\n")
-	b.WriteString("<active_context>" + esc.Replace(strings.Join(s.ActiveEntities, ", ")) + "</active_context>\n")
-	b.WriteString("<messages_processed>" + itoa(s.MessageCount) + "</messages_processed>\n")
-	b.WriteString("</context_handoff>\n\n")
-	b.WriteString("You are continuing a conversation that was transferred from another account due to quota limits.\n")
-	b.WriteString("The context above contains a concise summary of the prior work. Continue seamlessly from where the session left off.")
-	return b.String()
+	return handoff.Render(handoff.HandoffBlock{
+		Summary:        s.Summary,
+		TaskProgress:   s.TaskProgress,
+		KeyDecisions:   s.KeyDecisions,
+		ActiveEntities: s.ActiveEntities,
+		MessageCount:   s.MessageCount,
+		Summarised:     true,
+	})
 }
 
+// itoa is a small dependency-free integer formatter used by the relay
+// message estimator (kept local to this package).
 func itoa(n int) string {
 	if n == 0 {
 		return "0"

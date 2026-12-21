@@ -312,27 +312,6 @@ func NormalizeToolCallID(name, args string) string {
 	return "tc_" + fmt.Sprintf("%d", tcFnv1a(name+"::"+args))
 }
 
-// NormalizeToolCalls ensures every call carries an id (minting a
-// deterministic fallback from name+args when missing) and that ids are
-// unique across the slice.
-func NormalizeToolCalls(calls []wire.ToolCall) []wire.ToolCall {
-	out := make([]wire.ToolCall, 0, len(calls))
-	seen := make(map[string]bool)
-	for _, c := range calls {
-		id := c.ID
-		if id == "" {
-			id = NormalizeToolCallID(c.Function.Name, c.Function.Arguments)
-		}
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		c.ID = id
-		out = append(out, c)
-	}
-	return out
-}
-
 const tcFnvOffset uint64 = 14695981039346656037
 const tcFnvPrime uint64 = 1099511628211
 
