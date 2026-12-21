@@ -2607,6 +2607,33 @@ func loopbackHost(rawURL string) bool {
 // opts in with CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1 (or
 // true/yes/on); anything else — including unset — keeps the
 // secure default.
+// loadShedDisabled reports whether the operator has explicitly
+// opted out of host load shedding with
+// CODVIAN_ROUTER_DISABLE_LOADSHED=1 (or true/yes/on). Shedding is
+// ON by default; the opt-out exists for hosts whose pressure
+// signal the operator manages elsewhere — and for the binary E2E
+// test, which asserts serving behaviour, not host state (a busy
+// CI runner's real CPU pressure would otherwise shed its chat
+// call nondeterministically; shedding itself is pinned by the
+// admission tests with a fake prober).
+func loadShedDisabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CODVIAN_ROUTER_DISABLE_LOADSHED"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// productionLoadShedder builds the production host load shedder:
+// the real HostProber signal, or a nil-prober fail-open shedder
+// when the operator opted out (see loadShedDisabled).
+func productionLoadShedder() *loadshed.Shedder {
+	if loadShedDisabled() {
+		return loadshed.NewShedder(nil, 0.8, 0.9, loadshed.PriorityHigh, 5*time.Second)
+	}
+	return loadshed.NewShedder(&loadshed.HostProber{}, 0.8, 0.9, loadshed.PriorityHigh, 5*time.Second)
+}
+
 func allowPrivateProviderEndpoints() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS"))) {
 	case "1", "true", "yes", "on":
@@ -6080,7 +6107,7 @@ func runServe(opts options) int {
 		server.WithHeadless(opts.headless),
 		// Host load shedding: real host CPU/memory signal, shed default and
 		// low priority traffic under pressure, never critical/high.
-		server.WithLoadShedder(loadshed.NewShedder(&loadshed.HostProber{}, 0.8, 0.9, loadshed.PriorityHigh, 5*time.Second)),
+		server.WithLoadShedder(productionLoadShedder()),
 		// OCR: the real executor registry (Mistral from the catalog config)
 		// plus the engine-backed fallback, run through the async job runner
 		// with a per-job execution timeout and key-attributed ledger spend.
