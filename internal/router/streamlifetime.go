@@ -93,6 +93,17 @@ func (e *Engine) LedgerRecordAttempts() uint64 {
 	return e.ledgerRecordAttempts.Load()
 }
 
+// RecordLedgerAttempt increments the ledger RecordAttempt counter
+// through the engine's live path. Exported so the observability
+// dashboard feed and call-site guard tests can drive real attempts
+// through the counting path.
+func (e *Engine) RecordLedgerAttempt() {
+	if e == nil {
+		return
+	}
+	e.ledgerRecordAttempts.Add(1)
+}
+
 // streamMaxLifetime resolves the effective cap: a configured
 // positive value wins; 0 means the 30-minute default; a negative
 // value disables the cap entirely (no bound — the operator asked

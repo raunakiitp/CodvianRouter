@@ -2135,6 +2135,7 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "GET", "/dashboard/benchmark/history", s.handleDashboardBenchmarkHistory)
 	s.register(mux, "GET", "/dashboard/memstats", s.handleDashboardMemstats)
 	s.register(mux, "GET", "/dashboard/streaming", s.handleDashboardStreaming)
+	s.register(mux, "GET", "/dashboard/observability", s.handleDashboardObservability)
 	s.register(mux, "GET", "/openapi.json", s.handleOpenAPI)
 	s.register(mux, "GET", "/api/providers", s.handleAPIProviders)
 	s.register(mux, "POST", "/api/providers", s.handleAddProvider)

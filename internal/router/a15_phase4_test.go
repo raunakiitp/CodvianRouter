@@ -84,7 +84,8 @@ func TestZeroSpendFailsClosedWithNoVerifiedCandidate(t *testing.T) {
 	if err == nil {
 		t.Fatal("Chat returned no error; the zero-spend mode must refuse when no candidate is verified free")
 	}
-	if !IsZeroSpendNoVerifiedCandidate(err) {
+	var ze *ZeroSpendNoVerifiedCandidateError
+	if !errors.As(err, &ze) {
 		t.Fatalf("error = %v, want a ZeroSpendNoVerifiedCandidateError", err)
 	}
 	if n := paid.chatCalls(); n != 0 {
@@ -105,7 +106,8 @@ func TestZeroSpendExcludesUnknownQuota(t *testing.T) {
 		Strategy: ZeroSpendStrategy,
 		Messages: []provider.Message{{Role: "user", Content: "hi"}},
 	})
-	if !IsZeroSpendNoVerifiedCandidate(err) {
+	var ze *ZeroSpendNoVerifiedCandidateError
+	if !errors.As(err, &ze) {
 		t.Fatalf("error = %v, want a refusal (an unknown quota must be excluded)", err)
 	}
 	if n := paid.chatCalls(); n != 0 {
@@ -124,7 +126,8 @@ func TestZeroSpendExcludesWhenLiveCheckFails(t *testing.T) {
 		Strategy: ZeroSpendStrategy,
 		Messages: []provider.Message{{Role: "user", Content: "hi"}},
 	})
-	if !IsZeroSpendNoVerifiedCandidate(err) {
+	var ze *ZeroSpendNoVerifiedCandidateError
+	if !errors.As(err, &ze) {
 		t.Fatalf("error = %v, want a refusal (a failed live check is not evidence)", err)
 	}
 	if n := paid.chatCalls(); n != 0 {
@@ -144,7 +147,8 @@ func TestZeroSpendExcludesWhenNoVerifierIsInstalled(t *testing.T) {
 		Strategy: ZeroSpendStrategy,
 		Messages: []provider.Message{{Role: "user", Content: "hi"}},
 	})
-	if !IsZeroSpendNoVerifiedCandidate(err) {
+	var ze *ZeroSpendNoVerifiedCandidateError
+	if !errors.As(err, &ze) {
 		t.Fatalf("error = %v, want a refusal (with no verifier nothing can be verified free)", err)
 	}
 	if n := paid.chatCalls(); n != 0 {

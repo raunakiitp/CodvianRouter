@@ -20224,6 +20224,61 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /dashboard/observability:
+    get:
+      summary: "Engine observability accessors as live values: per-provider predictive TTFT (mean + samples), last context-relay status, compression-pool jobs submitted, ledger RecordAttempt count, Entra token-cache mints/hits/keys, Vertex keys in mint cooldown, and whether the session-limit tracker is installed — counters, timers and booleans only, nothing estimated."
+      tags:
+        - MANAGEMENT
+      x-auth-exempt: true
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: "Dashboard login required: POST /dashboard/auth/login with the operator password, or send an admin gateway key (the dashboard session gate answers this once an operator password is set)."
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /dashboard/onboarding:
     get:
       summary: "First-run checklist computed from the actual setup state: config loaded, gateway keys, operator password, providers connected, first recorded request, spend budget — real states only, never assumed."

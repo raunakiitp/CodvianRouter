@@ -46,7 +46,7 @@ var m10_0NewNavViews = []string{
 	"operators", "translators", "prices", "compression", "lockouts",
 	// Lane G35: ten real dashboard views, each with a live feed.
 	"gamification", "free-tiers", "conductor", "playground", "relay",
-	"log-export", "chaos", "onboarding", "tokens", "tools",
+	"log-export", "chaos", "onboarding", "tokens", "tools", "observability",
 }
 
 // m10_0AdminDashboardPOSTs are the dashboard POST paths that sent no
@@ -138,9 +138,10 @@ func TestDashboardM10_0NavSlots(t *testing.T) {
 	// entry, plus the four A9.4 DASH-4 entries (operators, translators,
 	// prices, compression) = 37. Plus the ten G35 dashboard views
 	// (gamification, free-tiers, conductor, playground, relay,
-	// log-export, chaos, onboarding, tokens, tools) = 48.
-	if got := strings.Count(body, "data-view="); got != 49 {
-		t.Errorf("nav data-view count = %d, want 49 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4 + 10 G35 views + 1 G45 eval-compare)", got)
+	// log-export, chaos, onboarding, tokens, tools) = 48. Plus the
+	// observability view = 49. Plus the G45 eval-compare view = 50.
+	if got := strings.Count(body, "data-view="); got != 50 {
+		t.Errorf("nav data-view count = %d, want 50 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4 + 10 G35 views + 1 observability + 1 G45 eval-compare)", got)
 	}
 	// No nav button may point at a missing section: every data-view
 	// value must have a matching id="view-<name>" section, so no dead

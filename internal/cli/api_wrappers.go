@@ -1132,6 +1132,11 @@ func (c *GatewayClient) ApiDashboardOauthProvidersGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/oauth/providers", nil)
 }
 
+// ApiDashboardObservabilityGet calls GET /dashboard/observability on the gateway.
+func (c *GatewayClient) ApiDashboardObservabilityGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/observability", nil)
+}
+
 // ApiDashboardOnboardingGet calls GET /dashboard/onboarding on the gateway.
 func (c *GatewayClient) ApiDashboardOnboardingGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/onboarding", nil)
@@ -2884,6 +2889,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /dashboard/oauth/connect/{provider}":                    "ApiDashboardOauthConnectByProviderGet",
 	"GET /dashboard/oauth/connections":                           "ApiDashboardOauthConnectionsGet",
 	"GET /dashboard/oauth/providers":                             "ApiDashboardOauthProvidersGet",
+	"GET /dashboard/observability":                               "ApiDashboardObservabilityGet",
 	"GET /dashboard/onboarding":                                  "ApiDashboardOnboardingGet",
 	"GET /dashboard/operator-sessions":                           "ApiDashboardOperatorSessionsGet",
 	"GET /dashboard/overview":                                    "ApiDashboardOverviewGet",

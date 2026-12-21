@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -49,9 +50,9 @@ func TestGateThreadWireRefusesRealTarget(t *testing.T) {
 	if err == nil {
 		t.Fatal("GateThreadWire(openai -> anthropic, thread-9) must fail")
 	}
-	code, ok := ThreadCode(err)
-	if !ok || code != "thread_unsupported_request" {
-		t.Fatalf("ThreadCode = %q, %v, want thread_unsupported_request", code, ok)
+	var te *threadUnsupportedError
+	if !errors.As(err, &te) || te.Code() != "thread_unsupported_request" {
+		t.Fatalf("thread error code = %v, want thread_unsupported_request", err)
 	}
 	msg, ok := ThreadGateMessage(err)
 	if !ok {
@@ -80,7 +81,7 @@ func TestGateThreadWireRefusesUnmodeledTarget(t *testing.T) {
 	if err == nil {
 		t.Fatal("GateThreadWire(openai -> cohere, thread-9) must fail")
 	}
-	if !IsThreadUnsupported(err) {
+	if _, ok := err.(*threadUnsupportedError); !ok {
 		t.Fatalf("err = %v, want a thread-unsupported error", err)
 	}
 	msg, ok := ThreadGateMessage(err)
@@ -116,9 +117,9 @@ func TestGateThreadWireReadsTargetSupport(t *testing.T) {
 // carried either way), with a distinct, honest reason.
 func TestErrThreadTargetUnresolvedCarriesCode(t *testing.T) {
 	err := ErrThreadTargetUnresolved("thread-1", FormatOpenAI)
-	code, ok := ThreadCode(err)
-	if !ok || code != "thread_unsupported_request" {
-		t.Fatalf("ThreadCode = %q, %v, want thread_unsupported_request", code, ok)
+	var te *threadUnsupportedError
+	if !errors.As(err, &te) || te.Code() != "thread_unsupported_request" {
+		t.Fatalf("thread error code = %v, want thread_unsupported_request", err)
 	}
 	msg, ok := ThreadGateMessage(err)
 	if !ok || !strings.Contains(msg, "could not be resolved") {
