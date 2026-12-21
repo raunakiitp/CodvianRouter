@@ -63,15 +63,15 @@ func TestA1Batch1EntriesFilled(t *testing.T) {
 func TestCatalogShapePins(t *testing.T) {
 	const wantTotal = 648 // 607 before lane G62; +41 new registry providers (22 of the 63 registry IDs already existed and were left untouched)
 	nilByCategory := map[Category]int{
-		CategoryAPIKey:        11, // 105 originally; 99 after A1 batch 1; 98 after D2; 92 after batch 2; 87 after batch 3; 84 after batch 4; 79 after batch 5; 75 after batch 6; 71 after batch 7; 69 after batch 8; 64 after batch 9; 60 after batch 10; 58 after batch 11; 55 after batch 12; 52 after batch 13; 50 after batch 14; 26 after batch 15; 6 after lane G1 (20 filled; llamagate, fenayai, cerebrium, sap, udio, gitlab remain with no single provider-owned base); 11 after lane G62 (+5: amazon-nova, closeai-proxy, jamaibase, ospreyai, packycode publish no base URL of their own)
-		CategoryWebCookie:     37,
-		CategoryOAuth:         15, // 28 originally; 15 after the A3 item 7 batch (13 docs-verified fills; the 15 that remain have no documented base in their own docs)
-		CategorySearch:        2,  // 21 originally; 17 after batch 16 (exa, x-search, perplexity, kimi-search); 2 after lane G1 (15 filled; codex-search is web-only, searxng-search is self-hosted)
-		CategoryLocal:         0,  // 13 originally; 5 after batch 16 (vllm, llama-cpp, xinference, docker-model-runner, lemonade, oobabooga, mlx-gemma, mlx-qwen); 0 after the A3 item 7 batch (opencode-server, llamafile, triton, sdwebui, comfyui)
-		CategoryAudio:         1,  // 12 originally; 10 after batch 16 (fishaudio, inworld); 1 after lane G1 (9 filled; aws-polly is a per-region {region} template)
-		CategoryNoAuth:        10, // A3 item 5 (2026-11-27): all ten stay nil - the five CT-4 entry-403 rows must stay un-addable (ct4_test.go), the five CLI bridges own their endpoints (mechanisms in internal/noauth), and the three web surfaces have no documented endpoint
-		CategoryCloudAgent:    3,
-		CategoryUpstreamProxy: 2,
+		CategoryAPIKey:        0,  // Lane D5 (G1, 2026-12-15): all api-key base-less rows resolved — ospreyai carries the base URL documented on the provider's own site; llamagate, jamaibase, packycode and closeai-proxy carry provider-published base URLs; cerebrium, sap, aws-polly, amazon-nova and gitlab kept api-key / audio with per-instance / per-region template base URLs; fenayai, udio, codex-search and searxng-search stayed in honest no-API-surface categories
+		CategoryWebCookie:     39, // 37 before Lane D5; +2 (udio, codex-search moved here as web-only products with no public API)
+		CategoryOAuth:         15,
+		CategorySearch:        0, // Lane D5: codex-search and searxng-search moved out of search (web-only product; self-hosted)
+		CategoryLocal:         1, // Lane D5: searxng-search moved here (self-hosted metasearch)
+		CategoryAudio:         0, // Lane D5: aws-polly kept in audio with a per-region template base URL (https://polly.{region}.amazonaws.com), so no audio entry is without a base URL
+		CategoryNoAuth:        10,
+		CategoryCloudAgent:    3, // back to the pre-D5 3 (cerebrium, sap, aws-polly, amazon-nova kept api-key / audio with per-instance / per-region template base URLs)
+		CategoryUpstreamProxy: 3, // 2 before Lane D5; +1 (fenayai — no provider-published base URL); llamagate, gitlab, closeai-proxy, jamaibase and packycode carry provider-published base URLs now
 	}
 	all := All()
 	if len(all) != wantTotal {
@@ -96,6 +96,50 @@ func TestCatalogShapePins(t *testing.T) {
 	}
 	if sum != total {
 		t.Errorf("live nil base-URL entries = %d, want %d across all categories", sum, total)
+	}
+}
+
+// TestLaneD5ResolvedEntriesCiteDocsEvidence is the Lane D5 evidence guard.
+// Every provider this lane resolved with a base URL must carry
+// VerificationDocs and a SourceURL that points at the provider's own
+// documentation — never reference-metadata, never empty — and must keep
+// its base URL. Stripping SourceURL + Verification from a resolved entry
+// must fail this test (the mutation/bite proof mutates one resolved entry,
+// expects this test to fail, then restores and expects it to pass).
+func TestLaneD5ResolvedEntriesCiteDocsEvidence(t *testing.T) {
+	resolved := map[string]string{
+		"llamagate":     "https://llamagate.dev/docs",
+		"jamaibase":     "https://docs.jamaibase.com/developer-reference/ts-js",
+		"packycode":     "https://codex.packycode.com/docs",
+		"closeai-proxy": "https://doc.closeai-asia.com/tutorial/api/openai.html",
+		"ospreyai":      "https://open.ospreyai.cn",
+		"cerebrium":     "https://cerebrium.ai/docs/endpoints/inference-api",
+		"sap":           "https://developers.sap.com/tutorials/ai-core-setup/",
+		"aws-polly":     "https://docs.aws.amazon.com/general/latest/gr/pol.html",
+		"amazon-nova":   "https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html",
+		"gitlab":        "https://docs.gitlab.com/api/code_suggestions/",
+	}
+	for id, wantSrc := range resolved {
+		p, ok := ByID(id)
+		if !ok {
+			t.Fatalf("%s: missing from the live catalog", id)
+		}
+		if p.Verification != VerificationDocs {
+			t.Errorf("%s: Verification = %q, want %q (docs-verified)", id, p.Verification, VerificationDocs)
+		}
+		src := strings.TrimSpace(p.SourceURL)
+		if src == "" || src == "reference-metadata" {
+			t.Errorf("%s: SourceURL = %q — resolved entries must cite provider documentation", id, src)
+		}
+		if src != wantSrc {
+			t.Errorf("%s: SourceURL = %q, want %q (the provider's own documentation)", id, src, wantSrc)
+		}
+		if !strings.HasPrefix(src, "https://") {
+			t.Errorf("%s: SourceURL %q is not https", id, src)
+		}
+		if len(p.BaseURLs) == 0 {
+			t.Errorf("%s: resolved entry has no base URL", id)
+		}
 	}
 }
 
@@ -209,6 +253,76 @@ func TestA3FillsEntriesFilled(t *testing.T) {
 			if p.Category != CategoryOAuth && p.Category != CategoryLocal {
 				t.Errorf("%s: category = %q, want oauth or local", id, p.Category)
 			}
+		}
+	}
+}
+
+// TestLaneD5TemplateRowsResolveViaProductionSubstitution pins the
+// template-row routability justification: cerebrium, sap, amazon-nova
+// and gitlab (api-key) plus aws-polly (audio) carry docs-published
+// per-instance / per-region templates, the same catalog convention as
+// bedrock/watsonx (catalog.go BaseURLs, custom.go
+// validateCatalogBaseURL). They are not dialable as-is — Routable()
+// is false and UnroutableReason names the completion requirement —
+// but production add-time substitution resolves them: the server
+// accepts template_params (internal/server/providers_add.go) and the
+// provider registry resolves them via ResolveBaseURLTemplate
+// (internal/provider/registry.go). This test proves each row's exact
+// template resolves to a concrete https base through that production
+// function, and that omitting a parameter is refused by name.
+func TestLaneD5TemplateRowsResolveViaProductionSubstitution(t *testing.T) {
+	rows := []struct {
+		id       string
+		category Category
+		template string
+		params   map[string]string
+		resolved string
+	}{
+		{"cerebrium", CategoryAPIKey, "https://api.cerebrium.ai/v4/{project_id}/{app_name}/{function_name}",
+			map[string]string{"project_id": "p-abcd1234", "app_name": "my-app", "function_name": "predict"},
+			"https://api.cerebrium.ai/v4/p-abcd1234/my-app/predict"},
+		{"sap", CategoryAPIKey, "https://api.ai.{region}.aws.ml.hana.ondemand.com/v2",
+			map[string]string{"region": "eu-central-1"},
+			"https://api.ai.eu-central-1.aws.ml.hana.ondemand.com/v2"},
+		{"amazon-nova", CategoryAPIKey, "https://bedrock-runtime.{region}.amazonaws.com",
+			map[string]string{"region": "us-east-1"},
+			"https://bedrock-runtime.us-east-1.amazonaws.com"},
+		{"gitlab", CategoryAPIKey, "https://{instance}/api/v4",
+			map[string]string{"instance": "gitlab.example.com"},
+			"https://gitlab.example.com/api/v4"},
+		{"aws-polly", CategoryAudio, "https://polly.{region}.amazonaws.com",
+			map[string]string{"region": "eu-west-1"},
+			"https://polly.eu-west-1.amazonaws.com"},
+	}
+	for _, row := range rows {
+		p, ok := ByID(row.id)
+		if !ok {
+			t.Fatalf("%s: missing from the live catalog", row.id)
+		}
+		if p.Category != row.category {
+			t.Errorf("%s: Category = %q, want %q (template fill keeps its API-capable category)", row.id, p.Category, row.category)
+		}
+		if len(p.BaseURLs) != 1 || p.BaseURLs[0] != row.template {
+			t.Fatalf("%s: BaseURLs = %v, want exactly [%q]", row.id, p.BaseURLs, row.template)
+		}
+		if p.Routable() {
+			t.Errorf("%s: template base must not be Routable() before substitution", row.id)
+		}
+		if reason := p.UnroutableReason(); !strings.Contains(reason, "template that must be completed") {
+			t.Errorf("%s: UnroutableReason = %q, want the template-completion reason", row.id, reason)
+		}
+		if _, err := ResolveBaseURLTemplate(row.template, nil); err == nil {
+			t.Errorf("%s: resolving without template parameters must be refused", row.id)
+		}
+		got, err := ResolveBaseURLTemplate(row.template, row.params)
+		if err != nil {
+			t.Fatalf("%s: ResolveBaseURLTemplate: %v", row.id, err)
+		}
+		if got != row.resolved {
+			t.Errorf("%s: resolved = %q, want %q", row.id, got, row.resolved)
+		}
+		if !(Provider{BaseURLs: []string{got}}).Routable() {
+			t.Errorf("%s: resolved base %q must be Routable()", row.id, got)
 		}
 	}
 }
