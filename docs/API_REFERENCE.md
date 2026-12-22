@@ -5574,7 +5574,7 @@ its key field; the key is kept only in page memory, never stored.
 - **Scope(s):** any authenticated key (no scope listed)
 - **Auth:** None — auth-exempt (Tier 3, explicitly off)
 - **Spawn-capable:** no
-- **Description:** A2A agent skill catalog: the twelve baseline skills derived from the live SkillSource — names, descriptions, input/output modes only, no keys, no message content.
+- **Description:** A2A agent skill catalog: the thirteen static skills (twelve baseline plus conductor) and bound conductor-cli skills derived from the live SkillSource — ids, names, descriptions, input/output modes only, no keys, no message content.
 - **Request:** no body.
 - **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
 
