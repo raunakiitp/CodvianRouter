@@ -52,7 +52,7 @@ permissions:
 
 jobs:
   ci:
-    needs: [mutation-ratchet, baseline-gate]
+    needs: [mutation-ratchet, baseline-gate, mutation-anchor]
     runs-on: ubuntu-24.04
     steps:
       - name: Check out
@@ -305,7 +305,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 6 of 8
-        run: go test -race -count=1 ./internal/providerlogin ./internal/quota ./internal/readiness ./internal/reasoning ./internal/relay ./internal/release ./internal/responses ./internal/router
+        run: go test -race -count=1 ./internal/providerlogin ./internal/quota ./internal/readiness ./internal/reasoning ./internal/relay ./internal/release ./internal/responses ./internal/router ./internal/loadshed
 
   unit-shard-7:
     runs-on: ubuntu-24.04
@@ -333,7 +333,7 @@ jobs:
       - name: Unit tests — shard 8 of 8
         env:
           CODVIAN_WEBEXEC_NO_SANDBOX: "1"
-        run: go test -race -count=1 ./cmd/codvian-liveeval ./internal/cli ./internal/cli/gen_api_wrappers ./internal/evalharness ./internal/translate ./internal/translate/webtool ./internal/tray ./internal/webexec ./internal/webhooks ./internal/webhooks/integrations ./internal/wire ./web
+        run: go test -race -count=1 ./cmd/codvian-liveeval ./internal/cli ./internal/cli/gen_api_wrappers ./internal/ocr ./internal/evalharness ./internal/translate ./internal/translate/webtool ./internal/tray ./internal/webexec ./internal/webhooks ./internal/webhooks/integrations ./internal/wire ./web
 
   # --- integration: real Redis + mock upstream, end-to-end request path.
   # Runs the live Redis persistence test (fails on skip) and then drives a
@@ -755,12 +755,14 @@ jobs:
         run: bash scripts/check-deadcode.sh
 
   mutation-plan:
-    # The FULL measured scope (internal/router, internal/strategy,
-    # internal/compress/evalharness), split into jobs that can each
-    # finish inside a hosted runner. A large package is split by FILE
-    # GROUPS: each bucket runs the package with the other buckets'
-    # files excluded, so the union of the jobs is the whole package —
-    # the scope is never reduced, only distributed.
+    # The FULL measured scope, split into jobs that can each finish
+    # inside a hosted runner. The scope is the one recorded in
+    # config/quality/mutation-scope.json: the baseline population
+    # (internal/router, internal/strategy, internal/compress/evalharness)
+    # plus every package a widening added. A large package is split by
+    # FILE GROUPS: each bucket runs the package with every other
+    # bucket's files excluded, so the union of the jobs is the whole
+    # package — the scope is never reduced, only distributed.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -770,10 +772,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Plan the mutation matrix (buckets over the full scope)
-        # 6 files per bucket: the densest 12-file bucket measured
-        # 5421 s on a hosted runner and exhausted its 5400 s budget
-        # (the rest finished in 1585-2153 s), so the bucket size is set
-        # where even the densest one finishes well inside the budget.
+        # The buckets are sized by MEASURED COST
+        # (config/quality/mutation-cost.json), not by file count: the
+        # densest 12-file bucket measured 5421 s on a hosted runner and
+        # exhausted its 5400 s budget (the rest finished in 1585-2153
+        # s), so a bucket may hold at most MUTATION_BUCKET_COST_SECONDS
+        # of measured cost and its budget follows that cost.
         id: plan
         run: bash scripts/mutation-plan.sh plan.json gh >> "$GITHUB_OUTPUT"
 
@@ -834,6 +838,31 @@ jobs:
           name: mutation-report-${{ matrix.name }}
           path: mutation-report-${{ matrix.name }}.json
 
+  # The proofs that the mutation floors are anchored: the gate's own
+  # behaviour, exercised end to end. The harness runs every case in a
+  # throwaway repository whose anchor commit holds the real floors, and
+  # prints the gate's exit code for each - a lowered floor, a jointly
+  # lowered baseline and a removed package must FAIL; a new package with
+  # its own floor and the honest scope must PASS. It needs no network
+  # and no measurement, so it runs on every push and pull request.
+  mutation-anchor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The harness builds its own throwaway repositories, so the
+          # history of this checkout is not what it reads - but the
+          # anchor commit must be resolvable for the guard's fallback.
+          fetch-depth: 0
+
+      - name: The anchor proofs (lowered floor / removed package must FAIL)
+        run: bash scripts/mutation-scope-anchor-test.sh
+
+      - name: The census proofs (population exact, timeout flips tolerated)
+        run: bash scripts/mutation-scope-census-test.sh
+
   mutation-ratchet:
     needs: [mutation-plan, mutation-gate]
     runs-on: ubuntu-24.04
@@ -841,6 +870,14 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The floors the gate enforces are ANCHORED to the base of the
+          # change: the anchor guard reads the base commit's version of
+          # config/quality/mutation-scope.json (git show <base>:...),
+          # which is not part of the change. A shallow copy of the head
+          # does not hold that commit, so the job needs the history and
+          # the base branch.
+          fetch-depth: 0
 
       - name: Download every per-job report
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
@@ -857,9 +894,29 @@ jobs:
       - name: Combine (fails when any job report is missing or outside its bucket)
         run: bash scripts/mutation-combine.sh combined combined/plan.json combined/mutation-combined.json
 
+      - name: Re-derive the recorded census from the raw reports
+        # The recorded per-package census is re-derived from THIS run's
+        # raw reports on every run and compared with the record: a
+        # recorded number that is not the measured number fails the job.
+        # The plan's packages must also be exactly the packages the
+        # scope file declares - a plan that measures a package the scope
+        # does not name (or a scope that names a package the plan does
+        # not measure) is a hole in the measurement.
+        run: python3 scripts/mutation-scope-census.py combined/plan.json combined --scope=config/quality/mutation-scope.json
+
       - name: Mutation ratchet (killed rate vs the recorded baseline)
         env:
           MUTATION_REPORT: combined/mutation-combined.json
+          # The anchor commit the floors are checked against: the base
+          # of the pull request (its scope file is not part of the
+          # change, so lowering a floor in the change fails the gate).
+          # On a push the pull-request base is empty and
+          # github.event.before (the pre-push tip) anchors instead;
+          # on a schedule both are empty and the guard steps back
+          # to the commit before the change - HEAD never anchors
+          # itself.
+          MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
+          MUTATION_SCOPE_ANCHOR_REF: ${{ github.event.pull_request.base.ref }}
         run: bash scripts/check-mutation.sh
 
       - name: Upload the combined report (the umbrella baseline gate reuses it)
@@ -950,11 +1007,21 @@ jobs:
       # The umbrella coverage run executes the chromedp browser-driver tests;
       # they need the CI sandbox opt-in (same as the coverage job).
       CODVIAN_WEBEXEC_NO_SANDBOX: "1"
+      # The umbrella runs the mutation gate again over the combined
+      # report, and that gate's floors are anchored to the base of the
+      # pull request - the base commit's scope file is not part of the
+      # change, so lowering a floor in the change fails the gate.
+      MUTATION_SCOPE_ANCHOR_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
+      MUTATION_SCOPE_ANCHOR_REF: ${{ github.event.pull_request.base.ref }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The anchor commit must be in the job: it holds the floors
+          # the mutation gate compares against.
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

@@ -96,6 +96,7 @@ type GuardRoute struct {
 var guardRouteTable = []GuardRoute{
 	{Method: "GET", Path: "/healthz", Tier: TierManagement, Description: "Liveness probe — no data, no auth.", AuthExempt: true},
 	{Method: "GET", Path: "/readyz", Tier: TierManagement, Description: "Readiness probe — dependency checks, no data, no auth (AUD-CFG-004).", AuthExempt: true},
+	{Method: "GET", Path: "/v1/health/models", Tier: TierManagement, Description: "Per-model empty-turn health: counts, streaks, unhealthy flag. Management tier; gateway key required.", Scopes: []string{"models"}},
 	{Method: "GET", Path: "/dashboard", Tier: TierManagement, Description: "Static dashboard UI — no live data of its own.", AuthExempt: true},
 	// B3-04 dashboard operator login: the login surface itself.
 	// These four routes are classified TierManagement with the
@@ -434,6 +435,7 @@ var guardRouteTable = []GuardRoute{
 	{Method: "POST", Path: "/v1/search", Tier: TierManagement, Description: "Search — Perplexity Search API passthrough, verbatim, replay-exempt: exactly one upstream attempt, never replayed onto another target. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/web/fetch", Tier: TierManagement, Description: "Fetches and extracts clean text from a web URL with SSRF protection. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/ocr", Tier: TierManagement, Description: "OCR — Mistral OCR API passthrough, verbatim, replay-exempt: exactly one upstream attempt. Gateway-key auth required.", Scopes: []string{"chat"}},
+	{Method: "GET", Path: "/v1/ocr/jobs/{id}", Tier: TierManagement, Description: "OCR async job poll — a terminal job carries its real result (or real error); an in-flight job reports accepted/running. Unknown ids answer 404. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/videos/generations", Tier: TierManagement, Description: "Video generations — Runway text-to-video passthrough, returns a task id; replay-exempt: exactly one upstream attempt. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "GET", Path: "/v1/videos/{id}", Tier: TierManagement, Description: "Video task status — Runway task poll by id; unknown ids answer 404. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/music/generations", Tier: TierManagement, Description: "Music generations — MiniMax music generation passthrough, synchronous; replay-exempt: exactly one upstream attempt. Gateway-key auth required.", Scopes: []string{"chat"}},
