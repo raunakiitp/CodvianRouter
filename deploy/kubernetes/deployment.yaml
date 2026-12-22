@@ -1,0 +1,106 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: codvian-router
+  namespace: codvian-router
+  labels:
+    app.kubernetes.io/name: codvian-router
+    app.kubernetes.io/instance: codvian-router
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: codvian-router
+      app.kubernetes.io/instance: codvian-router
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: codvian-router
+        app.kubernetes.io/instance: codvian-router
+    spec:
+      serviceAccountName: codvian-router
+      securityContext:
+        fsGroup: 65532
+        runAsGroup: 65532
+      containers:
+        - name: router
+          image: codvian-router:local
+          imagePullPolicy: IfNotPresent
+          command: ["codvian-router"]
+          args: ["serve", "--listen", "0.0.0.0:20128"]
+          ports:
+            - name: http
+              containerPort: 20128
+              protocol: TCP
+          env:
+            - name: CODVIAN_WEBEXEC_NO_SANDBOX
+              value: "1"
+            - name: HOME
+              value: /home/nonroot
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+          # State persists on the volume: the ledger, the vault master secret
+          # and the config file holding the gateway key created by `init`.
+          volumeMounts:
+            - name: codvian-router-data
+              mountPath: /home/nonroot
+      initContainers:
+        # Init step: creates the config file and the first gateway key on the
+        # persisted volume. Idempotent — when a config that already has keys
+        # exists (pod restart) it reuses it and exits 0, so the key survives
+        # restarts. The raw key is written once to
+        # /home/nonroot/.config/codvian-router/gateway-key (0600) and is
+        # retrieved with:
+        #   kubectl exec -n codvian-router deploy/codvian-router -c router \
+        #     -- cat /home/nonroot/.config/codvian-router/gateway-key
+        - name: init-gateway-key
+          image: codvian-router:local
+          imagePullPolicy: IfNotPresent
+          command: ["codvian-router", "init", "--key-file", "/home/nonroot/.config/codvian-router/gateway-key"]
+          env:
+            - name: HOME
+              value: /home/nonroot
+          volumeMounts:
+            - name: codvian-router-data
+              mountPath: /home/nonroot
+      volumes:
+        - name: codvian-router-data
+          persistentVolumeClaim:
+            claimName: codvian-router

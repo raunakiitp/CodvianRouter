@@ -277,16 +277,10 @@ func ClassifyTaskType(req *provider.ChatRequest) TaskType {
 // countPromptTokens counts the prompt tokens using the tokencount package.
 // It uses the per-request memo to ensure the prompt is counted exactly once.
 func countPromptTokens(req *provider.ChatRequest, model string) (int, error) {
-	// Use the per-request memo if available
-	if req.TokenCountMemo() != nil {
-		count, err := tokencount.CountPromptWire(model, "", *req)
-		if err != nil {
-			return 0, err
-		}
-		return count.Tokens, nil
-	}
-
-	// Fallback: count without memo (should not happen in normal flow)
+	// CountPromptWire consults the per-request memo itself when one
+	// is attached and computes directly when none is, so this is a
+	// single call either way - the memo is what makes the prompt
+	// counted exactly once.
 	count, err := tokencount.CountPromptWire(model, "", *req)
 	if err != nil {
 		return 0, err
@@ -352,7 +346,9 @@ func trimMessages(msgs []provider.Message, cfg TrimmingConfig, maxTokens int, mo
 	var result []provider.Message
 	var preservedSystemPrompt *provider.Message
 	var lastUserMessage *provider.Message
-	var lastUserIdx = -1
+	// lastUserIdx is read only when lastUserMessage != nil, and the
+	// scan below sets it whenever it sets lastUserMessage.
+	lastUserIdx := 0
 
 	// First pass: identify messages to preserve
 	for i, msg := range msgs {
@@ -443,28 +439,35 @@ func trimMessages(msgs []provider.Message, cfg TrimmingConfig, maxTokens int, mo
 		}
 
 		if longestIdx >= 0 && longestLen > 1000 {
-			// Truncate the longest message
-			// Truncate the longest message iteratively until it fits
-			targetLen := longestLen * maxTokens / count.Tokens
-			if targetLen < 100 {
-				targetLen = 100
-			}
+			// Truncate the longest message iteratively until it
+			// fits. Every pass must strictly shorten the message:
+			// when the rest of the prompt alone exceeds the limit,
+			// no truncation of this message can make it fit, and
+			// the loop must stop (returning the over-limit result
+			// for the caller to refuse) instead of recounting the
+			// same content forever.
+			const marker = "[...truncated by prebudget]"
 			msg := result[longestIdx]
-			for len(msg.Content) > targetLen && count.Tokens > maxTokens {
-				msg.Content = msg.Content[:targetLen] + "[...truncated by prebudget]"
+			// The target shrinks by the over-limit ratio every
+			// pass, so it strictly decreases while the count is
+			// over the limit - until the 100-char floor, where it
+			// can shrink no further and the loop stops.
+			targetLen := longestLen
+			for count.Tokens > maxTokens {
+				newTarget := targetLen * maxTokens / count.Tokens
+				if newTarget < 100 {
+					newTarget = 100
+				}
+				if newTarget >= targetLen {
+					break
+				}
+				targetLen = newTarget
+				msg.Content = msg.Content[:targetLen] + marker
 				result[longestIdx] = msg
 
-				// Recount
 				count, err = tokencount.CountPrompt(model, result)
 				if err != nil {
 					return msgs, currentTokens, err
-				}
-				// Reduce target for next iteration if still over
-				if count.Tokens > maxTokens {
-					targetLen = targetLen * maxTokens / count.Tokens
-					if targetLen < 100 {
-						targetLen = 100
-					}
 				}
 			}
 		}

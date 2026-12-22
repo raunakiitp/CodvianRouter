@@ -1298,6 +1298,20 @@ type breakerState struct {
 	consecutiveFailures int
 	openedAt            time.Time
 	probeInFlight       bool
+	// probeClaimedAt is when breakerAllow claimed the half-open
+	// probe slot (probeInFlight). It is stamped together with the
+	// claim and cleared together with it, so it is non-zero exactly
+	// while a probe is in flight. The background prober measures a
+	// held slot's age from THIS time — never from openedAt, which
+	// predates the claim by the whole open window — and clears the
+	// slot only once the claim is older than every bound a live
+	// probe attempt can run under (see probeStaleAfter in
+	// breaker_prober.go). A zero value with probeInFlight set means
+	// the claim carries no stamp (no production path produces one:
+	// breakerAllow is the only claim site and it always stamps);
+	// the prober treats it as stale so an unstamped slot can never
+	// wedge the breaker.
+	probeClaimedAt time.Time
 	// lastReason is the taxonomy reason slug of the failure that
 	// most recently counted toward this breaker ("" when no
 	// breaker-counted failure has happened yet). When the breaker
@@ -1760,6 +1774,14 @@ type Engine struct {
 	// and only the scheduler test shortens it so the schedule can be
 	// observed without a ten-second wait.
 	proberInterval time.Duration
+
+	// clock is the engine's seam over the wall clock (see clock.go):
+	// every wait the engine performs goes through it. NewEngine sets it
+	// to the wall clock, so production behaviour is unchanged; a test
+	// swaps in a fake clock and drives time by hand, so a test that
+	// proves a 10 s Retry-After floor is waited out costs no wall time
+	// and can never drift towards the mutation gate's timeout.
+	clock *routerClock
 }
 
 // NewEngine builds an Engine. clients is keyed by provider ID; the map
@@ -1774,6 +1796,7 @@ func NewEngine(clients map[string]provider.Client, ledger Ledger, cfg Config) *E
 		clients:               cp,
 		ledger:                ledger,
 		cfg:                   cfg,
+		clock:                 &realClock,
 		breakers:              make(map[string]*breakerState),
 		terminalStates:        make(map[terminalKey]*terminalEntry),
 		windowBreakers:        make(map[string]*windowBreakerState),
@@ -3870,7 +3893,7 @@ func (e *Engine) breakerStateOf(provider string, st *breakerState, now time.Time
 func (e *Engine) breakerAllow(provider string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.windowOpenLocked(provider, time.Now()) {
+	if e.windowOpenLocked(provider, e.clk().now()) {
 		return false
 	}
 	st := e.breakers[provider]
@@ -3880,11 +3903,13 @@ func (e *Engine) breakerAllow(provider string) bool {
 	if st.openedAt.IsZero() {
 		return true
 	}
-	if time.Since(st.openedAt) >= e.openForOf(provider, st) {
+	now := e.clk().now()
+	if now.Sub(st.openedAt) >= e.openForOf(provider, st) {
 		if st.probeInFlight {
 			return false
 		}
 		st.probeInFlight = true
+		st.probeClaimedAt = now
 		return true
 	}
 	return false
@@ -3902,7 +3927,7 @@ func (e *Engine) preScreenAttempts(ordered []Attempt, mode string, trace *routet
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := time.Now()
+	now := e.clk().now()
 	filtered := make([]Attempt, 0, len(ordered))
 	for _, att := range ordered {
 		// Check breaker
@@ -3982,7 +4007,7 @@ func (e *Engine) BreakerOpenForProvider(provider string) bool {
 func (e *Engine) BreakerDegradedForProvider(provider string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.breakerStateOf(provider, e.breakers[provider], time.Now()) == BreakerDegraded
+	return e.breakerStateOf(provider, e.breakers[provider], e.clk().now()) == BreakerDegraded
 }
 
 // BreakerClosedForProvider reports whether the provider's breaker
@@ -4013,7 +4038,7 @@ func (e *Engine) BreakerClosedForProvider(provider string) bool {
 func (e *Engine) breakerOpen(provider string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := time.Now()
+	now := e.clk().now()
 	if e.windowOpenLocked(provider, now) {
 		return true
 	}
@@ -4171,7 +4196,7 @@ func (e *Engine) breakerFailureLocked(provider, reason string) {
 	if reason != "" {
 		st.lastReason = reason
 	}
-	now := time.Now()
+	now := e.clk().now()
 	// The failure-window breaker counts every breaker-counted
 	// failure (M4.2): even when the consecutive breaker is
 	// already open, the window keeps counting — a flapping
@@ -4200,9 +4225,10 @@ func (e *Engine) breakerFailureLocked(provider, reason string) {
 		// open cycle, not the same one).
 		wasOpen, wasProbe := !st.openedAt.IsZero(), st.probeInFlight
 		st.probeInFlight = false
+		st.probeClaimedAt = time.Time{}
 		st.consecutiveFailures = threshold
 		st.trips++
-		st.openedAt = time.Now()
+		st.openedAt = e.clk().now()
 		st.openFor = e.breakerOpenFor(provider, st.trips)
 		e.notifyDegradedLocked(provider, st, wasOpen, wasProbe)
 		return
@@ -4211,7 +4237,7 @@ func (e *Engine) breakerFailureLocked(provider, reason string) {
 	if st.consecutiveFailures >= threshold {
 		wasOpen := !st.openedAt.IsZero()
 		st.trips++
-		st.openedAt = time.Now()
+		st.openedAt = e.clk().now()
 		st.openFor = e.breakerOpenFor(provider, st.trips)
 		e.notifyDegradedLocked(provider, st, wasOpen, false)
 	}
@@ -4227,6 +4253,7 @@ func (e *Engine) breakerNeutral(provider string) {
 	defer e.mu.Unlock()
 	if st := e.breakers[provider]; st != nil {
 		st.probeInFlight = false
+		st.probeClaimedAt = time.Time{}
 	}
 }
 
@@ -4367,7 +4394,7 @@ type BreakerStatus struct {
 // hiding untouched providers. Empty only when no provider is
 // registered at all.
 func (e *Engine) BreakerStates() []BreakerStatus {
-	now := time.Now()
+	now := e.clk().now()
 	// Client IDs first (clientsMu only), then breaker state (mu
 	// only): the two locks are never held at once, so no lock
 	// ordering can deadlock with AddClient.
@@ -4620,21 +4647,6 @@ func (e *Engine) RemoveClientForKey(providerID, keyID string) {
 	delete(e.clients, ClientKey(providerID, keyID))
 }
 
-// sleep waits for d or until ctx is done. It reports false if ctx ended.
-func (e *Engine) sleep(ctx context.Context, d time.Duration) bool {
-	if d <= 0 {
-		return ctx.Err() == nil
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
-	}
-}
-
 // rateLimitWait computes how long to wait before retrying the SAME
 // target after a 429: a present Retry-After hint is floored at 10s
 // and capped at RetryAfterCap — except a hint >= 60s, which
@@ -4829,7 +4841,7 @@ func (e *Engine) callChat(ctx context.Context, att Attempt, req provider.ChatReq
 		e.learnRateLimit(att, resp.RateLimit)
 	}
 	if err != nil {
-		e.learnRateLimitError(att, err)
+		e.learnRateLimitError(att, err, req.CallerID)
 	}
 	return attemptResult{att: att, resp: resp, err: err, latencyMs: time.Since(start).Milliseconds(), upstreamRttMs: upstreamRtt.Milliseconds(), called: true, reasoning: label}
 }
@@ -5836,6 +5848,13 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 		}
 		chain = kept
 	}
+	// A10 — banked-reset redemption. A subscription session limit that
+	// has reset leaves an old window behind: what that window had
+	// charged is given back to the account it belonged to, so the
+	// account's rolling 5-hour budget starts the new window fresh.
+	// The redemption is recorded and credited here, before the dial,
+	// so a banked reset is actually redeemed instead of dropped.
+	e.redeemBankedResets(ctx, req, chain, time.Now())
 
 	// Hedging vs explicit order (CHECKLIST 191): when the chain
 	// order is EXPLICIT — a per-request contract order, a
@@ -6779,12 +6798,12 @@ func (e *Engine) hedgedChat(ctx context.Context, first, second Attempt, req prov
 	defer cancelA()
 	go func() { resCh <- e.callChat(ctxA, first, req) }()
 
-	timer := time.NewTimer(e.cfg.HedgeDelay)
+	timer := e.clk().newTimer(e.cfg.HedgeDelay)
 	defer timer.Stop()
 	select {
 	case r := <-resCh:
 		return r, nil, false
-	case <-timer.C:
+	case <-timer.C():
 	case <-ctx.Done():
 		return attemptResult{att: first, err: ctx.Err(), latencyMs: time.Since(start).Milliseconds()}, nil, false
 	}
@@ -7011,6 +7030,13 @@ func (e *Engine) chatStreamWithChainStrategy(ctx context.Context, chain []Attemp
 	// provider goes first when it still serves this model; a
 	// failure fails over to the rest of the chain.
 	chain = pinChain(chain, req.PinProviderID)
+	// A10 — banked-reset redemption, the streaming twin of the
+	// non-streaming path: a subscription session limit that has reset
+	// leaves an old window behind, and its unused remainder is banked
+	// and credited back to the account the window belonged to. The
+	// credit lands before the dial, so the account's budget changes
+	// on the very next request.
+	e.redeemBankedResets(ctx, req, chain, time.Now())
 	strategy := e.effectiveStrategy(reqStrategy, req.Model)
 	// Nestable strategy tree (CHECKLIST 177): same rule as the
 	// non-streaming path — when a tree orders this request the
@@ -7116,7 +7142,7 @@ func (e *Engine) bridgeStream(ctx context.Context, att Attempt, client provider.
 				})
 			})
 			if err != nil {
-				e.learnRateLimitError(att, err)
+				e.learnRateLimitError(att, err, req.CallerID)
 				_ = send(StreamEvent{Err: err})
 				return
 			}
@@ -7142,7 +7168,7 @@ func (e *Engine) bridgeStream(ctx context.Context, att Attempt, client provider.
 			return send(StreamEvent{Delta: delta})
 		})
 		if err != nil {
-			e.learnRateLimitError(att, err)
+			e.learnRateLimitError(att, err, req.CallerID)
 			_ = send(StreamEvent{Err: err})
 			return
 		}
@@ -7799,6 +7825,11 @@ attemptLoop:
 		// Messages, so the injection survives it.
 		r = e.relayAttemptReq(ctx, relay, r)
 		start := time.Now()
+		// ttftStart is the attempt's start on the engine's clock
+		// seam: the predictive-TTFT sample is measured on it, so a
+		// test with a fake clock measures the time-to-first-byte it
+		// drove by hand instead of the wall clock.
+		ttftStart := e.clk().now()
 		// The attempt in flight for the panic backstop above:
 		// refreshed to the winner (streamAtt) just before the
 		// forward call, once the hedge loser (if any) has had
@@ -7819,7 +7850,7 @@ attemptLoop:
 		// and the attempt ctx it cancels. Declared per
 		// iteration: onCommit disarms the timer at first byte,
 		// and the post-forward cleanup stops it.
-		var preferredTimer *time.Timer
+		var preferredTimer clockTimer
 		streamCtx := ctx
 
 		// A hedge target the budget gate would block is never
@@ -7907,7 +7938,7 @@ attemptLoop:
 			if idx == 0 && attemptsUsed == 0 && exempt == "" && !preferredRotated && e.cfg.PreferredFailoverAfter > 0 && preferredSiblingNext(active, idx) {
 				var cancelAttempt context.CancelFunc
 				streamCtx, cancelAttempt = context.WithCancel(ctx)
-				preferredTimer = time.AfterFunc(e.cfg.PreferredFailoverAfter, func() {
+				preferredTimer = e.clk().afterFunc(e.cfg.PreferredFailoverAfter, func() {
 					preferredFired.Store(true)
 					cancelAttempt()
 				})
@@ -7952,7 +7983,7 @@ attemptLoop:
 			e.recordDecision(trace, contract, treeOrdered, strategy, req.Model, streamAtt.Model, streamAtt.ProviderID)
 			// Predictive TTFT (M4.7a): the first byte just
 			// reached the client — record how long it took.
-			e.recordTTFT(streamAtt.ProviderID, time.Since(start))
+			e.recordTTFT(streamAtt.ProviderID, e.clk().now().Sub(ttftStart))
 			// Preferred-account failover (M4.8): the first byte
 			// arrived — disarm the response-start deadline.
 			if preferredTimer != nil {
@@ -8487,12 +8518,12 @@ func (e *Engine) hedgedStream(ctx context.Context, first, second Attempt, req pr
 	reqA, first := e.withEffortForwarding(reqWithModel(req, first), first, c1)
 	chA := e.bridgeStream(ctxA, first, c1, reqA)
 	firstA := firstEventChan(chA)
-	timer := time.NewTimer(e.cfg.HedgeDelay)
+	timer := e.clk().newTimer(e.cfg.HedgeDelay)
 	defer timer.Stop()
 	select {
 	case ev := <-firstA:
 		return hedgedStreamResult{winner: first, ch: chA, first: &ev, started: []Attempt{first}, cancel: cancelA}
-	case <-timer.C:
+	case <-timer.C():
 	case <-ctx.Done():
 		cancelA()
 		return hedgedStreamResult{started: []Attempt{first}, err: ctx.Err()}

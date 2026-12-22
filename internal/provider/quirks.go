@@ -36,6 +36,13 @@ import (
 // quirkSet is the documented deviation set one provider may need from the
 // generic OpenAI client.
 type quirkSet struct {
+	// BindWebTools: the upstream's chat surface does NOT execute
+	// tools. The tool definitions are bound into the system prompt
+	// as XML (webtool.BindWebTools) and the model's <tool-call>
+	// answer is parsed back (webtool.ParseToolCalls), so the tools
+	// still work on a surface that cannot call them natively.
+	BindWebTools bool
+
 	// NoV1Insert: the upstream's API paths sit directly at the base path.
 	// The client must append the API segment verbatim (joinRawPath) and
 	// must NOT insert "/v1/" (joinAPIPath's default would build a path the
@@ -80,7 +87,7 @@ var providerQuirkTable = []quirkEntry{
 		// POST https://api.deepseek.com/chat/completions).
 		catalogID:  "deepseek",
 		hostSuffix: "api.deepseek.com",
-		quirks:     quirkSet{NoV1Insert: true},
+		quirks:     quirkSet{NoV1Insert: true, BindWebTools: true},
 	},
 	{
 		// Catalog "perplexity": "Sonar /chat/completions + /v1/sonar" on
