@@ -98,6 +98,10 @@ run_step "scripts/mutation-plan.test.sh (mutation plan price test)" bash scripts
 # (and nightly) mutation run died before it measured anything.
 run_step "scripts/mutation-plan-argv.test.sh (mutation plan invocation test)" \
   bash scripts/mutation-plan-argv.test.sh
+run_step "scripts/mutation-scope-census-test.sh (census tolerance test)" \
+  bash scripts/mutation-scope-census-test.sh
+run_step "scripts/mutation-scope-anchor-test.sh (anchored floors test)" \
+  bash scripts/mutation-scope-anchor-test.sh
 
 # A2-fix: the mutation budget floor invariant. The budget must cover
 # ceil(mutants/workers) * COST_PER_MUTANT_SECONDS (60s) up to the 19000s
