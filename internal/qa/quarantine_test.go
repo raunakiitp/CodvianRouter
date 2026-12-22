@@ -158,3 +158,109 @@ func repoRoot(t *testing.T) string {
 	}
 	return abs
 }
+
+// TestQuarantineIsolationCoversAllCIPaths pins quarantine isolation:
+// every test-executing line in the workflows and the gate scripts must
+// splice in scripts/quarantine-skip.sh, so a listed test runs only in
+// the flaky-quarantine job. Exempt, because they execute no tests:
+// compile-only `go test -c`, fuzz/benchmark `-run '^$'` lines, comment
+// lines, and run_step labels (the command they label is checked on its
+// own line). scripts/pkgtest.sh is a manual targeted runner and
+// scripts/quarantine-run.sh is the quarantine job itself; both are
+// explicit invocations, not CI paths, and are out of scope here.
+func TestQuarantineIsolationCoversAllCIPaths(t *testing.T) {
+	root := repoRoot(t)
+	var files []string
+	workflows, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	if err != nil {
+		t.Fatalf("glob workflows: %v", err)
+	}
+	files = append(files, workflows...)
+	for _, s := range []string{"ci.sh", "check-coverage.sh", "check-route-guard.sh", "gate.sh"} {
+		files = append(files, filepath.Join(root, "scripts", s))
+	}
+	checked := 0
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		rel, _ := filepath.Rel(root, f)
+		for i, line := range strings.Split(string(data), "\n") {
+			if !strings.Contains(line, "go test") {
+				continue
+			}
+			trimmed := strings.TrimSpace(line)
+			switch {
+			case strings.HasPrefix(trimmed, "#"):
+				continue // comment
+			case strings.Contains(line, "go test -c "):
+				continue // compile only, executes no tests
+			case strings.Contains(line, "-run=^$"), strings.Contains(line, "-run '^$'"), strings.Contains(line, "-run='^$'"):
+				continue // fuzz/benchmark: no test functions run
+			case strings.Contains(line, `run_step "go test`):
+				continue // step label; the command line is checked separately
+			}
+			checked++
+			if !strings.Contains(line, "scripts/quarantine-skip.sh") {
+				t.Errorf("%s:%d: test-executing line does not splice scripts/quarantine-skip.sh, a quarantined test would run here: %s", rel, i+1, trimmed)
+			}
+		}
+	}
+	if checked < 20 {
+		t.Fatalf("only %d test-executing lines checked; the isolation scan is not covering the CI paths it claims to", checked)
+	}
+}
+
+// TestSemgrepFiringGuardWired pins the Semgrep firing guard: the rules
+// must stay satisfiable (pattern-either alternatives, including the
+// 0o777 spelling and both weak-cipher imports) and the semgrep CI job
+// must plant a violating fixture and require the scan to fail on it
+// before scanning the real tree. A ruleset that cannot fire would
+// otherwise keep the blocking job green with 0 findings forever.
+func TestSemgrepFiringGuardWired(t *testing.T) {
+	root := repoRoot(t)
+	rules, err := os.ReadFile(filepath.Join(root, "semgrep", "ci.yaml"))
+	if err != nil {
+		t.Fatalf("read semgrep rules: %v", err)
+	}
+	for _, want := range []string{
+		"pattern-either:",
+		"os.WriteFile($PATH, $DATA, 0777)",
+		"os.WriteFile($PATH, $DATA, 511)",
+		"os.WriteFile($PATH, $DATA, 0o777)",
+		`import "crypto/des"`,
+		`import "crypto/rc4"`,
+	} {
+		if !strings.Contains(string(rules), want) {
+			t.Errorf("semgrep/ci.yaml is missing firing alternative %q", want)
+		}
+	}
+	if n := strings.Count(string(rules), "pattern-either:"); n < 2 {
+		t.Errorf("semgrep/ci.yaml has %d pattern-either blocks, want one per rule (an ANDed patterns: list makes a rule unsatisfiable)", n)
+	}
+	ci, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	for _, want := range []string{
+		"semgrep-firing-fixture/fixture.go",
+		`_ "crypto/des"`,
+		`_ "crypto/rc4"`,
+		"os.WriteFile(\"x\", nil, 0o777)",
+		"steps.semgrep-fixture.outcome",
+		"rm -rf semgrep-firing-fixture",
+	} {
+		if !strings.Contains(string(ci), want) {
+			t.Errorf("ci.yml semgrep firing guard is missing %q", want)
+		}
+	}
+	// The fixture scan must come before the real scan, and the assert
+	// between them: fixture -> expected failure -> assert+remove -> scan.
+	fixture := strings.Index(string(ci), "id: semgrep-fixture")
+	assert := strings.Index(string(ci), "Assert the firing guard fired")
+	real := strings.LastIndex(string(ci), "Semgrep SAST scan (fail on findings)")
+	if fixture < 0 || assert < fixture || real < assert {
+		t.Errorf("ci.yml semgrep steps out of order: fixture=%d assert=%d real=%d", fixture, assert, real)
+	}
+}

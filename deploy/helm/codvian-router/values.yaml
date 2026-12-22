@@ -1,0 +1,144 @@
+# Codvian Router Helm chart values
+#
+# Image honesty: no image is pre-published to ghcr.io/raunakiitp/codvian-router.
+# Releases publish container images only on `v*.*.*` git tags — there is no
+# `ghcr.io/raunakiitp/codvian-router:0.1.0`. The chart therefore defaults to the
+# locally-built image `codvian-router:local` (build it with
+#   docker build -t codvian-router:local .
+#   docker save codvian-router:local | ...   # or `kind load docker-image`/`ctr import` for your cluster)
+# and pullPolicy IfNotPresent so a cluster node that already has the image uses it.
+# To deploy a release tag, set:
+#   --set image.repository=ghcr.io/raunakiitp/codvian-router
+#   --set image.tag=v0.1.0   (only after confirming that tag was published by the release workflow)
+#   --set image.pullPolicy=IfNotPresent
+#
+replicaCount: 1
+
+image:
+  repository: codvian-router
+  pullPolicy: IfNotPresent
+  tag: "local"
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  # When set, the chart renders a ServiceAccount with this name and the
+  # Deployment uses it (instead of the fullname-generated account).
+  # With create=false this is the existing account the pods should run as.
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+
+podSecurityContext:
+  # The distroless image runs as nonroot (uid/gid 65532). fsGroup makes the
+  # persisted volume writable by that user so `init` and `serve` can create
+  # the config and ledger on the volume.
+  fsGroup: 65532
+  runAsGroup: 65532
+
+securityContext:
+  runAsUser: 65532
+  runAsGroup: 65532
+
+service:
+  type: ClusterIP
+  port: 20128
+  targetPort: 20128
+  annotations: {}
+
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}
+    # kubernetes.io/ingress.class: nginx
+    # kubernetes.io/tls-acme: "true"
+  hosts:
+    - host: router.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources: {}
+  # limits:
+  #   cpu: 500m
+  #   memory: 512Mi
+  # requests:
+  #   cpu: 100m
+  #   memory: 256Mi
+
+# Autoscaling is only rendered when every replica shares one writable
+# volume: persistence.enabled=true with persistence.accessModes=
+# [ReadWriteMany] on a StorageClass that supports RWX. The default
+# ReadWriteOnce PVC cannot be mounted by multiple pods (the kubelet
+# rejects the extra pod with a multi-attach error), and
+# persistence=false would give each replica its own ephemeral gateway
+# key. The template fails on that combination instead of rendering a
+# Deployment that cannot schedule its extra pods.
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Persistence: state must survive pod restarts. One PVC holds both the data
+# dir (ledger + vault master secret) and the config dir (gateway key created
+# by `init`) under /home/nonroot. Turn off only for ephemeral review stacks.
+# With persistence.enabled=false the chart mounts no volume at all and runs
+# the server with --init: the config + key are created in the container's
+# ephemeral filesystem and are lost on restart (the key is printed once to
+# the pod logs; every restart gets a new key). Use persistence.enabled=true
+# for a stable gateway key.
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""   # empty = the cluster's default StorageClass
+  # PVC access modes. ReadWriteOnce (default) is single-pod: the Deployment
+  # uses strategy RollingUpdate/maxSurge 0/maxUnavailable 1 so a rolling
+  # update never has two pods on the volume, and autoscaling is refused.
+  # Use [ReadWriteMany] only with a StorageClass that actually supports RWX;
+  # that is the only mode in which autoscaling.enabled=true renders.
+  accessModes:
+    - ReadWriteOnce
+
+env:
+  CODVIAN_WEBEXEC_NO_SANDBOX: "1"
+  # HOME is set explicitly in the deployment template (init + serve resolve
+  # $HOME/.config and $HOME/.local/share into the persisted volume). Do not
+  # add it here: that would duplicate the env var.
+
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+startupProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 30

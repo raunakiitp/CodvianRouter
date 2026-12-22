@@ -25,14 +25,19 @@ rules:
       - pattern-either:
           - pattern: os.WriteFile($PATH, $DATA, 0777)
           - pattern: os.WriteFile($PATH, $DATA, 511)
+          - pattern: os.WriteFile($PATH, $DATA, 0o777)
           - pattern: os.OpenFile($PATH, $FLAGS, 0777)
           - pattern: os.OpenFile($PATH, $FLAGS, 511)
+          - pattern: os.OpenFile($PATH, $FLAGS, 0o777)
           - pattern: os.MkdirAll($PATH, 0777)
           - pattern: os.MkdirAll($PATH, 511)
+          - pattern: os.MkdirAll($PATH, 0o777)
           - pattern: os.Mkdir($PATH, 0777)
           - pattern: os.Mkdir($PATH, 511)
+          - pattern: os.Mkdir($PATH, 0o777)
           - pattern: os.Chmod($PATH, 0777)
           - pattern: os.Chmod($PATH, 511)
+          - pattern: os.Chmod($PATH, 0o777)
 
   - id: GO.DEPRECATED_WEAK_CIPHER
     languages: [go]

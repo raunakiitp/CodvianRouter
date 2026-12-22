@@ -343,7 +343,9 @@ func measureLatency(model string, c Case, eng Engine, budget, repeats int) Laten
 		req.LossyMaxPromptTokens = budget
 	}
 	samples := make([]float64, 0, repeats)
-	for i := 0; i < repeats; i++ {
+	// Range-over-int: bounded by construction, no increment or
+	// condition that could turn the sampling loop unbounded.
+	for range repeats {
 		start := time.Now()
 		_, _ = compress.Apply(model, c.Messages, req, nil, nil)
 		samples = append(samples, float64(time.Since(start).Nanoseconds())/1e6)

@@ -63,8 +63,10 @@ jobs:
           cat zap-output.txt
           # Advisory by design: ZAP findings never fail this job (see header).
           # If the scan could not run at all, no reports were produced and
-          # this step fails; the upload step's if-no-files-found: error is
-          # a second guard.
+          # this step fails. The upload step is NOT a second guard:
+          # zap-output.txt is created by the redirect above even when ZAP
+          # never ran, so if-no-files-found: error (which only fails when
+          # NO listed file exists) can never fire here.
           if [ ! -f zap-report.json ] && [ ! -f zap-report.html ]; then
             echo "ERROR: ZAP produced no reports; the scan could not run" >&2
             exit 1
