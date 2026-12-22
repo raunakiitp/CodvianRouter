@@ -274,6 +274,39 @@ func TestAutoSmartExplorationDraw(t *testing.T) {
 	})
 }
 
+// TestSmartExplorationRetainsSeededRand: the exploration draw must
+// use the engine's existing rand source — a seeded source (the test
+// seam) is retained, never reseeded from the clock, and a nil source
+// is initialized once and then retained. This kills the
+// CONDITIONALS_NEGATION mutant on the nil check in smartExploration
+// deterministically: negated, it reseeds a seeded engine from
+// time.Now (making the draw nondeterministic — the mutant's kill
+// flaked between two CI measurements of the same tree) and leaves a
+// nil source uninitialized.
+func TestSmartExplorationRetainsSeededRand(t *testing.T) {
+	catalog := autoVariantCatalog()
+
+	seeded := rand.New(rand.NewSource(9))
+	eng := &Engine{rand: seeded}
+	if _, explored := eng.smartExploration(catalog, "coder-best"); !explored {
+		t.Error("seed 9 first draw is 0.0036 (< 0.10): want exploration to fire")
+	}
+	if eng.rand != seeded {
+		t.Error("smartExploration replaced the seeded rand source; want it retained")
+	}
+
+	fresh := &Engine{}
+	fresh.smartExploration(catalog, "coder-best")
+	if fresh.rand == nil {
+		t.Fatal("smartExploration left a nil rand source uninitialized")
+	}
+	initialized := fresh.rand
+	fresh.smartExploration(catalog, "coder-best")
+	if fresh.rand != initialized {
+		t.Error("smartExploration replaced the initialized rand source; want it retained")
+	}
+}
+
 // TestAutoChaosVariantPanelChain: auto/chaos resolves to a panel
 // chain (one model per provider, catalog order) with strategy
 // chaos-mode. The panel order is asserted at the dispatch seam
