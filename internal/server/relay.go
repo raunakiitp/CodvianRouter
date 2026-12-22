@@ -444,6 +444,13 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	if !s.checkLocalReadiness(w, r, head.Model) {
 		return
 	}
+	// A Claude client that asks for the server-side web-search tool
+	// gets the search run BY THE ROUTER: the router owns the call and
+	// the client never reaches a search engine directly. Every refusal
+	// gate above has already run.
+	if s.bridgeClaudeWebSearch(w, raw) {
+		return
+	}
 
 	// Resolve the target. A miss is not an error here: the request
 	// falls through to the translate path, whose engine reports the
