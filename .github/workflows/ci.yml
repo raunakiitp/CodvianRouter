@@ -340,7 +340,7 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 6 of 8
-        run: go test -race -count=1 ./internal/providerlogin ./internal/quota ./internal/readiness ./internal/reasoning ./internal/relay ./internal/release ./internal/responses ./internal/router
+        run: go test -race -count=1 ./internal/providerlogin ./internal/quota ./internal/readiness ./internal/reasoning ./internal/relay ./internal/release ./internal/responses ./internal/router ./internal/loadshed
 
   unit-shard-7:
     runs-on: ubuntu-24.04
@@ -368,7 +368,7 @@ jobs:
       - name: Unit tests — shard 8 of 8
         env:
           CODVIAN_WEBEXEC_NO_SANDBOX: "1"
-        run: go test -race -count=1 ./cmd/codvian-liveeval ./internal/cli ./internal/cli/gen_api_wrappers ./internal/evalharness ./internal/translate ./internal/translate/webtool ./internal/tray ./internal/webexec ./internal/webhooks ./internal/webhooks/integrations ./internal/wire ./web
+        run: go test -race -count=1 ./cmd/codvian-liveeval ./internal/cli ./internal/cli/gen_api_wrappers ./internal/ocr ./internal/evalharness ./internal/translate ./internal/translate/webtool ./internal/tray ./internal/webexec ./internal/webhooks ./internal/webhooks/integrations ./internal/wire ./web
 
   # --- Linux tray X11 runtime guard: the tray-tagged runtime test
   # (internal/tray/tray_x11_runtime_linux_test.go) needs a real X server
