@@ -18173,7 +18173,7 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
       var empty = $("#radarEmpty"); if(empty) empty.style.display = buckets.length ? "none" : "block";
       var meta = $("#radarMeta");
       if(meta) meta.textContent = d.has_events
-        ? (fmtNum(d.total_requests) + " request(s) in " + fmtNum(buckets.length) + " bucket(s), " + fmtNum(d.total_ok) + " ok / " + fmtNum(d.total_err) + " failed")
+        ? (fmtNum(d.total_requests) + " request(s) in " + fmtNum(buckets.length) + " bucket(s), " + fmtNum(d.total_ok) + " ok / " + fmtNum(d.total_errors) + " failed")
         : (d.ledger_wired ? "No recorded usage yet" : "No ledger wired");
     }).catch(function(){ g35Fail("radarMeta"); });
   }
@@ -18239,7 +18239,7 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
             '<td class="mono" style="font-size:12.5px">' + escHtml(p.name || p.id) + '</td>' +
             '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(p.category) + '</td>' +
             '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(p.verification) + '</td>' +
-            '<td>' + (p.connected ? '<span class="pill flat">connected</span>' : '<span style="color:var(--text-2)">—</span>') + '</td>';
+            '<td>' + (p.connected ? '<span class="pill flat">connected</span>' : (p.present ? '<span style="color:var(--text-2)">disabled</span>' : '<span style="color:var(--text-2)">—</span>')) + '</td>';
           body.appendChild(tr);
         });
       }

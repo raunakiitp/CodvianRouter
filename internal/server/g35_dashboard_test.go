@@ -25,9 +25,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/raunakiitp/codvian-router/internal/a2a"
 	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
+	"github.com/raunakiitp/codvian-router/internal/provider"
 )
 
 // g35ViewNames are the fourteen views in nav order (ten G35 + four D9).
@@ -657,6 +659,22 @@ func TestG35RadarView(t *testing.T) {
 	if len(buckets) == 0 {
 		t.Error("buckets empty — expected at least one hour bucket")
 	}
+
+	// The dashboard JS reads the backend's total_errors field name.
+	if !strings.Contains(body, "d.total_errors") {
+		t.Error("dashboard JS does not read d.total_errors")
+	}
+	if strings.Contains(body, "d.total_err)") {
+		t.Error("dashboard JS still reads the stale d.total_err field")
+	}
+
+	// A ledger failure surfaces as an honest 500, never a 200 empty state.
+	if err := led.Close(); err != nil {
+		t.Fatalf("ledger Close: %v", err)
+	}
+	if rec := doReq(t, srv, http.MethodGet, "/dashboard/radar", "", ""); rec.Code != http.StatusInternalServerError {
+		t.Errorf("closed ledger radar = %d, want 500 (body: %s)", rec.Code, rec.Body.String())
+	}
 }
 
 // TestG35TrafficInspectorView: the inspector reads the live access-log
@@ -679,8 +697,11 @@ func TestG35TrafficInspectorView(t *testing.T) {
 		t.Errorf("no ring: lines = %#v, want empty", empty["lines"])
 	}
 
-	// Attach the ring, make a real request, export must carry it.
-	srv = newTestServer(t, &fakeEngine{}, WithAPILogCapture(NewAPILogRing(100)))
+	// Attach the ring, make a real request, export must carry it. A
+	// non-access log line in the ring must never render as a blank row.
+	ring := NewAPILogRing(100)
+	ring.append("codvian-router starting")
+	srv = newTestServer(t, &fakeEngine{}, WithAPILogCapture(ring))
 	if rec := doReq(t, srv, http.MethodGet, "/healthz", "", ""); rec.Code != http.StatusOK {
 		t.Fatalf("healthz = %d, want 200", rec.Code)
 	}
@@ -695,6 +716,9 @@ func TestG35TrafficInspectorView(t *testing.T) {
 	found := false
 	for _, l := range lines {
 		m, _ := l.(map[string]any)
+		if m["method"] == "" || m["path"] == "" {
+			t.Errorf("inspector row has blank method/path (non-access line leaked): %#v", m)
+		}
 		if p, _ := m["path"].(string); strings.Contains(p, "/healthz") {
 			found = true
 		}
@@ -719,8 +743,40 @@ func TestG35AgentSkillsView(t *testing.T) {
 	if !ok {
 		t.Fatal("skills missing from agent-skills feed")
 	}
-	if len(skills) == 0 {
-		t.Error("skills empty — expected the twelve baseline A2A skills")
+	want := a2a.SkillDescriptorsFor(srv.a2aSkillSource(context.Background()))
+	if len(skills) != len(want) {
+		t.Errorf("skills = %d, want %d (live SkillDescriptorsFor)", len(skills), len(want))
+	}
+	// The feed's skill ids must match the live source-derived list
+	// exactly, in order — a static-list regression drops any
+	// source-bound skill the moment the source exposes one.
+	for i, d := range want {
+		if i >= len(skills) {
+			break
+		}
+		m, _ := skills[i].(map[string]any)
+		if m["id"] != d.ID {
+			t.Errorf("skills[%d].id = %v, want %q (live SkillDescriptorsFor order)", i, m["id"], d.ID)
+		}
+	}
+	if len(skills) < 13 {
+		t.Errorf("skills = %d, want at least the thirteen static skills", len(skills))
+	}
+	conductor := false
+	for i, s := range skills {
+		m, _ := s.(map[string]any)
+		if m["id"] == "conductor" {
+			conductor = true
+		}
+		for _, field := range []string{"input_modes", "output_modes"} {
+			modes, _ := m[field].([]any)
+			if len(modes) != 1 || modes[0] != "text" {
+				t.Errorf("skills[%d].%s = %#v, want [text]", i, field, m[field])
+			}
+		}
+	}
+	if !conductor {
+		t.Error("conductor skill missing from agent-skills feed")
 	}
 	if got := g35Count(t, feed, "total"); got != float64(len(skills)) {
 		t.Errorf("total = %v, want %d", got, len(skills))
@@ -770,7 +826,36 @@ func TestG35MediaProvidersView(t *testing.T) {
 			t.Errorf("providers[%d] = %#v, want connected=false on a fresh server", i, m)
 		}
 	}
+	if feed["catalog_wired"] != true {
+		t.Errorf("catalog_wired = %v, want true (catalog is the wired source)", feed["catalog_wired"])
+	}
+
+	// A present-but-disabled provider is never connected; an enabled
+	// one is. Deepgram and AssemblyAI are real audio-category providers.
+	srv2 := newTestServer(t, &fakeEngine{}, WithDashboardProviders(g35MediaLister{provs: []provider.DashboardProvider{
+		{ID: "deepgram", Name: "Deepgram", Enabled: false},
+		{ID: "assemblyai", Name: "AssemblyAI", Enabled: true},
+	}}))
+	feed2 := g35GetFeed(t, srv2, "/dashboard/media-providers")
+	byID := map[string]map[string]any{}
+	for _, p := range feed2["providers"].([]any) {
+		m, _ := p.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	if dg := byID["deepgram"]; dg == nil || dg["connected"] != false || dg["present"] != true || dg["enabled"] != false {
+		t.Errorf("deepgram = %#v, want present=true enabled=false connected=false", dg)
+	}
+	if aa := byID["assemblyai"]; aa == nil || aa["connected"] != true || aa["enabled"] != true {
+		t.Errorf("assemblyai = %#v, want enabled=true connected=true", aa)
+	}
 }
+
+// g35MediaLister feeds fixed dashboard providers to the media join test.
+type g35MediaLister struct {
+	provs []provider.DashboardProvider
+}
+
+func (l g35MediaLister) DashboardProviders() []provider.DashboardProvider { return l.provs }
 
 // TestG35ViewsNoCrossViewPlaceholder: every view section on the served
 // dashboard is free of placeholder markers — the borrowed-words sweep

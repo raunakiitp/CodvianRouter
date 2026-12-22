@@ -16158,7 +16158,7 @@ paths:
                 type: string
   /dashboard/agent-skills:
     get:
-      summary: "A2A agent skill catalog: the twelve baseline skills derived from the live SkillSource — names, descriptions, input/output modes only, no keys, no message content."
+      summary: "A2A agent skill catalog: the thirteen static skills (twelve baseline plus conductor) and bound conductor-cli skills derived from the live SkillSource — ids, names, descriptions, input/output modes only, no keys, no message content."
       tags:
         - MANAGEMENT
       x-auth-exempt: true

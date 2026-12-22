@@ -25,6 +25,7 @@ func TestB2FaultInjectFailoverToFallback(t *testing.T) {
 	a := okClient("aye")
 	b := okClient("bee")
 	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, Config{HedgeDelay: -1})
+	_, _ = installFakeClock(t, eng)
 	if err := eng.ArmFault(FaultSpec{ProviderID: "a", Model: "m", Kind: FaultFail, StatusCode: 503}); err != nil {
 		t.Fatalf("ArmFault = %v, want nil", err)
 	}
@@ -151,6 +152,7 @@ func TestB2FaultInjectMaxHitsAutoDisarmAcrossRequests(t *testing.T) {
 	a := okClient("aye")
 	b := okClient("bee")
 	eng := NewEngine(map[string]provider.Client{"a": a, "b": b}, nil, Config{HedgeDelay: -1})
+	_, _ = installFakeClock(t, eng)
 	if err := eng.ArmFault(FaultSpec{ProviderID: "a", Model: "m", Kind: FaultFail, StatusCode: 503, MaxHits: 8}); err != nil {
 		t.Fatalf("ArmFault = %v, want nil", err)
 	}
