@@ -39,6 +39,7 @@ type quotaSurface interface {
 	ReadingFor(ctx context.Context, providerID string) (quota.Reading, error)
 	HasFetcher(providerID string) bool
 	ProviderIDs() []string
+	PagesRemaining(ctx context.Context, providerID string) (float64, bool)
 }
 
 // quotaConsent is one provider's lending consent.
