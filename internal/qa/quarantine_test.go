@@ -266,6 +266,33 @@ func TestCIBreadthGuardsWired(t *testing.T) {
 	if !strings.Contains(string(ci), "if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'") {
 		t.Errorf("ci.yml scorecard job is missing its pull_request/main event guard")
 	}
+	// upload-artifact truth: if-no-files-found: error only fails when
+	// NO listed file exists, so the explicit both-reports check (not
+	// the upload) is what fails the job on one missing report, and
+	// the comment must keep saying so.
+	for _, want := range []string{
+		"Require both scorecard reports (upload-artifact alone would pass with one)",
+		"for f in scorecard.sarif scorecard.json; do",
+		`echo "FAIL: $f was not produced" >&2; exit 1`,
+		"fails when NO listed file exists",
+	} {
+		if !strings.Contains(string(ci), want) {
+			t.Errorf("ci.yml scorecard both-reports guard/comment is missing %q", want)
+		}
+	}
+	dast, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "nightly-dast.yml"))
+	if err != nil {
+		t.Fatalf("read nightly-dast.yml: %v", err)
+	}
+	for _, want := range []string{
+		"The upload step is NOT a second guard",
+		"zap-output.txt is created by the redirect above even when ZAP",
+		"if [ ! -f zap-report.json ] && [ ! -f zap-report.html ]; then",
+	} {
+		if !strings.Contains(string(dast), want) {
+			t.Errorf("nightly-dast.yml upload-artifact comment/guard is missing %q", want)
+		}
+	}
 	// The fixture scan must come before the real scan, and the assert
 	// between them: fixture -> expected failure -> assert+remove -> scan.
 	fixture := strings.Index(string(ci), "Semgrep must fire on the fixture")
