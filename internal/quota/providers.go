@@ -87,7 +87,6 @@ func Specs() map[string]Spec {
 			TTL:      FreeCounterTTL,
 			StaleTTL: FreeCounterStaleTTL,
 			Parse:    parseOpenRouterKey,
-			Rollover: false,
 		},
 		"deepseek": {
 			Provider: "deepseek",
@@ -122,6 +121,17 @@ func Specs() map[string]Spec {
 	// providers_live.go). A provider absent from both maps has no
 	// fetcher, so its quota stays unknown — never read as headroom.
 	for id, spec := range liveSpecs() {
+		specs[id] = spec
+	}
+	// The banked-remainder carry is DERIVED from the documented
+	// rollover facts (CarriesRollover), never set by hand: a live
+	// spec redeems a banked remainder into the new window only when
+	// the provider's OWN documentation says the unused remainder
+	// carries over. No shipped live-quota provider documents that
+	// today, so no live spec enables it — and the day one does, the
+	// flag follows the documentation instead of a stale literal.
+	for id, spec := range specs {
+		spec.Rollover = CarriesRollover(id)
 		specs[id] = spec
 	}
 	return specs
