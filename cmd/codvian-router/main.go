@@ -73,6 +73,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/health"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
+	"github.com/raunakiitp/codvian-router/internal/loadshed"
 	"github.com/raunakiitp/codvian-router/internal/mcp"
 	"github.com/raunakiitp/codvian-router/internal/mcptools"
 	"github.com/raunakiitp/codvian-router/internal/metrics"
@@ -80,6 +81,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/modelsync"
 	"github.com/raunakiitp/codvian-router/internal/oauth"
 	"github.com/raunakiitp/codvian-router/internal/observability"
+	"github.com/raunakiitp/codvian-router/internal/ocr"
 	"github.com/raunakiitp/codvian-router/internal/plugins"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/quota"
@@ -2674,6 +2676,33 @@ func loopbackHost(rawURL string) bool {
 // opts in with CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1 (or
 // true/yes/on); anything else — including unset — keeps the
 // secure default.
+// loadShedDisabled reports whether the operator has explicitly
+// opted out of host load shedding with
+// CODVIAN_ROUTER_DISABLE_LOADSHED=1 (or true/yes/on). Shedding is
+// ON by default; the opt-out exists for hosts whose pressure
+// signal the operator manages elsewhere — and for the binary E2E
+// test, which asserts serving behaviour, not host state (a busy
+// CI runner's real CPU pressure would otherwise shed its chat
+// call nondeterministically; shedding itself is pinned by the
+// admission tests with a fake prober).
+func loadShedDisabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CODVIAN_ROUTER_DISABLE_LOADSHED"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// productionLoadShedder builds the production host load shedder:
+// the real HostProber signal, or a nil-prober fail-open shedder
+// when the operator opted out (see loadShedDisabled).
+func productionLoadShedder() *loadshed.Shedder {
+	if loadShedDisabled() {
+		return loadshed.NewShedder(nil, 0.8, 0.9, loadshed.PriorityHigh, 5*time.Second)
+	}
+	return loadshed.NewShedder(&loadshed.HostProber{}, 0.8, 0.9, loadshed.PriorityHigh, 5*time.Second)
+}
+
 func allowPrivateProviderEndpoints() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS"))) {
 	case "1", "true", "yes", "on":
@@ -6142,6 +6171,9 @@ func runServe(opts options) int {
 	}
 	srv := server.New(st.serving,
 		server.WithVersion(Version),
+		// (6) Provider label on GET /v1/models rows: production opts in so
+		// clients can display each model's provider without a second lookup.
+		server.WithModelProviderLabel(),
 		// Request tracing (Phase 2 observability): the build-tagged
 		// tracer; an operator-set tracing_otlp_endpoint exports root
 		// spans to that OTLP/HTTP collector. Empty endpoint = local
@@ -6152,6 +6184,43 @@ func runServe(opts options) int {
 			TimeoutMs: st.cfg.TracingOTLPTimeoutMs,
 		})),
 		server.WithHeadless(opts.headless),
+		// Host load shedding: real host CPU/memory signal, shed default and
+		// low priority traffic under pressure, never critical/high.
+		server.WithLoadShedder(productionLoadShedder()),
+		// OCR: the real executor registry (Mistral from the catalog config)
+		// plus the engine-backed fallback, run through the async job runner
+		// with a per-job execution timeout and key-attributed ledger spend.
+		server.WithOCRRunner(func() *ocr.Runner {
+			ocrReg := ocr.NewRegistry()
+			for _, p := range st.reg.List() {
+				if !p.Enabled || (p.ID != "mistral" && p.CatalogID != "mistral") {
+					continue
+				}
+				var apiKey string
+				for _, k := range p.EffectiveKeys() {
+					if k.Encrypted == "" {
+						continue
+					}
+					b, err := st.vault.Unseal(k.Encrypted)
+					if err == nil {
+						apiKey = string(b)
+						break
+					}
+				}
+				if apiKey == "" {
+					fmt.Fprintf(os.Stderr, "codvian-router: ocr: mistral provider %q has no usable key; OCR falls back to the engine passthrough\n", p.ID)
+					continue
+				}
+				ocrReg.Register("mistral", &ocr.Mistral{BaseURL: p.BaseURL, APIKey: apiKey, HTTP: &http.Client{Timeout: ocr.DefaultExecTimeout}})
+				break
+			}
+			return ocr.NewRunner(
+				ocr.NewRegistryExecutor(ocrReg, server.EngineOCRExecutor(st.engine)),
+				ocr.NewMemoryStore(1000, time.Hour),
+				ocr.WithExecTimeout(ocr.DefaultExecTimeout),
+				ocr.WithLedger(st.led, st.ledgerPrices),
+			)
+		}()),
 		server.WithConfig(st.cfg),
 		server.WithProviderRegistry(st.reg),
 		// P1.5 capability API: the same registry the routing gate

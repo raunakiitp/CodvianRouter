@@ -106,10 +106,10 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"POST /api/webhooks", "GET /api/webhooks", "GET /api/webhooks/{id}", "PUT /api/webhooks/{id}", "DELETE /api/webhooks/{id}", "POST /api/webhooks/{id}/test",
 		"GET /api/pricing", "PATCH /api/pricing", "DELETE /api/cache",
 		"GET /v1/models", "POST /v1/chat/completions", "GET /v1/ws", "POST /a2a", "GET /api/a2a/status", "GET /.well-known/agent.json", "POST /v1/embeddings", "POST /v1/multimodal-embeddings", "POST /v1/rerank", "POST /v1/messages", "POST /v1/antigravity/chat/completions", "POST /api/telegram/update", "POST /v1/responses", "GET /v1/responses/{id}", "GET /v1/responses", "DELETE /v1/responses/{id}", "GET /v1/me/status", "GET /v1/me/sessions", "GET /v1/me/usage", "GET /v1/me/quota/{provider}", "PATCH /api/v1/me/quota/{provider}", "GET /v1/auto-combo/{channel}/candidates",
-		"GET /v1/models/query", "GET /v1/models/health", "GET /v1/models/{model...}", "POST /v1/providers/{provider}/chat/completions", "GET /v1/providers/{provider}/models", "GET /v1/providers/{provider}/status", "GET /v1beta/models", "POST /v1beta/models/{rest...}",
+		"GET /v1/models/query", "GET /v1/models/health", "GET /v1/health/models", "GET /v1/models/{model...}", "POST /v1/providers/{provider}/chat/completions", "GET /v1/providers/{provider}/models", "GET /v1/providers/{provider}/status", "GET /v1beta/models", "POST /v1beta/models/{rest...}",
 		"POST /v1/completions", "POST /v1/relay/chat/completions", "GET /v1/classify", "GET /v1/explain/routing", "GET /v1/segment", "POST /v1/images/generations", "POST /v1/images/edits",
 		"POST /v1/audio/speech", "POST /v1/audio/text-to-speech", "POST /v1/audio/text-to-speech/{voiceId}", "POST /v1/audio/transcriptions", "POST /v1/audio/speech-to-text", "POST /v1/audio/translations",
-		"POST /v1/moderations", "POST /v1/search", "POST /v1/web/fetch", "POST /v1/ocr", "POST /v1/videos/generations", "GET /v1/videos/{id}", "POST /v1/music/generations",
+		"POST /v1/moderations", "POST /v1/search", "POST /v1/web/fetch", "POST /v1/ocr", "GET /v1/ocr/jobs/{id}", "POST /v1/videos/generations", "GET /v1/videos/{id}", "POST /v1/music/generations",
 		"POST /v1/messages/count_tokens", "GET /v1/responses/{id}/input_items", "GET /v1/responses/input_tokens",
 		"POST /v1/files", "GET /v1/files", "GET /v1/files/{id}", "DELETE /v1/files/{id}", "GET /v1/files/{id}/content",
 		"POST /v1/batches", "GET /v1/batches", "GET /v1/batches/{id}", "POST /v1/batches/{id}/cancel", "DELETE /v1/batches/{id}", "DELETE /v1/batches/delete-completed",
@@ -276,12 +276,16 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	// redirect: loopback-only, authenticated by the one-time PKCE
 	// state instead of a gateway key). POST /admin/provider/login
 	// became a real route in the same slice (tier unchanged).
+	// D14/G7: MANAGEMENT 339 -> 340 for GET /v1/health/models
+	// (empty-turn health), TierManagement in guard.go: gateway-key
+	// read of per-model counts/streaks; not spawn-capable, so not
+	// LOCAL_ONLY, and it mutates nothing, so not ALWAYS_PROTECTED.
 	counts := map[GuardTier]int{}
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 338 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/338: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 340 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/340: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint; +1 MANAGEMENT for the OCR async job poll GET /v1/ocr/jobs/{id}; +1 MANAGEMENT for the empty-turn health route GET /v1/health/models, classified TierManagement in guard.go because it exposes per-model health counts/streaks behind the gateway key, not a spawn-capable or always-protected surface)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
