@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "measured_on": "2026-12-21",
- "source": "gremlins v0.8.0 bucketed full-scope run 50472334640 (PR #410 deciding run, head b5a6ec9) combined report over ./internal/router ./internal/strategy ./internal/compress/evalharness (3,251 mutants; killed 2299 / lived 562 / timed out 25 / not covered 255 / not viable 110); census recount 2026-12-20, scope files unchanged since b5a6ec9; bankedreset.go row added 2026-12-21 (PR #424): gremlins v0.8.0 dry-run enumeration over ./internal/router reusing the package coverage profile (internal/router 85.9%), run with and without --test-selection with identical per-file totals, validated against the existing census rows it re-measured (clock.go 5, router.go 894, ratelimit.go 8, audio_passthrough.go 14, embeddings.go 45, images_passthrough.go 5 - all unchanged); bankedreset.go measured 13 mutants, all covered; census total 3,264 mutants over 85 files",
+ "source": "gremlins v0.8.0 bucketed full-scope run 50472334640 (PR #410 deciding run, head b5a6ec9) combined report over ./internal/router ./internal/strategy ./internal/compress/evalharness (3,251 mutants; killed 2299 / lived 562 / timed out 25 / not covered 255 / not viable 110); census recount 2026-12-20, scope files unchanged since b5a6ec9; bankedreset.go row added 2026-12-21 (PR #424): gremlins v0.8.0 dry-run enumeration over ./internal/router reusing the package coverage profile (internal/router 85.9%), run with and without --test-selection with identical per-file totals, validated against the existing census rows it re-measured (clock.go 5, router.go 894, ratelimit.go 8, audio_passthrough.go 14, embeddings.go 45, images_passthrough.go 5 - all unchanged); bankedreset.go measured 13 mutants, all covered; census total 3,264 mutants over 85 files; breaker_prober.go row re-measured 2026-12-20 on lane/breaker-prober-claim-age via gremlins v0.8.0 dry-run over ./internal/router with a -skip TestQualityLoopRankingCostBenchmark coverage profile (6 -> 10 mutants; every other router row reproduced exactly by the same dry-run), applied on the refresh onto a559ad34 (census total 3,264 -> 3,268 mutants over 85 files)",
  "files": {
   "internal/compress/evalharness/benchmark.go": 53,
   "internal/compress/evalharness/corpus.go": 0,
@@ -17,7 +17,7 @@
   "internal/router/autodefault.go": 12,
   "internal/router/autodispatch.go": 67,
   "internal/router/bankedreset.go": 13,
-  "internal/router/breaker_prober.go": 6,
+  "internal/router/breaker_prober.go": 10,
   "internal/router/breaker_profile.go": 25,
   "internal/router/breaker_store.go": 16,
   "internal/router/budgetdegrade.go": 28,
