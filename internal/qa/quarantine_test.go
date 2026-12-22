@@ -248,7 +248,10 @@ func TestSemgrepFiringGuardWired(t *testing.T) {
 		`_ "crypto/des"`,
 		`_ "crypto/rc4"`,
 		"os.WriteFile(\"x\", nil, 0o777)",
-		"steps.semgrep-fixture.outcome",
+		"semgrep --config semgrep/ci.yaml --error semgrep-firing-fixture",
+		"GO.WORLD_WRITABLE_FILE_MODE",
+		"GO.DEPRECATED_WEAK_CIPHER",
+		"semgrep --config semgrep/ci.yaml --error .",
 		"rm -rf semgrep-firing-fixture",
 	} {
 		if !strings.Contains(string(ci), want) {
@@ -257,9 +260,9 @@ func TestSemgrepFiringGuardWired(t *testing.T) {
 	}
 	// The fixture scan must come before the real scan, and the assert
 	// between them: fixture -> expected failure -> assert+remove -> scan.
-	fixture := strings.Index(string(ci), "id: semgrep-fixture")
-	assert := strings.Index(string(ci), "Assert the firing guard fired")
-	real := strings.LastIndex(string(ci), "Semgrep SAST scan (fail on findings)")
+	fixture := strings.Index(string(ci), "Semgrep must fire on the fixture")
+	assert := strings.Index(string(ci), "PASS: Semgrep fired on the planted fixture")
+	real := strings.LastIndex(string(ci), "Semgrep SAST scan of the full tree")
 	if fixture < 0 || assert < fixture || real < assert {
 		t.Errorf("ci.yml semgrep steps out of order: fixture=%d assert=%d real=%d", fixture, assert, real)
 	}

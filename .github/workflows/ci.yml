@@ -1059,16 +1059,25 @@ jobs:
   # Targets world-writable file modes and deprecated weak ciphers — both
   # provably absent from the tree today, so any finding is a regression
   # and fails the job. No Semgrep cloud token: the scan runs locally.
+  # The CLI is invoked directly (pinned semgrep==1.190.0, the version
+  # the firing proof below was executed with) rather than through
+  # semgrep-action: the action's PR scan did not see the untracked
+  # firing fixture (the fixture scan succeeded with 0 findings in CI
+  # run 50947453347), so it cannot prove the rules fire, and a
+  # diff-scoped scan is weaker than the full-tree scan claimed here.
   # Firing guard: a scan that finds nothing proves nothing if the rules
   # cannot fire (an ANDed patterns: list once made a rule unsatisfiable
   # and the gate stayed green with 0 findings). So the job first plants
   # a fixture that violates every rule and REQUIRES the scan to fail on
-  # it; only then is the fixture removed and the real tree scanned.
+  # it with both rule ids in the output; only then is the fixture
+  # removed and the real tree scanned.
   semgrep:
     runs-on: ubuntu-24.04
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Semgrep (pinned)
+        run: pip install semgrep==1.190.0
       - name: Plant Semgrep firing-guard fixture (violates every rule)
         run: |
           mkdir -p semgrep-firing-fixture
@@ -1089,24 +1098,27 @@ jobs:
               _ = os.Chmod("x", 0o777)
           }
           EOF
-      - name: Semgrep must fire on the fixture (expected failure)
-        id: semgrep-fixture
-        continue-on-error: true
-        uses: semgrep/semgrep-action@d84805b41d957ec12d8310e77a07912acb88999a # v0.48.0
-        with:
-          config: ./semgrep/ci.yaml
-      - name: Assert the firing guard fired, then remove the fixture
+      - name: Semgrep must fire on the fixture, then remove it
         run: |
-          if [ "${{ steps.semgrep-fixture.outcome }}" != "failure" ]; then
-            echo "FAIL: Semgrep did not fire on the planted fixture (outcome=${{ steps.semgrep-fixture.outcome }}); the ruleset is not proven to detect anything" >&2
+          set +e
+          out="$(semgrep --config semgrep/ci.yaml --error semgrep-firing-fixture 2>&1)"
+          rc=$?
+          set -e
+          echo "$out"
+          if [ "$rc" = 0 ]; then
+            echo "FAIL: Semgrep did not fire on the planted fixture; the ruleset is not proven to detect anything" >&2
             exit 1
           fi
-          echo "PASS: Semgrep fired on the planted fixture"
+          for rule in GO.WORLD_WRITABLE_FILE_MODE GO.DEPRECATED_WEAK_CIPHER; do
+            if ! echo "$out" | grep -q "$rule"; then
+              echo "FAIL: Semgrep fixture scan did not report $rule" >&2
+              exit 1
+            fi
+          done
+          echo "PASS: Semgrep fired on the planted fixture (both rules)"
           rm -rf semgrep-firing-fixture
-      - name: Semgrep SAST scan (fail on findings)
-        uses: semgrep/semgrep-action@d84805b41d957ec12d8310e77a07912acb88999a # v0.48.0
-        with:
-          config: ./semgrep/ci.yaml
+      - name: Semgrep SAST scan of the full tree (fail on findings)
+        run: semgrep --config semgrep/ci.yaml --error .
 
   # --- scorecard: OSSF Scorecard; ADVISORY ON SCORES (reason below),
   # but a tool error or a missing report FAILS the job.
