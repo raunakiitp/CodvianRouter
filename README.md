@@ -936,7 +936,7 @@ an earlier row, and never back-filled with a guess.
 
 | Release | Providers | Models | Strategies | Routes |
 |---|---|---|---|---|
-| main (2026-12-12) | 648 | 3704 | 41 | 435 |
+| main (2026-12-12) | 648 | 3704 | 41 | 437 |
 
 - **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
 - **Models** — distinct model ids in the catalog's model data (the same
@@ -957,7 +957,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **75 packages with tests** (of **76** packages), **6,575 test functions** (6575 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **77 packages with tests** (of **78** packages), **6,618 test functions** (6618 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
