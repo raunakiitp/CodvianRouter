@@ -212,13 +212,14 @@ func TestQuarantineIsolationCoversAllCIPaths(t *testing.T) {
 	}
 }
 
-// TestSemgrepFiringGuardWired pins the Semgrep firing guard: the rules
+// TestCIBreadthGuardsWired pins the Semgrep firing guard and the
+// Scorecard event guard: the rules
 // must stay satisfiable (pattern-either alternatives, including the
 // 0o777 spelling and both weak-cipher imports) and the semgrep CI job
 // must plant a violating fixture and require the scan to fail on it
 // before scanning the real tree. A ruleset that cannot fire would
 // otherwise keep the blocking job green with 0 findings forever.
-func TestSemgrepFiringGuardWired(t *testing.T) {
+func TestCIBreadthGuardsWired(t *testing.T) {
 	root := repoRoot(t)
 	rules, err := os.ReadFile(filepath.Join(root, "semgrep", "ci.yaml"))
 	if err != nil {
@@ -257,6 +258,13 @@ func TestSemgrepFiringGuardWired(t *testing.T) {
 		if !strings.Contains(string(ci), want) {
 			t.Errorf("ci.yml semgrep firing guard is missing %q", want)
 		}
+	}
+	// Scorecard: scorecard-action only supports the default branch on
+	// push events, so the job must stay scoped to pull requests and
+	// main pushes (a feature-branch push run failed with "Only the
+	// default branch main is supported").
+	if !strings.Contains(string(ci), "if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'") {
+		t.Errorf("ci.yml scorecard job is missing its pull_request/main event guard")
 	}
 	// The fixture scan must come before the real scan, and the assert
 	// between them: fixture -> expected failure -> assert+remove -> scan.

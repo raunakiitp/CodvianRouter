@@ -1136,6 +1136,12 @@ jobs:
   # does not accept a comma-separated results_format list or a `results`
   # input, so each format runs in its own step.
   scorecard:
+    # scorecard-action refuses non-default-branch pushes ("Only the
+    # default branch main is supported", push run 50949332639), so the
+    # job runs on pull requests and on main pushes — the two events
+    # where the tool can actually execute — and is skipped, visibly,
+    # on feature-branch pushes instead of failing every one of them.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
