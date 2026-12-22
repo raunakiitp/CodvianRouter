@@ -1298,6 +1298,20 @@ type breakerState struct {
 	consecutiveFailures int
 	openedAt            time.Time
 	probeInFlight       bool
+	// probeClaimedAt is when breakerAllow claimed the half-open
+	// probe slot (probeInFlight). It is stamped together with the
+	// claim and cleared together with it, so it is non-zero exactly
+	// while a probe is in flight. The background prober measures a
+	// held slot's age from THIS time — never from openedAt, which
+	// predates the claim by the whole open window — and clears the
+	// slot only once the claim is older than every bound a live
+	// probe attempt can run under (see probeStaleAfter in
+	// breaker_prober.go). A zero value with probeInFlight set means
+	// the claim carries no stamp (no production path produces one:
+	// breakerAllow is the only claim site and it always stamps);
+	// the prober treats it as stale so an unstamped slot can never
+	// wedge the breaker.
+	probeClaimedAt time.Time
 	// lastReason is the taxonomy reason slug of the failure that
 	// most recently counted toward this breaker ("" when no
 	// breaker-counted failure has happened yet). When the breaker
@@ -3889,11 +3903,13 @@ func (e *Engine) breakerAllow(provider string) bool {
 	if st.openedAt.IsZero() {
 		return true
 	}
-	if e.clk().now().Sub(st.openedAt) >= e.openForOf(provider, st) {
+	now := e.clk().now()
+	if now.Sub(st.openedAt) >= e.openForOf(provider, st) {
 		if st.probeInFlight {
 			return false
 		}
 		st.probeInFlight = true
+		st.probeClaimedAt = now
 		return true
 	}
 	return false
@@ -4209,6 +4225,7 @@ func (e *Engine) breakerFailureLocked(provider, reason string) {
 		// open cycle, not the same one).
 		wasOpen, wasProbe := !st.openedAt.IsZero(), st.probeInFlight
 		st.probeInFlight = false
+		st.probeClaimedAt = time.Time{}
 		st.consecutiveFailures = threshold
 		st.trips++
 		st.openedAt = e.clk().now()
@@ -4236,6 +4253,7 @@ func (e *Engine) breakerNeutral(provider string) {
 	defer e.mu.Unlock()
 	if st := e.breakers[provider]; st != nil {
 		st.probeInFlight = false
+		st.probeClaimedAt = time.Time{}
 	}
 }
 
