@@ -27,6 +27,15 @@ type PluginStatsSource interface {
 	MCPPluginStats() []plugins.PluginStats
 }
 
+// PluginWriteSource is the optional Source capability for plugin
+// write operations (enable/disable). Implemented by the serve-mode
+// Source (live registry) and the stdio Source; a Source without it
+// cannot mutate the plugin registry.
+type PluginWriteSource interface {
+	PluginEnable(name string) error
+	PluginDisable(name string) error
+}
+
 // pluginStatsOf fetches the snapshot through the optional capability.
 func pluginStatsOf(s *Server) ([]plugins.PluginStats, string) {
 	src, ok := s.src.(PluginStatsSource)
@@ -169,6 +178,69 @@ func toolPluginAdapters(s *Server, args map[string]any) (map[string]any, string)
 	return toolResult(map[string]any{"count": len(out), "adapters": out}), ""
 }
 
+func toolPluginEnable(s *Server, args map[string]any) (map[string]any, string) {
+	stats, errMsg := pluginStatsOf(s)
+	if errMsg != "" {
+		return nil, errMsg
+	}
+	name, msg := reqStringArg(args, "name")
+	if msg != "" {
+		return nil, "name: " + msg
+	}
+	// Find the plugin in the live registry and enable it.
+	found := false
+	for _, p := range stats {
+		if p.Name == name {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Sprintf("plugin tools: no plugin %q in this process", name)
+	}
+	// Enable via the registry: we need a write-capable Source.
+	// The pluginStatsOf path only gives a snapshot; for a write we
+	// need the Source to expose an enable/disable seam. Use the
+	// same Source assertion and call through a new capability.
+	src, ok := s.src.(PluginWriteSource)
+	if !ok {
+		return nil, "plugin write operations are not available in this process: the wired Source has no plugin write seam"
+	}
+	if err := src.PluginEnable(name); err != nil {
+		return nil, err.Error()
+	}
+	return toolResult(map[string]any{"plugin": name, "enabled": true}), ""
+}
+
+func toolPluginDisable(s *Server, args map[string]any) (map[string]any, string) {
+	stats, errMsg := pluginStatsOf(s)
+	if errMsg != "" {
+		return nil, errMsg
+	}
+	name, msg := reqStringArg(args, "name")
+	if msg != "" {
+		return nil, "name: " + msg
+	}
+	found := false
+	for _, p := range stats {
+		if p.Name == name {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Sprintf("plugin tools: no plugin %q in this process", name)
+	}
+	src, ok := s.src.(PluginWriteSource)
+	if !ok {
+		return nil, "plugin write operations are not available in this process: the wired Source has no plugin write seam"
+	}
+	if err := src.PluginDisable(name); err != nil {
+		return nil, err.Error()
+	}
+	return toolResult(map[string]any{"plugin": name, "enabled": false}), ""
+}
+
 func toolPluginSummary(s *Server, args map[string]any) (map[string]any, string) {
 	stats, errMsg := pluginStatsOf(s)
 	if errMsg != "" {
@@ -206,6 +278,8 @@ func pluginTools() []g30ToolDef {
 		{name: "plugin_errors", desc: "Plugins with real errors or panics on their hooks; plugins with none are absent.", schema: emptySchema(), scopes: []string{ScopeReadCapabilities}, handler: toolPluginErrors},
 		{name: "plugin_adapters", desc: "The provider-adapter plugins and the provider id each adapts.", schema: emptySchema(), scopes: []string{ScopeReadCapabilities}, handler: toolPluginAdapters},
 		{name: "plugin_summary", desc: "Registry totals: plugin count, builtin count, total hook calls and hook errors since process start.", schema: emptySchema(), scopes: []string{ScopeReadCapabilities}, handler: toolPluginSummary},
+		{name: "plugin_enable", desc: "Enable a registered plugin so its hooks run again. A real mutation of the live plugin registry; requires mcp:manage:ops.", schema: nameSchema, scopes: []string{ScopeManageOps}, handler: toolPluginEnable},
+		{name: "plugin_disable", desc: "Disable a registered plugin so its hooks are skipped. A real mutation of the live plugin registry; requires mcp:manage:ops.", schema: nameSchema, scopes: []string{ScopeManageOps}, handler: toolPluginDisable},
 	}
 }
 

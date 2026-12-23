@@ -40,6 +40,61 @@
           }
         },
         {
+          "name": "agent_skills_get",
+          "description": "One registered agent skill by name, with its full live entry.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "agent_skills_list",
+          "description": "Every registered agent skill from the live skill index: name, description, hooks, enabled flag, and adapter target.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "agent_skills_register",
+          "description": "Register or replace an agent skill in the persisted skill index. A real mutation: the index is written to disk.",
+          "inputSchema": {
+            "properties": {
+              "adapter_for": {
+                "description": "Provider id this skill adapts, if any",
+                "type": "string"
+              },
+              "description": {
+                "description": "Human-readable skill description",
+                "type": "string"
+              },
+              "hooks": {
+                "description": "Hook points the skill serves",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
           "name": "best_combo_for_task",
           "description": "Recommend a combo for a task, ranked on measured ledger metrics (success rate, cost per request, mean latency) and the task's strategy preference (coding tasks prefer code, fast tasks fastest, cheap tasks cheapest). A combo with no history ranks on strategy match alone and is reported as metrics-unknown. A cost/latency constraint a combo cannot be checked against (unknown price, no latency) does not exclude it — the result reports the constraint as not applied for that combo.",
           "inputSchema": {
@@ -197,6 +252,38 @@
         {
           "name": "compression_analytics",
           "description": "Live compression analytics: layers, original/compressed token counts, savings percentage, inflation rate, and bypass count. No provider call is made.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "compression_configure",
+          "description": "Set the operator compression tier on this process: the named tier becomes the default pipeline for requests carrying no compression signal of their own (a request's own mode, opt-out, or lossy budget always wins), \"ultra\" arms the SLM/LLM refine tier, and \"off\" clears the default and disarms the refine tier. Reported by compression_tiers and compression_status. A genuine WRITE under mcp:manage:compression.",
+          "inputSchema": {
+            "properties": {
+              "tier": {
+                "description": "Operator compression tier: \"lossless\" or an engine mode (\"off\", \"lite\", \"standard\", \"aggressive\", \"ultra\", \"rtk\", \"stacked\", \"codex-responses\", \"context-image\", \"lean-context\")",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tier"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "compression_status",
+          "description": "Live compression analytics from the real marker store: layers, original/compressed tokens, savings percentage, bypass count, plus the operator compression tier in force.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "compression_tiers",
+          "description": "Compression tiers: the built-in lossless and lossy flavours, plus the operator tier in force under its real name when one has been set via compression_configure.",
           "inputSchema": {
             "properties": {},
             "type": "object"
@@ -647,6 +734,38 @@
           }
         },
         {
+          "name": "plugin_disable",
+          "description": "Disable a registered plugin so its hooks are skipped. A real mutation of the live plugin registry; requires mcp:manage:ops.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Plugin name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_enable",
+          "description": "Enable a registered plugin so its hooks run again. A real mutation of the live plugin registry; requires mcp:manage:ops.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Plugin name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
           "name": "plugin_errors",
           "description": "Plugins with real errors or panics on their hooks; plugins with none are absent.",
           "inputSchema": {
@@ -837,6 +956,30 @@
                 "type": "string"
               }
             },
+            "type": "object"
+          }
+        },
+        {
+          "name": "radar_alerts",
+          "description": "Live alerts derived from router state: enabled providers with no models, unhealthy DB files, absent cache layers. Honest empty state when nothing is amiss.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "radar_metrics",
+          "description": "Live radar metrics: provider totals, cache layer stats, auto-router state, measured at call time.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "radar_status",
+          "description": "Live observability snapshot: provider counts, auto-router state, DB health per file, cache layer presence/counts, all read at call time.",
+          "inputSchema": {
+            "properties": {},
             "type": "object"
           }
         },
@@ -1152,6 +1295,46 @@
             },
             "required": [
               "model"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "skills_get",
+          "description": "One skill by name from the live index.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "skills_list",
+          "description": "Every known skill from the live skill index: name, description, enabled flag.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "skills_run",
+          "description": "Actually execute one skill: record the execution in the live skill index (persisted mutation), and when the skill names an adapter target, run a real routing simulation through the backing Source. Decision and estimate only — no provider call, no quota consumed.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
             ],
             "type": "object"
           }
@@ -1592,27 +1775,27 @@
       "result.tools.1.inputSchema": null,
       "result.tools.1.name": "provider_list",
       "result.tools.12.inputSchema": null,
-      "result.tools.12.name": "ccr_status",
+      "result.tools.12.name": "ccr_list",
       "result.tools.13.inputSchema": null,
-      "result.tools.13.name": "check_quota",
+      "result.tools.13.name": "ccr_prune",
       "result.tools.2.inputSchema": null,
       "result.tools.2.name": "model_list",
       "result.tools.3.inputSchema": null,
-      "result.tools.3.name": "best_combo_for_task",
+      "result.tools.3.name": "agent_skills_get",
       "result.tools.4.inputSchema": null,
-      "result.tools.4.name": "budget_forecasting",
+      "result.tools.4.name": "agent_skills_list",
       "result.tools.5.inputSchema": null,
-      "result.tools.5.name": "cache_flush",
+      "result.tools.5.name": "agent_skills_register",
       "result.tools.6.inputSchema": null,
-      "result.tools.6.name": "capability_discovery",
+      "result.tools.6.name": "best_combo_for_task",
       "result.tools.7.inputSchema": null,
-      "result.tools.7.name": "ccr_expand",
-      "result.tools.83.inputSchema": null,
-      "result.tools.83.name": "tool_search"
+      "result.tools.7.name": "budget_forecasting",
+      "result.tools.97.inputSchema": null,
+      "result.tools.97.name": "tool_search"
     },
     "json_lengths": {
-      "result.tools": 108
+      "result.tools": 122
     }
   },
-  "notes": "tools/list with cache_stats and db_stats denied: 108 of the 110 tools remain and the survivors shift up in Tools() order — capability_discovery moves to index 6 (was 8), ccr_expand opens the ccr block at 7, ccr_status lands at 12, check_quota at 13, tool_search is at 83 (was 32), web_search last at 107. The denied tools leave no gap. The json_lengths pin (result.tools = 108) fails if a denied tool leaks back in or a survivor goes missing."
+  "notes": "tools/list with cache_stats and db_stats denied: 122 of the 124 tools remain and the survivors shift up in Tools() order. The denied tools leave no gap. The json_lengths pin (result.tools = 122) fails if a denied tool leaks back in or a survivor goes missing."
 }

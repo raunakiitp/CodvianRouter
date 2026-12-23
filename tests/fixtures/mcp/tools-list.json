@@ -40,6 +40,61 @@
           }
         },
         {
+          "name": "agent_skills_get",
+          "description": "One registered agent skill by name, with its full live entry.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "agent_skills_list",
+          "description": "Every registered agent skill from the live skill index: name, description, hooks, enabled flag, and adapter target.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "agent_skills_register",
+          "description": "Register or replace an agent skill in the persisted skill index. A real mutation: the index is written to disk.",
+          "inputSchema": {
+            "properties": {
+              "adapter_for": {
+                "description": "Provider id this skill adapts, if any",
+                "type": "string"
+              },
+              "description": {
+                "description": "Human-readable skill description",
+                "type": "string"
+              },
+              "hooks": {
+                "description": "Hook points the skill serves",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
           "name": "best_combo_for_task",
           "description": "Recommend a combo for a task, ranked on measured ledger metrics (success rate, cost per request, mean latency) and the task's strategy preference (coding tasks prefer code, fast tasks fastest, cheap tasks cheapest). A combo with no history ranks on strategy match alone and is reported as metrics-unknown. A cost/latency constraint a combo cannot be checked against (unknown price, no latency) does not exclude it — the result reports the constraint as not applied for that combo.",
           "inputSchema": {
@@ -205,6 +260,38 @@
         {
           "name": "compression_analytics",
           "description": "Live compression analytics: layers, original/compressed token counts, savings percentage, inflation rate, and bypass count. No provider call is made.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "compression_configure",
+          "description": "Set the operator compression tier on this process: the named tier becomes the default pipeline for requests carrying no compression signal of their own (a request's own mode, opt-out, or lossy budget always wins), \"ultra\" arms the SLM/LLM refine tier, and \"off\" clears the default and disarms the refine tier. Reported by compression_tiers and compression_status. A genuine WRITE under mcp:manage:compression.",
+          "inputSchema": {
+            "properties": {
+              "tier": {
+                "description": "Operator compression tier: \"lossless\" or an engine mode (\"off\", \"lite\", \"standard\", \"aggressive\", \"ultra\", \"rtk\", \"stacked\", \"codex-responses\", \"context-image\", \"lean-context\")",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tier"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "compression_status",
+          "description": "Live compression analytics from the real marker store: layers, original/compressed tokens, savings percentage, bypass count, plus the operator compression tier in force.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "compression_tiers",
+          "description": "Compression tiers: the built-in lossless and lossy flavours, plus the operator tier in force under its real name when one has been set via compression_configure.",
           "inputSchema": {
             "properties": {},
             "type": "object"
@@ -663,6 +750,38 @@
           }
         },
         {
+          "name": "plugin_disable",
+          "description": "Disable a registered plugin so its hooks are skipped. A real mutation of the live plugin registry; requires mcp:manage:ops.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Plugin name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "plugin_enable",
+          "description": "Enable a registered plugin so its hooks run again. A real mutation of the live plugin registry; requires mcp:manage:ops.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Plugin name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
           "name": "plugin_errors",
           "description": "Plugins with real errors or panics on their hooks; plugins with none are absent.",
           "inputSchema": {
@@ -853,6 +972,30 @@
                 "type": "string"
               }
             },
+            "type": "object"
+          }
+        },
+        {
+          "name": "radar_alerts",
+          "description": "Live alerts derived from router state: enabled providers with no models, unhealthy DB files, absent cache layers. Honest empty state when nothing is amiss.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "radar_metrics",
+          "description": "Live radar metrics: provider totals, cache layer stats, auto-router state, measured at call time.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "radar_status",
+          "description": "Live observability snapshot: provider counts, auto-router state, DB health per file, cache layer presence/counts, all read at call time.",
+          "inputSchema": {
+            "properties": {},
             "type": "object"
           }
         },
@@ -1168,6 +1311,46 @@
             },
             "required": [
               "model"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "skills_get",
+          "description": "One skill by name from the live index.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "name": "skills_list",
+          "description": "Every known skill from the live skill index: name, description, enabled flag.",
+          "inputSchema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "skills_run",
+          "description": "Actually execute one skill: record the execution in the live skill index (persisted mutation), and when the skill names an adapter target, run a real routing simulation through the backing Source. Decision and estimate only — no provider call, no quota consumed.",
+          "inputSchema": {
+            "properties": {
+              "name": {
+                "description": "Skill name (required)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
             ],
             "type": "object"
           }
@@ -1608,225 +1791,253 @@
       "result.tools.1.inputSchema": null,
       "result.tools.1.name": "provider_list",
       "result.tools.10.inputSchema": null,
-      "result.tools.10.name": "ccr_list",
+      "result.tools.10.name": "capability_discovery",
       "result.tools.100.inputSchema": null,
-      "result.tools.100.name": "vault_note_update",
+      "result.tools.100.name": "vault_backlinks",
       "result.tools.101.inputSchema": null,
-      "result.tools.101.name": "vault_recent",
+      "result.tools.101.name": "vault_daily",
       "result.tools.102.inputSchema": null,
-      "result.tools.102.name": "vault_reindex",
+      "result.tools.102.name": "vault_folder_notes",
       "result.tools.103.inputSchema": null,
-      "result.tools.103.name": "vault_search",
+      "result.tools.103.name": "vault_folders",
       "result.tools.104.inputSchema": null,
-      "result.tools.104.name": "vault_status",
+      "result.tools.104.name": "vault_frontmatter",
       "result.tools.105.inputSchema": null,
-      "result.tools.105.name": "vault_tag_notes",
+      "result.tools.105.name": "vault_graph",
       "result.tools.106.inputSchema": null,
-      "result.tools.106.name": "vault_tags",
+      "result.tools.106.name": "vault_grep",
       "result.tools.107.inputSchema": null,
-      "result.tools.107.name": "vault_tasks",
+      "result.tools.107.name": "vault_headings",
       "result.tools.108.inputSchema": null,
-      "result.tools.108.name": "web_fetch",
+      "result.tools.108.name": "vault_links",
       "result.tools.109.inputSchema": null,
-      "result.tools.109.name": "web_search",
+      "result.tools.109.name": "vault_note_append",
       "result.tools.11.inputSchema": null,
-      "result.tools.11.name": "ccr_prune",
+      "result.tools.11.name": "ccr_expand",
+      "result.tools.110.inputSchema": null,
+      "result.tools.110.name": "vault_note_create",
+      "result.tools.111.inputSchema": null,
+      "result.tools.111.name": "vault_note_delete",
+      "result.tools.112.inputSchema": null,
+      "result.tools.112.name": "vault_note_list",
+      "result.tools.113.inputSchema": null,
+      "result.tools.113.name": "vault_note_read",
+      "result.tools.114.inputSchema": null,
+      "result.tools.114.name": "vault_note_update",
+      "result.tools.115.inputSchema": null,
+      "result.tools.115.name": "vault_recent",
+      "result.tools.116.inputSchema": null,
+      "result.tools.116.name": "vault_reindex",
+      "result.tools.117.inputSchema": null,
+      "result.tools.117.name": "vault_search",
+      "result.tools.118.inputSchema": null,
+      "result.tools.118.name": "vault_status",
+      "result.tools.119.inputSchema": null,
+      "result.tools.119.name": "vault_tag_notes",
       "result.tools.12.inputSchema": null,
-      "result.tools.12.name": "ccr_render",
+      "result.tools.12.name": "ccr_get",
+      "result.tools.120.inputSchema": null,
+      "result.tools.120.name": "vault_tags",
+      "result.tools.121.inputSchema": null,
+      "result.tools.121.name": "vault_tasks",
+      "result.tools.122.inputSchema": null,
+      "result.tools.122.name": "web_fetch",
+      "result.tools.123.inputSchema": null,
+      "result.tools.123.name": "web_search",
       "result.tools.13.inputSchema": null,
-      "result.tools.13.name": "ccr_status",
+      "result.tools.13.name": "ccr_list",
       "result.tools.14.inputSchema": null,
-      "result.tools.14.name": "check_quota",
+      "result.tools.14.name": "ccr_prune",
       "result.tools.15.inputSchema": null,
-      "result.tools.15.name": "compression_analytics",
+      "result.tools.15.name": "ccr_render",
       "result.tools.16.inputSchema": null,
-      "result.tools.16.name": "corpus_ingest",
+      "result.tools.16.name": "ccr_status",
       "result.tools.17.inputSchema": null,
-      "result.tools.17.name": "corpus_search",
+      "result.tools.17.name": "check_quota",
       "result.tools.18.inputSchema": null,
-      "result.tools.18.name": "corpus_stats",
+      "result.tools.18.name": "compression_analytics",
       "result.tools.19.inputSchema": null,
-      "result.tools.19.name": "cost_report",
+      "result.tools.19.name": "compression_configure",
       "result.tools.2.inputSchema": null,
       "result.tools.2.name": "model_list",
       "result.tools.20.inputSchema": null,
-      "result.tools.20.name": "create_combo",
+      "result.tools.20.name": "compression_status",
       "result.tools.21.inputSchema": null,
-      "result.tools.21.name": "db_health",
+      "result.tools.21.name": "compression_tiers",
       "result.tools.22.inputSchema": null,
-      "result.tools.22.name": "db_stats",
+      "result.tools.22.name": "corpus_ingest",
       "result.tools.23.inputSchema": null,
-      "result.tools.23.name": "eval_management",
+      "result.tools.23.name": "corpus_search",
       "result.tools.24.inputSchema": null,
-      "result.tools.24.name": "explain_route",
+      "result.tools.24.name": "corpus_stats",
       "result.tools.25.inputSchema": null,
-      "result.tools.25.name": "gamification_badges",
+      "result.tools.25.name": "cost_report",
       "result.tools.26.inputSchema": null,
-      "result.tools.26.name": "gamification_event_record",
+      "result.tools.26.name": "create_combo",
       "result.tools.27.inputSchema": null,
-      "result.tools.27.name": "gamification_leaderboard",
+      "result.tools.27.name": "db_health",
       "result.tools.28.inputSchema": null,
-      "result.tools.28.name": "gamification_points",
+      "result.tools.28.name": "db_stats",
       "result.tools.29.inputSchema": null,
-      "result.tools.29.name": "gamification_reset",
+      "result.tools.29.name": "eval_management",
       "result.tools.3.inputSchema": null,
-      "result.tools.3.name": "best_combo_for_task",
+      "result.tools.3.name": "agent_skills_get",
       "result.tools.30.inputSchema": null,
-      "result.tools.30.name": "gamification_rules",
+      "result.tools.30.name": "explain_route",
       "result.tools.31.inputSchema": null,
-      "result.tools.31.name": "gamification_stats",
+      "result.tools.31.name": "gamification_badges",
       "result.tools.32.inputSchema": null,
-      "result.tools.32.name": "gamification_streak",
+      "result.tools.32.name": "gamification_event_record",
       "result.tools.33.inputSchema": null,
-      "result.tools.33.name": "get_combo_metrics",
+      "result.tools.33.name": "gamification_leaderboard",
       "result.tools.34.inputSchema": null,
-      "result.tools.34.name": "heartbeat",
+      "result.tools.34.name": "gamification_points",
       "result.tools.35.inputSchema": null,
-      "result.tools.35.name": "kb_blocks",
+      "result.tools.35.name": "gamification_reset",
       "result.tools.36.inputSchema": null,
-      "result.tools.36.name": "kb_comments",
+      "result.tools.36.name": "gamification_rules",
       "result.tools.37.inputSchema": null,
-      "result.tools.37.name": "kb_database_query",
+      "result.tools.37.name": "gamification_stats",
       "result.tools.38.inputSchema": null,
-      "result.tools.38.name": "kb_page_create",
+      "result.tools.38.name": "gamification_streak",
       "result.tools.39.inputSchema": null,
-      "result.tools.39.name": "kb_page_read",
+      "result.tools.39.name": "get_combo_metrics",
       "result.tools.4.inputSchema": null,
-      "result.tools.4.name": "budget_forecasting",
+      "result.tools.4.name": "agent_skills_list",
       "result.tools.40.inputSchema": null,
-      "result.tools.40.name": "kb_search",
+      "result.tools.40.name": "heartbeat",
       "result.tools.41.inputSchema": null,
-      "result.tools.41.name": "list_combos",
+      "result.tools.41.name": "kb_blocks",
       "result.tools.42.inputSchema": null,
-      "result.tools.42.name": "memory_add",
+      "result.tools.42.name": "kb_comments",
       "result.tools.43.inputSchema": null,
-      "result.tools.43.name": "memory_clear",
+      "result.tools.43.name": "kb_database_query",
       "result.tools.44.inputSchema": null,
-      "result.tools.44.name": "memory_search",
+      "result.tools.44.name": "kb_page_create",
       "result.tools.45.inputSchema": null,
-      "result.tools.45.name": "org_reporting",
+      "result.tools.45.name": "kb_page_read",
       "result.tools.46.inputSchema": null,
-      "result.tools.46.name": "pick_fastest_model",
+      "result.tools.46.name": "kb_search",
       "result.tools.47.inputSchema": null,
-      "result.tools.47.name": "plugin_adapters",
+      "result.tools.47.name": "list_combos",
       "result.tools.48.inputSchema": null,
-      "result.tools.48.name": "plugin_errors",
+      "result.tools.48.name": "memory_add",
       "result.tools.49.inputSchema": null,
-      "result.tools.49.name": "plugin_get",
+      "result.tools.49.name": "memory_clear",
       "result.tools.5.inputSchema": null,
-      "result.tools.5.name": "cache_flush",
+      "result.tools.5.name": "agent_skills_register",
       "result.tools.50.inputSchema": null,
-      "result.tools.50.name": "plugin_health",
+      "result.tools.50.name": "memory_search",
       "result.tools.51.inputSchema": null,
-      "result.tools.51.name": "plugin_hook_counts",
+      "result.tools.51.name": "org_reporting",
       "result.tools.52.inputSchema": null,
-      "result.tools.52.name": "plugin_list",
+      "result.tools.52.name": "pick_fastest_model",
       "result.tools.53.inputSchema": null,
-      "result.tools.53.name": "plugin_recent",
+      "result.tools.53.name": "plugin_adapters",
       "result.tools.54.inputSchema": null,
-      "result.tools.54.name": "plugin_summary",
+      "result.tools.54.name": "plugin_disable",
       "result.tools.55.inputSchema": null,
-      "result.tools.55.name": "pool_get",
+      "result.tools.55.name": "plugin_enable",
       "result.tools.56.inputSchema": null,
-      "result.tools.56.name": "pool_key_usage",
+      "result.tools.56.name": "plugin_errors",
       "result.tools.57.inputSchema": null,
-      "result.tools.57.name": "pool_list",
+      "result.tools.57.name": "plugin_get",
       "result.tools.58.inputSchema": null,
-      "result.tools.58.name": "pool_saturation",
+      "result.tools.58.name": "plugin_health",
       "result.tools.59.inputSchema": null,
-      "result.tools.59.name": "pricing_sync",
+      "result.tools.59.name": "plugin_hook_counts",
       "result.tools.6.inputSchema": null,
-      "result.tools.6.name": "cache_stats",
+      "result.tools.6.name": "best_combo_for_task",
       "result.tools.60.inputSchema": null,
-      "result.tools.60.name": "provider_discovery",
+      "result.tools.60.name": "plugin_list",
       "result.tools.61.inputSchema": null,
-      "result.tools.61.name": "provider_metrics",
+      "result.tools.61.name": "plugin_recent",
       "result.tools.62.inputSchema": null,
-      "result.tools.62.name": "proxy_check",
+      "result.tools.62.name": "plugin_summary",
       "result.tools.63.inputSchema": null,
-      "result.tools.63.name": "proxy_list",
+      "result.tools.63.name": "pool_get",
       "result.tools.64.inputSchema": null,
-      "result.tools.64.name": "proxy_stats",
+      "result.tools.64.name": "pool_key_usage",
       "result.tools.65.inputSchema": null,
-      "result.tools.65.name": "quota_intelligence",
+      "result.tools.65.name": "pool_list",
       "result.tools.66.inputSchema": null,
-      "result.tools.66.name": "repo_file_read",
+      "result.tools.66.name": "pool_saturation",
       "result.tools.67.inputSchema": null,
-      "result.tools.67.name": "repo_issue_list",
+      "result.tools.67.name": "pricing_sync",
       "result.tools.68.inputSchema": null,
-      "result.tools.68.name": "repo_search",
+      "result.tools.68.name": "provider_discovery",
       "result.tools.69.inputSchema": null,
-      "result.tools.69.name": "research_query",
+      "result.tools.69.name": "provider_metrics",
       "result.tools.7.inputSchema": null,
-      "result.tools.7.name": "capability_discovery",
+      "result.tools.7.name": "budget_forecasting",
       "result.tools.70.inputSchema": null,
-      "result.tools.70.name": "resilience_profile",
+      "result.tools.70.name": "proxy_check",
       "result.tools.71.inputSchema": null,
-      "result.tools.71.name": "route_preview",
+      "result.tools.71.name": "proxy_list",
       "result.tools.72.inputSchema": null,
-      "result.tools.72.name": "route_request",
+      "result.tools.72.name": "proxy_stats",
       "result.tools.73.inputSchema": null,
-      "result.tools.73.name": "rtk_detect",
+      "result.tools.73.name": "quota_intelligence",
       "result.tools.74.inputSchema": null,
-      "result.tools.74.name": "rtk_filter",
+      "result.tools.74.name": "radar_alerts",
       "result.tools.75.inputSchema": null,
-      "result.tools.75.name": "rtk_packs",
+      "result.tools.75.name": "radar_metrics",
       "result.tools.76.inputSchema": null,
-      "result.tools.76.name": "schedule_list",
+      "result.tools.76.name": "radar_status",
       "result.tools.77.inputSchema": null,
-      "result.tools.77.name": "schedule_verdict",
+      "result.tools.77.name": "repo_file_read",
       "result.tools.78.inputSchema": null,
-      "result.tools.78.name": "session_snapshot",
+      "result.tools.78.name": "repo_issue_list",
       "result.tools.79.inputSchema": null,
-      "result.tools.79.name": "set_budget_guard",
+      "result.tools.79.name": "repo_search",
       "result.tools.8.inputSchema": null,
-      "result.tools.8.name": "ccr_expand",
+      "result.tools.8.name": "cache_flush",
       "result.tools.80.inputSchema": null,
-      "result.tools.80.name": "set_routing_strategy",
+      "result.tools.80.name": "research_query",
       "result.tools.81.inputSchema": null,
-      "result.tools.81.name": "simulate_route",
+      "result.tools.81.name": "resilience_profile",
       "result.tools.82.inputSchema": null,
-      "result.tools.82.name": "social_search",
+      "result.tools.82.name": "route_preview",
       "result.tools.83.inputSchema": null,
-      "result.tools.83.name": "switch_combos",
+      "result.tools.83.name": "route_request",
       "result.tools.84.inputSchema": null,
-      "result.tools.84.name": "test_combo",
+      "result.tools.84.name": "rtk_detect",
       "result.tools.85.inputSchema": null,
-      "result.tools.85.name": "tool_search",
+      "result.tools.85.name": "rtk_filter",
       "result.tools.86.inputSchema": null,
-      "result.tools.86.name": "vault_backlinks",
+      "result.tools.86.name": "rtk_packs",
       "result.tools.87.inputSchema": null,
-      "result.tools.87.name": "vault_daily",
+      "result.tools.87.name": "schedule_list",
       "result.tools.88.inputSchema": null,
-      "result.tools.88.name": "vault_folder_notes",
+      "result.tools.88.name": "schedule_verdict",
       "result.tools.89.inputSchema": null,
-      "result.tools.89.name": "vault_folders",
+      "result.tools.89.name": "session_snapshot",
       "result.tools.9.inputSchema": null,
-      "result.tools.9.name": "ccr_get",
+      "result.tools.9.name": "cache_stats",
       "result.tools.90.inputSchema": null,
-      "result.tools.90.name": "vault_frontmatter",
+      "result.tools.90.name": "set_budget_guard",
       "result.tools.91.inputSchema": null,
-      "result.tools.91.name": "vault_graph",
+      "result.tools.91.name": "set_routing_strategy",
       "result.tools.92.inputSchema": null,
-      "result.tools.92.name": "vault_grep",
+      "result.tools.92.name": "simulate_route",
       "result.tools.93.inputSchema": null,
-      "result.tools.93.name": "vault_headings",
+      "result.tools.93.name": "skills_get",
       "result.tools.94.inputSchema": null,
-      "result.tools.94.name": "vault_links",
+      "result.tools.94.name": "skills_list",
       "result.tools.95.inputSchema": null,
-      "result.tools.95.name": "vault_note_append",
+      "result.tools.95.name": "skills_run",
       "result.tools.96.inputSchema": null,
-      "result.tools.96.name": "vault_note_create",
+      "result.tools.96.name": "social_search",
       "result.tools.97.inputSchema": null,
-      "result.tools.97.name": "vault_note_delete",
+      "result.tools.97.name": "switch_combos",
       "result.tools.98.inputSchema": null,
-      "result.tools.98.name": "vault_note_list",
+      "result.tools.98.name": "test_combo",
       "result.tools.99.inputSchema": null,
-      "result.tools.99.name": "vault_note_read"
+      "result.tools.99.name": "tool_search"
     },
     "json_lengths": {
-      "result.tools": 110
+      "result.tools": 124
     }
   },
-  "notes": "The full current tool surface: 110 tools in alphabetical order as returned by the MCP server. Every tool carries an inputSchema (nil = presence-only). The length pin (json_lengths result.tools = 110) fails if a 111th tool appears or one goes missing."
+  "notes": "The full current tool surface: 124 tools in alphabetical order as returned by the MCP server. Every tool carries an inputSchema (nil = presence-only). The length pin (json_lengths result.tools = 124) fails if a 125th tool appears or one goes missing."
 }

@@ -63,8 +63,8 @@ what to do when one goes down.
 No releases yet — each entry is dated by when its work merged and cites
 the PR or state file that records it. Newest first.
 
-- **2026-12-11 — MCP tool surface grows to 110.** The MCP server now
-  advertises 110 tools (3 built-in + 107 registered), every new family
+- **2026-12-11 — MCP tool surface expansion.** The MCP server now
+  advertises 124 tools (3 built-in + 121 registered), every new family
   backed by a real engine, over stdio, SSE and Streamable HTTP.
   ([#365](https://github.com/raunakiitp/CodvianRouter/pull/365))
 - **2026-12-11 — Ten new dashboard views.** Real dashboard sections
@@ -189,7 +189,7 @@ the file that proves it:
 | Cache | Exact-match and semantic caching with tenant-scoped keys |
 | Context | Prompt compression (lite → ultra) and tool-output compression with fidelity checks |
 | Guardrails | PII detection/redaction, prompt-injection checks, secret redaction, SSRF-safe fetch |
-| Agents | MCP server (110 tools; stdio + SSE + Streamable HTTP), A2A tasks with streaming and owner scoping |
+| Agents | MCP server (124 tools; stdio + SSE + Streamable HTTP), A2A tasks with streaming and owner scoping |
 | Ops | Local dashboard, `/healthz` + `/readyz`, digest-pinned Docker images, SBOM and vulnerability scanning in CI |
 
 ## Architecture
@@ -468,7 +468,7 @@ instead of degrading to chat.
 
 ## MCP and A2A
 
-**MCP: 110 tools** (3 built-in + 107 registered) over three transports:
+**MCP: 124 tools** (3 built-in + 121 registered) over three transports:
 
 | Transport | Endpoint | Notes |
 |---|---|---|
@@ -977,7 +977,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **78 packages with tests** (of **79** packages), **6,686 test functions** (6686 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **78 packages with tests** (of **79** packages), **6,709 test functions** (6709 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
