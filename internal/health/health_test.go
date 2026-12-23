@@ -369,10 +369,15 @@ func TestStartWatcher(t *testing.T) {
 		c.StartWatcher(ctx, 50*time.Millisecond)
 	}()
 	// The immediate first run should populate Last() and zero the hint.
+	// Last() is published by Check -> record() before StartWatcher runs
+	// ApplyHints, so poll for both conditions within the deadline rather
+	// than asserting the hint immediately after Last() populates.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if len(c.Last()) == 1 {
-			break
+			if got, _ := reg.Get(id); got.QuotaHint == 0 {
+				break
+			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
