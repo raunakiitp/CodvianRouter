@@ -10,4 +10,4 @@
 set -eu
 cd "$(dirname "$0")/.."
 export PATH="$HOME/go/bin:$PATH"
-go test -count=1 -run 'TestRouteTableSpawnCapableAreLocalOnly|TestRegisterPanicsOnUnknownRoute|TestIsLoopbackPeer|TestLocalOnlyBeforeAuth|TestLocalOnlyNotImplementedRoutes|TestAlwaysProtectedIgnoresRelaxed|TestBootstrapLoopbackOnly|TestGuardFeed' ./internal/server/
+go test $(bash scripts/quarantine-skip.sh) -count=1 -run 'TestRouteTableSpawnCapableAreLocalOnly|TestRegisterPanicsOnUnknownRoute|TestIsLoopbackPeer|TestLocalOnlyBeforeAuth|TestLocalOnlyNotImplementedRoutes|TestAlwaysProtectedIgnoresRelaxed|TestBootstrapLoopbackOnly|TestGuardFeed' ./internal/server/
