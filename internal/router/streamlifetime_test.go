@@ -321,3 +321,33 @@ func TestStreamLifetimeCapNoFailover(t *testing.T) {
 		t.Errorf("trace attempts = %d, want exactly 1 (no failover on cap expiry)", len(tr.Attempts))
 	}
 }
+
+// TestLifetimeErrResolvesCapCauseAndPlainCancel: lifetimeErr is
+// what the loop-top check and the interrupted 429/transient
+// sleeps resolve a dead stream context through, so both of its
+// branches are pinned directly and deterministically (its only
+// callers sit on context-cancelled paths, which no other test
+// reaches reliably): a context the cap cancelled resolves to
+// the typed lifetime error naming the cap, never a bare
+// context.Canceled; a plain client cancel resolves to the
+// context's own error, never dressed up as a lifetime expiry;
+// a live context resolves to nil.
+func TestLifetimeErrResolvesCapCauseAndPlainCancel(t *testing.T) {
+	capCtx, capCancel := context.WithCancelCause(context.Background())
+	capCancel(NewStreamLifetimeError(90 * time.Second))
+	if err := lifetimeErr(capCtx); !errors.Is(err, ErrStreamLifetimeExceeded) {
+		t.Errorf("lifetimeErr(cap-cancelled) = %v, want the typed stream-lifetime error", err)
+	} else if got := err.Error(); got != "router: stream lifetime exceeded (cap 1m30s)" {
+		t.Errorf("lifetimeErr(cap-cancelled) message = %q, want the cap named", got)
+	}
+
+	plainCtx, plainCancel := context.WithCancel(context.Background())
+	plainCancel()
+	if err := lifetimeErr(plainCtx); !errors.Is(err, context.Canceled) || errors.Is(err, ErrStreamLifetimeExceeded) {
+		t.Errorf("lifetimeErr(plain-cancelled) = %v, want context.Canceled only", err)
+	}
+
+	if err := lifetimeErr(context.Background()); err != nil {
+		t.Errorf("lifetimeErr(live) = %v, want nil", err)
+	}
+}

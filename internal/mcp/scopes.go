@@ -23,7 +23,7 @@
 //     everything, and it is granted only to the local operator
 //     (see identity.go) — never to a remote key by default.
 //
-// Scope set (22 scopes). Read scopes are one per existing tool, so a
+// Scope set (23 scopes). Read scopes are one per existing tool, so a
 // key can be narrowed to exactly one tool. Manage scopes are one per
 // future tool family, so M9.3/M9.4 tools can be granted family by
 // family instead of all-or-nothing. `mcp:destructive` is a SEPARATE
@@ -63,14 +63,15 @@ const (
 	ScopeReadRouting = "mcp:read:routing"
 	ScopeReadCost    = "mcp:read:cost"
 	// P1.2 ecosystem expansion read scopes.
-	ScopeReadCapabilities = "mcp:read:capabilities"
-	ScopeReadQuota        = "mcp:read:quota"
-	ScopeReadBudget       = "mcp:read:budget"
-	ScopeReadCostEst      = "mcp:read:cost_est"
-	ScopeReadRoutingPlan  = "mcp:read:routing_plan"
-	ScopeReadCompression  = "mcp:read:compression"
-	ScopeReadEval         = "mcp:read:eval"
-	ScopeReadOrg          = "mcp:read:org"
+	ScopeReadCapabilities  = "mcp:read:capabilities"
+	ScopeReadQuota         = "mcp:read:quota"
+	ScopeReadBudget        = "mcp:read:budget"
+	ScopeReadCostEst       = "mcp:read:cost_est"
+	ScopeReadRoutingPlan   = "mcp:read:routing_plan"
+	ScopeReadCompression   = "mcp:read:compression"
+	ScopeManageCompression = "mcp:manage:compression"
+	ScopeReadEval          = "mcp:read:eval"
+	ScopeReadOrg           = "mcp:read:org"
 	// Manage scopes — one per future tool family (M9.3/M9.4).
 	// A tool declares the family scope(s) it needs; granting a
 	// family scope never grants another family.
@@ -140,6 +141,7 @@ func AllScopes() []string {
 		ScopeReadCostEst,
 		ScopeReadRoutingPlan,
 		ScopeReadCompression,
+		ScopeManageCompression,
 		ScopeReadEval,
 		ScopeReadOrg,
 		ScopeManageRouting,

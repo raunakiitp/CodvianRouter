@@ -145,16 +145,21 @@ func TestA2APruneLoopPrunesOldTerminalTask(t *testing.T) {
 	loop := StartA2APruneLoop(ctx, s, opts, logger)
 	defer loop.Stop()
 
-	waitFor(t, 5*time.Second, "old terminal task to be pruned", func() bool {
+	waitFor(t, 30*time.Second, "old terminal task to be pruned", func() bool {
 		_, err := s.Get(pruneTestOwner, task.ID)
 		return errors.Is(err, a2a.ErrNotFound)
 	})
 	if _, err := s.Events(pruneTestOwner, task.ID); !errors.Is(err, a2a.ErrNotFound) {
 		t.Fatalf("Events after prune err = %v, want ErrNotFound (events pruned too)", err)
 	}
-	if !strings.Contains(logBuf.String(), "a2a: prune removed 1 tasks (3 events)") {
-		t.Fatalf("prune log = %q, want a line reporting 1 task (3 events) removed", logBuf.String())
-	}
+	// The row disappears inside the store prune; the loop goroutine
+	// writes the summary line after the prune returns, so poll for
+	// the line instead of reading the log the instant the row is
+	// gone (under -race suite load the goroutine may not have
+	// logged yet). The assertion itself is unchanged.
+	waitFor(t, 30*time.Second, "prune summary log line", func() bool {
+		return strings.Contains(logBuf.String(), "a2a: prune removed 1 tasks (3 events)")
+	})
 
 	loop.Stop()
 	if loop.Running() {
@@ -192,8 +197,12 @@ func TestA2APruneLoopExactlyOnce(t *testing.T) {
 		t.Fatal("loop not Running after Start")
 	}
 	// Only one immediate run may have happened: two loops would
-	// have called prune twice.
-	time.Sleep(100 * time.Millisecond)
+	// have called prune twice. Poll for the first call instead of
+	// sleeping a fixed 100ms — under -race suite load the loop
+	// goroutine may not be scheduled within 100ms. The 10s
+	// interval starts after the first prune returns, so asserting
+	// exactly 1 the moment the first call lands keeps the bite.
+	waitFor(t, 30*time.Second, "first prune call", func() bool { return calls.Load() >= 1 })
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("prune calls = %d, want exactly 1 (one loop, immediate run only)", n)
 	}
@@ -208,7 +217,7 @@ func TestA2APruneLoopExactlyOnce(t *testing.T) {
 	if started := loop.Start(ctx); !started {
 		t.Fatal("Start after Stop returned false, want true")
 	}
-	time.Sleep(100 * time.Millisecond)
+	waitFor(t, 30*time.Second, "prune call after restart", func() bool { return calls.Load() >= 2 })
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("prune calls after restart = %d, want 2", n)
 	}
@@ -233,10 +242,14 @@ func TestA2APruneLoopStopsOnCancel(t *testing.T) {
 
 	time.Sleep(50 * time.Millisecond) // let the immediate run + a tick happen
 	cancel()
+	// The loop observes the cancel between prune passes; one
+	// in-flight SQLite prune under -race suite load can take
+	// longer than 2s, so the deadline is generous. A loop that
+	// ignored the cancel would never return and still fails.
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("RunA2APruneLoop did not return within 2s of context cancel")
+	case <-time.After(30 * time.Second):
+		t.Fatal("RunA2APruneLoop did not return within 30s of context cancel")
 	}
 }
 
@@ -298,9 +311,12 @@ func TestA2APruneLoopFailureIsNotFatal(t *testing.T) {
 	if !loop.Running() {
 		t.Fatal("loop stopped after prune failures, want it still running")
 	}
-	if !strings.Contains(logBuf.String(), "a2a: prune failed: boom") {
-		t.Fatalf("log = %q, want the prune-failed line", logBuf.String())
-	}
+	// Poll for the failure line: the loop goroutine logs it, and a
+	// fixed sleep can elapse before the first tick is scheduled
+	// under -race suite load. The assertion itself is unchanged.
+	waitFor(t, 30*time.Second, "prune-failed log line", func() bool {
+		return strings.Contains(logBuf.String(), "a2a: prune failed: boom")
+	})
 	loop.Stop()
 	if loop.Running() {
 		t.Fatal("loop still Running after Stop")
@@ -348,7 +364,7 @@ func TestA2APruneLoopPanicIsContained(t *testing.T) {
 	// Wait for the panic to unwind. If recovery did not work this
 	// test process itself dies — the assertion below only runs
 	// when containment succeeded.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) && loop.Running() {
 		time.Sleep(5 * time.Millisecond)
 	}

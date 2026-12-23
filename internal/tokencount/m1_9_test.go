@@ -2,6 +2,7 @@ package tokencount
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
@@ -247,5 +248,190 @@ func TestCountChunkedMatchesUnchunked(t *testing.T) {
 	t.Logf("chunked=%d unchunked=%d diff=%d (%.3f%%)", got.Tokens, want, diff, 100*float64(diff)/float64(want))
 	if float64(diff) > 0.005*float64(want) {
 		t.Errorf("chunked count %d vs unchunked %d: drift %d exceeds 0.5%%", got.Tokens, want, diff)
+	}
+}
+
+// Parallel piece counting must return exactly the sequential
+// per-piece sum: the worker pool in countChunked changes only
+// wall time, never the count. Distinct (non-repeating) text is
+// used so the per-piece memo cannot mask a dropped or
+// double-counted piece, and concurrent Count calls over the
+// same large input must all agree (the -race suite run checks
+// the shared encoder/memo for data races).
+func TestCountChunkedParallelMatchesSequential(t *testing.T) {
+	r := rand.New(rand.NewSource(11))
+	var sb strings.Builder
+	for sb.Len() < 200*1024 {
+		for i := 0; i < 40; i++ {
+			sb.WriteByte(byte('a' + r.Intn(26)))
+		}
+		sb.WriteByte(' ')
+	}
+	text := sb.String()
+	if len(text) <= chunkThresholdBytes {
+		t.Fatalf("test input %d bytes does not exceed chunk threshold %d", len(text), chunkThresholdBytes)
+	}
+	pieces := splitCountPieces(text)
+	if len(pieces) < 8 {
+		t.Fatalf("splitCountPieces produced %d pieces, want many for the parallel path", len(pieces))
+	}
+	want := 0
+	for _, piece := range pieces {
+		n, err := countExact("cl100k_base", false, piece)
+		if err != nil {
+			t.Fatalf("countExact: %v", err)
+		}
+		want += n
+	}
+	got, err := Count("gpt-4", text)
+	if err != nil {
+		t.Fatalf("Count: %v", err)
+	}
+	if got.Tokens != want {
+		t.Fatalf("parallel chunked Count = %d, want sequential per-chunk sum %d", got.Tokens, want)
+	}
+	const callers = 4
+	errs := make(chan error, callers)
+	for c := 0; c < callers; c++ {
+		go func() {
+			g, err := Count("gpt-4", text)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if g.Tokens != want {
+				errs <- fmt.Errorf("concurrent chunked Count = %d, want %d", g.Tokens, want)
+				return
+			}
+			errs <- nil
+		}()
+	}
+	for c := 0; c < callers; c++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The 4096-byte piece cap (maxPieceBytes) trades a bounded
+// overcount on pathological unbroken runs for parallel piece
+// counting. This guard pins that trade: on a 256 KiB
+// distinct-letter run, the chunked count must stay within 2%
+// of the unchunked fast encode (feasible now that the heap
+// merge is O(n log n)) and must never undercount it (extra
+// splits can only prevent merges, so the capped count is the
+// safe, higher side for quota budgeting). Prose drift is
+// pinned separately by TestCountChunkedMatchesUnchunked.
+func TestCountLongRunDriftBounded(t *testing.T) {
+	r := rand.New(rand.NewSource(13))
+	var lb strings.Builder
+	for lb.Len() < 256*1024 {
+		lb.WriteByte(byte('a' + r.Intn(26)))
+	}
+	text := lb.String()
+	fast, err := getFastEncoder("cl100k_base")
+	if err != nil {
+		t.Fatalf("getFastEncoder: %v", err)
+	}
+	ref := fast.countOrdinary(text)
+	got, err := Count("gpt-4", text)
+	if err != nil {
+		t.Fatalf("Count: %v", err)
+	}
+	if got.Tokens < ref {
+		t.Errorf("chunked count %d undercounts unchunked reference %d", got.Tokens, ref)
+	}
+	drift := float64(got.Tokens-ref) / float64(ref)
+	t.Logf("long-run drift: chunked %d vs unchunked reference %d (%.3f%%)", got.Tokens, ref, drift*100)
+	if drift > 0.02 {
+		t.Errorf("long-run drift %.3f%% exceeds 2%% budget (chunked %d, reference %d)", drift*100, got.Tokens, ref)
+	}
+}
+
+// The heap-merge fast encoder must produce token-for-token
+// the vendored tiktoken-go EncodeOrdinary output: same
+// pre-tokenizer patterns, same merge rule (lowest rank,
+// leftmost on ties). This corpus covers prose, contractions,
+// numbers, code, JSON, CJK, emoji, combining marks,
+// whitespace runs, long unbroken runs (where merge order and
+// tie-breaking bite), invalid UTF-8, and seeded random rune
+// soup, under both vendored encodings.
+func TestFastEncodeMatchesVendored(t *testing.T) {
+	corpus := []string{
+		"",
+		"a",
+		"hello world",
+		"The quick brown fox jumps over the lazy dog.",
+		"don't can't we'll they've I'm o'clock",
+		"1234567890 3.14159 1,000,000",
+		"func main() { fmt.Println(\"hi\\n\") } // comment",
+		`{"key": "value", "n": [1, 2, 3], "nested": {"a": true}}`,
+		"こんにちは世界これはテストです",
+		"emoji test 🎉🚀✨ done",
+		"combining e\u0301 a\u0308 o\u0303 marks",
+		"tabs\tand\nnewlines\r\n\r\n  spaces   ",
+		strings.Repeat("a", 5000),
+		strings.Repeat("ab", 3000),
+		strings.Repeat("The quick brown fox jumps over the lazy dog. ", 300),
+		"supercalifragilisticexpialidocious antidisestablishmentarianism",
+		"invalid \xff\xfe utf8 \x80\x80 bytes",
+		"mixed CASE With UPPER lower CamelCase snake_case kebab-case",
+		"email user@example.com and url https://example.com/path?q=1&r=2",
+	}
+	r := rand.New(rand.NewSource(42))
+	for i := 0; i < 40; i++ {
+		var sb strings.Builder
+		n := 50 + r.Intn(2000)
+		for j := 0; j < n; j++ {
+			sb.WriteRune(rune(r.Intn(0x3000)))
+		}
+		corpus = append(corpus, sb.String())
+	}
+	for i := 0; i < 20; i++ {
+		var sb strings.Builder
+		n := 100 + r.Intn(5000)
+		for j := 0; j < n; j++ {
+			sb.WriteByte(byte('a' + r.Intn(26)))
+		}
+		corpus = append(corpus, sb.String())
+	}
+	for _, encoding := range []string{"cl100k_base", "o200k_base"} {
+		fast, err := getFastEncoder(encoding)
+		if err != nil {
+			t.Fatalf("getFastEncoder(%s): %v", encoding, err)
+		}
+		vendored, err := getEncoder(encoding)
+		if err != nil {
+			t.Fatalf("getEncoder(%s): %v", encoding, err)
+		}
+		for i, text := range corpus {
+			want := vendored.EncodeOrdinary(text)
+			got := fast.encodeOrdinary(text)
+			if len(got) != len(want) {
+				t.Fatalf("%s corpus[%d] (len %d): fast %d tokens, vendored %d", encoding, i, len(text), len(got), len(want))
+			}
+			for j := range want {
+				if got[j] != want[j] {
+					t.Fatalf("%s corpus[%d] token %d: fast %d, vendored %d", encoding, i, j, got[j], want[j])
+				}
+			}
+			if c := fast.countOrdinary(text); c != len(want) {
+				t.Fatalf("%s corpus[%d]: countOrdinary %d, want %d", encoding, i, c, len(want))
+			}
+		}
+	}
+	// A rank outside int32 range must fail the build (vendored
+	// fallback), never truncate into pair2 and change merge order.
+	for _, rank := range []int{-1, 2147483648} {
+		if _, err := buildFastEncoder(map[string]int{"ab": rank}, nil); err == nil {
+			t.Errorf("buildFastEncoder rank %d: no error, want int32 range refusal", rank)
+		}
+	}
+	enc, err := buildFastEncoder(map[string]int{"ab": 2147483647}, nil)
+	if err != nil {
+		t.Fatalf("buildFastEncoder max int32 rank: %v", err)
+	}
+	if got := enc.tokenRank([]byte("ab")); got != 2147483647 {
+		t.Errorf("tokenRank(ab) = %d, want 2147483647", got)
 	}
 }

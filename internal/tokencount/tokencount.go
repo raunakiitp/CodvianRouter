@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -195,32 +196,42 @@ type TokenCount struct {
 // bounding the worst-case encode; see Count.
 const maxExactCountBytes = 4 * 1024 * 1024
 
-// chunkThresholdBytes / chunkSizeBytes / maxPieceBytes bound
+// chunkThresholdBytes / maxPieceBytes bound
 // the O(n^2) merge in the vendored tiktoken-go bytePairMerge
 // (it rescans the whole piece for the minimum rank on every
 // merge — measured 6.5 s for a single 64 KiB regex piece of
 // repeated 'a', and a 1 MiB unchunked run of random letters
 // never finished in 180 s, i.e. such an input is infeasible
 // unchunked). Inputs longer than chunkThresholdBytes are
-// counted in ~chunkSizeBytes chunks (see splitCountChunks),
+// counted piece by piece (see splitCountPieces),
 // each chunk memoized separately so repeated chunks encode
 // once. The merge cost is governed by the longest regex piece
 // it can see, so maxPieceBytes caps every run the pre-tokenizer
 // could emit as one piece (a long letter / punctuation /
-// whitespace run) at 128 bytes: total work is then O(n *
+// whitespace run) at 4096 bytes: total work is then O(n *
 // maxPieceBytes) — linear-ish in the input — at the cost of a
 // small, measured boundary drift (a split can cost a token or
 // two where a merge would have crossed the boundary; see
 // TestCountChunkedMatchesUnchunked, drift budget 0.5%,
-// measured 0.000% on prose). A heap based merge inside the
+// measured 0.000% on prose; ordinary prose segments are far
+// under 32 bytes, so the cap only bites pathological unbroken
+// runs, where the extra splits overcount slightly — the safe
+// direction for quota budgeting). The cap was 128 bytes until
+// the g19 lane profiled a 1 MiB distinct-letter input under
+// -race: bytePairMerge was 95% of CPU and the sequential
+// counter exceeded the shard's 50 s bound. Quartering the cap
+// quarters the merge work (the profiled cost is O(n *
+// maxPieceBytes)), 4 KiB chunks quarter the per-call encode
+// overhead, and countChunked counts chunks on a worker pool —
+// with no change to prose counts. A heap based merge inside
+// the
 // vendored library would remove the drift entirely, but the
 // merge loop lives in tiktoken-go, not here, and reimplementing
 // its pre-tokenizer in this package would risk exactness drift
 // against the vendored tables; that is recorded as leftover
 // work, not done silently.
 const chunkThresholdBytes = 64 * 1024
-const chunkSizeBytes = 1024
-const maxPieceBytes = 128
+const maxPieceBytes = 4096
 
 // encodingForModel resolves the tiktoken encoding for a model name:
 // tiktoken-go's own model/prefix table first, then the known
@@ -283,7 +294,7 @@ func vendoredOrFallback(name string) (string, bool) {
 //     silently undercount a budget gate — an estimate in the
 //     safe direction for a gate that reads Estimated is better
 //     than a silent pass-through);
-//   - longer than chunkThresholdBytes: counted in chunkSizeBytes
+//   - longer than chunkThresholdBytes: counted in maxPieceBytes
 //     pieces (see the constants above) so the vendored O(n^2)
 //     merge can never see a long regex piece.
 //
@@ -359,6 +370,15 @@ func countExact(encoding string, fallback bool, text string) (int, error) {
 // chunked path still goes through countExact, whose per-piece
 // lookup is not a duplicate (each piece is keyed separately).
 func countExactUncached(encoding string, fallback bool, text string, sum [32]byte) (int, error) {
+	// Fast heap-merge encoder first (identical tokens to the
+	// vendored EncodeOrdinary, pinned by
+	// TestFastEncodeMatchesVendored); the vendored encoder is
+	// the fallback if a fast encoder cannot be built.
+	if fast, ferr := getFastEncoder(encoding); ferr == nil {
+		n := fast.countOrdinary(text)
+		memoStore(encoding, fallback, sum, TokenCount{Tokens: n, Encoding: encoding, Fallback: fallback})
+		return n, nil
+	}
 	enc, err := getEncoder(encoding)
 	if err != nil {
 		return 0, fmt.Errorf("tokencount: load %s encoding: %w", encoding, err)
@@ -368,58 +388,102 @@ func countExactUncached(encoding string, fallback bool, text string, sum [32]byt
 	return n, nil
 }
 
-// countChunked counts text by splitting it into chunkSizeBytes
+// countChunked counts text by splitting it into maxPieceBytes
 // pieces and summing the per-piece exact counts. Repeated
 // pieces hit the per-piece memo in countExact, so a 1 MiB
 // input of repeated text encodes each distinct piece once.
+//
+// Pieces are encoded individually, never re-packed into larger
+// chunks for encoding: the merge cost is governed by the
+// longest regex piece EncodeOrdinary can see, and re-packing
+// would re-join hard-split pieces into kilobyte regex pieces
+// and defeat the maxPieceBytes cap (the g19 lane profiled
+// bytePairMerge at 95% of CPU on a 1 MiB distinct-letter
+// input and traced the shard's -race bound failure to exactly
+// that re-joining).
+//
+// Pieces are counted by a small worker pool: the pieces are
+// independent (integer addition commutes, so the total is
+// exactly the sequential sum), the shared encoder is safe for
+// concurrent EncodeOrdinary (see the encoderCache note), and
+// the memo is mutex-guarded. Sequential piece counting made a
+// 1 MiB distinct-letter input take over a minute under -race;
+// the pool cuts the wall time by roughly the worker count
+// without changing any count, piece boundary, or drift
+// property.
 func countChunked(encoding string, fallback bool, text string) (int, error) {
-	total := 0
-	for _, chunk := range splitCountChunks(text) {
-		n, err := countExact(encoding, fallback, chunk)
-		if err != nil {
-			return 0, err
+	pieces := splitCountPieces(text)
+	if len(pieces) < 2 {
+		total := 0
+		for _, piece := range pieces {
+			n, err := countExact(encoding, fallback, piece)
+			if err != nil {
+				return 0, err
+			}
+			total += n
 		}
-		total += n
+		return total, nil
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > len(pieces) {
+		workers = len(pieces)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	jobs := make(chan int)
+	results := make(chan result, len(pieces))
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				n, err := countExact(encoding, fallback, pieces[i])
+				results <- result{n: n, err: err}
+			}
+		}()
+	}
+	for i := range pieces {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	close(results)
+	total := 0
+	for r := range results {
+		if r.err != nil {
+			return 0, r.err
+		}
+		total += r.n
 	}
 	return total, nil
 }
 
-// splitCountChunks splits text into chunks of at most
-// ~chunkSizeBytes for counting, in two steps:
-//
-//  1. Segments: a segment is a whitespace run plus the
-//     following non-whitespace run — i.e. the leading space
-//     stays glued to its word, so a regex piece of the form
-//     " word" (usually a single BPE token) is never split
-//     across a chunk boundary. Any segment longer than
-//     maxPieceBytes (a word, punctuation run or whitespace run
-//     longer than that) is hard-split into <= maxPieceBytes
-//     pieces at UTF-8 rune boundaries, so no single regex
-//     piece the merge can see exceeds maxPieceBytes.
-//  2. Packing: segments are greedily packed into chunks of at
-//     most chunkSizeBytes; a chunk boundary always falls
-//     between segments (before a whitespace run), so no piece
-//     crosses it.
+// splitCountPieces splits text into pieces of at most
+// maxPieceBytes for counting. A segment is a whitespace run
+// plus the following non-whitespace run — i.e. the leading
+// space stays glued to its word, so a regex piece of the form
+// " word" (usually a single BPE token) is never split across
+// a piece boundary. Any segment longer than maxPieceBytes (a
+// word, punctuation run or whitespace run longer than that)
+// is hard-split into <= maxPieceBytes pieces at UTF-8 rune
+// boundaries, so no single regex piece the merge can see
+// exceeds maxPieceBytes. Pieces are returned individually
+// (never packed back together): each piece is encoded on its
+// own, which is what makes the cap real.
 //
 // The only drift vs a single unchunked encode comes from the
-// hard splits in step 1, which only happen for runs over 256
-// bytes — ordinary prose drifts by zero (see
-// TestCountChunkedMatchesUnchunked).
-func splitCountChunks(text string) []string {
-	var chunks []string
-	var cur strings.Builder
-	flush := func() {
-		if cur.Len() > 0 {
-			chunks = append(chunks, cur.String())
-			cur.Reset()
-		}
-	}
-	add := func(seg string) {
-		if cur.Len() > 0 && cur.Len()+len(seg) > chunkSizeBytes {
-			flush()
-		}
-		cur.WriteString(seg)
-	}
+// hard splits, which only happen for runs over maxPieceBytes
+// — ordinary prose drifts by zero (see
+// TestCountChunkedMatchesUnchunked), and long-run drift is
+// bounded and guarded by TestCountLongRunDriftBounded.
+func splitCountPieces(text string) []string {
+	var pieces []string
 	for i := 0; i < len(text); {
 		start := i
 		for i < len(text) && isChunkSpace(text[i]) {
@@ -430,19 +494,16 @@ func splitCountChunks(text string) []string {
 		}
 		seg := text[start:i]
 		if len(seg) <= maxPieceBytes {
-			add(seg)
+			pieces = append(pieces, seg)
 			continue
 		}
-		for _, piece := range splitUTF8(seg, maxPieceBytes) {
-			add(piece)
-		}
+		pieces = append(pieces, splitUTF8(seg, maxPieceBytes)...)
 	}
-	flush()
-	return chunks
+	return pieces
 }
 
 // isChunkSpace reports whether b is ASCII whitespace, the only
-// separator splitCountChunks splits on. Non-ASCII spaces stay
+// separator splitCountPieces splits on. Non-ASCII spaces stay
 // inside a word run (the BPE regex treats them as part of a
 // piece, and splitting one off would only add drift).
 func isChunkSpace(b byte) bool {

@@ -2303,6 +2303,18 @@ const ROUTES = [
   },
   {
     "method": "POST",
+    "path": "/v1/antigravity/chat/completions:streamGenerateContent",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Antigravity client intake stream \u2014 Antigravity-format streaming requests translated to canonical OpenAI at the server edge and streamed back as Antigravity SSE. Gateway-key auth required.",
+    "auth_exempt": false,
+    "scopes": [
+      "chat"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
     "path": "/api/telegram/update",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
