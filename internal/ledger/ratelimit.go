@@ -129,17 +129,21 @@ func (l *Ledger) LearnedSignalsForKey(ctx context.Context, providerID, keyID str
 		if e.ProviderID != providerID || e.KeyID != keyID {
 			continue
 		}
-		found = true
-		if sig.ObservedAt.IsZero() || e.UpdatedAt.After(sig.ObservedAt) {
-			sig.ObservedAt = e.UpdatedAt
-		}
 		switch e.Kind {
 		case "requests":
+			found = true
+			if sig.ObservedAt.IsZero() || e.UpdatedAt.After(sig.ObservedAt) {
+				sig.ObservedAt = e.UpdatedAt
+			}
 			sig.HasRequests = true
 			sig.RequestsLimit = e.Limit
 			sig.RequestsRemaining = e.Remaining
 			sig.RequestsResetAt = e.ResetAt
 		case "tokens":
+			found = true
+			if sig.ObservedAt.IsZero() || e.UpdatedAt.After(sig.ObservedAt) {
+				sig.ObservedAt = e.UpdatedAt
+			}
 			sig.HasTokens = true
 			sig.TokensLimit = e.Limit
 			sig.TokensRemaining = e.Remaining
@@ -152,12 +156,19 @@ func (l *Ledger) LearnedSignalsForKey(ctx context.Context, providerID, keyID str
 // PruneLearnedRateLimits deletes stale rows (past their reset, or
 // older than the TTL). It is best-effort maintenance, not part of
 // any request path.
+//
+// A banked-reset row is NOT pruned: it is the durable record of a
+// redeemed banked reset, and its reset_at is the instant of the reset
+// that already happened — pruning by that instant would delete the
+// record the moment it was written. The row count stays bounded (one
+// row per provider, key and kind).
 func (l *Ledger) PruneLearnedRateLimits(ctx context.Context, now time.Time) (int64, error) {
 	res, err := l.db.ExecContext(ctx, `
 		DELETE FROM learned_rate_limits
-		WHERE (reset_at_ms IS NOT NULL AND reset_at_ms <= ?)
-		   OR updated_ms <= ?`,
-		now.UnixMilli(), now.Add(-adaptive.RateLimitTTL).UnixMilli())
+		WHERE kind <> ?
+		   AND ((reset_at_ms IS NOT NULL AND reset_at_ms <= ?)
+		     OR updated_ms <= ?)`,
+		KindBankedReset, now.UnixMilli(), now.Add(-adaptive.RateLimitTTL).UnixMilli())
 	if err != nil {
 		return 0, fmt.Errorf("ledger: prune learned rate limits: %w", err)
 	}
