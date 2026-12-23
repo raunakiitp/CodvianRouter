@@ -336,3 +336,27 @@ func TestNewFetcherIsNilForProviderWithoutLiveEndpoint(t *testing.T) {
 		t.Fatalf("NewFetcher returned a fetcher for a provider with no live usage endpoint: %v", f)
 	}
 }
+
+func TestUnitPagesFraction(t *testing.T) {
+	// A page counter reads like any other unit: remaining/limit clamped
+	// to [0,1], unknown (limit 0) is never headroom.
+	r := Reading{Unit: UnitPages, Remaining: 7, Limit: 10}.withFraction()
+	if r.Unit != UnitPages || r.Remaining != 7 || r.Limit != 10 || r.Fraction != 0.7 {
+		t.Fatalf("reading = %+v, want unit pages 7/10 fraction 0.7", r)
+	}
+	// Spent.
+	r = Reading{Unit: UnitPages, Remaining: 0, Limit: 10}.withFraction()
+	if r.Fraction != 0 {
+		t.Fatalf("fraction = %f, want 0", r.Fraction)
+	}
+	// Unknown limit: fraction is UnknownFraction, never 1.
+	r = Reading{Unit: UnitPages, Remaining: 5}.withFraction()
+	if r.Fraction != UnknownFraction {
+		t.Fatalf("fraction = %f, want UnknownFraction", r.Fraction)
+	}
+	// Over-limit clamps to 1.
+	r = Reading{Unit: UnitPages, Remaining: 12, Limit: 10}.withFraction()
+	if r.Fraction != 1 {
+		t.Fatalf("fraction = %f, want 1", r.Fraction)
+	}
+}
