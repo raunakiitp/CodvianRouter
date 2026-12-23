@@ -307,11 +307,11 @@ var flatVariant = map[string]VariantResolution{
 	// uses (main.go's rankModels closure: Score16 under
 	// DefaultWeights16 over the live signals).
 	//
-	// auto/rules — the rule-based default: the balanced strategy,
-	// ranked by the 16-factor scorer exactly like plain auto's
-	// balanced pick (no separate scorer path, so the two agree by
-	// construction).
-	"rules": {Strategy: "balanced"}, // rules|score: rule-based default
+	// auto/rules (G10): the rule-based default — the cost-saver rule:
+	// the cheapest priced model in the full pool wins. A hard,
+	// deterministic rule, not the 16-factor balanced ranking, so it
+	// can route to a different model than plain auto on the same input.
+	"rules": {Strategy: "cost-saver"}, // rules: cost-saver rule, cheapest priced model wins
 	// auto/score — the explicit 16-factor scored ranking: the same
 	// balanced strategy, but resolved through the ranker path
 	// explicitly and annotated with the winning model's score and its
@@ -713,14 +713,14 @@ func resolveFlat(res VariantResolution, catalog []CatalogModel, lastGood string,
 		notes += "quality-first + 10% exploration at dispatch (exploration is a per-request draw, not applied here)"
 	}
 	if res.AutoID == "auto/rules" {
-		// Rule-based default (G10): the balanced strategy over the
-		// full pool, ranked by the same 16-factor scorer plain auto
-		// uses. No separate scorer path, so the two agree by
-		// construction.
+		// auto/rules (G10): the rule-based default — the cost-saver
+		// rule: the cheapest priced model in the full pool wins. The
+		// ranker and scorer are ignored; the decision note names the
+		// rule and pickByStrategy appends the winning price.
 		if notes != "" {
 			notes += "; "
 		}
-		notes += "rule-based default: balanced strategy, 16-factor ranking under DefaultWeights16 (same as plain auto)"
+		notes += "rule-based default: cost-saver rule, cheapest priced model in pool"
 	}
 	model, pickNote := pickByStrategyWithPolicy(res.Strategy, pool, policy, ranker, res.Tier)
 	res.Model = model
