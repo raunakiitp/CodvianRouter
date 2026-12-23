@@ -209,6 +209,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/model-lockouts", "POST /api/model-lockouts/re-enable",
 		"POST /api/terminal-credentials/clear",
 		"GET /api/terminal-credentials",
+		"POST /api/ccr/expand",
 		// Lane G35: ten real dashboard views and their live feeds.
 		"GET /dashboard/gamification", "GET /dashboard/free-tiers", "GET /dashboard/conductor",
 		"GET /dashboard/playground", "POST /dashboard/playground/call",
@@ -286,8 +287,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 344 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/344: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +4 MANAGEMENT for the D9 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint; +1 MANAGEMENT for the OCR async job poll GET /v1/ocr/jobs/{id}; +1 MANAGEMENT for the empty-turn health route GET /v1/health/models, classified TierManagement in guard.go because it exposes per-model health counts/streaks behind the gateway key, not a spawn-capable or always-protected surface)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 345 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/345: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +4 MANAGEMENT for the D9 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint; +1 MANAGEMENT for the B16 CCR expansion inspection endpoint; +1 MANAGEMENT for the OCR async job poll GET /v1/ocr/jobs/{id}; +1 MANAGEMENT for the empty-turn health route GET /v1/health/models, classified TierManagement in guard.go because it exposes per-model health counts/streaks behind the gateway key, not a spawn-capable or always-protected surface)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
@@ -1178,5 +1179,33 @@ func TestGuardTableScopesComplete(t *testing.T) {
 		if len(r.Scopes) == 0 {
 			t.Errorf("guarded route %s names no scope — every guarded route must declare one", key)
 		}
+	}
+}
+
+// TestCCRExpandRouteDeclaresAdminScope pins the guard-table decision
+// for POST /api/ccr/expand: it returns stored message content, so it
+// is a MANAGEMENT route that must name the admin scope — it is not
+// one of the deliberately exempt read-only feeds (those carry no
+// message content), and it is not scope-free like self-introspection
+// or /metrics.
+func TestCCRExpandRouteDeclaresAdminScope(t *testing.T) {
+	var found bool
+	for _, r := range RouteTable() {
+		if r.Method != http.MethodPost || r.Path != "/api/ccr/expand" {
+			continue
+		}
+		found = true
+		if r.Tier != TierManagement {
+			t.Errorf("POST /api/ccr/expand tier = %s, want %s", r.Tier, TierManagement)
+		}
+		if r.AuthExempt {
+			t.Error("POST /api/ccr/expand is auth-exempt — it returns stored message content and must stay guarded")
+		}
+		if len(r.Scopes) != 1 || r.Scopes[0] != "admin" {
+			t.Errorf("POST /api/ccr/expand scopes = %v, want [admin]", r.Scopes)
+		}
+	}
+	if !found {
+		t.Fatal("POST /api/ccr/expand is not in the guard route table")
 	}
 }

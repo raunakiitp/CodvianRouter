@@ -6,10 +6,21 @@
 
 ## What was decided
 
-The adaptive-plan helpers `PickCheapestFitting`, `EscalateFrom` and
-`AutoTrigger` exist in `internal/compress/modes.go` and are unit-tested,
-but they are NOT wired into a live request path, and the request carries
-no auto-trigger field.
+The adaptive-plan helpers `PickCheapestFitting` and `AutoTrigger` exist in
+`internal/compress/modes.go` and are unit-tested, but they are NOT wired into
+a live request path, and the request carries no auto-trigger field. The
+old dial/ladder alternatives were removed in the B16 lane (guard-table
+invariant fix) in favour of `PickCheapestFitting`. Honest reachability:
+`PickCheapestFitting` has a library call site behind
+`ApplyWithOptions` opts.UseBudgetDial, but no production request or
+config path enables that option today (no schema field, no config
+field, neither serving compression path sets it), so the dial is not
+reachable from any live request. Keeping both dials for one concern
+violated the one-implementation rule, and the removed dial had zero
+production callers. Whether this recorded decision closes the B16
+escalation-budget item, or the dial must still be wired to a
+request/config surface, is the maintainer's open call — not decided
+here.
 
 ## Why
 
@@ -24,7 +35,8 @@ clear opt-in contract that no caller has asked for.
 
 ## Effect
 
-`PickCheapestFitting`/`EscalateFrom`/`AutoTrigger` are exercised by
-`compress.Apply` when a caller opts into the budget dial/auto-trigger, but no
-HTTP request can set that option today (no schema field). Recorded here, not
-silently unwired.
+`PickCheapestFitting`/`AutoTrigger` are exercised by `compress.Apply` when a
+caller opts into the budget dial/auto-trigger (opt-in only via
+`ApplyWithOptions`), but no HTTP request can set that option today (no schema
+field). The old dial/ladder is gone — removed in the B16 lane. Recorded here,
+not silently unwired.

@@ -1947,6 +1947,11 @@ func (c *GatewayClient) ApiApiCapabilitiesRefreshPost(body []byte) (*APIResponse
 	return c.Do("POST", "/api/capabilities/refresh", body)
 }
 
+// ApiApiCcrExpandPost calls POST /api/ccr/expand on the gateway.
+func (c *GatewayClient) ApiApiCcrExpandPost(body []byte) (*APIResponse, error) {
+	return c.Do("POST", "/api/ccr/expand", body)
+}
+
 // ApiApiCostEstimatePost calls POST /api/cost/estimate on the gateway.
 func (c *GatewayClient) ApiApiCostEstimatePost(body []byte) (*APIResponse, error) {
 	return c.Do("POST", "/api/cost/estimate", body)
@@ -3050,6 +3055,7 @@ var apiWrapperIndex = map[string]string{
 	"POST /admin/tunnel/stop":                                    "ApiAdminTunnelStopPost",
 	"POST /admin/update":                                         "ApiAdminUpdatePost",
 	"POST /api/capabilities/refresh":                             "ApiApiCapabilitiesRefreshPost",
+	"POST /api/ccr/expand":                                       "ApiApiCcrExpandPost",
 	"POST /api/cost/estimate":                                    "ApiApiCostEstimatePost",
 	"POST /api/cost/reconcile":                                   "ApiApiCostReconcilePost",
 	"POST /api/eval/comparisons":                                 "ApiApiEvalComparisonsPost",
