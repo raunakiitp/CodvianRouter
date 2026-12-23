@@ -921,6 +921,11 @@ func (c *GatewayClient) ApiDashboardGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard", nil)
 }
 
+// ApiDashboardAgentSkillsGet calls GET /dashboard/agent-skills on the gateway.
+func (c *GatewayClient) ApiDashboardAgentSkillsGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/agent-skills", nil)
+}
+
 // ApiDashboardAuditGet calls GET /dashboard/audit on the gateway.
 func (c *GatewayClient) ApiDashboardAuditGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/audit", nil)
@@ -1094,6 +1099,11 @@ func (c *GatewayClient) ApiDashboardMcpGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/mcp", nil)
 }
 
+// ApiDashboardMediaProvidersGet calls GET /dashboard/media-providers on the gateway.
+func (c *GatewayClient) ApiDashboardMediaProvidersGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/media-providers", nil)
+}
+
 // ApiDashboardMemstatsGet calls GET /dashboard/memstats on the gateway.
 func (c *GatewayClient) ApiDashboardMemstatsGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/memstats", nil)
@@ -1191,6 +1201,11 @@ func (c *GatewayClient) ApiDashboardQuotaByProviderGet(provider string) (*APIRes
 	return c.Do("GET", fillPath("/dashboard/quota/{provider}", p), nil)
 }
 
+// ApiDashboardRadarGet calls GET /dashboard/radar on the gateway.
+func (c *GatewayClient) ApiDashboardRadarGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/radar", nil)
+}
+
 // ApiDashboardReadinessGet calls GET /dashboard/readiness on the gateway.
 func (c *GatewayClient) ApiDashboardReadinessGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/readiness", nil)
@@ -1269,6 +1284,11 @@ func (c *GatewayClient) ApiDashboardToolsGet() (*APIResponse, error) {
 // ApiDashboardTraceGet calls GET /dashboard/trace on the gateway.
 func (c *GatewayClient) ApiDashboardTraceGet() (*APIResponse, error) {
 	return c.Do("GET", "/dashboard/trace", nil)
+}
+
+// ApiDashboardTrafficInspectorGet calls GET /dashboard/traffic-inspector on the gateway.
+func (c *GatewayClient) ApiDashboardTrafficInspectorGet() (*APIResponse, error) {
+	return c.Do("GET", "/dashboard/traffic-inspector", nil)
 }
 
 // ApiDashboardUsageGet calls GET /dashboard/usage on the gateway.
@@ -2864,6 +2884,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /api/webhooks":                                           "ApiApiWebhooksGet",
 	"GET /api/webhooks/{id}":                                      "ApiApiWebhooksByIdGet",
 	"GET /dashboard":                                              "ApiDashboardGet",
+	"GET /dashboard/agent-skills":                                 "ApiDashboardAgentSkillsGet",
 	"GET /dashboard/audit":                                        "ApiDashboardAuditGet",
 	"GET /dashboard/auth/passkey/status":                          "ApiDashboardAuthPasskeyStatusGet",
 	"GET /dashboard/auth/totp/status":                             "ApiDashboardAuthTotpStatusGet",
@@ -2897,6 +2918,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /dashboard/log-export":                                   "ApiDashboardLogExportGet",
 	"GET /dashboard/logs":                                         "ApiDashboardLogsGet",
 	"GET /dashboard/mcp":                                          "ApiDashboardMcpGet",
+	"GET /dashboard/media-providers":                              "ApiDashboardMediaProvidersGet",
 	"GET /dashboard/memstats":                                     "ApiDashboardMemstatsGet",
 	"GET /dashboard/models":                                       "ApiDashboardModelsGet",
 	"GET /dashboard/oauth/callback/{provider}":                    "ApiDashboardOauthCallbackByProviderGet",
@@ -2914,6 +2936,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /dashboard/quota-pools":                                  "ApiDashboardQuotaPoolsGet",
 	"GET /dashboard/quota-schedules":                              "ApiDashboardQuotaSchedulesGet",
 	"GET /dashboard/quota/{provider}":                             "ApiDashboardQuotaByProviderGet",
+	"GET /dashboard/radar":                                        "ApiDashboardRadarGet",
 	"GET /dashboard/readiness":                                    "ApiDashboardReadinessGet",
 	"GET /dashboard/reasoning":                                    "ApiDashboardReasoningGet",
 	"GET /dashboard/relay":                                        "ApiDashboardRelayGet",
@@ -2930,6 +2953,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /dashboard/tokens":                                       "ApiDashboardTokensGet",
 	"GET /dashboard/tools":                                        "ApiDashboardToolsGet",
 	"GET /dashboard/trace":                                        "ApiDashboardTraceGet",
+	"GET /dashboard/traffic-inspector":                            "ApiDashboardTrafficInspectorGet",
 	"GET /dashboard/usage":                                        "ApiDashboardUsageGet",
 	"GET /dashboard/verification":                                 "ApiDashboardVerificationGet",
 	"GET /healthz":                                                "ApiHealthzGet",
