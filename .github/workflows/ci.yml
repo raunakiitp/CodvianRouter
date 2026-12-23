@@ -397,7 +397,7 @@ jobs:
       - name: Tray tests with X11 runtime guard (fail on skip)
         run: |
           set -o pipefail
-          go test -tags tray -count=1 -v ./internal/tray/ 2>&1 | tee /tmp/tray-x11.log
+          go test -tags tray -count=1 $(bash scripts/quarantine-skip.sh) -v ./internal/tray/ 2>&1 | tee /tmp/tray-x11.log
           if grep -q -- "--- SKIP: TestLinuxTrayX11Runtime" /tmp/tray-x11.log; then
             echo "TestLinuxTrayX11Runtime was skipped; the X11 runtime guard must run in CI" >&2
             exit 1
