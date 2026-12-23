@@ -624,6 +624,14 @@
    "p95_seconds": 6.34,
    "total_seconds": 123.2
   },
+  "corpus.go": {
+   "max_seconds": 0.0,
+   "median_seconds": 0.0,
+   "mutants_observed": 0,
+   "over_50s": 0,
+   "p95_seconds": 0.0,
+   "total_seconds": 0.001
+  },
   "deadline_budget.go": {
    "max_seconds": 34.12,
    "median_seconds": 4.178,
@@ -728,6 +736,14 @@
    "p95_seconds": 38.3,
    "total_seconds": 99.0
   },
+  "golden.go": {
+   "max_seconds": 0.0,
+   "median_seconds": 0.0,
+   "mutants_observed": 0,
+   "over_50s": 0,
+   "p95_seconds": 0.0,
+   "total_seconds": 0.001
+  },
   "groups.go": {
    "max_seconds": 8.53,
    "median_seconds": 4.323,
@@ -784,6 +800,14 @@
    "p95_seconds": 36.72,
    "total_seconds": 1166.4
   },
+  "longcontext.go": {
+   "max_seconds": 60.0,
+   "median_seconds": 1.44,
+   "mutants_observed": 15,
+   "over_50s": 1,
+   "p95_seconds": 60.0,
+   "total_seconds": 74.3
+  },
   "media_verify.go": {
    "max_seconds": 8.64,
    "median_seconds": 4.168,
@@ -799,6 +823,14 @@
    "over_50s": 0,
    "p95_seconds": 7.44,
    "total_seconds": 81.6
+  },
+  "modes.go": {
+   "max_seconds": 1.7,
+   "median_seconds": 1.49,
+   "mutants_observed": 18,
+   "over_50s": 0,
+   "p95_seconds": 1.7,
+   "total_seconds": 26.3
   },
   "nadir.go": {
    "max_seconds": 57.82,
@@ -1008,6 +1040,14 @@
    "p95_seconds": 27.67,
    "total_seconds": 590.0
   },
+  "thresholds.go": {
+   "max_seconds": 3.2,
+   "median_seconds": 1.52,
+   "mutants_observed": 13,
+   "over_50s": 0,
+   "p95_seconds": 3.2,
+   "total_seconds": 19.7
+  },
   "tokenlimit.go": {
    "max_seconds": 32.98,
    "median_seconds": 0.0,
@@ -1071,48 +1111,50 @@
    "over_50s": 0,
    "p95_seconds": 7.73,
    "total_seconds": 56.0
-  },
-  "corpus.go": {
-   "max_seconds": 0.0,
-   "median_seconds": 0.0,
-   "mutants_observed": 0,
-   "over_50s": 0,
-   "p95_seconds": 0.0,
-   "total_seconds": 0.001
-  },
-  "golden.go": {
-   "max_seconds": 0.0,
-   "median_seconds": 0.0,
-   "mutants_observed": 0,
-   "over_50s": 0,
-   "p95_seconds": 0.0,
-   "total_seconds": 0.001
-  },
-  "longcontext.go": {
-   "max_seconds": 60.0,
-   "median_seconds": 1.44,
-   "mutants_observed": 15,
-   "over_50s": 1,
-   "p95_seconds": 60.0,
-   "total_seconds": 74.3
-  },
-  "modes.go": {
-   "max_seconds": 1.7,
-   "median_seconds": 1.49,
-   "mutants_observed": 18,
-   "over_50s": 0,
-   "p95_seconds": 1.7,
-   "total_seconds": 26.3
-  },
-  "thresholds.go": {
-   "max_seconds": 3.2,
-   "median_seconds": 1.52,
-   "mutants_observed": 13,
-   "over_50s": 0,
-   "p95_seconds": 3.2,
-   "total_seconds": 19.7
   }
  },
- "method": "wall time between consecutive mutant log lines; the per-mutant timeout is 60 s; a row with mutants_observed 0 is NOT a measurement (the log parser attributed no mutant to that file) and must never be used as a price - the planner prices such a file with the worst measured per-mutant cost in the table",
+ "files_by_path": {
+  "internal/capability/capability.go": {
+   "mutants_observed": 6,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone",
+   "total_seconds": 5.4
+  },
+  "internal/capability/index.go": {
+   "mutants_observed": 6,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone",
+   "total_seconds": 5.5
+  },
+  "internal/capability/registry.go": {
+   "mutants_observed": 50,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone",
+   "total_seconds": 32.5
+  },
+  "internal/coalescing/coalescing.go": {
+   "mutants_observed": 26,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone",
+   "total_seconds": 36.8
+  },
+  "internal/degrade/cache_aware.go": {
+   "mutants_observed": 19,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone",
+   "total_seconds": 52.6
+  },
+  "internal/degrade/degrade.go": {
+   "mutants_observed": 208,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone",
+   "total_seconds": 317.8
+  },
+  "internal/prebudget/prebudget.go": {
+   "mutants_observed": 106,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone",
+   "total_seconds": 122.4
+  },
+  "internal/strategytree/tree.go": {
+   "mutants_observed": 25,
+   "source": "gremlins v0.8.0 unleash --test-selection=true --timeout-max 60s --workers 2 - the mutation-phase elapsed time of the measurement of THIS file alone",
+   "total_seconds": 42.4
+  }
+ },
+ "method": "wall time between consecutive mutant log lines; the per-mutant timeout is 60 s; a row with mutants_observed 0 is NOT a measurement (the log parser attributed no mutant to that file) and must never be used as a price - the planner prices such a file with the worst measured per-mutant cost in the table; the widened packages' rows (files_by_path, keyed by package path so a shared basename never inherits another package's price) carry the mutation-phase elapsed time of the measurement of THAT file alone - the local gremlins log has no per-mutant timestamps, so no median/p95 is recorded for them",
  "source": "measured from the CI bucket logs of runs 49303626107 and 49263876937 (hosted runner ubuntu-24.04)"
 }

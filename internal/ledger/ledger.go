@@ -968,6 +968,39 @@ CREATE TABLE IF NOT EXISTS learned_rate_limits (
   PRIMARY KEY (provider_id, provider_key_id, kind)
 );
 
+-- banked_resets: the DURABLE pending bank (A10). One row per
+-- (provider, provider key, gateway key, reset instant): a
+-- subscription session-limit reset whose old window's unused
+-- remainder is still to be redeemed. The row lives in the ledger
+-- database, so a banked reset survives a restart — the engine keeps
+-- no copy of it in memory. redeemed_ms is NULL while the bank is
+-- pending and set once the remainder has been claimed and credited.
+CREATE TABLE IF NOT EXISTS banked_resets (
+  provider_id       TEXT NOT NULL,
+  provider_key_id   TEXT NOT NULL DEFAULT '',
+  gateway_key_id    TEXT NOT NULL,
+  reset_at_ms       INTEGER NOT NULL,
+  banked_ms         INTEGER NOT NULL,
+  redeemed_ms       INTEGER,
+  PRIMARY KEY (provider_id, provider_key_id, gateway_key_id, reset_at_ms)
+);
+
+-- key_budget_credits: the redeemed banked allowance (A10). One row
+-- per redeemed banked reset: the amount credited back to the
+-- gateway key whose rolling 5-hour window the reset restored. The
+-- credit rides the window that follows the reset and expires with
+-- it (expires_ms), so it can never grow the account's allowance
+-- forever.
+CREATE TABLE IF NOT EXISTS key_budget_credits (
+  id             TEXT PRIMARY KEY,
+  gateway_key_id TEXT NOT NULL,
+  provider_id    TEXT NOT NULL,
+  amount_usd     REAL NOT NULL,
+  granted_ms     INTEGER NOT NULL,
+  expires_ms     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_key_budget_credits_key ON key_budget_credits(gateway_key_id);
+
 CREATE TABLE IF NOT EXISTS budgets (
   key_id   TEXT PRIMARY KEY,
   cap_usd  REAL NOT NULL,

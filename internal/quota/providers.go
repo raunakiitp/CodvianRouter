@@ -94,7 +94,6 @@ func Specs() map[string]Spec {
 			TTL:      FreeCounterTTL,
 			StaleTTL: FreeCounterStaleTTL,
 			Parse:    parseOpenRouterKey,
-			Rollover: false,
 			DocURL:   "https://openrouter.ai/docs/api_reference/limits.md",
 		},
 		"deepseek": {
@@ -140,6 +139,19 @@ func Specs() map[string]Spec {
 	// providers_live_breadth.go). Every one of those specs carries
 	// the documentation URL it is enabled on.
 	for id, spec := range liveBreadthSpecs() {
+		specs[id] = spec
+	}
+	// The banked-remainder carry is DERIVED from the documented
+	// rollover facts (CarriesRollover), never set by hand: a live
+	// spec redeems a banked remainder into the new window only when
+	// the provider's OWN documentation says the unused remainder
+	// carries over. No shipped live-quota provider documents that
+	// today, so no live spec enables it — and the day one does, the
+	// flag follows the documentation instead of a stale literal.
+	// This derivation runs AFTER every spec set above (including the
+	// second breadth wave) so breadth specs are derived too.
+	for id, spec := range specs {
+		spec.Rollover = CarriesRollover(id)
 		specs[id] = spec
 	}
 	return specs
