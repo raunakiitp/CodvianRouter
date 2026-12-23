@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: codvian-router
+  namespace: codvian-router
+  labels:
+    app.kubernetes.io/name: codvian-router
+    app.kubernetes.io/instance: codvian-router
+data:
+  CODVIAN_WEBEXEC_NO_SANDBOX: "1"
