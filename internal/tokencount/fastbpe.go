@@ -2,6 +2,7 @@ package tokencount
 
 import (
 	"fmt"
+	"math"
 	"sync"
 
 	"github.com/dlclark/regexp2"
@@ -87,6 +88,23 @@ func getFastEncoder(encoding string) (*fastBPE, error) {
 		fastErrs[encoding] = err
 		return nil, err
 	}
+	enc, err := buildFastEncoder(ranks, re)
+	if err != nil {
+		err = fmt.Errorf("tokencount: build fast encoder for %s: %w", encoding, err)
+		fastErrs[encoding] = err
+		return nil, err
+	}
+	fastEncoders[encoding] = enc
+	return enc, nil
+}
+
+// buildFastEncoder indexes ranks for the merge loop. A rank outside
+// int32 range is a build error (the caller falls back to the
+// vendored encoder): pair2 stores two-byte ranks as int32, and a
+// truncated rank would silently change merge order instead of
+// failing honestly. Real tables rank well under the bound
+// (cl100k_base/o200k_base stay below 200,000).
+func buildFastEncoder(ranks map[string]int, re *regexp2.Regexp) (*fastBPE, error) {
 	maxToken := 0
 	enc := &fastBPE{ranks: ranks, regex: re}
 	for i := range enc.pair2 {
@@ -95,6 +113,9 @@ func getFastEncoder(encoding string) (*fastBPE, error) {
 		}
 	}
 	for token, rank := range ranks {
+		if rank < 0 || rank > math.MaxInt32 {
+			return nil, fmt.Errorf("BPE rank %d out of int32 range", rank)
+		}
 		if len(token) > maxToken {
 			maxToken = len(token)
 		}
@@ -103,7 +124,6 @@ func getFastEncoder(encoding string) (*fastBPE, error) {
 		}
 	}
 	enc.maxTokenBytes = maxToken
-	fastEncoders[encoding] = enc
 	return enc, nil
 }
 

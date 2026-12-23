@@ -450,6 +450,81 @@ func TestAntigravityStreamWriterStatusHonesty(t *testing.T) {
 			}
 		})
 	}
+	// Markup in a refusal message must reach the client as inert
+	// JSON text: re-encoded (HTML-escaped), under application/json
+	// + nosniff, with the decoded message unchanged.
+	t.Run("markup refusal is escaped, not reflected", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		aw := &antigravityStreamWriter{ResponseWriter: rec, flusher: rec}
+		aw.WriteHeader(http.StatusForbidden)
+		msg := "<script>alert(1)</script>"
+		body := `{"error":{"message":"` + msg + `","type":"policy_refusal"}}`
+		if _, err := aw.Write([]byte(body)); err != nil {
+			t.Fatalf("write body: %v", err)
+		}
+		aw.flushPassthrough()
+		if strings.Contains(rec.Body.String(), "<script>") {
+			t.Errorf("refusal body reflects raw markup: %q", rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `\u003cscript\u003e`) {
+			t.Errorf("refusal body is not HTML-escaped JSON: %q", rec.Body.String())
+		}
+		var shaped struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &shaped); err != nil {
+			t.Fatalf("refusal body is not JSON: %v (%q)", err, rec.Body.String())
+		}
+		if shaped.Error.Message != msg {
+			t.Errorf("decoded message = %q, want %q", shaped.Error.Message, msg)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Errorf("content-type = %q, want application/json", ct)
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("x-content-type-options = %q, want nosniff", got)
+		}
+	})
+	// A refusal body split across writes is forwarded once, whole.
+	t.Run("split refusal body", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		aw := &antigravityStreamWriter{ResponseWriter: rec, flusher: rec}
+		aw.WriteHeader(http.StatusPaymentRequired)
+		if _, err := aw.Write([]byte(body[:20])); err != nil {
+			t.Fatalf("first write: %v", err)
+		}
+		if rec.Body.Len() != 0 {
+			t.Fatalf("partial refusal emitted early: %q", rec.Body.String())
+		}
+		if _, err := aw.Write([]byte(body[20:])); err != nil {
+			t.Fatalf("second write: %v", err)
+		}
+		aw.flushPassthrough()
+		if rec.Body.String() != body {
+			t.Errorf("body = %q, want %q", rec.Body.String(), body)
+		}
+	})
+	// A non-JSON refusal body is replaced, never reflected.
+	t.Run("non-JSON refusal is replaced", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		aw := &antigravityStreamWriter{ResponseWriter: rec, flusher: rec}
+		aw.WriteHeader(http.StatusBadGateway)
+		if _, err := aw.Write([]byte("<html><script>alert(1)</script>")); err != nil {
+			t.Fatalf("write body: %v", err)
+		}
+		aw.flushPassthrough()
+		if strings.Contains(rec.Body.String(), "<script>") {
+			t.Errorf("non-JSON refusal reflected: %q", rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "gateway internal error") {
+			t.Errorf("non-JSON refusal not replaced with generic error: %q", rec.Body.String())
+		}
+		if rec.Code != http.StatusBadGateway {
+			t.Errorf("status = %d, want canonical 502 preserved", rec.Code)
+		}
+	})
 }
 
 // TestAntigravityStreamWriterAccumulatesParts proves a chunk carrying
@@ -579,6 +654,11 @@ func TestAntigravityStreamWriterErrorFrames(t *testing.T) {
 			want:  "upstream provider error",
 		},
 		{
+			name:  "markup in error message is escaped",
+			frame: `data: {"error":{"message":"<script>alert(1)</script>","type":"policy_refusal"}}` + "\n\n",
+			want:  `\u003cscript\u003ealert(1)\u003c/script\u003e`,
+		},
+		{
 			name:  "event error frame",
 			frame: "event: error\ndata: {\"error\":{\"message\":\"gateway internal error\",\"type\":\"server_error\"}}\n\n",
 			want:  "gateway internal error",
@@ -600,6 +680,9 @@ func TestAntigravityStreamWriterErrorFrames(t *testing.T) {
 			}
 			if !strings.Contains(body, tc.want) {
 				t.Errorf("error message %q not surfaced: %q", tc.want, body)
+			}
+			if strings.Contains(body, "<script>") {
+				t.Errorf("error frame reflects raw markup: %q", body)
 			}
 		})
 	}

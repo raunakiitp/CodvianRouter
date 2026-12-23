@@ -420,4 +420,18 @@ func TestFastEncodeMatchesVendored(t *testing.T) {
 			}
 		}
 	}
+	// A rank outside int32 range must fail the build (vendored
+	// fallback), never truncate into pair2 and change merge order.
+	for _, rank := range []int{-1, 2147483648} {
+		if _, err := buildFastEncoder(map[string]int{"ab": rank}, nil); err == nil {
+			t.Errorf("buildFastEncoder rank %d: no error, want int32 range refusal", rank)
+		}
+	}
+	enc, err := buildFastEncoder(map[string]int{"ab": 2147483647}, nil)
+	if err != nil {
+		t.Fatalf("buildFastEncoder max int32 rank: %v", err)
+	}
+	if got := enc.tokenRank([]byte("ab")); got != 2147483647 {
+		t.Errorf("tokenRank(ab) = %d, want 2147483647", got)
+	}
 }

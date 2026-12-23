@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -189,6 +190,7 @@ func (s *Server) handleAntigravityIntakeStream(w http.ResponseWriter, r *http.Re
 		flusher:        flusher,
 	}
 	s.handleChatCompletions(aw, inner)
+	aw.flushPassthrough()
 }
 
 // antigravityStreamWriter intercepts OpenAI SSE events written by
@@ -211,6 +213,15 @@ type antigravityStreamWriter struct {
 	// refusal must stay a 402 with its own error body, never be
 	// rewritten to 200 + SSE.
 	passthrough bool
+	// passthroughBuf holds a refusal body that has not yet formed a
+	// complete JSON value (a Write can split it at any byte). It is
+	// re-encoded and forwarded once complete, or by flushPassthrough
+	// when the canonical handler returns.
+	passthroughBuf []byte
+	// passthroughDropped is true once an oversized non-JSON refusal
+	// body has been replaced with the generic error: later writes
+	// are consumed and dropped rather than buffered without bound.
+	passthroughDropped bool
 }
 
 // Header delegates to the real ResponseWriter so handleChatStream can
@@ -236,6 +247,16 @@ func (aw *antigravityStreamWriter) WriteHeader(code int) {
 	aw.wroteHeader = true
 	if code != http.StatusOK {
 		aw.passthrough = true
+		h := aw.ResponseWriter.Header()
+		// The refusal body is re-encoded JSON (see Write): pin the
+		// type and forbid sniffing so no browser can reinterpret it
+		// as HTML, and drop any Content-Length the canonical path
+		// computed for the pre-encoding bytes.
+		if h.Get("Content-Type") == "" {
+			h.Set("Content-Type", "application/json")
+		}
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Del("Content-Length")
 		aw.ResponseWriter.WriteHeader(code)
 		return
 	}
@@ -247,6 +268,7 @@ func (aw *antigravityStreamWriter) WriteHeader(code int) {
 func (aw *antigravityStreamWriter) writeSSEHeaders() {
 	h := aw.ResponseWriter.Header()
 	h.Set("Content-Type", "text/event-stream")
+	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("Connection", "keep-alive")
 	h.Set("X-Accel-Buffering", "no")
@@ -257,10 +279,42 @@ func (aw *antigravityStreamWriter) writeSSEHeaders() {
 // any byte boundary; only complete events are translated, the trailing
 // fragment is kept in pending for the next call.
 func (aw *antigravityStreamWriter) Write(p []byte) (int, error) {
-	// A refused stream forwards its body verbatim: it is the
-	// canonical error JSON, not SSE.
+	// A refused stream forwards its canonical error body, not SSE.
+	// The body is never reflected byte-for-byte: it is buffered
+	// until it forms a complete JSON value and then re-encoded
+	// (reencodeJSON HTML-escapes <, > and & inside strings), so a
+	// message carrying markup reaches the client as inert JSON
+	// text under an application/json + nosniff header, never as
+	// sniffable HTML. The JSON value itself is unchanged.
 	if aw.passthrough {
-		return aw.ResponseWriter.Write(p)
+		if aw.passthroughDropped {
+			return len(p), nil
+		}
+		aw.passthroughBuf = append(aw.passthroughBuf, p...)
+		if len(aw.passthroughBuf) > 1<<20 {
+			// No canonical refusal body approaches 1 MiB; an
+			// oversized body is not a shape this gateway produces,
+			// so answer the generic error instead of buffering
+			// without bound. The status already forwarded stands.
+			aw.passthroughBuf = nil
+			aw.passthroughDropped = true
+			if _, err := aw.ResponseWriter.Write(genericGatewayErrorJSON); err != nil {
+				return 0, err
+			}
+			return len(p), nil
+		}
+		trimmed := bytes.TrimSpace(aw.passthroughBuf)
+		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
+			body := reencodeJSON(trimmed)
+			if bytes.HasSuffix(aw.passthroughBuf, []byte("\n")) {
+				body = append(body, '\n')
+			}
+			aw.passthroughBuf = nil
+			if _, err := aw.ResponseWriter.Write(body); err != nil {
+				return 0, err
+			}
+		}
+		return len(p), nil
 	}
 	if !aw.wroteHeader {
 		aw.WriteHeader(http.StatusOK)
@@ -354,19 +408,57 @@ func isStreamErrorPayload(data string) bool {
 	return len(probe.Error) > 0 && string(probe.Error) != "null"
 }
 
-// emitErrorFrame forwards a terminal error payload to the client as an
-// SSE error event with a flush. The payload is forwarded verbatim: the
-// canonical error frames are gateway-generated (kind labels and status
-// only, never prompt or response text), so message/type/code/reason
-// reach the client exactly as the canonical path stated them. A
-// payload that is not valid JSON is replaced with a generic gateway
-// error rather than dropped.
-func (aw *antigravityStreamWriter) emitErrorFrame(data string) error {
-	data = strings.TrimSpace(data)
-	if data == "" || !json.Valid([]byte(data)) {
-		data = `{"error":{"message":"gateway internal error","type":"server_error"}}`
+// genericGatewayErrorJSON replaces a refusal or error payload that
+// is not valid JSON: the client still sees an honest error under the
+// already-forwarded status, never the unparseable bytes reflected.
+var genericGatewayErrorJSON = []byte(`{"error":{"message":"gateway internal error","type":"server_error"}}`)
+
+// reencodeJSON re-marshals a complete JSON value. json.Marshal
+// HTML-escapes <, > and & inside strings (\u003c and friends), so
+// markup in a message is inert when a browser or sniffer looks at
+// the response, while the decoded JSON value — keys, numbers,
+// message text — is exactly the value that was passed in. Input
+// that is not valid JSON yields the generic gateway error.
+func reencodeJSON(raw []byte) []byte {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || !json.Valid(trimmed) {
+		return append([]byte(nil), genericGatewayErrorJSON...)
 	}
-	if _, err := aw.ResponseWriter.Write([]byte("event: error\ndata: " + data + "\n\n")); err != nil {
+	out, err := json.Marshal(json.RawMessage(trimmed))
+	if err != nil {
+		return append([]byte(nil), genericGatewayErrorJSON...)
+	}
+	return out
+}
+
+// flushPassthrough forwards any refusal body still buffered when the
+// canonical handler returns: a complete JSON value re-encoded, an
+// incomplete or non-JSON remainder replaced with the generic error
+// rather than reflected.
+func (aw *antigravityStreamWriter) flushPassthrough() {
+	if !aw.passthrough || aw.passthroughDropped || len(bytes.TrimSpace(aw.passthroughBuf)) == 0 {
+		return
+	}
+	body := reencodeJSON(aw.passthroughBuf)
+	if bytes.HasSuffix(aw.passthroughBuf, []byte("\n")) {
+		body = append(body, '\n')
+	}
+	aw.passthroughBuf = nil
+	_, _ = aw.ResponseWriter.Write(body)
+}
+
+// emitErrorFrame forwards a terminal error payload to the client as an
+// SSE error event with a flush. The canonical error frames are
+// gateway-generated (kind labels and status only, never prompt or
+// response text), so message/type/code/reason reach the client
+// exactly as the canonical path stated them — as a JSON value: the
+// payload is re-encoded (reencodeJSON), never reflected
+// byte-for-byte, so markup in a message stays inert. A payload that
+// is not valid JSON is replaced with a generic gateway error rather
+// than dropped.
+func (aw *antigravityStreamWriter) emitErrorFrame(data string) error {
+	body := reencodeJSON([]byte(data))
+	if _, err := aw.ResponseWriter.Write([]byte("event: error\ndata: " + string(body) + "\n\n")); err != nil {
 		return err
 	}
 	if aw.flusher != nil {
