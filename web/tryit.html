@@ -713,6 +713,46 @@ const ROUTES = [
   },
   {
     "method": "GET",
+    "path": "/dashboard/radar",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Traffic radar: hourly buckets of request counts, OK/error split and completion tokens computed from the recorded ledger usage \u2014 counts only, no message content. Empty ledger answers empty buckets.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/traffic-inspector",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Per-request inspection from the live access-log capture ring (method, path, model, status, latency, request id \u2014 no message content, no keys). No ring attached answers available:false.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/agent-skills",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "A2A agent skill catalog: the thirteen static skills (twelve baseline plus conductor) and bound conductor-cli skills derived from the live SkillSource \u2014 ids, names, descriptions, input/output modes only, no keys, no message content.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
+    "path": "/dashboard/media-providers",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "Catalog providers in media categories (audio, search) joined with live registry connection state \u2014 provider names and categories only, no keys, no base URLs.",
+    "auth_exempt": true,
+    "scopes": [],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
     "path": "/dashboard/auto-route",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
