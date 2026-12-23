@@ -121,6 +121,41 @@ jobs:
         shell: bash
         run: go test -count=1 $(bash scripts/quarantine-skip.sh) ./internal/tray/ ./internal/gctune/ ./internal/provider/ ./cmd/codvian-router/
 
+  # GAP-TRACK PKG-5/G59: build every release-shaped package (archives,
+  # desktop archive, nfpm deb/rpm, Homebrew formula) from the same
+  # .goreleaser.yml the release workflow uses, on every push/PR.
+  # Snapshot build: nothing is published or signed — it only proves the
+  # packaging configuration compiles and emits artifacts. Publishing
+  # waits for Phase I (a maintainer-created tag).
+  packaging:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install GoReleaser (pinned v2.20.2, sha256-verified)
+        run: |
+          curl -sSfL -o goreleaser.tar.gz \
+            "https://github.com/goreleaser/goreleaser/releases/download/v2.20.2/goreleaser_Linux_x86_64.tar.gz"
+          echo "f3d24969a7389a46613875711d15a96d8f6ef1553d84c6ace09d69ac1e7d44c0  goreleaser.tar.gz" | sha256sum -c -
+          tar -xzf goreleaser.tar.gz
+          sudo install -m 0755 goreleaser /usr/local/bin/goreleaser
+          goreleaser --version
+
+      - name: Build release-shaped artifacts (snapshot, no publish)
+        run: goreleaser release --snapshot --clean --skip docker,publish,announce,validate,sign,sbom
+
+      - name: Verify archives, desktop archive and release metadata were produced
+        run: |
+          set -euo pipefail
+          ls -1 dist/
+          test -f dist/config.yaml
+          test -s dist/metadata.json
+          test -n "$(ls dist/codvian-router_*_linux_amd64.tar.gz 2>/dev/null)"
+          test -n "$(ls dist/codvian-router-desktop_*_linux_amd64.tar.gz 2>/dev/null)"
+          test -n "$(ls dist/codvian-router_*_windows_amd64.zip 2>/dev/null)"
+          echo "PASS: release-shaped artifacts built by .goreleaser.yml"
+
   # P2-TEST-04: TestB2RedisLiveSetGetSyncReopen is gated on
   # CODVIAN_TEST_REDIS_ADDR, so with no service it never ran in CI and the
   # Redis path was unproven. This job supplies a real Redis and fails if the
@@ -340,6 +375,37 @@ jobs:
         env:
           CODVIAN_WEBEXEC_NO_SANDBOX: "1"
         run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./cmd/codvian-liveeval ./internal/cli ./internal/cli/gen_api_wrappers ./internal/ocr ./internal/evalharness ./internal/translate ./internal/translate/webtool ./internal/tray ./internal/webexec ./internal/webhooks ./internal/webhooks/integrations ./internal/wire ./web
+
+  # --- Linux tray X11 runtime guard: the tray-tagged runtime test
+  # (internal/tray/tray_x11_runtime_linux_test.go) needs a real X server
+  # and the tray build tag, so it cannot run in the plain shards. This
+  # job installs Xvfb, runs the tray package with -tags tray, and fails
+  # if the runtime guard is skipped or absent, so a missing X server or
+  # a dropped build tag cannot silently turn the guard off.
+  tray-x11-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Install Xvfb for Linux tray X11 runtime guard
+        run: sudo apt-get update -qq && sudo apt-get install -y xvfb
+      - name: Tray tests with X11 runtime guard (fail on skip)
+        run: |
+          set -o pipefail
+          go test -tags tray -count=1 $(bash scripts/quarantine-skip.sh) -v ./internal/tray/ 2>&1 | tee /tmp/tray-x11.log
+          if grep -q -- "--- SKIP: TestLinuxTrayX11Runtime" /tmp/tray-x11.log; then
+            echo "TestLinuxTrayX11Runtime was skipped; the X11 runtime guard must run in CI" >&2
+            exit 1
+          fi
+          if ! grep -q -- "--- PASS: TestLinuxTrayX11Runtime" /tmp/tray-x11.log; then
+            echo "TestLinuxTrayX11Runtime did not pass; the X11 runtime guard must run in CI" >&2
+            exit 1
+          fi
 
   # --- integration: real Redis + mock upstream, end-to-end request path.
   # Runs the live Redis persistence test (fails on skip) and then drives a
