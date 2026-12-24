@@ -1,0 +1,20 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "codvian-router.fullname" . }}
+  labels:
+    {{- include "codvian-router.labels" . | nindent 4 }}
+spec:
+  {{- if gt (int .Values.replicaCount) 1 }}
+  # With two or more replicas, one voluntary eviction is allowed.
+  minAvailable: 1
+  {{- else }}
+  # One replica: minAvailable: 1 would allow ZERO disruptions and make
+  # every node drain/cordon eviction block indefinitely. maxUnavailable:
+  # 1 permits the single pod to be evicted (it is recreated), so node
+  # drains and cluster upgrades are not deadlocked.
+  maxUnavailable: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "codvian-router.selectorLabels" . | nindent 6 }}

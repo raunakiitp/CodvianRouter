@@ -89,6 +89,13 @@ the PR or state file that records it. Newest first.
   [docs/live-eval-runs.md](docs/live-eval-runs.md), empty by design until
   the operator opens the gate.
   ([#358](https://github.com/raunakiitp/CodvianRouter/pull/358))
+- **2026-12-15 — Auto-router rule-based variants (`auto/rules`, `auto/score`).**
+  `auto/rules` selects the cheapest-priced model via the `cost-saver`
+  strategy; `auto/score` runs the explicit 16-factor ranker with the
+  `balanced` strategy and attaches the winning model's `Score16` and top
+  factor. Both are selectable as virtual models and appear in
+  `GET /v1/models` and the dashboard auto-router picker.
+  ([#437](https://github.com/raunakiitp/CodvianRouter/pull/437))
 - **2026-12-10 — Toolchain security bump.** Go 1.27.5 and
   golang.org/x/net 0.64.0 clear GO-2026-7052.
   ([#371](https://github.com/raunakiitp/CodvianRouter/pull/371))
@@ -238,7 +245,9 @@ selectable through config (`routing.global_strategy`):
 | Speed | `fastest`, `latency-aware`, `sla-aware`, `headroom` |
 | Reliability | `most-reliable`, `priority`, `weighted`, `round-robin`, `p2c`, `least-used`, `lkgp` |
 | Shape / state | `context-optimized`, `cache-optimized`, `reset-aware`, `reset-window`, `expiry-first`, `sticky`, `random`, `strict-random` |
-| Composite | `auto`, `combo`, `fusion`, `pipeline`, `jev`, `nadir`, plus the auto-router variants |
+| Composite | `auto`, `combo`, `fusion`, `pipeline`, `jev`, `nadir` |
+
+> **Note:** `auto/rules` and `auto/score` are **virtual models** (auto-router variants), not `routing.global_strategy` values. They appear in `GET /v1/models` and the dashboard auto-router picker. `auto/rules` maps to the `cost-saver` strategy; `auto/score` maps to the `balanced` strategy. Setting them in `routing.global_strategy` is rejected by `strategy.Parse` and logs a warning naming the unknown strategy before falling back to `priority`.
 
 - **Combos** chain strategies (e.g. cheapest first, then fastest on
   failure) and are validated as a graph, not a list.
@@ -253,6 +262,17 @@ selectable through config (`routing.global_strategy`):
 - **Decision telemetry**: every attempt records which candidates were
   considered and why the others were excluded (cooldown, capability,
   budget, quota), so a routing decision can be explained after the fact.
+- **`auto/rules` (rule-based, cost-saver)**: selects the cheapest-priced
+  model from the full catalog pool using the `cost-saver` strategy.
+  Use when you want a deterministic, hard rule — the cheapest model
+  wins regardless of latency, quality or other signals. The decision
+  note states the rule and the winning price.
+- **`auto/score` (explicit 16-factor scored ranking)**: runs the
+  explicit 16-factor ranker (`Score16` under `DefaultWeights16`) over
+  the full catalog pool with the `balanced` strategy. The winning
+  model's `Score16` and top contributing factor are included in the
+  decision note. Use when you want the full scored ranking with
+  visibility into why that model won.
 
 Routing behaviour is pinned by tests across `internal/router`,
 `internal/autorouter` and `internal/strategy` (see
@@ -519,9 +539,26 @@ and prints the full list; [docs/CLI.md](docs/CLI.md) documents every command.
   **quota pools** for keys that share a cap.
 - Unpriced models fail closed rather than being billed as free.
 - **Live quota checks** (`internal/quota`): the router can read a
-  provider's own remaining quota from its usage / billing endpoint
-  (OpenRouter's current-key endpoint, DeepSeek's, SiliconFlow's and
-  Chutes' account endpoints today). A reading is cached for a stated
+  provider's own remaining quota from its usage / billing endpoint.
+  A fetcher is enabled **only** where the provider's own documentation
+  states that endpoint — 33 provider ids today, from OpenRouter's
+  current-key endpoint and DeepSeek's / SiliconFlow's / Chutes'
+  account endpoints to the subscription platforms (Kimi Code), the
+  Chinese platforms (Moonshot/Kimi, BigModel/GLM, MiniMax, StepFun,
+  Z.AI, Novita, DeepInfra) and the metered-credit platforms (xKiro,
+  KIE.AI, Featherless AI, Hyperbolic, Atlas Cloud, AIHubMix,
+  Requesty, Cohere, Synthetic, Pollinations, Lyceum, Ollama Cloud,
+  Kilo, OpenCode Go). 16 of the 33 specs carry the documentation
+  URL they are enabled on (`Spec.DocURL`); the other 17 predate the
+  field and are pinned by name in the quota tests until their
+  providers' endpoint documentation is cited. Every catalog OAuth
+  provider id is accounted for by name in `internal/quota`: fetched
+  where its provider documents a remaining-allowance endpoint the
+  stored credential can read (Kimi Code, Kilo), scoped out with the
+  reason recorded where it does not — including Cursor, whose
+  documented rate-limit route needs an Origin credential kind this
+  router does not store. A reading is
+  cached for a stated
   TTL, served stale-while-revalidate, and deduplicated across
   concurrent readers; a quota window that rolls over banks the
   remainder and redeems it into the new window instead of losing it.
@@ -936,7 +973,7 @@ an earlier row, and never back-filled with a guess.
 
 | Release | Providers | Models | Strategies | Routes |
 |---|---|---|---|---|
-| main (2026-12-12) | 648 | 3688 | 41 | 435 |
+| main (2026-12-12) | 648 | 3704 | 41 | 441 |
 
 - **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
 - **Models** — distinct model ids in the catalog's model data (the same
@@ -957,7 +994,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **75 packages with tests** (of **76** packages), **6,555 test functions** (6555 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **78 packages with tests** (of **79** packages), **6,723 test functions** (6723 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,

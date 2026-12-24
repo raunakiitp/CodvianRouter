@@ -204,7 +204,7 @@ func LeafPath(root *Node, provider, model string) []string {
 // path never shows an alias where the engine applied the
 // canonical strategy.
 func LeafPathWithRoot(root *Node, provider, model, rootOverride string) []string {
-	path, ok := leafPath(root, provider, model, nil, rootOverride, 1)
+	path, ok := leafPath(root, provider, model, nil, rootOverride, true)
 	if !ok {
 		return nil
 	}
@@ -287,7 +287,14 @@ func CanonicalStrategy(s string) string {
 	return s
 }
 
-func leafPath(n *Node, provider, model string, acc []string, rootOverride string, depth int) ([]string, bool) {
+// leafPath walks to the leaf serving (provider, model). isRoot is
+// true only for the root call: the root override replaces the ROOT
+// node's strategy and no other node's, so the recursion passes
+// false (and an empty override) for every child. A depth counter
+// carried the same fact before, but its increments were
+// unobservable below the root - the override is already empty
+// there - so the flag states the rule directly.
+func leafPath(n *Node, provider, model string, acc []string, rootOverride string, isRoot bool) ([]string, bool) {
 	if n == nil {
 		return nil, false
 	}
@@ -304,7 +311,7 @@ func leafPath(n *Node, provider, model string, acc []string, rootOverride string
 		return nil, false
 	}
 	strat := n.Strategy
-	if depth == 1 && rootOverride != "" {
+	if isRoot && rootOverride != "" {
 		strat = CanonicalStrategy(rootOverride)
 	}
 	if strat == "" {
@@ -312,7 +319,7 @@ func leafPath(n *Node, provider, model string, acc []string, rootOverride string
 	}
 	next[len(acc)] = strat
 	for _, c := range n.Children {
-		if p, ok := leafPath(c, provider, model, next, "", depth+1); ok {
+		if p, ok := leafPath(c, provider, model, next, "", false); ok {
 			return p, true
 		}
 	}
