@@ -1615,8 +1615,10 @@ type openAIClient struct {
 	quirks quirkSet
 	// providerID is the registry ID of the provider this client
 	// serves ("" for ad-hoc clients built outside the registry,
-	// e.g. probes). It is passed to httpAdapter so one func can
-	// serve many providers. Set by the registry only.
+	// e.g. probes). The registry sets it on every client it builds
+	// (setProviderID), adapter or not: the catalog max-output clamp
+	// and the prompt-cache markers key off it, and it is passed to
+	// httpAdapter so one func can serve many providers.
 	providerID string
 	// httpAdapter, when non-nil, rewrites each outgoing request
 	// through the plugin adapter for providerID (CHECKLIST 201).
@@ -1625,12 +1627,22 @@ type openAIClient struct {
 	httpAdapter HTTPAdapterFunc
 }
 
-// setHTTPAdapter attaches a provider-adapter hook to this client
-// (registry only). The method is promoted through the embedded
-// *openAIClient to every native-wire wrapper, so one type assertion
-// in the registry covers all wires.
-func (c *openAIClient) setHTTPAdapter(providerID string, fn HTTPAdapterFunc) {
+// setProviderID records the registry ID of the provider this client
+// serves (registry only). It is unconditional: identity-dependent
+// behaviour — the catalog max-output clamp, prompt-cache markers,
+// provider quirks keyed by ID — must work whether or not a plugin
+// HTTP adapter is installed. The method is promoted through the
+// embedded *openAIClient to every native-wire wrapper, so one type
+// assertion in the registry covers all wires.
+func (c *openAIClient) setProviderID(providerID string) {
 	c.providerID = providerID
+}
+
+// setHTTPAdapter attaches a provider-adapter hook to this client
+// (registry only). Identity is set separately by setProviderID; this
+// only installs the hook.
+func (c *openAIClient) setHTTPAdapter(providerID string, fn HTTPAdapterFunc) {
+	c.setProviderID(providerID)
 	c.httpAdapter = fn
 }
 
@@ -2591,7 +2603,7 @@ func (c *openAIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse
 	// model, messages, tools and max_tokens are untouched. The second
 	// answer stands, success or error — at most one retry, and only
 	// when the upstream actually answered 400.
-	if err != nil && isStripRetryable(err) {
+	if err != nil && isStripRetryable(err) && hasStrippableParams(r) {
 		resp, err = chatAttempt(stripFor400Retry(r))
 	}
 	if err != nil {
@@ -2626,6 +2638,45 @@ func stripFor400Retry(req ChatRequest) ChatRequest {
 	out.TopP = 0
 	out.Stop = nil
 	return out
+}
+
+// hasStrippableParams reports whether req carries any parameter the
+// strip-retry would remove. With nothing to strip the retry would
+// re-send the identical request, so it never fires.
+func hasStrippableParams(req ChatRequest) bool {
+	return req.Temperature != 0 || req.TopP != 0 || len(req.Stop) > 0
+}
+
+// stripRetryChat runs one chat attempt and, on a terminal upstream
+// 400 with strippable parameters present, retries exactly once on
+// the same target with temperature/top_p/stop stripped. Every wire's
+// Chat goes through it, so the reactive strip-retry covers the
+// native wires (Anthropic, Gemini, Cohere, Bedrock, Vertex) exactly
+// as it covers the OpenAI wire. The second answer stands.
+func stripRetryChat(req ChatRequest, attempt func(ChatRequest) (*ChatResponse, error)) (*ChatResponse, error) {
+	resp, err := attempt(req)
+	if err != nil && isStripRetryable(err) && hasStrippableParams(req) {
+		resp, err = attempt(stripFor400Retry(req))
+	}
+	return resp, err
+}
+
+// stripRetryStream is stripRetryChat for streaming: the stripped
+// retry fires only when the terminal 400 arrived before any chunk
+// was emitted to the caller. Once a chunk has been delivered the
+// stream is committed and the error stands — re-dialing would
+// duplicate output the caller already saw.
+func stripRetryStream(req ChatRequest, onChunk func(StreamChunk) error, attempt func(ChatRequest, func(StreamChunk) error) (*ChatResponse, error)) (*ChatResponse, error) {
+	emitted := false
+	track := func(chunk StreamChunk) error {
+		emitted = true
+		return onChunk(chunk)
+	}
+	resp, err := attempt(req, track)
+	if err != nil && !emitted && isStripRetryable(err) && hasStrippableParams(req) {
+		resp, err = attempt(stripFor400Retry(req), onChunk)
+	}
+	return resp, err
 }
 
 // simpleChatAllowed reports whether req qualifies for the simple-chat
@@ -2774,7 +2825,19 @@ func (c *openAIClient) ChatStream(ctx context.Context, req ChatRequest, onDelta 
 // tool-call deltas, finish reason, usage). The returned ChatResponse
 // holds the reassembled result. If onChunk returns an error,
 // streaming stops and that error is returned.
+// ChatStreamChunks runs one streaming attempt with the reactive
+// strip-retry on a terminal upstream 400 that arrives before any
+// chunk is emitted (see stripRetryStream).
 func (c *openAIClient) ChatStreamChunks(ctx context.Context, req ChatRequest, onChunk func(StreamChunk) error) (*ChatResponse, error) {
+	if onChunk == nil {
+		onChunk = func(StreamChunk) error { return nil }
+	}
+	return stripRetryStream(req, onChunk, func(r ChatRequest, oc func(StreamChunk) error) (*ChatResponse, error) {
+		return c.chatStreamChunksOnce(ctx, r, oc)
+	})
+}
+
+func (c *openAIClient) chatStreamChunksOnce(ctx context.Context, req ChatRequest, onChunk func(StreamChunk) error) (*ChatResponse, error) {
 	if req.Model == "" {
 		return nil, errors.New("chat request model is empty")
 	}
