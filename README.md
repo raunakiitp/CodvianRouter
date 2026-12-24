@@ -539,9 +539,26 @@ and prints the full list; [docs/CLI.md](docs/CLI.md) documents every command.
   **quota pools** for keys that share a cap.
 - Unpriced models fail closed rather than being billed as free.
 - **Live quota checks** (`internal/quota`): the router can read a
-  provider's own remaining quota from its usage / billing endpoint
-  (OpenRouter's current-key endpoint, DeepSeek's, SiliconFlow's and
-  Chutes' account endpoints today). A reading is cached for a stated
+  provider's own remaining quota from its usage / billing endpoint.
+  A fetcher is enabled **only** where the provider's own documentation
+  states that endpoint — 33 provider ids today, from OpenRouter's
+  current-key endpoint and DeepSeek's / SiliconFlow's / Chutes'
+  account endpoints to the subscription platforms (Kimi Code), the
+  Chinese platforms (Moonshot/Kimi, BigModel/GLM, MiniMax, StepFun,
+  Z.AI, Novita, DeepInfra) and the metered-credit platforms (xKiro,
+  KIE.AI, Featherless AI, Hyperbolic, Atlas Cloud, AIHubMix,
+  Requesty, Cohere, Synthetic, Pollinations, Lyceum, Ollama Cloud,
+  Kilo, OpenCode Go). 16 of the 33 specs carry the documentation
+  URL they are enabled on (`Spec.DocURL`); the other 17 predate the
+  field and are pinned by name in the quota tests until their
+  providers' endpoint documentation is cited. Every catalog OAuth
+  provider id is accounted for by name in `internal/quota`: fetched
+  where its provider documents a remaining-allowance endpoint the
+  stored credential can read (Kimi Code, Kilo), scoped out with the
+  reason recorded where it does not — including Cursor, whose
+  documented rate-limit route needs an Origin credential kind this
+  router does not store. A reading is
+  cached for a stated
   TTL, served stale-while-revalidate, and deduplicated across
   concurrent readers; a quota window that rolls over banks the
   remainder and redeems it into the new window instead of losing it.
@@ -977,7 +994,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **78 packages with tests** (of **79** packages), **6,696 test functions** (6696 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **78 packages with tests** (of **79** packages), **6,713 test functions** (6713 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
