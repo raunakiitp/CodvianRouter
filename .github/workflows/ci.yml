@@ -53,6 +53,11 @@ permissions:
 jobs:
   ci:
     needs: [mutation-ratchet, baseline-gate, mutation-anchor]
+    permissions:
+      contents: read
+      # The authorship gate in scripts/ci.sh lists the PR's real commits
+      # via the API on pull_request events (--pr mode).
+      pull-requests: read
     runs-on: ubuntu-24.04
     steps:
       - name: Check out
@@ -70,6 +75,12 @@ jobs:
           # ubuntu-24.04 runners disable unprivileged user namespaces, so
           # the driver opts into --no-sandbox for CI only (see browser.go).
           CODVIAN_WEBEXEC_NO_SANDBOX: "1"
+          # Authorship gate: on pull_request events scripts/ci.sh checks
+          # the PR's real commits via the API (--pr mode) instead of the
+          # synthetic merge commit this job checks out; PR_NUMBER is
+          # empty on push events, where the gate stays in git mode.
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: bash scripts/ci.sh
   # P2-TEST-03: the Windows-only paths (tray supervisor, TCP fast-open, host
   # RAM detection, binary lifecycle) are compiled and tested here. Windows
@@ -542,7 +553,7 @@ jobs:
           fi
       - name: SonarQube analysis (only when SONAR_TOKEN is present)
         if: steps.sonar_token.outputs.present == 'true'
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
@@ -952,7 +963,7 @@ jobs:
           fetch-depth: 0
 
       - name: Download every per-job report
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: mutation-reports
 
@@ -1132,7 +1143,7 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
       - name: Download the mutation matrix's combined report
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mutation-combined
           path: mutation-combined
