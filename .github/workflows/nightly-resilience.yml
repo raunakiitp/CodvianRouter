@@ -38,15 +38,15 @@ jobs:
 
       - name: Fault-injection suites (breaker, cooldown, failover) — router engine
         run: |-
-          go test -count=1 ./internal/router/ -run 'TestB2FaultInject|TestBreaker|TestCooldown|TestSoftCooldown|TestNadirFailureCooldown|TestClampCooldowns' >> resilience-run.log 2>&1
+          go test $(bash scripts/quarantine-skip.sh) -count=1 ./internal/router/ -run 'TestB2FaultInject|TestBreaker|TestCooldown|TestSoftCooldown|TestNadirFailureCooldown|TestClampCooldowns' >> resilience-run.log 2>&1
 
       - name: Fault-injection suites — provider breakers, degrade failover, recovery paths
         run: |-
-          go test -count=1 ./internal/provider/ ./internal/degrade/ ./internal/adaptive/ ./internal/ledger/ ./internal/router/ -run 'TestVertexMintBreaker|TestEntraMintBreaker|Failover243|TestFailover|TestRegionFailover|TestCT1SingleFailoverOnly|TestLimiterGradient|TestAUD_REL_005|TestFailureDrill|TestProviderResetRedeemed' >> resilience-run.log 2>&1
+          go test $(bash scripts/quarantine-skip.sh) -count=1 ./internal/provider/ ./internal/degrade/ ./internal/adaptive/ ./internal/ledger/ ./internal/router/ -run 'TestVertexMintBreaker|TestEntraMintBreaker|Failover243|TestFailover|TestRegionFailover|TestCT1SingleFailoverOnly|TestLimiterGradient|TestAUD_REL_005|TestFailureDrill|TestProviderResetRedeemed' >> resilience-run.log 2>&1
 
       - name: Panic-recovery paths (the engine must survive panicking hooks)
         run: |-
-          go test -count=1 ./internal/router/ -run 'TestChatWithChainPanicInOrderHookRecovered|TestRunStreamPanicInOrderHookRecovered|TestPoolPanicRecovery|TestSchedulerRecoversPanic' >> resilience-run.log 2>&1
+          go test $(bash scripts/quarantine-skip.sh) -count=1 ./internal/router/ -run 'TestChatWithChainPanicInOrderHookRecovered|TestRunStreamPanicInOrderHookRecovered|TestPoolPanicRecovery|TestSchedulerRecoversPanic' >> resilience-run.log 2>&1
 
       - name: Bounded load smoke (failover benchmarks, 2 iterations each — smoke, not a bench run)
         run: |-

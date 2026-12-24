@@ -720,6 +720,23 @@
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 005.4-5.4l-2.4 2.4-2.1-2.1z"/></svg>
               Tools
             </button>
+            <!-- Lane D9: four real dashboard views on live data. -->
+            <button class="nav-item" data-view="radar">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+              Radar
+            </button>
+            <button class="nav-item" data-view="traffic-inspector">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              Traffic Inspector
+            </button>
+            <button class="nav-item" data-view="agent-skills">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2l4 16M18 2l-4 16M10 14l4 4 8-8"/></svg>
+              Agent Skills
+            </button>
+            <button class="nav-item" data-view="media-providers">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              Media Providers
+            </button>
 
             <button class="nav-item" data-view="batch">
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
@@ -5436,6 +5453,114 @@ resp = client.chat.completions.create(
           <div class="card-body" id="tlEmpty" style="display:none; color:var(--text-2)">This server offers no MCP tools.</div>
         </div>
       </section>
+
+      <!-- Lane D9 view 1: Radar. Traffic radar from the recorded ledger usage — hourly buckets, real counts only. (GET /dashboard/radar) -->
+      <section class="view" id="view-radar">
+        <div class="page-head">
+          <div>
+            <h1>Radar</h1>
+            <p>Traffic curve from the real recorded usage ledger — hourly buckets of requests, OK/error split and completion tokens for the last 24 hours. No ledger, no curve: an honest empty state.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="radarRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Traffic buckets (last 24 h)</h3><div class="right"><span class="sub">Live — from GET /dashboard/radar</span><span class="sub" id="radarMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Hour (UTC)</th><th class="num">Requests</th><th class="num">OK</th><th class="num">Errors</th><th class="num">Completion tokens</th></tr></thead>
+              <tbody id="radarBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="radarEmpty" style="display:none; color:var(--text-2)">No recorded usage in the last 24 hours — the radar fills in as the ledger records routed attempts.</div>
+        </div>
+      </section>
+
+      <!-- Lane D9 view 2: Traffic Inspector. Per-request inspection from the live access-log capture ring. (GET /dashboard/traffic-inspector) -->
+      <section class="view" id="view-traffic-inspector">
+        <div class="page-head">
+          <div>
+            <h1>Traffic Inspector</h1>
+            <p>Per-request inspection from the actual access-log capture ring (method, path, model, status, latency, request id — no message content, no keys). No capture ring: honest unavailable state.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="tiRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Captured requests</h3><div class="right"><span class="sub">Live — from GET /dashboard/traffic-inspector</span><span class="sub" id="tiMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Time</th><th class="mono">Method</th><th class="mono">Path</th><th class="mono">Model</th><th class="num">Status</th><th class="num">Latency (ms)</th><th class="mono">Request ID</th></tr></thead>
+              <tbody id="tiBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="tiEmpty" style="display:none; color:var(--text-2)">No captured requests yet — the inspector fills in as the ring captures access lines.</div>
+        </div>
+      </section>
+
+      <!-- Lane D9 view 3: Agent Skills. The live A2A agent skill catalog from the SkillSource. (GET /dashboard/agent-skills) -->
+      <section class="view" id="view-agent-skills">
+        <div class="page-head">
+          <div>
+            <h1>Agent Skills</h1>
+            <p>The A2A agent skill catalog — names, descriptions and input/output modes derived from the live SkillSource. No skills are ever invented.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="asRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Skills</h3><div class="right"><span class="sub">Live — from GET /dashboard/agent-skills</span><span class="sub" id="asMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Skill</th><th>Input modes</th><th>Output modes</th><th>Description</th></tr></thead>
+              <tbody id="asBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="asEmpty" style="display:none; color:var(--text-2)">No skills registered — the catalog reads as empty.</div>
+        </div>
+      </section>
+
+      <!-- Lane D9 view 4: Media Providers. Catalog providers in media categories joined with live registry connection state. (GET /dashboard/media-providers) -->
+      <section class="view" id="view-media-providers">
+        <div class="page-head">
+          <div>
+            <h1>Media Providers</h1>
+            <p>Catalog providers in media categories (audio, search) with their live connection state. No media-category providers: an honest empty state.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="mpRefreshBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-head"><h3>Media providers</h3><div class="right"><span class="sub">Live — from GET /dashboard/media-providers</span><span class="sub" id="mpMeta">Loading live data…</span></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Provider</th><th>Category</th><th>Verification</th><th>Connected</th></tr></thead>
+              <tbody id="mpBody"></tbody>
+            </table>
+          </div>
+          <div class="card-body" id="mpEmpty" style="display:none; color:var(--text-2)">No media-category providers in the catalog — the list reads as empty.</div>
+        </div>
+      </section>
     </div><!-- /content -->
   </div><!-- /main -->
 </div><!-- /shell -->
@@ -6243,6 +6368,11 @@ function go(view){
     if(view === "onboarding"){ loadOnboarding(); }
     if(view === "tokens"){ loadTokens(); }
     if(view === "tools"){ loadTools(); }
+    /* Lane D9: the four new views refresh their live feeds on open. */
+    if(view === "radar"){ loadRadar(); }
+    if(view === "traffic-inspector"){ loadTrafficInspector(); }
+    if(view === "agent-skills"){ loadAgentSkills(); }
+    if(view === "media-providers"){ loadMediaProviders(); }
 
     if(view === "prices"){ loadPrices(); }
     /* A9.4 item 8: compression savings, its own view (not an Overview
@@ -18023,6 +18153,102 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
     }).catch(function(){ g35Fail("tlMeta"); });
   }
 
+  function loadRadar(){
+    g35Get("/dashboard/radar").then(function(d){
+      var buckets = (d && Array.isArray(d.buckets)) ? d.buckets : [];
+      var body = $("#radarBody");
+      if(body){
+        body.innerHTML = "";
+        buckets.forEach(function(b){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(b.hour) + '</td>' +
+            '<td class="num">' + fmtNum(b.requests) + '</td>' +
+            '<td class="num">' + fmtNum(b.ok) + '</td>' +
+            '<td class="num">' + fmtNum(b.errors) + '</td>' +
+            '<td class="num">' + fmtNum(b.completion_tokens) + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#radarEmpty"); if(empty) empty.style.display = buckets.length ? "none" : "block";
+      var meta = $("#radarMeta");
+      if(meta) meta.textContent = d.has_events
+        ? (fmtNum(d.total_requests) + " request(s) in " + fmtNum(buckets.length) + " bucket(s), " + fmtNum(d.total_ok) + " ok / " + fmtNum(d.total_errors) + " failed")
+        : (d.ledger_wired ? "No recorded usage yet" : "No ledger wired");
+    }).catch(function(){ g35Fail("radarMeta"); });
+  }
+
+  function loadTrafficInspector(){
+    g35Get("/dashboard/traffic-inspector").then(function(d){
+      var lines = (d && Array.isArray(d.lines)) ? d.lines : [];
+      var body = $("#tiBody");
+      if(body){
+        body.innerHTML = "";
+        lines.forEach(function(l){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(g35Ts(l.ts)) + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(l.method) + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(l.path) + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(l.model || "\u2014") + '</td>' +
+            '<td class="num">' + fmtNum(l.status) + '</td>' +
+            '<td class="num">' + fmtNum(l.latency_ms) + '</td>' +
+            '<td class="mono" style="font-size:12.5px">' + escHtml(l.request_id || "\u2014") + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#tiEmpty"); if(empty) empty.style.display = lines.length ? "none" : "block";
+      var meta = $("#tiMeta");
+      if(meta) meta.textContent = d.available
+        ? (fmtNum(d.count) + " captured request(s)")
+        : "No capture ring attached";
+    }).catch(function(){ g35Fail("tiMeta"); });
+  }
+
+  function loadAgentSkills(){
+    g35Get("/dashboard/agent-skills").then(function(d){
+      var skills = (d && Array.isArray(d.skills)) ? d.skills : [];
+      var body = $("#asBody");
+      if(body){
+        body.innerHTML = "";
+        skills.forEach(function(s){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(s.name) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml((s.input_modes || []).join(", ")) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml((s.output_modes || []).join(", ")) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(s.description || "\u2014") + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#asEmpty"); if(empty) empty.style.display = skills.length ? "none" : "block";
+      var meta = $("#asMeta");
+      if(meta) meta.textContent = fmtNum(d.total) + " skill(s)";
+    }).catch(function(){ g35Fail("asMeta"); });
+  }
+
+  function loadMediaProviders(){
+    g35Get("/dashboard/media-providers").then(function(d){
+      var providers = (d && Array.isArray(d.providers)) ? d.providers : [];
+      var body = $("#mpBody");
+      if(body){
+        body.innerHTML = "";
+        providers.forEach(function(p){
+          var tr = document.createElement("tr");
+          tr.innerHTML =
+            '<td class="mono" style="font-size:12.5px">' + escHtml(p.name || p.id) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(p.category) + '</td>' +
+            '<td style="color:var(--text-2); font-size:12.5px">' + escHtml(p.verification) + '</td>' +
+            '<td>' + (p.connected ? '<span class="pill flat">connected</span>' : (p.present ? '<span style="color:var(--text-2)">disabled</span>' : '<span style="color:var(--text-2)">—</span>')) + '</td>';
+          body.appendChild(tr);
+        });
+      }
+      var empty = $("#mpEmpty"); if(empty) empty.style.display = providers.length ? "none" : "block";
+      var meta = $("#mpMeta");
+      if(meta) meta.textContent = fmtNum(d.total) + " media provider(s)";
+    }).catch(function(){ g35Fail("mpMeta"); });
+  }
+
   var g35Wires = [
     ["gamRefreshBtn", loadGamification],
     ["ftRefreshBtn", loadFreeTiers],
@@ -18035,7 +18261,11 @@ if(location.pathname === "/dashboard/settings/modality-bridge"){
     ["chaosRefreshBtn", loadChaos],
     ["obRefreshBtn", loadOnboarding],
     ["tkRefreshBtn", loadTokens],
-    ["tlRefreshBtn", loadTools]
+    ["tlRefreshBtn", loadTools],
+    ["radarRefreshBtn", loadRadar],
+    ["tiRefreshBtn", loadTrafficInspector],
+    ["asRefreshBtn", loadAgentSkills],
+    ["mpRefreshBtn", loadMediaProviders]
   ];
   g35Wires.forEach(function(w){ var el = $("#" + w[0]); if(el) el.addEventListener("click", w[1]); });
   dashAuthProbe();
