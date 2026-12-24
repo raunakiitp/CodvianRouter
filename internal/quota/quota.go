@@ -61,6 +61,12 @@ const (
 	UnitUSD Unit = "usd"
 	// UnitCNY is a spendable-credit allowance in Chinese yuan.
 	UnitCNY Unit = "cny"
+	// UnitTokens is a token-count allowance (a provider's free-tier
+	// token allowance).
+	UnitTokens Unit = "tokens"
+	// UnitPoints is a point-budget allowance (a provider's rate-limit
+	// point budget).
+	UnitPoints Unit = "points"
 	// UnitPages is a native media-unit allowance: the number of pages a
 	// media surface (OCR first) may process. Providers that publish a
 	// page counter report it here; unknown stays UnitNone, never
