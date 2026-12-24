@@ -13,7 +13,6 @@ import (
 func TestConfigFixedParamsValidation(t *testing.T) {
 	base := func() *Config {
 		cfg := DefaultConfig(t.TempDir())
-		cfg.Bridges = nil
 		cfg.Providers = []ProviderConfig{{
 			ID:      "p1",
 			BaseURL: "http://127.0.0.1:9",
