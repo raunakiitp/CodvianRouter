@@ -43,6 +43,13 @@ type Spec struct {
 	// remainder of a window as carrying into the next one. Only then
 	// does the cache redeem a banked remainder into the new window.
 	Rollover bool
+	// DocURL is the provider's OWN documentation page that states the
+	// usage / quota / balance endpoint this spec reads. It is the
+	// citation a fetcher is allowed to exist on: a provider with no
+	// documented endpoint has no fetcher. It is set for every spec
+	// added by the quota-breadth rule; the earlier specs predate the
+	// field and are being backfilled.
+	DocURL string
 }
 
 // The shipped TTLs. A quota reading is only a routing hint, so the
@@ -87,6 +94,7 @@ func Specs() map[string]Spec {
 			TTL:      FreeCounterTTL,
 			StaleTTL: FreeCounterStaleTTL,
 			Parse:    parseOpenRouterKey,
+			DocURL:   "https://openrouter.ai/docs/api_reference/limits.md",
 		},
 		"deepseek": {
 			Provider: "deepseek",
@@ -96,6 +104,7 @@ func Specs() map[string]Spec {
 			TTL:      BalanceTTL,
 			StaleTTL: BalanceStaleTTL,
 			Parse:    parseDeepSeekBalance,
+			DocURL:   "https://api-docs.deepseek.com/api/get-user-balance/",
 		},
 		"siliconflow": {
 			Provider: "siliconflow",
@@ -105,6 +114,7 @@ func Specs() map[string]Spec {
 			TTL:      BalanceTTL,
 			StaleTTL: BalanceStaleTTL,
 			Parse:    parseSiliconFlowBalance,
+			DocURL:   "https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info",
 		},
 		"chutes": {
 			Provider: "chutes",
@@ -114,6 +124,7 @@ func Specs() map[string]Spec {
 			TTL:      BalanceTTL,
 			StaleTTL: BalanceStaleTTL,
 			Parse:    parseChutesBalance,
+			DocURL:   "https://chutes.ai/docs/api-reference/users/",
 		},
 	}
 	// The breadth set: one live spec + dedicated parser per provider
@@ -123,6 +134,13 @@ func Specs() map[string]Spec {
 	for id, spec := range liveSpecs() {
 		specs[id] = spec
 	}
+	// The second breadth wave: the providers whose OWN documentation
+	// states a usage / quota / balance endpoint (see
+	// providers_live_breadth.go). Every one of those specs carries
+	// the documentation URL it is enabled on.
+	for id, spec := range liveBreadthSpecs() {
+		specs[id] = spec
+	}
 	// The banked-remainder carry is DERIVED from the documented
 	// rollover facts (CarriesRollover), never set by hand: a live
 	// spec redeems a banked remainder into the new window only when
@@ -130,6 +148,8 @@ func Specs() map[string]Spec {
 	// carries over. No shipped live-quota provider documents that
 	// today, so no live spec enables it — and the day one does, the
 	// flag follows the documentation instead of a stale literal.
+	// This derivation runs AFTER every spec set above (including the
+	// second breadth wave) so breadth specs are derived too.
 	for id, spec := range specs {
 		spec.Rollover = CarriesRollover(id)
 		specs[id] = spec
@@ -204,7 +224,21 @@ func (f *httpFetcher) Fetch(ctx context.Context) (Reading, error) {
 // base URL is used to derive the endpoint (except for the providers
 // whose usage endpoint lives on another host).
 func NewFetcher(providerID, baseURL, apiKey string, client *http.Client) Fetcher {
-	spec, ok := SpecFor(providerID)
+	return NewFetcherInstance(providerID, providerID, baseURL, apiKey, client)
+}
+
+// NewFetcherInstance builds the live quota fetcher for one registered
+// provider INSTANCE whose spec is keyed by a different id.
+//
+// A registered provider's instance id is operator-chosen ("my-kie");
+// the spec set is keyed by the catalog id ("kie"). The spec lookup
+// therefore uses specID (the provider's CatalogID), while the
+// fetcher reports the instance id: the fetcher map, the cache and
+// every reading are keyed by the instance, so two instances of one
+// catalog provider never share a reading taken with the other
+// instance's key. An empty instance id falls back to the spec id.
+func NewFetcherInstance(instanceID, specID, baseURL, apiKey string, client *http.Client) Fetcher {
+	spec, ok := SpecFor(specID)
 	if !ok {
 		return nil
 	}
@@ -214,6 +248,39 @@ func NewFetcher(providerID, baseURL, apiKey string, client *http.Client) Fetcher
 		if endpoint == "" {
 			return nil
 		}
+	}
+	provider := strings.TrimSpace(instanceID)
+	if provider == "" {
+		provider = spec.Provider
+	}
+	return &httpFetcher{
+		provider: provider,
+		url:      endpoint,
+		header:   spec.Header,
+		prefix:   spec.Prefix,
+		apiKey:   apiKey,
+		spec:     spec,
+		client:   client,
+	}
+}
+
+// NewFetcherAt builds the live quota fetcher for one provider but
+// pins the ENDPOINT to the given URL, keeping the shipped auth
+// header, parser, TTLs and source.
+//
+// It exists for the end-to-end quota tests: they run the REAL
+// shipped parser against a local server instead of the provider's
+// published host, so the test never depends on the network. The
+// endpoint a provider is actually read from is fixed by its spec
+// (NewFetcher); this constructor never changes what production
+// reads.
+func NewFetcherAt(providerID, endpoint, apiKey string, client *http.Client) Fetcher {
+	spec, ok := SpecFor(providerID)
+	if !ok {
+		return nil
+	}
+	if strings.TrimSpace(endpoint) == "" {
+		return nil
 	}
 	return &httpFetcher{
 		provider: spec.Provider,
