@@ -995,8 +995,13 @@ type Server struct {
 	// a turn is committed only after its reply was sent back to the
 	// chat — a refused turn (guardrails, budget, …) leaves nothing
 	// behind. telegramTurns is created lazily under telegramMu.
-	telegramMu    sync.Mutex
-	telegramTurns map[int64][]telegramTurn
+	// telegramSessionsPath, when set, persists committed sessions to
+	// <data-dir>/telegram-sessions.json so they survive a restart;
+	// telegramSessionsSeq is the persistence file's sequence counter.
+	telegramMu           sync.Mutex
+	telegramTurns        map[int64][]telegramTurn
+	telegramSessionsPath string
+	telegramSessionsSeq  uint64
 	// version is the release version reported by GET /openapi.json.
 	// Set by WithVersion; "" means the handler reports "0.1.0".
 	version string
@@ -1141,6 +1146,14 @@ func WithConfig(cfg *config.Config) Option {
 		s.verifier = NewConfigVerifier(cfg)
 		s.cfg = cfg
 	}
+}
+
+// WithTelegramSessionsPath sets the path the Telegram bot persists its
+// committed sessions to (cross-restart session survival). Empty means
+// in-memory only (tests, config-less servers). Production sets it to
+// <data-dir>/telegram-sessions.json.
+func WithTelegramSessionsPath(path string) Option {
+	return func(s *Server) { s.telegramSessionsPath = path }
 }
 
 // WithStaticKeys configures the in-memory key list (tests / fallback

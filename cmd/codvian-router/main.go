@@ -6516,6 +6516,7 @@ func runServe(opts options) int {
 		server.WithListenAddr(st.listen),
 		server.WithBootstrapPending(len(st.cfg.GatewayKeys) == 0),
 		server.WithBootstrapIssuer(bootstrapIssuer(st.cfg, st.path)),
+		server.WithTelegramSessionsPath(filepath.Join(st.cfg.DataDir, "telegram-sessions.json")),
 		server.WithShutdownHook(func() {
 			if doShutdown != nil {
 				doShutdown()
