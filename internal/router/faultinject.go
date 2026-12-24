@@ -267,12 +267,12 @@ func (e *Engine) applyFault(ctx context.Context, att Attempt, label string) (att
 	}
 
 	if spec.Delay > 0 {
-		timer := time.NewTimer(spec.Delay)
+		timer := e.clk().newTimer(spec.Delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return attemptResult{att: att, err: ctx.Err(), reasoning: label}, true
-		case <-timer.C:
+		case <-timer.C():
 		}
 	}
 	if spec.Kind == FaultDelay {

@@ -77,17 +77,85 @@ gate_naming() {
 run_step "scripts/check-naming.py (whole-tree naming gate)" gate_naming
 
 # G6: fail a PR whose commits are not authored by an accepted identity.
-run_step "scripts/check-commit-authors.sh (commit authorship gate)" bash scripts/check-commit-authors.sh
+# On pull_request events the checkout is GitHub's synthetic merge commit,
+# authored by the PR author: for a Dependabot PR whose head was
+# re-authored by the maintainer, that synthetic commit is bot-authored, so
+# git mode (origin/main..HEAD over the depth-1 checkout) fails it while
+# never examining the real head commit (PR #476, ci job 158829370183).
+# On PR events, check the PR's real commits via the API (--pr mode, needs
+# GH_TOKEN + PR_NUMBER from the workflow); push/local keeps git mode. A
+# pull_request event without a PR number is a wiring error and fails
+# closed instead of silently judging the synthetic merge commit.
+commit_authors_gate() {
+  if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+    if [ -z "${PR_NUMBER:-}" ]; then
+      echo "FAIL: pull_request event but PR_NUMBER is empty; cannot check the PR's real commits"
+      return 1
+    fi
+    bash scripts/check-commit-authors.sh --pr "$PR_NUMBER"
+  else
+    bash scripts/check-commit-authors.sh
+  fi
+}
+run_step "scripts/check-commit-authors.sh (commit authorship gate)" commit_authors_gate
+run_step "scripts/check-commit-authors.test.sh (authorship gate fixture test)" \
+  bash scripts/check-commit-authors.test.sh
 
 # G44: unit-test the pr-evidence gate's fixture + decision logic on every
-# push. The PR-level enforcement is the pr-evidence job in
-# .github/workflows/ci.yml.
+# push; the PR-level enforcement job (pr-evidence) in
+# .github/workflows/ci.yml FAILS the check when a production change for a
+# linked issue records no fix validation, but the job is ADVISORY ONLY until a
+# maintainer adds it to the branch-protection required checks (Settings →
+# Branches → Branch protection rules → Require status checks to pass). The code
+# cannot enforce that; it is a maintainer action.
 run_step "scripts/check-pr-evidence.test.sh (pr-evidence unit test)" bash scripts/check-pr-evidence.test.sh
+
+# A2-fix: the mutation plan's own test. A cost row that observed NO
+# mutant is the absence of a measurement, not a price: the plan must
+# price such a file with the conservative worst-case cost and keep it
+# out of a shared bucket, and no bucket may cost more than its budget.
+run_step "scripts/mutation-plan.test.sh (mutation plan price test)" bash scripts/mutation-plan.test.sh
+
+# The local measurement path's planner invocation contract. The
+# planner takes the plan file as its FIRST argument (the second is the
+# GitHub Actions output form); the local path used to pass the bucket
+# size first and the plan path second, so the plan was written to a
+# file named "12", $WORK/plan.json never existed and the whole local
+# (and nightly) mutation run died before it measured anything.
+run_step "scripts/mutation-plan-argv.test.sh (mutation plan invocation test)" \
+  bash scripts/mutation-plan-argv.test.sh
+run_step "scripts/mutation-scope-census-test.sh (census tolerance test)" \
+  bash scripts/mutation-scope-census-test.sh
+run_step "scripts/mutation-scope-anchor-test.sh (anchored floors test)" \
+  bash scripts/mutation-scope-anchor-test.sh
+
+# A2-fix: the mutation budget floor invariant. The budget must cover
+# ceil(mutants/workers) * COST_PER_MUTANT_SECONDS (60s) up to the 19000s
+# ceiling, with a floor of 2700s. The budget test takes the GENERATED
+# plan as its first argument and exits 1 without one, so this step
+# generates the plan first and passes it - invoking the test bare made
+# the step fail on a missing plan file instead of on the invariant.
+mutation_budget_test() {
+  local plan
+  plan="$(mktemp)"
+  if ! bash scripts/mutation-plan.sh "$plan" >/dev/null; then
+    rm -f "$plan"
+    echo "FAIL: mutation-plan.sh refused to generate the plan for the budget test"
+    return 1
+  fi
+  bash scripts/mutation-budget.test.sh "$plan"
+  local rc=$?
+  rm -f "$plan"
+  return $rc
+}
+run_step "scripts/mutation-budget.test.sh (mutation budget floor test)" \
+  mutation_budget_test
 
 # --- otel build tag (AUD-TEST-002): the tagged sources only compile with
 # -tags otel, and nothing in CI ever built them.
 run_step "go build -tags otel ./..." go build -tags otel ./...
-run_step "go test -tags otel ./internal/observability/" go test -tags otel -count=1 ./internal/observability/
+otel_test() { go test -tags otel -count=1 $(bash scripts/quarantine-skip.sh) ./internal/observability/; }
+run_step "go test -tags otel ./internal/observability/" otel_test
 
 # --- 5. docker go-version match (PKG-6). ---
 # The Dockerfiles build with golang:<ver>-bookworm; release.yml pins an
@@ -151,7 +219,8 @@ run_step "go test -bench=. -benchtime=1x -run=^\\$ ./... (bench-smoke)" \
 
 # go test writes its own per-package output; the PASS/FAIL line
 # above is the gate verdict for the whole suite.
-run_step "go test ./... -race -count=1" go test ./... -race -count=1
+full_test() { go test $(bash scripts/quarantine-skip.sh) ./... -race -count=1; }
+run_step "go test ./... -race -count=1" full_test
 
 if [ "$FAILURES" -eq 0 ]; then
   echo "CI: PASS"

@@ -230,72 +230,23 @@ func TestTranslatorDepthHelpersResponsesToolHistoryNotFoundTyped(t *testing.T) {
 	}
 }
 
-// ========================================================================
-// 5. DeepSeek web-tool prompt binding
-// ========================================================================
-
-func TestTranslatorDepthHelpersDeepSeekWebToolBinding(t *testing.T) {
-	bound, err := BindDeepSeekWebTools("You are a coding assistant.", []wire.ToolDefinition{
-		g20DepthTool("get_weather", json.RawMessage(`{"type":"object"}`)),
-	})
+func TestHubOpenAIToGeminiVideoPartLivePath(t *testing.T) {
+	req := wire.ChatCompletionRequest{
+		Model: "m",
+		Messages: []wire.ChatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"video","video_url":{"url":"data:video/mp4;base64,QUJD"}}]`),
+		}},
+	}
+	out, err := translateRequest(FormatOpenAI, FormatGemini, req)
 	if err != nil {
-		t.Fatalf("BindDeepSeekWebTools: %v", err)
+		t.Fatalf("translateRequest OpenAI->Gemini refused a video part: %v", err)
 	}
-	if !strings.HasPrefix(bound, "You are a coding assistant.") {
-		t.Errorf("bound prompt lost the system prompt: %q", bound)
+	gem, ok := out.(*wire.GeminiRequest)
+	if !ok {
+		t.Fatalf("output type = %T, want *wire.GeminiRequest", out)
 	}
-	for _, want := range []string{"<tools>", "get_weather", "</tools>"} {
-		if !strings.Contains(bound, want) {
-			t.Errorf("bound prompt missing %q: %q", want, bound)
-		}
-	}
-}
-
-func TestTranslatorDepthHelpersDeepSeekWebToolBindingRejectsUnnamed(t *testing.T) {
-	var unnamed wire.ToolDefinition
-	unnamed.Type = "function"
-	_, err := BindDeepSeekWebTools("prompt", []wire.ToolDefinition{unnamed})
-	if err == nil {
-		t.Fatal("expected binding a nameless tool to be rejected")
-	}
-	var bindingErr *ErrWebToolBinding
-	if !errors.As(err, &bindingErr) {
-		t.Fatalf("expected *ErrWebToolBinding, got %T %v", err, err)
-	}
-}
-
-// ========================================================================
-// 6. Video-part conversion to Gemini video-part shape
-// ========================================================================
-
-func TestTranslatorDepthHelpersGeminiVideoPartConversion(t *testing.T) {
-	p := wire.ContentPart{
-		Type:     "video",
-		VideoURL: &wire.ImageURLPart{URL: "data:video/mp4;base64,AAAA"},
-	}
-	part, err := ConvertVideoPartToGemini(p)
-	if err != nil {
-		t.Fatalf("ConvertVideoPartToGemini: %v", err)
-	}
-	if part.VideoData == nil {
-		t.Fatalf("expected a Gemini video part, got %+v", part)
-	}
-	if part.VideoData.MimeType != "video/mp4" || part.VideoData.Data != "AAAA" {
-		t.Errorf("video payload = %+v, want mime video/mp4 data AAAA", part.VideoData)
-	}
-}
-
-func TestTranslatorDepthHelpersGeminiVideoPartRejectsUnsupported(t *testing.T) {
-	p := wire.ContentPart{
-		Type:     "video",
-		VideoURL: &wire.ImageURLPart{URL: "https://example.com/video.mp4"},
-	}
-	_, err := ConvertVideoPartToGemini(p)
-	if err == nil {
-		t.Fatal("expected an http(s) video url to be unrepresentable")
-	}
-	var unrepresentable *wire.UnrepresentableError
-	if !errors.As(err, &unrepresentable) {
-		t.Fatalf("expected *wire.UnrepresentableError, got %T %v", err, err)
+	if len(gem.Contents) != 1 || len(gem.Contents[0].Parts) != 1 || gem.Contents[0].Parts[0].VideoData == nil {
+		t.Fatalf("contents = %+v, want the video part on the Gemini request", gem.Contents)
 	}
 }

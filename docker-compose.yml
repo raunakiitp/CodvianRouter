@@ -2,12 +2,6 @@
 #
 #   docker compose up -d --build
 #
-# First run (creates config + first gateway key; the key is printed ONCE):
-#   docker compose run --rm codvian-router init
-# Then start serving and check health:
-#   docker compose up -d
-#   curl http://127.0.0.1:20128/healthz
-#
 # NETWORKING — how the port mapping works:
 # the router binds 127.0.0.1 by default, which Docker's published-port
 # forwarding cannot reach (it delivers traffic to the container's eth0
@@ -21,12 +15,33 @@
 # shares the host's loopback. Do not weaken the bind any other way.
 # (The healthcheck runs inside the container against 127.0.0.1 and is
 # unaffected by either choice.)
+#
+# GATEWAY KEY — the init service runs `init --key-file ...` on the
+# config volume, writing the raw key once to
+# /home/nonroot/.config/codvian-router/gateway-key (0600). The main
+# service reuses that key on restart. Retrieve it with:
+#   docker compose exec codvian-router cat /home/nonroot/.config/codvian-router/gateway-key
 
 services:
+  init:
+    build: .
+    image: codvian-router:local
+    container_name: codvian-router-init
+    command: ["init", "--key-file", "/home/nonroot/.config/codvian-router/gateway-key"]
+    volumes:
+      # Ledger + vault master secret. Losing this loses the vault and history.
+      - codvian-router-data:/home/nonroot/.local/share/codvian-router
+      # Config file (providers, gateway keys, listen address).
+      - codvian-router-config:/home/nonroot/.config/codvian-router
+    restart: "no"
+
   codvian-router:
     build: .
     image: codvian-router:local
     container_name: codvian-router
+    depends_on:
+      init:
+        condition: service_completed_successfully
     command: ["serve", "--listen", "0.0.0.0:20128"]
     ports:
       - "127.0.0.1:20128:20128"
