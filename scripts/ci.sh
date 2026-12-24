@@ -77,7 +77,29 @@ gate_naming() {
 run_step "scripts/check-naming.py (whole-tree naming gate)" gate_naming
 
 # G6: fail a PR whose commits are not authored by an accepted identity.
-run_step "scripts/check-commit-authors.sh (commit authorship gate)" bash scripts/check-commit-authors.sh
+# On pull_request events the checkout is GitHub's synthetic merge commit,
+# authored by the PR author: for a Dependabot PR whose head was
+# re-authored by the maintainer, that synthetic commit is bot-authored, so
+# git mode (origin/main..HEAD over the depth-1 checkout) fails it while
+# never examining the real head commit (PR #476, ci job 158829370183).
+# On PR events, check the PR's real commits via the API (--pr mode, needs
+# GH_TOKEN + PR_NUMBER from the workflow); push/local keeps git mode. A
+# pull_request event without a PR number is a wiring error and fails
+# closed instead of silently judging the synthetic merge commit.
+commit_authors_gate() {
+  if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+    if [ -z "${PR_NUMBER:-}" ]; then
+      echo "FAIL: pull_request event but PR_NUMBER is empty; cannot check the PR's real commits"
+      return 1
+    fi
+    bash scripts/check-commit-authors.sh --pr "$PR_NUMBER"
+  else
+    bash scripts/check-commit-authors.sh
+  fi
+}
+run_step "scripts/check-commit-authors.sh (commit authorship gate)" commit_authors_gate
+run_step "scripts/check-commit-authors.test.sh (authorship gate fixture test)" \
+  bash scripts/check-commit-authors.test.sh
 
 # G44: unit-test the pr-evidence gate's fixture + decision logic on every
 # push; the PR-level enforcement job (pr-evidence) in

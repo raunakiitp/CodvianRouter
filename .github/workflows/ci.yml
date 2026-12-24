@@ -53,6 +53,11 @@ permissions:
 jobs:
   ci:
     needs: [mutation-ratchet, baseline-gate, mutation-anchor]
+    permissions:
+      contents: read
+      # The authorship gate in scripts/ci.sh lists the PR's real commits
+      # via the API on pull_request events (--pr mode).
+      pull-requests: read
     runs-on: ubuntu-24.04
     steps:
       - name: Check out
@@ -70,6 +75,12 @@ jobs:
           # ubuntu-24.04 runners disable unprivileged user namespaces, so
           # the driver opts into --no-sandbox for CI only (see browser.go).
           CODVIAN_WEBEXEC_NO_SANDBOX: "1"
+          # Authorship gate: on pull_request events scripts/ci.sh checks
+          # the PR's real commits via the API (--pr mode) instead of the
+          # synthetic merge commit this job checks out; PR_NUMBER is
+          # empty on push events, where the gate stays in git mode.
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: bash scripts/ci.sh
   # P2-TEST-03: the Windows-only paths (tray supervisor, TCP fast-open, host
   # RAM detection, binary lifecycle) are compiled and tested here. Windows
