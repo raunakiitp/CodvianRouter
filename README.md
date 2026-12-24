@@ -956,7 +956,7 @@ an earlier row, and never back-filled with a guess.
 
 | Release | Providers | Models | Strategies | Routes |
 |---|---|---|---|---|
-| main (2026-12-12) | 648 | 3688 | 41 | 441 |
+| main (2026-12-12) | 648 | 3704 | 41 | 441 |
 
 - **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
 - **Models** — distinct model ids in the catalog's model data (the same
@@ -977,7 +977,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **79 packages with tests** (of **79** packages), **6,698 test functions** (6698 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **79 packages with tests** (of **79** packages), **6,702 test functions** (6702 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - `cmd/codvian-router`'s `TestMain` opts its CLI tests into local loopback endpoints
   (`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`) because the SSRF guard rejects
