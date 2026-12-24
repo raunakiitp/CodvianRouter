@@ -23,7 +23,11 @@
 #   scripts/check-commit-authors.sh [ <rev-range> ]
 #     default range: origin/main..HEAD  (fetches origin/main if missing)
 #   scripts/check-commit-authors.sh --pr <number>
-#     CI mode: lists the PR's commits via the gh API (includes merge commits)
+#     CI mode: lists the PR's real commits via the gh API (needs GH_TOKEN).
+#     scripts/ci.sh invokes this on pull_request events, where the checkout
+#     is GitHub's synthetic merge commit (authored by the PR author, e.g.
+#     dependabot[bot] even when the head was re-authored by the maintainer)
+#     and git mode would judge that synthetic commit instead of the head.
 #
 # Exit: 0 = every commit authored by an accepted identity (or empty range)
 #       1 = at least one commit by an unaccepted identity
@@ -62,6 +66,17 @@ fail=0
 if [ "${1:-}" = "--pr" ]; then
   pr="${2:-}"
   [ -n "$pr" ] || { echo "FAIL: --pr requires a PR number"; exit 2; }
+  # Fail closed: if the API call fails or returns no commits, authorship is
+  # unverified and the gate must not pass vacuously. --paginate so PRs with
+  # more than one page of commits are checked in full, not just page one.
+  if ! commits="$(gh api --paginate -X GET "/repos/$OWNER/$REPO/pulls/$pr/commits" --jq '.[] | "\(.sha)|\(.author.login // "none")|\(.commit.author.name // "none")|\(.commit.author.email // "none")"')"; then
+    echo "FAIL: could not list PR #$pr commits via the gh API; authorship unverified"
+    exit 1
+  fi
+  if [ -z "$commits" ]; then
+    echo "FAIL: PR #$pr returned no commits via the gh API; authorship unverified"
+    exit 1
+  fi
   while IFS='|' read -r sha login name email; do
     [ -n "$sha" ] || continue
     ok=0
@@ -74,7 +89,7 @@ if [ "${1:-}" = "--pr" ]; then
       echo "FAIL: $sha not authored by an accepted identity (login=${login:-<none>} name=$name email=$email)"
       fail=1
     fi
-  done < <(gh api -X GET "/repos/$OWNER/$REPO/pulls/$pr/commits" --jq '.[] | "\(.sha)|\(.author.login // "none")|\(.commit.author.name // "none")|\(.commit.author.email // "none")"')
+  done <<< "$commits"
 else
   range="${1:-origin/main..HEAD}"
   base="${range%%\.\.*}"
@@ -82,7 +97,7 @@ else
     echo "fetching origin/main..."
     if ! git fetch -q origin main; then
       echo "WARN: origin/main unavailable; cannot determine PR range in git mode"
-      echo "      (the commit-authors CI job enforces authorship via the gh API on PRs)"
+      echo "      (on pull_request events scripts/ci.sh enforces authorship via --pr mode instead)"
       exit 0
     fi
   fi
