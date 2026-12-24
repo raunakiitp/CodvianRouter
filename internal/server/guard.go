@@ -96,6 +96,7 @@ type GuardRoute struct {
 var guardRouteTable = []GuardRoute{
 	{Method: "GET", Path: "/healthz", Tier: TierManagement, Description: "Liveness probe — no data, no auth.", AuthExempt: true},
 	{Method: "GET", Path: "/readyz", Tier: TierManagement, Description: "Readiness probe — dependency checks, no data, no auth (AUD-CFG-004).", AuthExempt: true},
+	{Method: "GET", Path: "/v1/health/models", Tier: TierManagement, Description: "Per-model empty-turn health: counts, streaks, unhealthy flag. Management tier; gateway key required.", Scopes: []string{"models"}},
 	{Method: "GET", Path: "/dashboard", Tier: TierManagement, Description: "Static dashboard UI — no live data of its own.", AuthExempt: true},
 	// B3-04 dashboard operator login: the login surface itself.
 	// These four routes are classified TierManagement with the
@@ -179,6 +180,11 @@ var guardRouteTable = []GuardRoute{
 	{Method: "GET", Path: "/dashboard/onboarding", Tier: TierManagement, Description: "First-run checklist computed from the actual setup state: config loaded, gateway keys, operator password, providers connected, first recorded request, spend budget — real states only, never assumed.", AuthExempt: true},
 	{Method: "GET", Path: "/dashboard/tokens", Tier: TierManagement, Description: "Gateway keys from the config (id, name, scopes, budget, created, expiry, disabled) — masked values only, never a raw key or hash.", AuthExempt: true},
 	{Method: "GET", Path: "/dashboard/tools", Tier: TierManagement, Description: "MCP tool catalog: every tool this server offers with its required scopes — the same list GET /dashboard/mcp serves. Tool names and scopes only, no keys, no message content.", AuthExempt: true},
+	// Lane D9: four real dashboard views on live data.
+	{Method: "GET", Path: "/dashboard/radar", Tier: TierManagement, Description: "Traffic radar: hourly buckets of request counts, OK/error split and completion tokens computed from the recorded ledger usage — counts only, no message content. Empty ledger answers empty buckets.", AuthExempt: true},
+	{Method: "GET", Path: "/dashboard/traffic-inspector", Tier: TierManagement, Description: "Per-request inspection from the live access-log capture ring (method, path, model, status, latency, request id — no message content, no keys). No ring attached answers available:false.", AuthExempt: true},
+	{Method: "GET", Path: "/dashboard/agent-skills", Tier: TierManagement, Description: "A2A agent skill catalog: the thirteen static skills (twelve baseline plus conductor) and bound conductor-cli skills derived from the live SkillSource — ids, names, descriptions, input/output modes only, no keys, no message content.", AuthExempt: true},
+	{Method: "GET", Path: "/dashboard/media-providers", Tier: TierManagement, Description: "Catalog providers in media categories (audio, search) joined with live registry connection state — provider names and categories only, no keys, no base URLs.", AuthExempt: true},
 	{Method: "GET", Path: "/dashboard/auto-route", Tier: TierManagement, Description: "Live auto-router classification for a typed prompt — no provider is called.", AuthExempt: true},
 	{Method: "GET", Path: "/dashboard/auto-route/last", Tier: TierManagement, Description: "Last real auto/* routing decision, or an honest empty state.", AuthExempt: true},
 	{Method: "GET", Path: "/dashboard/feedback", Tier: TierManagement, Description: "Feedback-learned routing weights: per-tier signal tallies + nudges + recent signals — counts only, no prompts, no answers, no message content.", AuthExempt: true},
@@ -437,6 +443,7 @@ var guardRouteTable = []GuardRoute{
 	{Method: "POST", Path: "/v1/search", Tier: TierManagement, Description: "Search — Perplexity Search API passthrough, verbatim, replay-exempt: exactly one upstream attempt, never replayed onto another target. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/web/fetch", Tier: TierManagement, Description: "Fetches and extracts clean text from a web URL with SSRF protection. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/ocr", Tier: TierManagement, Description: "OCR — Mistral OCR API passthrough, verbatim, replay-exempt: exactly one upstream attempt. Gateway-key auth required.", Scopes: []string{"chat"}},
+	{Method: "GET", Path: "/v1/ocr/jobs/{id}", Tier: TierManagement, Description: "OCR async job poll — a terminal job carries its real result (or real error); an in-flight job reports accepted/running. Unknown ids answer 404. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/videos/generations", Tier: TierManagement, Description: "Video generations — Runway text-to-video passthrough, returns a task id; replay-exempt: exactly one upstream attempt. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "GET", Path: "/v1/videos/{id}", Tier: TierManagement, Description: "Video task status — Runway task poll by id; unknown ids answer 404. Gateway-key auth required.", Scopes: []string{"chat"}},
 	{Method: "POST", Path: "/v1/music/generations", Tier: TierManagement, Description: "Music generations — MiniMax music generation passthrough, synchronous; replay-exempt: exactly one upstream attempt. Gateway-key auth required.", Scopes: []string{"chat"}},

@@ -53,6 +53,22 @@ func TestCIShardPackageCoverage(t *testing.T) {
 		}
 	}
 
+	// Quarantine isolation: every shard must splice in
+	// scripts/quarantine-skip.sh so a listed test never runs in a shard
+	// (the flaky-quarantine job runs it separately, 10x in isolation).
+	commands := shardRunCommands(t, string(raw))
+	for i := 1; i <= 8; i++ {
+		name := "unit-shard-" + itoa(i)
+		cmd, ok := commands[name]
+		if !ok {
+			t.Errorf("workflow is missing a run line for %s", name)
+			continue
+		}
+		if !strings.Contains(cmd, "scripts/quarantine-skip.sh") {
+			t.Errorf("%s does not apply scripts/quarantine-skip.sh: a quarantined test would run in the shard", name)
+		}
+	}
+
 	// Full coverage: the shards must equal `go list ./...` exactly.
 	want := modulePackages(t, root)
 	got := make([]string, 0, len(owner))
@@ -66,6 +82,29 @@ func TestCIShardPackageCoverage(t *testing.T) {
 		extra := diff(got, want)
 		t.Errorf("shards do not match `go list ./...`:\n missing from shards: %v\n not real packages:  %v", missing, extra)
 	}
+}
+
+// shardRunCommands returns the `run:` command line for each unit-shard-N
+// job, so the coverage test can also pin the quarantine exclusion.
+func shardRunCommands(t *testing.T, text string) map[string]string {
+	t.Helper()
+	jobRe := regexp.MustCompile(`^  ([A-Za-z0-9_-]+):\s*$`)
+	runRe := regexp.MustCompile(`^\s*run:\s*(.*)$`)
+	commands := map[string]string{}
+	current := ""
+	for _, line := range strings.Split(text, "\n") {
+		if m := jobRe.FindStringSubmatch(line); m != nil {
+			current = m[1]
+			continue
+		}
+		if !strings.HasPrefix(current, "unit-shard-") {
+			continue
+		}
+		if m := runRe.FindStringSubmatch(line); m != nil {
+			commands[current] = strings.TrimSpace(m[1])
+		}
+	}
+	return commands
 }
 
 // parseShardPackages splits ci.yml into job blocks and, for every job whose
