@@ -1415,6 +1415,11 @@ func (c *GatewayClient) ApiV1FilesByIdContentGet(id string) (*APIResponse, error
 	return c.Do("GET", fillPath("/v1/files/{id}/content", p), nil)
 }
 
+// ApiV1HealthModelsGet calls GET /v1/health/models on the gateway.
+func (c *GatewayClient) ApiV1HealthModelsGet() (*APIResponse, error) {
+	return c.Do("GET", "/v1/health/models", nil)
+}
+
 // ApiV1MeQuotaByProviderGet calls GET /v1/me/quota/{provider} on the gateway.
 func (c *GatewayClient) ApiV1MeQuotaByProviderGet(provider string) (*APIResponse, error) {
 	p := map[string]string{}
@@ -1482,6 +1487,15 @@ func (c *GatewayClient) ApiV1ModelsByModelGet(model string) (*APIResponse, error
 		p["model..."] = model
 	}
 	return c.Do("GET", fillPath("/v1/models/{model...}", p), nil)
+}
+
+// ApiV1OcrJobsByIdGet calls GET /v1/ocr/jobs/{id} on the gateway.
+func (c *GatewayClient) ApiV1OcrJobsByIdGet(id string) (*APIResponse, error) {
+	p := map[string]string{}
+	if id != "" {
+		p["id"] = id
+	}
+	return c.Do("GET", fillPath("/v1/ocr/jobs/{id}", p), nil)
 }
 
 // ApiV1ProvidersByProviderModelsGet calls GET /v1/providers/{provider}/models on the gateway.
@@ -2955,6 +2969,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /v1/files":                                              "ApiV1FilesGet",
 	"GET /v1/files/{id}":                                         "ApiV1FilesByIdGet",
 	"GET /v1/files/{id}/content":                                 "ApiV1FilesByIdContentGet",
+	"GET /v1/health/models":                                      "ApiV1HealthModelsGet",
 	"GET /v1/me/quota/{provider}":                                "ApiV1MeQuotaByProviderGet",
 	"GET /v1/me/sessions":                                        "ApiV1MeSessionsGet",
 	"GET /v1/me/sessions/{id}":                                   "ApiV1MeSessionsByIdGet",
@@ -2965,6 +2980,7 @@ var apiWrapperIndex = map[string]string{
 	"GET /v1/models/health":                                      "ApiV1ModelsHealthGet",
 	"GET /v1/models/query":                                       "ApiV1ModelsQueryGet",
 	"GET /v1/models/{model...}":                                  "ApiV1ModelsByModelGet",
+	"GET /v1/ocr/jobs/{id}":                                      "ApiV1OcrJobsByIdGet",
 	"GET /v1/providers/{provider}/models":                        "ApiV1ProvidersByProviderModelsGet",
 	"GET /v1/providers/{provider}/status":                        "ApiV1ProvidersByProviderStatusGet",
 	"GET /v1/responses":                                          "ApiV1ResponsesGet",

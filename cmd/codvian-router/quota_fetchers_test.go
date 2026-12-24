@@ -12,9 +12,10 @@ package main
 //     the production builder really does build a fetcher for every
 //     provider this lane added, with that provider's id, and builds
 //     NONE for a provider with no documented endpoint.
-//   - the SOURCE guard (TestOpenStackCallsBuildQuotaFetchers): the
-//     running binary's wiring still calls that builder, so the
-//     fetchers reach the quota service.
+//   - the CALL-SITE guard (TestOpenStackCallsBuildQuotaFetchers): an
+//     AST walk of openStack (not a substring match, so a comment or a
+//     dead string cannot satisfy it) proving the builder's result is
+//     assigned and handed to quota.NewService.
 //
 // Bite proof (toggle evidence): with the quota.NewFetcher call inside
 // buildQuotaFetchers removed, the functional guard FAILS (no fetcher
@@ -22,8 +23,9 @@ package main
 // openStack removed, the source guard FAILS.
 
 import (
-	"os"
-	"strings"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"testing"
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
@@ -46,11 +48,10 @@ var quotaCallSiteProviders = []struct {
 	{"atlascloud", "https://api.atlascloud.ai/v1"},
 	{"aihubmix", "https://aihubmix.com/v1"},
 	{"novita-ai", "https://api.novita.ai/openai"},
-	{"cursor-api", "https://api.cursor.com"},
 }
 
 func TestBuildQuotaFetchersWiresEveryDocumentedProvider(t *testing.T) {
-	providers := make([]*provider.Provider, 0, len(quotaCallSiteProviders)+2)
+	providers := make([]*provider.Provider, 0, len(quotaCallSiteProviders)+1)
 	for _, tc := range quotaCallSiteProviders {
 		providers = append(providers, &provider.Provider{
 			ID:      tc.id,
@@ -64,15 +65,6 @@ func TestBuildQuotaFetchersWiresEveryDocumentedProvider(t *testing.T) {
 		ID:      "some-provider-without-a-documented-endpoint",
 		BaseURL: "https://example.test/v1",
 		Enabled: true,
-	})
-	// A catalog-added provider: registry ID is generated (prov_xxx),
-	// CatalogID carries the catalog entry ID. The fetcher must be
-	// built by looking up the spec via CatalogID.
-	providers = append(providers, &provider.Provider{
-		ID:        "prov_catalogadded",
-		CatalogID: "xkiro",
-		BaseURL:   "https://api.xkiro.com/v1",
-		Enabled:   true,
 	})
 
 	fetchers := buildQuotaFetchers(providers, func(*provider.Provider) string { return "sk-test" })
@@ -88,41 +80,122 @@ func TestBuildQuotaFetchersWiresEveryDocumentedProvider(t *testing.T) {
 			}
 		})
 	}
-	// The catalog-added provider: map key is its registry ID,
-	// fetcher's Provider() is the catalog ID.
-	if f, ok := fetchers["prov_catalogadded"]; !ok {
-		t.Fatal("buildQuotaFetchers built no fetcher for catalog-added provider with CatalogID=xkiro")
-	} else if f.Provider() != "xkiro" {
-		t.Errorf("catalog-added fetcher Provider() = %q, want %q", f.Provider(), "xkiro")
-	}
 	if _, ok := fetchers["some-provider-without-a-documented-endpoint"]; ok {
 		t.Error("buildQuotaFetchers built a fetcher for a provider with no documented usage endpoint")
 	}
 }
 
 func TestOpenStackCallsBuildQuotaFetchers(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "main.go", nil, 0)
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("parse main.go: %v", err)
 	}
-	if !strings.Contains(string(src), "quotaFetchers := buildQuotaFetchers(") {
+	var openStack *ast.FuncDecl
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "openStack" && fn.Recv == nil {
+			openStack = fn
+		}
+	}
+	if openStack == nil {
+		t.Fatal("openStack not found in main.go")
+	}
+	builtVar := ""
+	handedToService := false
+	ast.Inspect(openStack.Body, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, rhs := range assign.Rhs {
+			call, ok := rhs.(*ast.CallExpr)
+			if !ok || i >= len(assign.Lhs) {
+				continue
+			}
+			lhs, ok := assign.Lhs[i].(*ast.Ident)
+			if !ok {
+				continue
+			}
+			switch fun := call.Fun.(type) {
+			case *ast.Ident:
+				if fun.Name == "buildQuotaFetchers" {
+					builtVar = lhs.Name
+				}
+			case *ast.SelectorExpr:
+				if pkg, ok := fun.X.(*ast.Ident); ok && pkg.Name == "quota" && fun.Sel.Name == "NewService" && builtVar != "" {
+					for _, arg := range call.Args {
+						if id, ok := arg.(*ast.Ident); ok && id.Name == builtVar {
+							handedToService = true
+						}
+					}
+				}
+			}
+		}
+		return true
+	})
+	if builtVar == "" {
 		t.Fatal("openStack no longer calls buildQuotaFetchers: the live quota fetchers would never reach the quota service")
+	}
+	if !handedToService {
+		t.Fatalf("openStack builds %s via buildQuotaFetchers but never hands it to quota.NewService", builtVar)
 	}
 }
 
-// TestBuildQuotaFetchersKeyLessProviders: a provider whose usage
-// endpoint needs no credential is built with a nil key, and a disabled
-// provider gets no fetcher at all.
+// TestBuildQuotaFetchersKeyLessProviders: a nil keyFor still builds
+// fetchers (the credential check fails closed at Fetch time, see
+// internal/quota), and a disabled provider with a documented
+// endpoint (CatalogID xkiro) gets no fetcher at all.
 func TestBuildQuotaFetchersKeyLessProviders(t *testing.T) {
 	providers := []*provider.Provider{
 		{ID: "xkiro", BaseURL: "https://api.xkiro.com/v1", Enabled: true},
-		{ID: "disabled-provider", BaseURL: "https://api.example.test/v1", Enabled: false},
+		{ID: "disabled-xkiro", CatalogID: "xkiro", BaseURL: "https://api.xkiro.com/v1", Enabled: false},
 	}
 	fetchers := buildQuotaFetchers(providers, nil)
 	if _, ok := fetchers["xkiro"]; !ok {
 		t.Fatalf("buildQuotaFetchers with nil keyFor built no fetcher for xkiro")
 	}
-	if _, ok := fetchers["disabled-provider"]; ok {
+	if _, ok := fetchers["disabled-xkiro"]; ok {
 		t.Errorf("buildQuotaFetchers built a fetcher for a disabled provider")
+	}
+}
+
+// TestBuildQuotaFetchersKeysSpecByCatalogID is the call-site guard
+// for the CatalogID keying: a provider registered under an
+// operator-chosen instance id gets the fetcher of its catalog
+// entry, keyed and reported under the instance id; a provider
+// whose catalog entry has no documented endpoint (cursor-api: its
+// Origin route needs a credential kind this router does not store)
+// gets none, whatever its instance id.
+//
+// Bite: keying the spec lookup by p.ID alone (the pre-fix wiring)
+// builds no fetcher for "my-kie" and fails this test.
+func TestBuildQuotaFetchersKeysSpecByCatalogID(t *testing.T) {
+	providers := []*provider.Provider{
+		{ID: "my-kie", CatalogID: "kie", BaseURL: "https://api.kie.ai/openai/v1", Enabled: true},
+		{ID: "kie", CatalogID: "kie", BaseURL: "https://api.kie.ai/openai/v1", Enabled: true},
+		{ID: "my-cursor", CatalogID: "cursor-api", BaseURL: "https://api.cursor.com", Enabled: true},
+		{ID: "cursor-api", CatalogID: "cursor-api", BaseURL: "https://api.cursor.com", Enabled: true},
+		{ID: "disabled-kie", CatalogID: "kie", BaseURL: "https://api.kie.ai/openai/v1", Enabled: false},
+	}
+	fetchers := buildQuotaFetchers(providers, func(*provider.Provider) string { return "sk-test" })
+
+	f, ok := fetchers["my-kie"]
+	if !ok {
+		t.Fatal("buildQuotaFetchers built no fetcher for instance my-kie (CatalogID kie): the spec lookup must use CatalogID")
+	}
+	if f.Provider() != "my-kie" {
+		t.Errorf("fetcher provider = %q, want the instance id %q", f.Provider(), "my-kie")
+	}
+	if _, ok := fetchers["kie"]; !ok {
+		t.Error("buildQuotaFetchers built no fetcher for the plain kie instance")
+	}
+	if _, ok := fetchers["my-cursor"]; ok {
+		t.Error("buildQuotaFetchers built a fetcher for cursor-api: the Origin route needs a credential kind this router does not store")
+	}
+	if _, ok := fetchers["cursor-api"]; ok {
+		t.Error("buildQuotaFetchers built a fetcher for cursor-api under its catalog id")
+	}
+	if _, ok := fetchers["disabled-kie"]; ok {
+		t.Error("buildQuotaFetchers built a fetcher for a disabled provider")
 	}
 }

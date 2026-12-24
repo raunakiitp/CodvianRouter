@@ -28,7 +28,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PACKAGES=(./internal/router ./internal/strategy ./internal/compress/evalharness)
+# The measured scope comes from config/quality/mutation-scope.json (the
+# baseline population plus every package a widening added) and the
+# planner (scripts/mutation-plan.sh) owns the list; this script measures
+# the scope the way the CI matrix measures it.
+SCOPE_FILE="${MUTATION_SCOPE_FILE:-config/quality/mutation-scope.json}"
 BASELINE=docs/mutation-baseline.json
 REPORT="${MUTATION_REPORT:-docs/mutation-report.json}"
 GREMLINS="${GREMLINS_BIN:-gremlins}"
@@ -53,7 +57,20 @@ else
     WORK="$(mktemp -d)"
     trap 'rm -rf "$WORK"' EXIT
     PLAN="$WORK/plan.json"
-    bash scripts/mutation-plan.sh "${MUTATION_BUCKET_FILES:-12}" "$PLAN" > /dev/null
+    # The planner's contract is [plan-out.json] [gh]: the plan file is
+    # its FIRST argument and "gh" (the GitHub Actions step-output form)
+    # its second. This call used the bucket size first and the plan
+    # path second, so the plan was written to a file named "12" and
+    # $WORK/plan.json never existed - the python below that reads the
+    # plan died, and the whole local (and nightly) measurement run went
+    # red before a single mutant was measured. The local path wants the
+    # PLAN FILE, not the workflow matrix form, so it passes no second
+    # argument at all; every other knob (MUTATION_BUCKET_MUTANTS,
+    # MUTATION_BUCKET_COST_SECONDS, MUTATION_BUCKET_FILES,
+    # MUTATION_BUDGET_SECONDS, MUTATION_WORKERS, MUTATION_DENSITY_FILE,
+    # MUTATION_COST_FILE, MUTATION_SCOPE_FILE) comes from the
+    # environment, exactly as the planner reads it.
+    bash scripts/mutation-plan.sh "$PLAN" > /dev/null
     JOBS="$(python3 -c 'import json,sys; [print(j["name"]+"\t"+j["package"]+"\t"+j.get("exclude","")) for j in json.load(open(sys.argv[1]))["include"]]' "$PLAN")"
     while IFS=$'\t' read -r jname jpkg jexclude; do
         [ -n "$jname" ] || continue
@@ -80,10 +97,33 @@ find_python() {
 }
 PYBIN=$(find_python)
 parse_counts() {
-    "$PYBIN" - "$REPORT" <<'PY'
+    "$PYBIN" - "$REPORT" "$SCOPE_FILE" <<'PY'
 import json, sys
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     doc = json.load(f)
+# The recorded baseline was measured over the BASELINE POPULATION. A
+# widening adds packages to the measured scope, and the grand total of
+# the widened scope is a DIFFERENT population - comparing it with the
+# baseline would measure nothing. So when the report carries the
+# per-package census, the baseline comparison uses the baseline
+# population's own counts; every widened package is ratcheted
+# separately by scripts/mutation-scope-ratchet.sh.
+census = doc.get("packages") if isinstance(doc, dict) else None
+if census:
+    base = []
+    try:
+        scope = json.load(open(sys.argv[2], encoding="utf-8"))
+        base = [p.strip("./") for p in scope.get("baseline", {}).get("packages", [])]
+    except Exception:
+        base = []
+    picked = {p: census[p] for p in base if p in census}
+    if picked:
+        out = {"killed": 0, "lived": 0, "timed_out": 0, "not_viable": 0, "not_covered": 0}
+        for row in picked.values():
+            for key in out:
+                out[key] += int(row.get(key) or 0)
+        print(json.dumps(out))
+        raise SystemExit(0)
 counts = {}
 def walk(node):
     # The report shape is a list (or dict) of mutant results; count by
@@ -100,8 +140,8 @@ def walk(node):
             walk(v)
 walk(doc)
 killed = counts.get("KILLED", 0)
-survived = counts.get("LIVED", 0)
-print(json.dumps({"killed": killed, "survived": survived,
+lived = counts.get("LIVED", 0)
+print(json.dumps({"killed": killed, "lived": lived,
                   "timed_out": counts.get("TIMED OUT", counts.get("TIMEDOUT", 0)),
                   "not_viable": counts.get("NOT VIABLE", counts.get("NOTVIABLE", 0)),
                   "not_covered": counts.get("NOT COVERED", counts.get("NOTCOVERED", 0))}))
@@ -112,7 +152,7 @@ if [ ! -f "$BASELINE" ]; then
     echo "mutation: no baseline at $BASELINE — recording the FIRST MEASURED run"
     COUNTS=$(parse_counts)
     KILLED=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['killed'])" "$COUNTS")
-    SURVIVED=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['survived'])" "$COUNTS")
+    SURVIVED=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['lived'])" "$COUNTS")
     TOTAL=$((KILLED + SURVIVED))
     if [ "$TOTAL" -eq 0 ]; then
         echo "mutation: gremlins measured 0 killed and 0 survived — refusing to record an empty baseline" >&2
@@ -125,7 +165,7 @@ rate = 100.0 * killed / (killed + survived)
 doc = {
     "schema": 1,
     "tool": "gremlins",
-    "command": "scripts/mutation.sh — the bucketed matrix definition (mutation-plan.sh + mutation-package.sh + mutation-combine.sh): gremlins unleash --test-selection=true --timeout-max 60s --workers 2 per bucket, union of the full scope ./internal/router ./internal/strategy ./internal/compress/evalharness",
+    "command": "scripts/mutation.sh — the bucketed matrix definition (mutation-plan.sh + mutation-package.sh + mutation-combine.sh): gremlins unleash --test-selection=true --timeout-max 60s --workers 2 per bucket, union of the measured scope",
     "packages": ["./internal/router", "./internal/strategy", "./internal/compress/evalharness"],
     "killed": killed,
     "survived": survived,
@@ -147,7 +187,7 @@ import json, sys
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     baseline = json.load(f)
 counts = json.loads(sys.argv[2])
-killed, survived = counts["killed"], counts["survived"]
+killed, survived = counts["killed"], counts["lived"]
 total = killed + survived
 if total == 0:
     print("mutation: run measured 0 killed and 0 survived — cannot compare, failing honestly", file=sys.stderr)
@@ -160,3 +200,7 @@ if rate < base_rate:
     raise SystemExit(1)
 print("mutation: PASS — killed rate is at or above the recorded baseline")
 PY
+# Every package a widening added is ratcheted against its OWN measured
+# floor: the baseline comparison above covers the baseline population
+# only, and a widened package must not pass unchecked.
+MUTATION_SCOPE_FILE="$SCOPE_FILE" bash "$(dirname "$0")/mutation-scope-ratchet.sh" "$REPORT"

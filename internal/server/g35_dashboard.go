@@ -1007,7 +1007,7 @@ func (s *Server) handleRadar(w http.ResponseWriter, r *http.Request) {
 	events, err := s.ledger.RecentEvents(r.Context(), 5000, ledger.LogFilter(""))
 	if err != nil {
 		s.logger.Printf("dashboard radar: ledger recent events failed: %s", guardrails.RedactLogLine(err.Error()))
-		writeJSON(w, http.StatusOK, resp)
+		writeError(w, http.StatusInternalServerError, "ledger unavailable")
 		return
 	}
 	resp.HasEvents = len(events) > 0
@@ -1092,6 +1092,9 @@ func (s *Server) handleTrafficInspector(w http.ResponseWriter, r *http.Request) 
 	for _, e := range entries {
 		row := g35TrafficRow{TS: e.At}
 		fields := parseAccessLine(e.Line)
+		if fields["method"] == "" || fields["path"] == "" {
+			continue
+		}
 		row.Method = fields["method"]
 		row.Path = fields["path"]
 		row.Model = fields["model"]
@@ -1127,22 +1130,21 @@ func parseAccessLine(line string) map[string]string {
 // ---------------------------------------------------------------------------
 // Agent skills (GET /dashboard/agent-skills).
 //
-// The A2A agent skill catalog derived from the live SkillSource. The base
-// skills are the static registry (smart-routing, quota-management,
-// provider-discovery, cost-analysis, health-report, list-capabilities,
-// budget-forecasting, cost-estimation, route-preview, compression-analytics,
-// eval-management, org-reporting, conductor). One additional
-// conductor-cli-<profile> skill per configured fleet profile is added
-// dynamically via SkillDescriptorsFor. No skill is ever invented.
+// The A2A agent skill catalog: the thirteen static skills (the
+// twelve baseline skills plus the conductor) plus one bound
+// conductor-cli skill per configured fleet profile, all derived from
+// the live SkillSource. No skill is ever invented — a source with no
+// fleet profiles answers exactly the thirteen static skills.
 // ---------------------------------------------------------------------------
 
 // g35AgentSkill is one agent skill's public record.
 type g35AgentSkill struct {
+	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
-	InputModes  []string `json:"input_modes,omitempty"`
-	OutputModes []string `json:"output_modes,omitempty"`
+	InputModes  []string `json:"input_modes"`
+	OutputModes []string `json:"output_modes"`
 }
 
 // g35AgentSkillsResponse is the GET /dashboard/agent-skills payload.
@@ -1153,7 +1155,7 @@ type g35AgentSkillsResponse struct {
 }
 
 // Agent card default modes — single source of truth for both the
-// agent card and the dashboard.
+// agent card (a2a_card.go) and this dashboard feed.
 var (
 	agentCardDefaultInputModes  = []string{"text"}
 	agentCardDefaultOutputModes = []string{"text"}
@@ -1168,11 +1170,11 @@ func (s *Server) handleAgentSkills(w http.ResponseWriter, r *http.Request) {
 	resp := g35AgentSkillsResponse{
 		Skills: []g35AgentSkill{},
 	}
-	// Use the live SkillSource so bound conductor-cli skills (one per
-	// configured fleet profile) appear when the source exposes them.
-	descs := a2a.SkillDescriptorsFor(s.a2aSkillSource(r.Context()))
-	for _, d := range descs {
+	src := s.a2aSkillSource(r.Context())
+	resp.SourceLive = src != nil
+	for _, d := range a2a.SkillDescriptorsFor(src) {
 		resp.Skills = append(resp.Skills, g35AgentSkill{
+			ID:          d.ID,
 			Name:        d.Name,
 			Description: d.Description,
 			Tags:        d.Tags,
@@ -1181,7 +1183,6 @@ func (s *Server) handleAgentSkills(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	resp.Total = len(resp.Skills)
-	resp.SourceLive = true
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1201,6 +1202,8 @@ type g35MediaProviderEntry struct {
 	Category     string `json:"category"`
 	Verification string `json:"verification"`
 	Connected    bool   `json:"connected"`
+	Present      bool   `json:"present"`
+	Enabled      bool   `json:"enabled"`
 }
 
 // g35MediaProvidersResponse is the GET /dashboard/media-providers payload.
@@ -1226,20 +1229,24 @@ func (s *Server) handleMediaProviders(w http.ResponseWriter, r *http.Request) {
 	resp := g35MediaProvidersResponse{
 		Providers: []g35MediaProviderEntry{},
 	}
-	liveByID := map[string]providerDashboardLive{}
+	live := map[string]providerDashboardLive{}
 	liveByCatalogID := map[string]providerDashboardLive{}
-	liveByName := map[string]providerDashboardLive{}
 	if s.dashboardProviders != nil {
 		for _, p := range s.dashboardProviders.DashboardProviders() {
-			liveByID[p.ID] = providerDashboardLive{connected: true, enabled: p.Enabled}
+			live[p.ID] = providerDashboardLive{connected: true, enabled: p.Enabled}
 			if p.Name != "" && p.Name != p.ID {
-				liveByName[p.Name] = providerDashboardLive{connected: true, enabled: p.Enabled}
+				live[p.Name] = providerDashboardLive{connected: true, enabled: p.Enabled}
 			}
+			// CatalogID is the real production link from a registry
+			// provider (generated prov_xxx id) to its catalog entry.
 			if p.CatalogID != "" {
 				liveByCatalogID[p.CatalogID] = providerDashboardLive{connected: true, enabled: p.Enabled}
 			}
 		}
 	}
+	// The embedded catalog is the wired source for this feed: it is
+	// always present, even when no registry provider is connected.
+	resp.CatalogWired = true
 	for _, cat := range mediaCategories {
 		for _, p := range catalog.ByCategory(cat) {
 			entry := g35MediaProviderEntry{
@@ -1248,17 +1255,19 @@ func (s *Server) handleMediaProviders(w http.ResponseWriter, r *http.Request) {
 				Category:     string(p.Category),
 				Verification: string(p.Verification),
 			}
-			// Join on CatalogID (the real production link from catalog to registry),
-			// fall back to Name, then ID (for custom providers).
-			connected := false
-			if _, ok := liveByCatalogID[p.ID]; ok {
-				connected = true
-			} else if _, ok := liveByName[p.Name]; ok {
-				connected = true
-			} else if _, ok := liveByID[p.ID]; ok {
-				connected = true
+			if lv, ok := liveByCatalogID[p.ID]; ok {
+				entry.Present = true
+				entry.Enabled = lv.enabled
+				entry.Connected = lv.connected && lv.enabled
+			} else if lv, ok := live[p.ID]; ok {
+				entry.Present = true
+				entry.Enabled = lv.enabled
+				entry.Connected = lv.connected && lv.enabled
+			} else if lv, ok := live[p.Name]; ok {
+				entry.Present = true
+				entry.Enabled = lv.enabled
+				entry.Connected = lv.connected && lv.enabled
 			}
-			entry.Connected = connected
 			resp.Providers = append(resp.Providers, entry)
 			resp.Total++
 		}

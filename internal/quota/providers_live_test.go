@@ -305,3 +305,29 @@ func TestSpecsAreJSONSerialisable(t *testing.T) {
 		}
 	}
 }
+
+// TestQuotaFetcherFailsClosedWithoutCredential: a spec that requires
+// a credential header must never be read anonymously — Fetch fails
+// closed before any request, so a public/default figure can never be
+// misattributed as the operator's quota. The server counts hits:
+// zero hits proves no anonymous request was made.
+func TestQuotaFetcherFailsClosedWithoutCredential(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	f := NewFetcherAt("xkiro", srv.URL, "", srv.Client())
+	if f == nil {
+		t.Fatal("NewFetcherAt(xkiro) = nil")
+	}
+	if _, err := f.Fetch(context.Background()); err == nil {
+		t.Fatal("Fetch with no credential = nil error, want fail-closed")
+	} else if !strings.Contains(err.Error(), "no credential configured") {
+		t.Errorf("Fetch error = %v, want no-credential fail-closed", err)
+	}
+	if hits != 0 {
+		t.Errorf("server hits = %d, want 0 (no anonymous request)", hits)
+	}
+}

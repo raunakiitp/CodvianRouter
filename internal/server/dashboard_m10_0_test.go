@@ -136,13 +136,13 @@ func TestDashboardM10_0NavSlots(t *testing.T) {
 	// Minus 1 duplicate batch button removed (P2-UI-02). Plus 1 P1.1
 	// Quota Intelligence entry, plus 1 A9.2 Organization / Team actions
 	// entry, plus the four A9.4 DASH-4 entries (operators, translators,
-	// prices, compression) = 37. Plus the fourteen G35 dashboard views
+	// prices, compression) = 37. Plus the ten G35 dashboard views
 	// (gamification, free-tiers, conductor, playground, relay,
-	// log-export, chaos, onboarding, tokens, tools, radar,
-	// traffic-inspector, agent-skills, media-providers) = 52.
-	// Plus the one G45 eval-compare entry = 53.
+	// log-export, chaos, onboarding, tokens, tools) = 48.
+	// Plus the four D9 views (radar, traffic-inspector, agent-skills,
+	// media-providers) = 52; plus the G45 eval-compare view = 53.
 	if got := strings.Count(body, "data-view="); got != 53 {
-		t.Errorf("nav data-view count = %d, want 53 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4 + 14 G35 views + 1 G45 eval-compare)", got)
+		t.Errorf("nav data-view count = %d, want 53 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4 + 10 G35 views + 4 D9 views + 1 G45 eval-compare)", got)
 	}
 	// No nav button may point at a missing section: every data-view
 	// value must have a matching id="view-<name>" section, so no dead

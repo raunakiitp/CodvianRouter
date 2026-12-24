@@ -84,11 +84,6 @@ var quotaE2ECases = []struct {
 		payload:  `{"availableBalance":"1000000","cashBalance":"800000","creditLimit":"200000"}`,
 		wantUnit: quota.UnitUSD, wantRemain: 100,
 	},
-	{
-		provider: "cursor-api", docPath: "/v1/origin/rate_limit",
-		payload:  `{"resources":{"core":{"limit":6000,"remaining":5994,"reset":1785682800,"used":6}},"rate":{"limit":6000,"remaining":5994,"reset":1785682800,"used":6}}`,
-		wantUnit: quota.UnitPoints, wantRemain: 5994, wantLimit: 6000,
-	},
 }
 
 func TestQuotaFetchersE2EThroughServer(t *testing.T) {

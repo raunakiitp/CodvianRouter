@@ -67,6 +67,11 @@ const (
 	// UnitPoints is a point-budget allowance (a provider's rate-limit
 	// point budget).
 	UnitPoints Unit = "points"
+	// UnitPages is a native media-unit allowance: the number of pages a
+	// media surface (OCR first) may process. Providers that publish a
+	// page counter report it here; unknown stays UnitNone, never
+	// invented.
+	UnitPages Unit = "pages"
 )
 
 // UnknownFraction is the fraction value for "the remaining quota is not

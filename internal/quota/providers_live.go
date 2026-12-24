@@ -120,7 +120,8 @@ func liveSpecs() map[string]Spec {
 			URL:      "https://api.moonshot.ai/v1/users/me/balance",
 			Header:   "Authorization", Prefix: "Bearer ",
 			TTL: BalanceTTL, StaleTTL: BalanceStaleTTL,
-			Parse: parseMoonshotBalance,
+			Parse:  parseMoonshotBalance,
+			DocURL: "https://platform.kimi.ai/docs/api/balance",
 		},
 		"novita": {
 			Provider: "novita",
@@ -135,7 +136,8 @@ func liveSpecs() map[string]Spec {
 			URL:      "https://api.deepinfra.com/payment/checklist",
 			Header:   "Authorization", Prefix: "Bearer ",
 			TTL: BalanceTTL, StaleTTL: BalanceStaleTTL,
-			Parse: parseDeepInfraBalance,
+			Parse:  parseDeepInfraBalance,
+			DocURL: "https://docs.deepinfra.com/api-reference/billing/get-checklist.md",
 		},
 		"stepfun": {
 			Provider: "stepfun",

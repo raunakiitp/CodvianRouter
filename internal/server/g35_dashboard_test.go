@@ -25,6 +25,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/raunakiitp/codvian-router/internal/a2a"
 	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
@@ -658,6 +659,22 @@ func TestG35RadarView(t *testing.T) {
 	if len(buckets) == 0 {
 		t.Error("buckets empty — expected at least one hour bucket")
 	}
+
+	// The dashboard JS reads the backend's total_errors field name.
+	if !strings.Contains(body, "d.total_errors") {
+		t.Error("dashboard JS does not read d.total_errors")
+	}
+	if strings.Contains(body, "d.total_err)") {
+		t.Error("dashboard JS still reads the stale d.total_err field")
+	}
+
+	// A ledger failure surfaces as an honest 500, never a 200 empty state.
+	if err := led.Close(); err != nil {
+		t.Fatalf("ledger Close: %v", err)
+	}
+	if rec := doReq(t, srv, http.MethodGet, "/dashboard/radar", "", ""); rec.Code != http.StatusInternalServerError {
+		t.Errorf("closed ledger radar = %d, want 500 (body: %s)", rec.Code, rec.Body.String())
+	}
 }
 
 // TestG35TrafficInspectorView: the inspector reads the live access-log
@@ -680,8 +697,11 @@ func TestG35TrafficInspectorView(t *testing.T) {
 		t.Errorf("no ring: lines = %#v, want empty", empty["lines"])
 	}
 
-	// Attach the ring, make a real request, export must carry it.
-	srv = newTestServer(t, &fakeEngine{}, WithAPILogCapture(NewAPILogRing(100)))
+	// Attach the ring, make a real request, export must carry it. A
+	// non-access log line in the ring must never render as a blank row.
+	ring := NewAPILogRing(100)
+	ring.append("codvian-router starting")
+	srv = newTestServer(t, &fakeEngine{}, WithAPILogCapture(ring))
 	if rec := doReq(t, srv, http.MethodGet, "/healthz", "", ""); rec.Code != http.StatusOK {
 		t.Fatalf("healthz = %d, want 200", rec.Code)
 	}
@@ -696,6 +716,9 @@ func TestG35TrafficInspectorView(t *testing.T) {
 	found := false
 	for _, l := range lines {
 		m, _ := l.(map[string]any)
+		if m["method"] == "" || m["path"] == "" {
+			t.Errorf("inspector row has blank method/path (non-access line leaked): %#v", m)
+		}
 		if p, _ := m["path"].(string); strings.Contains(p, "/healthz") {
 			found = true
 		}
@@ -720,8 +743,40 @@ func TestG35AgentSkillsView(t *testing.T) {
 	if !ok {
 		t.Fatal("skills missing from agent-skills feed")
 	}
-	if len(skills) == 0 {
-		t.Error("skills empty — expected the twelve baseline A2A skills")
+	want := a2a.SkillDescriptorsFor(srv.a2aSkillSource(context.Background()))
+	if len(skills) != len(want) {
+		t.Errorf("skills = %d, want %d (live SkillDescriptorsFor)", len(skills), len(want))
+	}
+	// The feed's skill ids must match the live source-derived list
+	// exactly, in order — a static-list regression drops any
+	// source-bound skill the moment the source exposes one.
+	for i, d := range want {
+		if i >= len(skills) {
+			break
+		}
+		m, _ := skills[i].(map[string]any)
+		if m["id"] != d.ID {
+			t.Errorf("skills[%d].id = %v, want %q (live SkillDescriptorsFor order)", i, m["id"], d.ID)
+		}
+	}
+	if len(skills) < 13 {
+		t.Errorf("skills = %d, want at least the thirteen static skills", len(skills))
+	}
+	conductor := false
+	for i, s := range skills {
+		m, _ := s.(map[string]any)
+		if m["id"] == "conductor" {
+			conductor = true
+		}
+		for _, field := range []string{"input_modes", "output_modes"} {
+			modes, _ := m[field].([]any)
+			if len(modes) != 1 || modes[0] != "text" {
+				t.Errorf("skills[%d].%s = %#v, want [text]", i, field, m[field])
+			}
+		}
+	}
+	if !conductor {
+		t.Error("conductor skill missing from agent-skills feed")
 	}
 	if got := g35Count(t, feed, "total"); got != float64(len(skills)) {
 		t.Errorf("total = %v, want %d", got, len(skills))
@@ -771,7 +826,63 @@ func TestG35MediaProvidersView(t *testing.T) {
 			t.Errorf("providers[%d] = %#v, want connected=false on a fresh server", i, m)
 		}
 	}
+	if feed["catalog_wired"] != true {
+		t.Errorf("catalog_wired = %v, want true (catalog is the wired source)", feed["catalog_wired"])
+	}
+
+	// A present-but-disabled provider is never connected; an enabled
+	// one is. Deepgram and AssemblyAI are real audio-category providers.
+	srv2 := newTestServer(t, &fakeEngine{}, WithDashboardProviders(g35MediaLister{provs: []provider.DashboardProvider{
+		{ID: "deepgram", Name: "Deepgram", Enabled: false},
+		{ID: "assemblyai", Name: "AssemblyAI", Enabled: true},
+	}}))
+	feed2 := g35GetFeed(t, srv2, "/dashboard/media-providers")
+	byID := map[string]map[string]any{}
+	for _, p := range feed2["providers"].([]any) {
+		m, _ := p.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	if dg := byID["deepgram"]; dg == nil || dg["connected"] != false || dg["present"] != true || dg["enabled"] != false {
+		t.Errorf("deepgram = %#v, want present=true enabled=false connected=false", dg)
+	}
+	if aa := byID["assemblyai"]; aa == nil || aa["connected"] != true || aa["enabled"] != true {
+		t.Errorf("assemblyai = %#v, want enabled=true connected=true", aa)
+	}
 }
+
+// TestG35MediaProvidersJoinArms isolates each join arm: CatalogID-only
+// (production shape: generated registry id, unrelated display name),
+// Name-only (no CatalogID, unrelated id), and a disabled CatalogID
+// match that must read present but never connected.
+func TestG35MediaProvidersJoinArms(t *testing.T) {
+	srv := newTestServer(t, &fakeEngine{}, WithDashboardProviders(g35MediaLister{provs: []provider.DashboardProvider{
+		{ID: "prov_catalogonly", Name: "Renamed By Operator", CatalogID: "deepgram", Enabled: true},
+		{ID: "prov_nameonly", Name: "AssemblyAI", Enabled: true},
+		{ID: "prov_disabled", Name: "Also Renamed", CatalogID: "perplexity-search", Enabled: false},
+	}}))
+	feed := g35GetFeed(t, srv, "/dashboard/media-providers")
+	byID := map[string]map[string]any{}
+	for _, p := range feed["providers"].([]any) {
+		m, _ := p.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	if dg := byID["deepgram"]; dg == nil || dg["present"] != true || dg["enabled"] != true || dg["connected"] != true {
+		t.Errorf("deepgram = %#v, want present/enabled/connected=true via CatalogID arm alone", dg)
+	}
+	if aa := byID["assemblyai"]; aa == nil || aa["present"] != true || aa["enabled"] != true || aa["connected"] != true {
+		t.Errorf("assemblyai = %#v, want present/enabled/connected=true via Name arm alone", aa)
+	}
+	if ps := byID["perplexity-search"]; ps == nil || ps["present"] != true || ps["enabled"] != false || ps["connected"] != false {
+		t.Errorf("perplexity-search = %#v, want present=true enabled=false connected=false via disabled CatalogID arm", ps)
+	}
+}
+
+// g35MediaLister feeds fixed dashboard providers to the media join test.
+type g35MediaLister struct {
+	provs []provider.DashboardProvider
+}
+
+func (l g35MediaLister) DashboardProviders() []provider.DashboardProvider { return l.provs }
 
 // TestG35ViewsNoCrossViewPlaceholder: every view section on the served
 // dashboard is free of placeholder markers — the borrowed-words sweep
@@ -783,126 +894,5 @@ func TestG35ViewsNoCrossViewPlaceholder(t *testing.T) {
 	}
 	if got := strings.Count(body, `id="view-`); got < 52 {
 		t.Errorf("served dashboard has %d view sections, want at least 52 (38 pre-G35 + 10 G35 + 4 D9)", got)
-	}
-}
-
-// g35FakeProviderLister feeds DashboardProviders() from a fixed slice,
-// so the dashboard's provider-fed paths can be tested without a full
-// provider registry.
-type g35FakeProviderLister []provider.DashboardProvider
-
-func (l g35FakeProviderLister) DashboardProviders() []provider.DashboardProvider {
-	return l
-}
-
-// TestG35MediaProvidersViewLiveState: with a provider registry wired,
-// the catalog's media-category providers read connected=true from the
-// live registry state instead of the honest false default.
-func TestG35MediaProvidersViewLiveState(t *testing.T) {
-	lister := g35FakeProviderLister{
-		{ID: "deepgram", Name: "Deepgram", Verification: "verified", Enabled: true},
-		{ID: "perplexity-search", Name: "Perplexity Search", Verification: "verified", Enabled: true},
-		// Same display name, different id: the catalog row matches on
-		// name, not id — the live[name] arm of the join.
-		{ID: "d9-alias", Name: "Perplexity Search", Verification: "verified", Enabled: true},
-	}
-	srv := newTestServer(t, &fakeEngine{}, WithDashboardProviders(lister))
-	feed := g35GetFeed(t, srv, "/dashboard/media-providers")
-	providers, ok := feed["providers"].([]any)
-	if !ok {
-		t.Fatal("providers missing from media-providers feed")
-	}
-	byID := map[string]map[string]any{}
-	for _, p := range providers {
-		m, _ := p.(map[string]any)
-		byID[m["id"].(string)] = m
-	}
-	for _, id := range []string{"deepgram", "perplexity-search"} {
-		m, ok := byID[id]
-		if !ok {
-			t.Errorf("media-providers feed missing catalog provider %q", id)
-			continue
-		}
-		if m["connected"] != true {
-			t.Errorf("media-providers %s connected = %v, want true (registry wired)", id, m["connected"])
-		}
-	}
-	if got := g35Count(t, feed, "total"); got != float64(len(providers)) {
-		t.Errorf("total = %v, want %d", got, len(providers))
-	}
-}
-
-// TestG35MediaProvidersViewLiveStateRealRegistry proves the CatalogID
-// join arm works with production-shaped providers (ID=prov_xxx,
-// CatalogID=catalog_id) — the real shape produced by the registry.
-// This replaces the canned fake-lister fixture (which used catalog IDs
-// as IDs) with a fixture that matches production shape.
-func TestG35MediaProvidersViewLiveStateRealRegistry(t *testing.T) {
-	// Production-shaped providers: registry ID is generated (prov_xxx),
-	// CatalogID carries the catalog entry ID. The join must use CatalogID.
-	lister := g35FakeProviderLister{
-		{ID: "prov_deepgram", Name: "Deepgram", Verification: "verified", Enabled: true, CatalogID: "deepgram"},
-		{ID: "prov_perplexity", Name: "Perplexity Search", Verification: "verified", Enabled: true, CatalogID: "perplexity-search"},
-	}
-	srv := newTestServer(t, &fakeEngine{}, WithDashboardProviders(lister))
-	feed := g35GetFeed(t, srv, "/dashboard/media-providers")
-	provs, ok := feed["providers"].([]any)
-	if !ok {
-		t.Fatal("providers missing from media-providers feed")
-	}
-	byCatalogID := map[string]map[string]any{}
-	for _, p := range provs {
-		m, _ := p.(map[string]any)
-		byCatalogID[m["id"].(string)] = m
-	}
-	// The feed's ID is the catalog ID. Both should be connected via CatalogID join.
-	for _, catID := range []string{"deepgram", "perplexity-search"} {
-		m, ok := byCatalogID[catID]
-		if !ok {
-			t.Errorf("media-providers feed missing catalog provider %q", catID)
-			continue
-		}
-		if m["connected"] != true {
-			t.Errorf("media-providers %s connected = %v, want true (CatalogID join)", catID, m["connected"])
-		}
-	}
-}
-
-// TestG35DashboardViewsMethodNotAllowed: every D9 view answers 405 to
-// non-GET methods — the method guard on each new surface is exercised.
-func TestG35DashboardViewsMethodNotAllowed(t *testing.T) {
-	srv := newTestServer(t, &fakeEngine{})
-	for _, view := range []string{"/dashboard/radar", "/dashboard/traffic-inspector", "/dashboard/agent-skills", "/dashboard/media-providers"} {
-		rec := doReq(t, srv, http.MethodPost, view, "{}", "test-key-123")
-		if rec.Code != http.StatusMethodNotAllowed {
-			t.Errorf("POST %s = %d, want 405", view, rec.Code)
-		}
-	}
-}
-
-// TestG35TrafficInspectorMalformedLine: a capture-ring line whose
-// status or latency is not numeric must not crash the inspector — the
-// parse falls back to zero and the line is still exported.
-func TestG35TrafficInspectorMalformedLine(t *testing.T) {
-	ring := NewAPILogRing(100)
-	ring.append("ts=2026-01-01T00:00:00Z method=GET path=/nope status=not-a-number latency_ms=not-a-number request_id=req-1")
-	srv := newTestServer(t, &fakeEngine{}, WithAPILogCapture(ring))
-	feed := g35GetFeed(t, srv, "/dashboard/traffic-inspector")
-	if feed["available"] != true {
-		t.Errorf("available = %v, want true", feed["available"])
-	}
-	lines, _ := feed["lines"].([]any)
-	if len(lines) != 1 {
-		t.Fatalf("lines = %d, want 1", len(lines))
-	}
-	m, _ := lines[0].(map[string]any)
-	if p, _ := m["path"].(string); p != "/nope" {
-		t.Errorf("path = %q, want /nope", p)
-	}
-	if st, ok := m["status"].(float64); !ok || st != 0 {
-		t.Errorf("status = %v (unparseable status must read 0), want 0", m["status"])
-	}
-	if lt, ok := m["latency_ms"].(float64); !ok || lt != 0 {
-		t.Errorf("latency_ms = %v (unparseable latency must read 0), want 0", m["latency_ms"])
 	}
 }

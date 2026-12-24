@@ -43,6 +43,7 @@ package strategytree
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -101,6 +102,9 @@ var validStrategies = map[string]bool{
 	"ship-fast": true, "cost-saver": true, "quality-first": true,
 	"offline-friendly": true, "reliability-first": true, "chaos-mode": true, "fusion": true,
 	"sla": true, "sla-aware": true,
+	"budget": true, "budget-aware": true,
+	"cascade": true, "zero-spend": true, "zerospend": true,
+	"auto": true, "jev": true, "nadir": true, "pipeline": true,
 }
 
 // IsValidStrategy reports whether s names a known strategy
@@ -137,7 +141,7 @@ func validateNode(n *Node, path string, depth int, seen map[*Node]string) error 
 		return fmt.Errorf("strategy tree node %s exceeds the maximum depth of %d (nesting this deep is a config error, not a deeper tree)", path, MaxDepth)
 	}
 	if n.Strategy != "" && !IsValidStrategy(n.Strategy) {
-		return fmt.Errorf("strategy tree node %s: strategy %q is not a known strategy (priority, balanced, cheapest, fastest, most-reliable, least-latency, latency-aware, weighted, custom-weights, code, sla-aware, round-robin, random, strict-random, fill-first, least-used, p2c, quota-weighted, quota-share, headroom, expiry-first, reset-aware, reset-window, lkgp, context-optimized, cache-optimized, context-relay, cost-optimized, ship-fast, cost-saver, quality-first, offline-friendly, reliability-first, chaos-mode, fusion)", path, n.Strategy)
+		return fmt.Errorf("strategy tree node %s: strategy %q is not a known strategy (priority, balanced, cheapest, fastest, most-reliable, least-latency, latency-aware, weighted, custom-weights, code, sla-aware, round-robin, random, strict-random, fill-first, least-used, p2c, quota-weighted, quota-share, headroom, expiry-first, reset-aware, reset-window, lkgp, context-optimized, cache-optimized, context-relay, cost-optimized, ship-fast, cost-saver, quality-first, offline-friendly, reliability-first, chaos-mode, fusion, cascade, zero-spend, budget-aware, auto, jev, nadir, pipeline)", path, n.Strategy)
 	}
 	if len(n.Children) > 0 {
 		if n.Provider != "" || n.Model != "" {
@@ -200,7 +204,7 @@ func LeafPath(root *Node, provider, model string) []string {
 // path never shows an alias where the engine applied the
 // canonical strategy.
 func LeafPathWithRoot(root *Node, provider, model, rootOverride string) []string {
-	path, ok := leafPath(root, provider, model, nil, rootOverride, 1)
+	path, ok := leafPath(root, provider, model, nil, rootOverride, true)
 	if !ok {
 		return nil
 	}
@@ -208,16 +212,69 @@ func LeafPathWithRoot(root *Node, provider, model, rootOverride string) []string
 }
 
 // canonicalStrategies maps every accepted strategy spelling to
-// its canonical name (see IsValidStrategy).
+// its canonical name (see IsValidStrategy). Its key set must
+// equal validStrategies' key set (TestB18StrategyAliasParity
+// pins that), so no name is validated and then left
+// un-canonicalised.
 var canonicalStrategies = map[string]string{
 	"priority": "priority", "code": "code",
 	"balanced": "balanced", "cheapest": "cheapest", "cheap": "cheapest",
 	"fastest": "fastest", "fast": "fastest",
 	"most-reliable": "most-reliable", "reliable": "most-reliable",
 	"least-latency": "least-latency", "latency": "least-latency", "latency-aware": "latency-aware",
-	"weighted": "weighted",
-	"fusion":   "fusion",
-	"sla":      "sla-aware", "sla-aware": "sla-aware",
+	"weighted":          "weighted",
+	"custom-weights":    "custom-weights",
+	"custom":            "custom-weights",
+	"round-robin":       "round-robin",
+	"random":            "random",
+	"strict-random":     "strict-random",
+	"fill-first":        "fill-first",
+	"least-used":        "least-used",
+	"p2c":               "p2c",
+	"quota-weighted":    "quota-weighted",
+	"quota-share":       "quota-share",
+	"headroom":          "headroom",
+	"expiry-first":      "expiry-first",
+	"reset-aware":       "reset-aware",
+	"reset-window":      "reset-window",
+	"lkgp":              "lkgp",
+	"context-optimized": "context-optimized",
+	"cache-optimized":   "cache-optimized",
+	"context-relay":     "context-relay",
+	"cost-optimized":    "cost-optimized",
+	"eco":               "cost-optimized",
+	"ship-fast":         "ship-fast",
+	"cost-saver":        "cost-saver",
+	"quality-first":     "quality-first",
+	"offline-friendly":  "offline-friendly",
+	"reliability-first": "reliability-first",
+	"chaos-mode":        "chaos-mode",
+	"fusion":            "fusion",
+	"sla":               "sla-aware",
+	"sla-aware":         "sla-aware",
+	"budget":            "budget-aware",
+	"budget-aware":      "budget-aware",
+	"cascade":           "cascade",
+	"zero-spend":        "zero-spend",
+	"zerospend":         "zero-spend",
+	"auto":              "auto",
+	"jev":               "jev",
+	"nadir":             "nadir",
+	"pipeline":          "pipeline",
+}
+
+// KnownStrategyNames returns every accepted strategy spelling (the
+// canonical names plus the aliases), sorted. It exists so a
+// package that must not import this one — internal/config keeps
+// its own allowlist — can assert its list has not drifted from
+// this one.
+func KnownStrategyNames() []string {
+	out := make([]string, 0, len(validStrategies))
+	for name := range validStrategies {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // CanonicalStrategy returns the canonical name for a strategy
@@ -230,7 +287,14 @@ func CanonicalStrategy(s string) string {
 	return s
 }
 
-func leafPath(n *Node, provider, model string, acc []string, rootOverride string, depth int) ([]string, bool) {
+// leafPath walks to the leaf serving (provider, model). isRoot is
+// true only for the root call: the root override replaces the ROOT
+// node's strategy and no other node's, so the recursion passes
+// false (and an empty override) for every child. A depth counter
+// carried the same fact before, but its increments were
+// unobservable below the root - the override is already empty
+// there - so the flag states the rule directly.
+func leafPath(n *Node, provider, model string, acc []string, rootOverride string, isRoot bool) ([]string, bool) {
 	if n == nil {
 		return nil, false
 	}
@@ -247,7 +311,7 @@ func leafPath(n *Node, provider, model string, acc []string, rootOverride string
 		return nil, false
 	}
 	strat := n.Strategy
-	if depth == 1 && rootOverride != "" {
+	if isRoot && rootOverride != "" {
 		strat = CanonicalStrategy(rootOverride)
 	}
 	if strat == "" {
@@ -255,7 +319,7 @@ func leafPath(n *Node, provider, model string, acc []string, rootOverride string
 	}
 	next[len(acc)] = strat
 	for _, c := range n.Children {
-		if p, ok := leafPath(c, provider, model, next, "", depth+1); ok {
+		if p, ok := leafPath(c, provider, model, next, "", false); ok {
 			return p, true
 		}
 	}
