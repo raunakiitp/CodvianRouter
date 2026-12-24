@@ -2148,6 +2148,11 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "GET", "/dashboard/onboarding", s.handleOnboarding)
 	s.register(mux, "GET", "/dashboard/tokens", s.handleTokens)
 	s.register(mux, "GET", "/dashboard/tools", s.handleTools)
+	// Lane D9: four real dashboard views on live data.
+	s.register(mux, "GET", "/dashboard/radar", s.handleRadar)
+	s.register(mux, "GET", "/dashboard/traffic-inspector", s.handleTrafficInspector)
+	s.register(mux, "GET", "/dashboard/agent-skills", s.handleAgentSkills)
+	s.register(mux, "GET", "/dashboard/media-providers", s.handleMediaProviders)
 	s.register(mux, "GET", "/dashboard/auto-route", s.handleAutoRoute)
 	s.register(mux, "GET", "/dashboard/auto-route/last", s.handleAutoRouteLast)
 	s.register(mux, "GET", "/dashboard/feedback", s.handleFeedback)
