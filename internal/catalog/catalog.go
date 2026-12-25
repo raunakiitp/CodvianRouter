@@ -129,6 +129,8 @@ const (
 	WireBedrock WireFormat = "bedrock-converse"
 	// WireOllama is Ollama native (/api/chat).
 	WireOllama WireFormat = "ollama"
+	// WireCursor is Cursor's Cloud Agents API (POST /v1/agents, POST /v1/agents/{id}/runs).
+	WireCursor WireFormat = "cursor"
 	// WireUnknown means the wire format is not known — never guessed.
 	WireUnknown WireFormat = "unknown"
 )
