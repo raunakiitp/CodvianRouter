@@ -1614,7 +1614,7 @@ var verifiedProviders = []Provider{
 		Website:     "https://cursor.com/dashboard/api",
 		Category:    CategoryAPIKey,
 		BaseURLs:    []string{"https://api.cursor.com"},
-		WireFormats: []WireFormat{WireOpenAI},
+		WireFormats: []WireFormat{WireCursor},
 		Endpoints: []EndpointAuth{
 			{Endpoint: EndpointNative, AuthKind: AuthBearer, HeaderName: "Authorization"},
 		},
