@@ -210,8 +210,10 @@ func TestCatalogExecutableMatrix(t *testing.T) {
 				// design, none is invented, and TestCatalogSweep
 				// holds each to a written allow-list reason. Only an
 				// entry claiming a REAL wire it has no client for
-				// fails here.
-				if p.DefaultWireFormat() != WireUnknown {
+				// fails here. A docs-verified entry with a known
+				// non-chat wire (e.g. WireCursor) likewise has no
+				// executable client and is exempt.
+				if p.DefaultWireFormat() != WireUnknown && p.DefaultWireFormat() != WireCursor {
 					missingWire = append(missingWire, p.ID+" (wire format "+ec.WireFormat+" has no client)")
 				}
 			}
@@ -319,9 +321,11 @@ func TestCatalogExecutableMatrixCounts(t *testing.T) {
 		// these: a docs-verified WireUnknown entry is verified but
 		// deliberately not chat-dialable, and TestCatalogSweep still
 		// holds every unknown-wire routable entry to a written
-		// allow-list reason.
+		// allow-list reason. A docs-verified entry with a known
+		// non-chat wire (e.g. WireCursor) likewise has no executable
+		// chat client and is exempt.
 		if p.Verification == VerificationDocs && !execMap[p.ID] && !p.ToSGrey && !p.ToSAvoid &&
-			p.DefaultWireFormat() != WireUnknown {
+			p.DefaultWireFormat() != WireUnknown && p.DefaultWireFormat() != WireCursor {
 			t.Errorf("Verified provider %s has no executable client", p.ID)
 		}
 	}
