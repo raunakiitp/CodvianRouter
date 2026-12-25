@@ -5,8 +5,10 @@ package main
 // session is durable across a gateway restart in production.
 //
 // The guard parses the production source (main.go) and asserts the
-// server.WithTelegramSessionsPath(...) call site is present inside
-// runServe, with the data-dir session file as its argument. Removing
+// server.WithTelegramSessionsPath(...) call site is present on the
+// production serve path: inside runServe itself, or inside a same-file
+// function runServe directly delegates to (runServe is a thin wrapper
+// over runServeWith, which builds the server). Removing
 // that line from main.go makes this test FAIL — it is the regression
 // guard for the production call site itself, not for a test seam.
 //
@@ -35,48 +37,66 @@ func TestTelegramSessionsPathCallSite(t *testing.T) {
 		t.Fatalf("parsing main.go: %v", err)
 	}
 
-	// Find the production serve path: runServe builds the server.
-	var runServe *ast.FuncDecl
+	// Find the production serve path: runServe builds the server,
+	// directly or through a same-file delegate it calls (runServeWith).
+	funcs := map[string]*ast.FuncDecl{}
 	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "runServe" {
-			continue
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+			funcs[fn.Name.Name] = fn
 		}
-		runServe = fn
-		break
 	}
+	runServe := funcs["runServe"]
 	if runServe == nil {
 		t.Fatal("runServe not found in main.go")
 	}
-
-	// Walk runServe for the server.WithTelegramSessionsPath(...) call.
-	found := false
-	arg := ""
+	// The serve path is runServe plus every same-file function it
+	// directly calls; a delegate that stops being called from
+	// runServe drops off the path and the guard fails again.
+	servePath := []*ast.FuncDecl{runServe}
 	ast.Inspect(runServe.Body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "WithTelegramSessionsPath" {
-			return true
-		}
-		pkg, ok := sel.X.(*ast.Ident)
-		if !ok || pkg.Name != "server" {
-			return true
-		}
-		found = true
-		if len(call.Args) == 1 {
-			var b strings.Builder
-			if err := printer.Fprint(&b, fset, call.Args[0]); err == nil {
-				arg = b.String()
+		if ident, ok := call.Fun.(*ast.Ident); ok {
+			if fn := funcs[ident.Name]; fn != nil && fn != runServe {
+				servePath = append(servePath, fn)
 			}
 		}
-		return false
+		return true
 	})
 
+	// Walk the serve path for the server.WithTelegramSessionsPath(...)
+	// call.
+	found := false
+	arg := ""
+	for _, fn := range servePath {
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "WithTelegramSessionsPath" {
+				return true
+			}
+			pkg, ok := sel.X.(*ast.Ident)
+			if !ok || pkg.Name != "server" {
+				return true
+			}
+			found = true
+			if len(call.Args) == 1 {
+				var b strings.Builder
+				if err := printer.Fprint(&b, fset, call.Args[0]); err == nil {
+					arg = b.String()
+				}
+			}
+			return false
+		})
+	}
+
 	if !found {
-		t.Fatal("call-site guard: runServe no longer calls server.WithTelegramSessionsPath — the Telegram session persistence path is not installed in production, so committed sessions do not survive a restart")
+		t.Fatal("call-site guard: the runServe path no longer calls server.WithTelegramSessionsPath — the Telegram session persistence path is not installed in production, so committed sessions do not survive a restart")
 	}
 	if !strings.Contains(arg, "telegram-sessions.json") {
 		t.Errorf("call-site guard: server.WithTelegramSessionsPath(%s) does not point at the telegram-sessions.json file", arg)
