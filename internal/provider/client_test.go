@@ -547,3 +547,199 @@ func TestValidReasoningEffort(t *testing.T) {
 		t.Errorf("NormalizeReasoningEffort(LOW) = %q, want low", NormalizeReasoningEffort("LOW"))
 	}
 }
+
+// TestChatStripRetry400ThenSuccess is the e2e strip-retry proof: an
+// upstream 400 on the first attempt triggers one stripped retry on the
+// same target, and the retry succeeds. The retry is reactive — the
+// second answer stands, so a second 400 would propagate instead.
+func TestChatStripRetry400ThenSuccess(t *testing.T) {
+	var hits int
+	var lastBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		body, _ := io.ReadAll(r.Body)
+		lastBody = string(body)
+		if hits == 1 {
+			// First attempt: plain upstream 400 (no model-not-found
+			// signal, so it is not retryable and would stop the chain
+			// without the strip-retry).
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unsupported parameter: temperature","type":"bad_request_error","code":400}}`))
+			return
+		}
+		// Second attempt: the stripped request is accepted.
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-2","model":"gpt-4o-mini","choices":[{"message":{"role":"assistant","content":"stripped ok"}}],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}}`))
+	}))
+	defer srv.Close()
+
+	resp, err := mustClient(t, srv).Chat(context.Background(), ChatRequest{
+		Model:       "gpt-4o-mini",
+		Messages:    []Message{{Role: "user", Content: "Hi"}},
+		Temperature: 0.7,
+		TopP:        0.9,
+		Stop:        []string{"\n"},
+	})
+	if err != nil {
+		t.Fatalf("Chat: %v (expected the stripped retry to succeed)", err)
+	}
+	if resp.Content != "stripped ok" {
+		t.Errorf("Content = %q, want \"stripped ok\" (strip-retry did not take effect)", resp.Content)
+	}
+	if hits != 2 {
+		t.Errorf("hits = %d, want 2 (original attempt + one stripped retry)", hits)
+	}
+	for _, param := range []string{"temperature", "top_p", "stop"} {
+		if strings.Contains(lastBody, param) {
+			t.Errorf("retry body still contains %q: %s", param, lastBody)
+		}
+	}
+}
+
+// TestChatStripRetryNotOn429 proves the guard: a 429 is not a strip
+// condition, so there is exactly one attempt and no retry.
+func TestChatStripRetryNotOn429(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"rate limited","type":"rate_limit_error"}}`))
+	}))
+	defer srv.Close()
+
+	_, err := mustClient(t, srv).Chat(context.Background(), ChatRequest{
+		Model:       "m",
+		Messages:    []Message{{Role: "user", Content: "Hi"}},
+		Temperature: 0.7,
+	})
+	if err == nil {
+		t.Fatal("expected an error from the 429 upstream")
+	}
+	if hits != 1 {
+		t.Errorf("hits = %d, want 1 (no strip-retry on 429)", hits)
+	}
+}
+
+// TestIsStripRetryableGuard covers the call-site guard: strip-retry
+// fires only for a terminal upstream 400 (not retryable, no
+// model-not-found signal). Everything else — 429, 5xx, a retryable
+// 400, nil, non-upstream errors — never strip-retries.
+func TestIsStripRetryableGuard(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"plain 400", &UpstreamError{StatusCode: http.StatusBadRequest, Retryable: false, Body: "boom"}, true},
+		{"model-not-found 400 fails over instead", &UpstreamError{StatusCode: http.StatusBadRequest, Retryable: true, Body: "model not found at this target"}, false},
+		{"429", &RateLimitError{Body: "rate limited"}, false},
+		{"500", &UpstreamError{StatusCode: http.StatusInternalServerError, Retryable: false, Body: "boom"}, false},
+		{"nil", nil, false},
+		{"non-upstream error", errors.New("connection reset"), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isStripRetryable(tc.err); got != tc.want {
+				t.Errorf("isStripRetryable(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestChatClampsMaxOutputToCatalogMaximum is the production-path E2E:
+// the upstream must actually RECEIVE the clamped value. Provider
+// anthropic declares limit.output 64000 for claude-haiku-4-5 in the
+// models.dev snapshot (fetched 2026-12-09); a request asking for
+// max_tokens 100000 is ceilinged to 64000 before the dial, so the mock
+// upstream sees max_tokens == 64000 and answers 200. With the clamp
+// neutralised the test fails (upstream receives 100000 and the
+// assertion below fails); restored, it passes.
+// See the bite-proof notes in this PR: neutralise the clamp, watch
+// this test fail, restore, watch it pass.
+func TestChatClampsMaxOutputToCatalogMaximum(t *testing.T) {
+	var receivedMaxTokens int
+	var receivedModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model     string `json:"model"`
+			MaxTokens int    `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		receivedMaxTokens = body.MaxTokens
+		receivedModel = body.Model
+		// The upstream accepts the clamped value.
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-haiku-4-5","stop_reason":"end_turn","usage":{"input_tokens":4,"output_tokens":2}}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, "test-key", WithWireFormat(WireFormatAnthropic), WithAllowPrivateDestinations(true))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ac := c.(*anthropicClient)
+	ac.setHTTPAdapter("anthropic", nil)
+
+	resp, err := ac.Chat(context.Background(), ChatRequest{
+		Model:     "claude-haiku-4-5",
+		Messages:  []Message{{Role: "user", Content: "say hi"}},
+		MaxTokens: 100000, // over the catalog-declared 64000 maximum
+	})
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if receivedMaxTokens != 64000 {
+		t.Errorf("upstream received max_tokens = %d, want 64000 (clamped to catalog-declared limit.output); model = %q", receivedMaxTokens, receivedModel)
+	}
+	if receivedModel != "claude-haiku-4-5" {
+		t.Errorf("upstream received model = %q, want claude-haiku-4-5 (model untouched by the clamp)", receivedModel)
+	}
+	if resp.Content != "ok" {
+		t.Errorf("Content = %q, want ok (upstream accepted the clamped value)", resp.Content)
+	}
+}
+
+// TestChatPassesMaxOutputBelowCatalogMaximumUnchanged checks the other
+// side of the same gate: a max_tokens under the declared maximum is
+// sent through untouched, and a max_tokens of 0 (provider default)
+// stays 0.
+func TestChatPassesMaxOutputBelowCatalogMaximumUnchanged(t *testing.T) {
+	var received []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		received = append(received, body.MaxTokens)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-haiku-4-5","stop_reason":"end_turn","usage":{"input_tokens":4,"output_tokens":2}}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, "test-key", WithWireFormat(WireFormatAnthropic), WithAllowPrivateDestinations(true))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ac := c.(*anthropicClient)
+	ac.setHTTPAdapter("anthropic", nil)
+
+	if _, err := ac.Chat(context.Background(), ChatRequest{
+		Model:     "claude-haiku-4-5",
+		Messages:  []Message{{Role: "user", Content: "hi"}},
+		MaxTokens: 100, // below the 64000 maximum: untouched
+	}); err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if _, err := ac.Chat(context.Background(), ChatRequest{
+		Model:    "claude-haiku-4-5",
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		t.Fatalf("Chat: %v", err) // MaxTokens 0: Anthropic requires max_tokens on the wire, so ConvertRequest applies wire.DefaultMaxTokens (4096) — not a clamp.
+	}
+	if len(received) != 2 || received[0] != 100 || received[1] != 4096 {
+		t.Errorf("upstream received max_tokens %v, want [100 4096] (below-limit value untouched; unset becomes the wire default, not a clamp)", received)
+	}
+}

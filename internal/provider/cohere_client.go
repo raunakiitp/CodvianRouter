@@ -99,13 +99,22 @@ func mapCohereError(err error) error {
 	return err
 }
 
+// Chat runs one chat attempt with the reactive strip-retry on a
+// terminal upstream 400 (see stripRetryChat).
 func (c *cohereClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+	return stripRetryChat(req, func(r ChatRequest) (*ChatResponse, error) {
+		return c.chatOnce(ctx, r)
+	})
+}
+
+func (c *cohereClient) chatOnce(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
 	if req.Model == "" {
 		return nil, errors.New("chat request model is empty")
 	}
 	if len(req.Messages) == 0 {
 		return nil, errors.New("chat request has no messages")
 	}
+	req = c.clampRequestMaxOutput(req)
 	coReq, err := wire.ConvertCohereRequest(toWireRequest(req))
 	if err != nil {
 		return nil, mapCohereError(err)
@@ -169,7 +178,19 @@ func (c *cohereClient) ChatStream(ctx context.Context, req ChatRequest, onDelta 
 // wire.TranslateCohereStream. The returned ChatResponse holds the
 // reassembled result (content, completed tool calls, finish reason,
 // usage).
+// ChatStreamChunks runs one streaming attempt with the reactive
+// strip-retry on a terminal upstream 400 that arrives before any
+// chunk is emitted (see stripRetryStream).
 func (c *cohereClient) ChatStreamChunks(ctx context.Context, req ChatRequest, onChunk func(StreamChunk) error) (*ChatResponse, error) {
+	if onChunk == nil {
+		onChunk = func(StreamChunk) error { return nil }
+	}
+	return stripRetryStream(req, onChunk, func(r ChatRequest, oc func(StreamChunk) error) (*ChatResponse, error) {
+		return c.chatStreamChunksOnce(ctx, r, oc)
+	})
+}
+
+func (c *cohereClient) chatStreamChunksOnce(ctx context.Context, req ChatRequest, onChunk func(StreamChunk) error) (*ChatResponse, error) {
 	if req.Model == "" {
 		return nil, errors.New("chat request model is empty")
 	}
@@ -179,6 +200,7 @@ func (c *cohereClient) ChatStreamChunks(ctx context.Context, req ChatRequest, on
 	if onChunk == nil {
 		onChunk = func(StreamChunk) error { return nil }
 	}
+	req = c.clampRequestMaxOutput(req)
 	coReq, err := wire.ConvertCohereRequest(toWireRequest(req))
 	if err != nil {
 		return nil, mapCohereError(err)
