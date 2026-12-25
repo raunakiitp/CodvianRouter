@@ -5803,11 +5803,11 @@ func responsesSessionTokenCap(cfg *config.Config) int {
 	return cfg.Responses.SessionTokenCap
 }
 
-// webhookDispatcher builds the outbound webhook dispatcher from
-// the config file (M5.9). Nil when no webhooks are configured —
-// the server treats a nil dispatcher as "no delivery", and
-// schedule blocks are still refused the same way.
-func webhookDispatcher(cfg *config.Config) *webhooks.Dispatcher {
+// webhookDispatcherWithClient builds the live outbound dispatcher from
+// cfg. A nil client is the production SSRF-safe egress client; a non-nil
+// client is the e2e test seam (loopback captures). The queue and vault
+// wiring is identical either way.
+func webhookDispatcherWithClient(cfg *config.Config, client *http.Client) *webhooks.Dispatcher {
 	if cfg == nil || len(cfg.Webhooks) == 0 {
 		return nil
 	}
@@ -5815,7 +5815,7 @@ func webhookDispatcher(cfg *config.Config) *webhooks.Dispatcher {
 	for _, w := range cfg.Webhooks {
 		endpoints = append(endpoints, webhooks.Endpoint{ID: w.ID, URL: w.URL, Events: w.Events, Secret: w.Secret, Kind: w.Kind, Metadata: w.Metadata})
 	}
-	d := webhooks.New(endpoints, nil, log.New(os.Stderr, "codvian-router: ", log.LstdFlags))
+	d := webhooks.New(endpoints, client, log.New(os.Stderr, "codvian-router: ", log.LstdFlags))
 	// Durable delivery queue: pending/failed deliveries persist to the
 	// data dir and are redelivered once at startup, and delivery history
 	// is retained. Wire it before any event can fire.
@@ -5962,7 +5962,18 @@ func installSessionLimits(eng *router.Engine) *oauth.SessionLimitTracker {
 	return tracker
 }
 
+// runServe is the production serve entry point: it builds the stack and
+// HTTP server with the production (SSRF-safe) webhook client and blocks
+// until shutdown. runServeWith is the same path with an injectable webhook
+// client; the serve e2e uses it to deliver to loopback captures (the
+// production egress client correctly refuses loopback destinations by
+// design). The G31 pool wiring lives in runServeWith, so a test that
+// exercises this seam fails if the wiring is removed.
 func runServe(opts options) int {
+	return runServeWith(opts, nil)
+}
+
+func runServeWith(opts options, webhookClient *http.Client) int {
 	// Headless gate (CHECKLIST 197-198): serve --headless refuses
 	// to start without a gateway key configured — checked BEFORE
 	// openStack, which would otherwise create a fresh empty
@@ -6392,7 +6403,7 @@ func runServe(opts options) int {
 		// only "quota.exceeded"); nil when none are configured,
 		// in which case schedule blocks are refused without any
 		// delivery.
-		server.WithWebhooks(webhookDispatcher(st.cfg)),
+		server.WithWebhooks(webhookDispatcherWithClient(st.cfg, webhookClient)),
 		// Request-level compliance audit log (Workstream A1):
 		// hash-chained, append-only SQLite store persisted in the
 		// data dir. A real request through the production server
@@ -6516,6 +6527,28 @@ func runServe(opts options) int {
 			return release.LatestTag(ctx, client, updateAPIBase(), release.DefaultRepo)
 		}),
 	)
+	if webhookClient != nil {
+		// The e2e seam: dispatcher rebuilds must reuse the same client
+		// so loopback captures stay reachable after an endpoint
+		// add/delete. Production passes nil and keeps the SSRF-safe
+		// egress client.
+		srv.SetWebhookClient(webhookClient)
+	}
+	// G31 proxy-pool webhooks: serve mode wires the tracker too, so a
+	// pool going down/up during real routing delivers webhooks to
+	// subscribed endpoints without anyone invoking an MCP tool (the MCP
+	// transport drives transitions through proxy_check instead). The
+	// tracker is bound to the SAME dispatcher the server delivers with —
+	// not a duplicate snapshot — so rebuilding that dispatcher (an
+	// endpoint is added, updated or deleted via the management API)
+	// rebinds it and a deleted endpoint never receives a pool event.
+	if len(st.cfg.Webhooks) > 0 {
+		ph := webhooks.WireProxyPoolHealth(srv.WebhookDispatcher())
+		srv.SetProxyPoolHealth(ph)
+		webhooks.ProductionPoolHealth = ph
+		go proxyPoolHealthMonitor(watchCtx, ph, os.Getenv("CODVIAN_PROXY_ENDPOINTS"))
+	}
+
 	// GAP-eval (eval -> routing): the Server, which owns the eval store
 	// the scheduler writes, now exists, so hand the routing signal path
 	// its per-model eval signal reader. Before this point the signal is
@@ -6875,6 +6908,111 @@ func runServe(opts options) int {
 		}
 		return 0
 	}
+}
+
+// proxyProbeInterval is how often serve mode re-probes the configured
+// proxy pool. 30 seconds in production; tests shorten it, and operators
+// may set CODVIAN_PROXY_HEALTH_INTERVAL. A probe really dials through
+// each proxy, so each proxy bears its own dial timeout — never the next
+// interval's.
+var proxyProbeInterval = 30 * time.Second
+
+// defaultProxyProbeTarget is the URL the serve-mode monitor probes when
+// CODVIAN_PROXY_PROBE_TARGET is unset. Operators may point the health
+// probe at a local or dedicated endpoint; the pool still dials through
+// every configured proxy to it.
+const defaultProxyProbeTarget = "https://www.example.com/"
+
+// proxyProbeTarget returns the health-check URL the serve-mode monitor
+// probes. The default is the stable public endpoint; the override lets
+// operators monitor through the proxy to a target they control (and is
+// what the deterministic e2e uses to avoid outbound network).
+func proxyProbeTarget() string {
+	if v := strings.TrimSpace(os.Getenv("CODVIAN_PROXY_PROBE_TARGET")); v != "" {
+		return v
+	}
+	return defaultProxyProbeTarget
+}
+
+// proxyPoolHealthMonitor is serve-mode pool health monitoring: it probes
+// the configured proxy pool (CODVIAN_PROXY_ENDPOINTS) on an interval and
+// edge-emits proxy.set_aside / proxy.pool.exhausted / proxy.set_aside
+// (reason "recovered") through ph, so a pool transition during serve
+// delivers the webhook with no MCP tool involved. It stops when ctx is
+// cancelled (shutdown). A nil ph or an empty endpoint spec is a no-op:
+// the pool is simply not wired in this process. A spec with no usable
+// endpoint is a configuration error: probeOnce reports it and the
+// monitor stops without marking the pool exhausted (there is nothing to
+// probe and no endpoint to exhaust).
+func proxyPoolHealthMonitor(ctx context.Context, ph *webhooks.ProxyPoolHealth, spec string) {
+	if ph == nil || spec == "" {
+		return
+	}
+	interval := proxyProbeInterval
+	if d := os.Getenv("CODVIAN_PROXY_HEALTH_INTERVAL"); d != "" {
+		if parsed, err := time.ParseDuration(d); err == nil && parsed > 0 {
+			interval = parsed
+		}
+	}
+	pool := mcp.NewProxyPool(spec)
+	if err := probeOnce(pool, ph); err != nil {
+		log.Printf("codvian-router: proxy pool health monitor stopped: %v", err)
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := probeOnce(pool, ph); err != nil {
+				log.Printf("codvian-router: proxy pool health monitor stopped: %v", err)
+				return
+			}
+		}
+	}
+}
+
+// probeOnce probes every configured proxy and edge-emits the matching
+// transition: all unhealthy -> exhausted, some unhealthy -> set aside,
+// all healthy -> recovered (emits only on a real transition back from
+// degraded). Mirrors the MCP transport's toolProxyCheck so both paths
+// drive the same tracker semantics.
+//
+// It returns a non-nil error when the pool has no usable endpoint (an
+// empty or all-malformed spec): in that case it emits nothing and does
+// not mark the pool exhausted, because exhaustion would be a lie — the
+// operator configured no reachable proxy, not a proxy that is down. A
+// transient probe failure is logged and returns nil so the monitor keeps
+// its last known state and retries next tick.
+func probeOnce(pool *mcp.ProxyPool, ph *webhooks.ProxyPoolHealth) error {
+	if err := pool.ConfigError(); err != nil {
+		return fmt.Errorf("proxy pool health: %w", err)
+	}
+	if _, err := url.Parse(proxyProbeTarget()); err != nil {
+		return fmt.Errorf("proxy pool health: invalid probe target %q: %w", proxyProbeTarget(), err)
+	}
+	states, err := pool.Check(proxyProbeTarget())
+	if err != nil {
+		log.Printf("codvian-router: proxy pool health check: %v", err)
+		return nil
+	}
+	healthy := 0
+	for _, ps := range states {
+		if ps.Health == "healthy" {
+			healthy++
+		}
+	}
+	switch {
+	case healthy == len(states):
+		ph.Recovered("default")
+	case healthy == 0:
+		ph.MarkExhausted("default", 0)
+	default:
+		ph.SetAside("default", "health-check-failed")
+	}
+	return nil
 }
 
 // relaunchAfterRestart finishes POST /admin/restart once the HTTP

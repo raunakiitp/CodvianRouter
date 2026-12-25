@@ -772,7 +772,12 @@ type Server struct {
 	// webhooks is the outbound webhook dispatcher (M5.9). Nil =
 	// no webhooks configured: schedule blocks are refused
 	// without any delivery. Set by WithWebhooks.
-	webhooks *webhooks.Dispatcher
+	// proxyPoolHealth is the G31 tracker wired to this server's live webhook
+	// dispatcher. rebuildWebhookDispatcher rebinds it on every mutation so
+	// pool events go to the endpoints that exist now, not to a stale
+	// snapshot taken at startup.
+	proxyPoolHealth *webhooks.ProxyPoolHealth
+	webhooks        *webhooks.Dispatcher
 	// modelsDevStatus, when set, reports the opt-in models.dev
 	// sync state (CHECKLIST 179) for the dashboard feeds: whether
 	// the sync is on, when it last tried/succeeded, the last
@@ -1288,6 +1293,14 @@ func WithPriceBook(b *config.PriceBook) Option {
 // dispatcher means no webhooks are configured.
 func WithWebhooks(d *webhooks.Dispatcher) Option {
 	return func(s *Server) { s.webhooks = d }
+}
+
+// SetWebhookClient overrides the HTTP client used for webhook deliveries
+// and for dispatcher rebuilds. nil (the default) is the production
+// SSRF-safe egress client. The serve e2e sets a plain client so loopback
+// captures are reachable; production never does.
+func (s *Server) SetWebhookClient(c *http.Client) {
+	s.webhookClient = c
 }
 
 // WithModelsDevStatus wires the opt-in models.dev sync state

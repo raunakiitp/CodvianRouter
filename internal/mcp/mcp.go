@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
+	"github.com/raunakiitp/codvian-router/internal/webhooks"
 )
 
 // ProtocolVersion is the MCP protocol version this server speaks.
@@ -490,10 +491,11 @@ type Server struct {
 	// g30_register.go). A nil engine means this process genuinely
 	// has none: the family's tools answer with an honest "not
 	// wired in this process" error, never an empty-looking success.
-	vault     *VaultIndex
-	game      *GameStore
-	corpus    *CorpusIndex
-	proxypool *ProxyPool
+	vault           *VaultIndex
+	game            *GameStore
+	corpus          *CorpusIndex
+	proxypool       *ProxyPool
+	proxyPoolHealth *webhooks.ProxyPoolHealth
 }
 
 // New builds a Server backed by src. version is reported in
