@@ -67,6 +67,13 @@ const WireFormatBedrock = "bedrock-converse"
 // wrong host with the wrong credential.
 const WireFormatVertex = "vertex"
 
+// WireFormatCursor is Cursor's Cloud Agents API wire format
+// (POST /v1/agents to create an agent, POST /v1/agents/{id}/runs
+// to follow up on an existing agent, GET /v1/agents/{id}/runs/{runId}/stream
+// for the run's SSE stream). It is distinct from OpenAI chat completions
+// and speaks a dedicated agent-orchestration surface.
+const WireFormatCursor = "cursor"
+
 // WireFormatUnknown means auto-detection could not confirm an
 // OpenAI-compatible endpoint. The provider is still stored, but routing
 // to it should be treated as best-effort.
