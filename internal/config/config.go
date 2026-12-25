@@ -473,6 +473,17 @@ type BridgesConfig struct {
 	// Video enables the video bridge (extraction, contact sheet,
 	// drilldown) for video input.
 	Video bool `json:"video,omitempty"`
+	// VideoAllowlist lists the models/endpoints promoted to receive
+	// raw video natively, as bare model ids or "provider/model"
+	// entries (B3-24 video promotion). DefaultConfig ships the
+	// evidenced entries in shippedVideoAllowlist; an operator may
+	// replace or empty the list (empty: nothing is promoted, so
+	// every video the target cannot serve natively is routed
+	// through the frame-extraction bridge). Entries must be sourced
+	// from real evidence — the models.dev [modalities] table
+	// listing "video" under input for the (provider, model) pair —
+	// never guessed from a model id.
+	VideoAllowlist []string `json:"video_allowlist,omitempty"`
 	// Scope is the gateway-key scope required to use the bridge
 	// (e.g. "bridge"). Empty means no scope gate.
 	Scope string `json:"scope,omitempty"`
@@ -1942,6 +1953,15 @@ func DefaultConfig(dataDir string) *Config {
 		A2AEnabled:       false,
 		routingMu:        &sync.RWMutex{},
 		pricesMu:         &sync.RWMutex{},
+		// G27 video promotion: the evidenced allowlist ships with the
+		// default config (models.dev modalities evidence, never a
+		// guess from a model id). Bridging stays opt-in: Video
+		// defaults false, so nothing is turned on by surprise.
+		// Shipped entries never invalidate a config on their own —
+		// see validateVideoAllowlist.
+		Bridges: &BridgesConfig{
+			VideoAllowlist: append([]string(nil), shippedVideoAllowlist...),
+		},
 		AutoRouter: AutoRouterConfig{
 			Threshold:   autorouter.DefaultThreshold,
 			DefaultTier: string(autorouter.DefaultTier),
@@ -2030,6 +2050,117 @@ func validateProviderEntry(i int, p ProviderConfig) error {
 		}
 	}
 	return nil
+}
+
+// shippedVideoAllowlist is the evidenced G27 video promotion
+// allowlist DefaultConfig ships (models.dev modalities.input
+// includes "video" for each pair; router provider ids, with
+// gemini/bedrock bridged to the catalog keys google/amazon-bedrock
+// by modelsync's alias map; the nvidia model id itself carries the
+// "nvidia/" prefix in the catalog). Validation treats these entries
+// as harmless defaults: shape is always checked, but membership is
+// not, so configuring a provider that offers only some (or none) of
+// the shipped models never makes the config invalid. An entry the
+// operator adds beyond this list is membership-checked strictly.
+var shippedVideoAllowlist = []string{
+	"gemini/gemini-2.5-flash-lite",
+	"gemini/gemini-flash-latest",
+	"nvidia/nemotron-3.5-super-vl-120b-a12b",
+	"bedrock/amazon.nova-pro-v1:0",
+	"stepfun/step-5",
+}
+
+// validateVideoAllowlist rejects operator-set bridges.video_allowlist
+// entries naming providers/models nothing configured serves, so an
+// operator typo cannot silently reference a model nothing serves.
+// "provider/model" needs that configured provider to offer that model
+// id; a bare model id needs at least one configured provider to offer
+// it. Entry shape is always checked. Membership is not checked for
+// shippedVideoAllowlist entries (harmless defaults: videoAllowed
+// simply does not match until the provider offers the model), for
+// entries naming an unconfigured provider (future-proofing), or when
+// no providers are configured yet (a fresh default).
+func validateVideoAllowlist(c *Config) error {
+	if c.Bridges == nil || len(c.Bridges.VideoAllowlist) == 0 {
+		return nil
+	}
+	providerModels := make(map[string]map[string]bool, len(c.Providers))
+	anyModel := make(map[string]bool, len(c.Providers))
+	for _, p := range c.Providers {
+		if providerModels[p.ID] == nil {
+			providerModels[p.ID] = make(map[string]bool)
+		}
+		for _, m := range p.Models {
+			if m.ID == "" {
+				continue
+			}
+			providerModels[p.ID][m.ID] = true
+			anyModel[m.ID] = true
+		}
+	}
+	providersConfigured := len(c.Providers) > 0
+	for i, entry := range c.Bridges.VideoAllowlist {
+		if err := validateVideoAllowlistEntry(i, entry, providerModels, anyModel, providersConfigured); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateVideoAllowlistEntry checks one bridges.video_allowlist entry.
+func validateVideoAllowlistEntry(i int, entry string, providerModels map[string]map[string]bool, anyModel map[string]bool, providersConfigured bool) error {
+	entry = strings.TrimSpace(entry)
+	if entry == "" {
+		return fmt.Errorf("config: bridges.video_allowlist[%d] is empty", i)
+	}
+	parts := strings.SplitN(entry, "/", 2)
+	if len(parts) == 2 {
+		provider, model := parts[0], parts[1]
+		if provider == "" || model == "" || strings.Contains(model, "/") {
+			return fmt.Errorf("config: bridges.video_allowlist[%d] %q must be a bare model id or \"provider/model\"", i, entry)
+		}
+		if !providersConfigured || isShippedVideoAllowlistEntry(entry) {
+			return nil
+		}
+		// If the provider is not configured, allow the entry as
+		// future-proofing (the operator may add it later). The
+		// bridge's videoAllowed will simply not match it until the
+		// provider is configured and offers the model.
+		if _, ok := providerModels[provider]; !ok {
+			return nil
+		}
+		// Provider is configured: check both the split model and the
+		// full entry as model ID. Some providers (e.g., nvidia) use
+		// provider-prefixed model IDs like "nvidia/nemotron-...", so
+		// the entry "nvidia/nemotron-..." splits to model
+		// "nemotron-..." but the actual model ID is the full string.
+		if !providerModels[provider][model] && !providerModels[provider][entry] {
+			return fmt.Errorf("config: bridges.video_allowlist[%d] %q: provider %q does not offer model %q", i, entry, provider, model)
+		}
+		return nil
+	}
+	model := parts[0]
+	if model == "" || strings.Contains(model, "/") {
+		return fmt.Errorf("config: bridges.video_allowlist[%d] %q must be a bare model id or \"provider/model\"", i, entry)
+	}
+	if !providersConfigured || isShippedVideoAllowlistEntry(entry) {
+		return nil
+	}
+	if !anyModel[model] {
+		return fmt.Errorf("config: bridges.video_allowlist[%d] %q: no configured provider offers model %q", i, entry, model)
+	}
+	return nil
+}
+
+// isShippedVideoAllowlistEntry reports whether entry is one of the
+// shipped defaults, which membership validation must never reject.
+func isShippedVideoAllowlistEntry(entry string) bool {
+	for _, shipped := range shippedVideoAllowlist {
+		if entry == shipped {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Config) Validate() error {
@@ -2791,6 +2922,9 @@ func (c *Config) Validate() error {
 		if err := validateProviderEntry(i, p); err != nil {
 			return err
 		}
+	}
+	if err := validateVideoAllowlist(c); err != nil {
+		return err
 	}
 	// Operator-configured prices (USD per 1M tokens): every entry
 	// is validated with the model named, so a bad price fails at

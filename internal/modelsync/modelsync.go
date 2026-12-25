@@ -515,8 +515,11 @@ type PlanResult struct {
 
 // matchProvider finds the models.dev provider for a local
 // provider: exact match on the catalog ID first (the canonical
-// catalog identity), then on the registry ID. No fuzzy matching,
-// no base-URL guessing — an unmatched provider syncs nothing.
+// catalog identity), then on the registry ID, then on the
+// documented same-brand alias when a router provider id is keyed
+// differently in the models.dev catalog (gemini -> google,
+// bedrock -> amazon-bedrock). No fuzzy matching, no base-URL
+// guessing — an unmatched provider syncs nothing.
 func (c *Catalog) matchProvider(lp LocalProvider) (CatalogProvider, bool) {
 	if c == nil {
 		return CatalogProvider{}, false
@@ -530,8 +533,22 @@ func (c *Catalog) matchProvider(lp LocalProvider) (CatalogProvider, bool) {
 		if p, ok := c.Providers[lp.ID]; ok {
 			return p, true
 		}
+		if alt, ok := modelsDevCatalogAliases[lp.ID]; ok {
+			if p, ok := c.Providers[alt]; ok {
+				return p, true
+			}
+		}
 	}
 	return CatalogProvider{}, false
+}
+
+// modelsDevCatalogAliases maps a router provider ID to the models.dev
+// catalog provider ID for brands the two sides key differently. The
+// registry id is canonical locally; models.dev keys Google AI Studio
+// under "google" and AWS Bedrock under "amazon-bedrock".
+var modelsDevCatalogAliases = map[string]string{
+	"gemini":  "google",
+	"bedrock": "amazon-bedrock",
 }
 
 // hasPrice reports whether a models.dev model carries a usable
@@ -655,7 +672,7 @@ func Plan(cat *Catalog, locals []LocalProvider, operatorHasPrice func(provider, 
 				u.Video = rm.SupportsVideo
 				u.VideoReported = true
 			}
-			if u.Price != nil || u.ContextWindow > 0 || u.VisionReported {
+			if u.Price != nil || u.ContextWindow > 0 || u.VisionReported || u.AudioReported || u.VideoReported {
 				res.Updates = append(res.Updates, u)
 				if u.Price != nil {
 					res.Counts.PricesApplied++

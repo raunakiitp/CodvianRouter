@@ -7518,10 +7518,11 @@ func bridgePolicy(cfg *config.Config, reg *provider.Registry) *modality.BridgePo
 		return nil
 	}
 	bp := &modality.BridgePolicy{
-		Describe:   cfg.Bridges.Enable && cfg.Bridges.Describe != nil && cfg.Bridges.Describe.Enabled,
-		Transcribe: cfg.Bridges.Enable && cfg.Bridges.Transcribe != nil && cfg.Bridges.Transcribe.Enabled,
-		Video:      cfg.Bridges.Enable && cfg.Bridges.Video,
-		Scope:      cfg.Bridges.Scope,
+		Describe:       cfg.Bridges.Enable && cfg.Bridges.Describe != nil && cfg.Bridges.Describe.Enabled,
+		Transcribe:     cfg.Bridges.Enable && cfg.Bridges.Transcribe != nil && cfg.Bridges.Transcribe.Enabled,
+		Video:          cfg.Bridges.Enable && cfg.Bridges.Video,
+		VideoAllowlist: cfg.Bridges.VideoAllowlist,
+		Scope:          cfg.Bridges.Scope,
 	}
 	resolveForced := func(m *config.BridgeModel, mod modality.Modality) *modality.Candidate {
 		if m == nil || !m.Enabled || m.Model == "" {
