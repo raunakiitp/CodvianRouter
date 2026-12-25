@@ -449,6 +449,8 @@ type Counts struct {
 	VisionsApplied        int `json:"visions_applied"`
 	AudiosApplied         int `json:"audios_applied"`
 	VideosApplied         int `json:"videos_applied"`
+	ReasoningsApplied     int `json:"reasonings_applied"`
+	ToolsApplied          int `json:"tools_applied"`
 	SkippedOperatorPrice  int `json:"skipped_operator_price"`
 	SkippedOperatorWindow int `json:"skipped_operator_window"`
 	SkippedDeprecated     int `json:"skipped_deprecated"`
@@ -486,6 +488,16 @@ type Update struct {
 	AudioReported  bool
 	Video          bool
 	VideoReported  bool
+	// Reasoning / ReasoningReported carry the models.dev
+	// reasoning capability flag. ReasoningReported is true only
+	// when the feed reported a reasoning flag for the model.
+	Reasoning         bool
+	ReasoningReported bool
+	// ToolCall / ToolCallReported carry the models.dev tool
+	// calling capability flag. ToolCallReported is true only
+	// when the feed reported a tool_call flag for the model.
+	ToolCall         bool
+	ToolCallReported bool
 	// PriceSkippedOperator / WindowSkippedOperator: models.dev
 	// had the datum, but the operator already set it — apply
 	// nothing for that datum.
@@ -655,7 +667,19 @@ func Plan(cat *Catalog, locals []LocalProvider, operatorHasPrice func(provider, 
 				u.Video = rm.SupportsVideo
 				u.VideoReported = true
 			}
-			if u.Price != nil || u.ContextWindow > 0 || u.VisionReported {
+			// Reasoning / ToolCall: the feed's capability flags
+			// (nil = not reported). A reported flag — true or
+			// false — is applied; an unreported flag leaves the
+			// registry value alone.
+			if rm.Reasoning != nil {
+				u.Reasoning = *rm.Reasoning
+				u.ReasoningReported = true
+			}
+			if rm.ToolCall != nil {
+				u.ToolCall = *rm.ToolCall
+				u.ToolCallReported = true
+			}
+			if u.Price != nil || u.ContextWindow > 0 || u.VisionReported || u.ReasoningReported || u.ToolCallReported {
 				res.Updates = append(res.Updates, u)
 				if u.Price != nil {
 					res.Counts.PricesApplied++
@@ -671,6 +695,12 @@ func Plan(cat *Catalog, locals []LocalProvider, operatorHasPrice func(provider, 
 				}
 				if u.VideoReported && u.Video {
 					res.Counts.VideosApplied++
+				}
+				if u.ReasoningReported && u.Reasoning {
+					res.Counts.ReasoningsApplied++
+				}
+				if u.ToolCallReported && u.ToolCall {
+					res.Counts.ToolsApplied++
 				}
 			}
 		}
@@ -696,6 +726,8 @@ type StateEntry struct {
 	Vision        bool               `json:"vision,omitempty"`
 	Audio         bool               `json:"audio,omitempty"`
 	Video         bool               `json:"video,omitempty"`
+	Reasoning     bool               `json:"reasoning,omitempty"`
+	ToolCall      bool               `json:"tool_call,omitempty"`
 	SyncedAt      time.Time          `json:"synced_at"`
 }
 
@@ -1249,6 +1281,12 @@ func (s *Syncer) Sync(ctx context.Context, locals []LocalProvider, operatorHasPr
 		}
 		if u.VideoReported {
 			e.Video = u.Video
+		}
+		if u.ReasoningReported {
+			e.Reasoning = u.Reasoning
+		}
+		if u.ToolCallReported {
+			e.ToolCall = u.ToolCall
 		}
 		s.entries[key] = e
 	}

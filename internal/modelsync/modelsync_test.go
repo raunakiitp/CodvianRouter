@@ -856,3 +856,52 @@ func TestSyncerShrinkStillRefusedAfterReload(t *testing.T) {
 		t.Errorf("second refusal left %d entries / %d prices, want 20/20 (last good kept)", len(st2.Entries), len(s2.SyncedPrices()))
 	}
 }
+
+// TestPlanReasoningAndToolCall — the sync plan carries models.dev's
+// reasoning and tool_call capability flags so applySyncPlan can wire
+// them into the registry (ApplySyncedReasoning / ApplySyncedTools).
+// Nil flags mean "not reported" and produce no update row.
+func TestPlanReasoningAndToolCall(t *testing.T) {
+	const catJSON = `{
+  "openai": {"id": "openai", "name": "OpenAI", "models": {
+    "gpt-4o": {"id": "gpt-4o", "limit": {"context": 128000}, "reasoning": true, "tool_call": true},
+    "gpt-4o-mini": {"id": "gpt-4o-mini", "reasoning": false, "tool_call": false},
+    "o1": {"id": "o1", "limit": {"context": 200000}, "reasoning": true},
+    "gpt-3.5": {"id": "gpt-3.5", "tool_call": true}
+  }}
+}`
+	cat, err := ParseCatalog([]byte(catJSON))
+	if err != nil {
+		t.Fatalf("ParseCatalog: %v", err)
+	}
+	locals := []LocalProvider{{ID: "openai", Models: []LocalModel{
+		{ID: "gpt-4o"}, {ID: "gpt-4o-mini"}, {ID: "o1"}, {ID: "gpt-3.5"},
+	}}}
+	plan := Plan(cat, locals, func(string, string) bool { return false }, nil)
+	byPair := map[string]Update{}
+	for _, u := range plan.Updates {
+		byPair[u.Provider+"/"+u.Model] = u
+	}
+	// gpt-4o: both flags reported true.
+	if u, ok := byPair["openai/gpt-4o"]; !ok || !u.ReasoningReported || !u.Reasoning || !u.ToolCallReported || !u.ToolCall {
+		t.Errorf("gpt-4o update = %+v, want reasoning=true/reported + tool_call=true/reported", u)
+	}
+	// gpt-4o-mini: both flags reported false.
+	if u, ok := byPair["openai/gpt-4o-mini"]; !ok || !u.ReasoningReported || u.Reasoning || !u.ToolCallReported || u.ToolCall {
+		t.Errorf("gpt-4o-mini update = %+v, want reasoning=false/reported + tool_call=false/reported", u)
+	}
+	// o1: only reasoning reported (true).
+	if u, ok := byPair["openai/o1"]; !ok || !u.ReasoningReported || !u.Reasoning || u.ToolCallReported {
+		t.Errorf("o1 update = %+v, want reasoning=true/reported only", u)
+	}
+	// gpt-3.5: only tool_call reported (true).
+	if u, ok := byPair["openai/gpt-3.5"]; !ok || !u.ToolCallReported || !u.ToolCall || u.ReasoningReported {
+		t.Errorf("gpt-3.5 update = %+v, want tool_call=true/reported only", u)
+	}
+	if plan.Counts.ReasoningsApplied != 2 {
+		t.Errorf("ReasoningsApplied = %d, want 2 (gpt-4o, o1)", plan.Counts.ReasoningsApplied)
+	}
+	if plan.Counts.ToolsApplied != 2 {
+		t.Errorf("ToolsApplied = %d, want 2 (gpt-4o, gpt-3.5)", plan.Counts.ToolsApplied)
+	}
+}

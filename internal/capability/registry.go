@@ -424,7 +424,7 @@ func (b *Builder) enrichFromRegistryModel(mc ModelCapabilities, providerID strin
 		mc[CapReasoning] = Entry{
 			Capability: CapReasoning,
 			Support:    SupportSupported,
-			Provenance: Provenance{Source: SourceOperatorConfig, Verification: VerificationUnverified, ObservedAt: time.Now(), Note: "operator-set in model entry"},
+			Provenance: Provenance{Source: SourceModelsDevSync, Verification: VerificationVerified, ObservedAt: time.Now(), Confidence: "high", Note: "models.dev sync or operator-set in model entry"},
 		}
 	}
 
