@@ -8,9 +8,9 @@ the per-route sections; regenerate instead:
 python3 scripts/gen-api-docs.py
 ```
 
-Coverage: **438 routes** (223 GET, 154 POST, 28 DELETE, 27 PATCH, 6 PUT) —
+Coverage: **444 routes** (229 GET, 154 POST, 28 DELETE, 27 PATCH, 6 PUT) —
 12 `LOCAL_ONLY`, 85 `ALWAYS_PROTECTED`,
-341 `MANAGEMENT`; 80 auth-exempt, 345 scope-gated, 13 key-only (gateway key, no scope).
+347 `MANAGEMENT`; 84 auth-exempt, 347 scope-gated, 13 key-only (gateway key, no scope).
 Enforced by `TestAPIReferenceCoversEveryRoute`
 (`internal/server/api_reference_test.go`): the test reads the guard
 table and this doc and FAILS if any route is missing. That test is
@@ -326,6 +326,22 @@ its key field; the key is kept only in page memory, never stored.
   Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
 
 ## OpenAI-compatible API (`/v1/*`)
+
+### `GET /v1/health/models`
+
+- **Tier:** `MANAGEMENT`
+- **Scope(s):** `models` — scope `admin` implies every scope
+- **Auth:** Gateway key required (unless auth was explicitly relaxed)
+- **Spawn-capable:** no
+- **Description:** Per-model empty-turn health: counts, streaks, unhealthy flag. Management tier; gateway key required.
+- **Request:** no body.
+- **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
+
+  ```sh
+  curl -X GET -H "Authorization: Bearer $CODVIAN_KEY" http://127.0.0.1:8080/v1/health/models
+  ```
+
+  Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
 
 ### `GET /v1/models`
 
@@ -854,6 +870,22 @@ its key field; the key is kept only in page memory, never stored.
 
   ```sh
   curl -X POST -H "Authorization: Bearer $CODVIAN_KEY" -d '{}' http://127.0.0.1:8080/v1/ocr
+  ```
+
+  Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
+
+### `GET /v1/ocr/jobs/{id}`
+
+- **Tier:** `MANAGEMENT`
+- **Scope(s):** `chat` — scope `admin` implies every scope
+- **Auth:** Gateway key required (unless auth was explicitly relaxed)
+- **Spawn-capable:** no
+- **Description:** OCR async job poll — a terminal job carries its real result (or real error); an in-flight job reports accepted/running. Unknown ids answer 404. Gateway-key auth required.
+- **Request:** no body.
+- **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
+
+  ```sh
+  curl -X GET -H "Authorization: Bearer $CODVIAN_KEY" http://127.0.0.1:8080/v1/ocr/jobs/{id}
   ```
 
   Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
@@ -5532,6 +5564,70 @@ its key field; the key is kept only in page memory, never stored.
 
   ```sh
   curl -X GET http://127.0.0.1:8080/dashboard/tools
+  ```
+
+  Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
+
+### `GET /dashboard/radar`
+
+- **Tier:** `MANAGEMENT`
+- **Scope(s):** any authenticated key (no scope listed)
+- **Auth:** None — auth-exempt (Tier 3, explicitly off)
+- **Spawn-capable:** no
+- **Description:** Traffic radar: hourly buckets of request counts, OK/error split and completion tokens computed from the recorded ledger usage — counts only, no message content. Empty ledger answers empty buckets.
+- **Request:** no body.
+- **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
+
+  ```sh
+  curl -X GET http://127.0.0.1:8080/dashboard/radar
+  ```
+
+  Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
+
+### `GET /dashboard/traffic-inspector`
+
+- **Tier:** `MANAGEMENT`
+- **Scope(s):** any authenticated key (no scope listed)
+- **Auth:** None — auth-exempt (Tier 3, explicitly off)
+- **Spawn-capable:** no
+- **Description:** Per-request inspection from the live access-log capture ring (method, path, model, status, latency, request id — no message content, no keys). No ring attached answers available:false.
+- **Request:** no body.
+- **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
+
+  ```sh
+  curl -X GET http://127.0.0.1:8080/dashboard/traffic-inspector
+  ```
+
+  Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
+
+### `GET /dashboard/agent-skills`
+
+- **Tier:** `MANAGEMENT`
+- **Scope(s):** any authenticated key (no scope listed)
+- **Auth:** None — auth-exempt (Tier 3, explicitly off)
+- **Spawn-capable:** no
+- **Description:** A2A agent skill catalog: the thirteen static skills (twelve baseline plus conductor) and bound conductor-cli skills derived from the live SkillSource — ids, names, descriptions, input/output modes only, no keys, no message content.
+- **Request:** no body.
+- **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
+
+  ```sh
+  curl -X GET http://127.0.0.1:8080/dashboard/agent-skills
+  ```
+
+  Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.
+
+### `GET /dashboard/media-providers`
+
+- **Tier:** `MANAGEMENT`
+- **Scope(s):** any authenticated key (no scope listed)
+- **Auth:** None — auth-exempt (Tier 3, explicitly off)
+- **Spawn-capable:** no
+- **Description:** Catalog providers in media categories (audio, search) joined with live registry connection state — provider names and categories only, no keys, no base URLs.
+- **Request:** no body.
+- **Response:** JSON feed/object as described above. The exact field list lives in the handler and is NOT re-specified here — do not assume fields beyond the description.
+
+  ```sh
+  curl -X GET http://127.0.0.1:8080/dashboard/media-providers
   ```
 
   Errors use the OpenAI-shaped envelope `{"error": {"message": "...", "type": "invalid_request_error"}}` (see `writeError` in internal/server/server.go); server/upstream failures use type `server_error` / `upstream_error`. Unauthenticated: 401; authenticated but wrong scope: 403; non-loopback to a LOCAL_ONLY route: 403 `LOCAL_ONLY`.

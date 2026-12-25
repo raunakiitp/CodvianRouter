@@ -1298,6 +1298,20 @@ type breakerState struct {
 	consecutiveFailures int
 	openedAt            time.Time
 	probeInFlight       bool
+	// probeClaimedAt is when breakerAllow claimed the half-open
+	// probe slot (probeInFlight). It is stamped together with the
+	// claim and cleared together with it, so it is non-zero exactly
+	// while a probe is in flight. The background prober measures a
+	// held slot's age from THIS time — never from openedAt, which
+	// predates the claim by the whole open window — and clears the
+	// slot only once the claim is older than every bound a live
+	// probe attempt can run under (see probeStaleAfter in
+	// breaker_prober.go). A zero value with probeInFlight set means
+	// the claim carries no stamp (no production path produces one:
+	// breakerAllow is the only claim site and it always stamps);
+	// the prober treats it as stale so an unstamped slot can never
+	// wedge the breaker.
+	probeClaimedAt time.Time
 	// lastReason is the taxonomy reason slug of the failure that
 	// most recently counted toward this breaker ("" when no
 	// breaker-counted failure has happened yet). When the breaker
@@ -3957,11 +3971,13 @@ func (e *Engine) breakerAllow(provider string) bool {
 	if st.openedAt.IsZero() {
 		return true
 	}
-	if e.clk().now().Sub(st.openedAt) >= e.openForOf(provider, st) {
+	now := e.clk().now()
+	if now.Sub(st.openedAt) >= e.openForOf(provider, st) {
 		if st.probeInFlight {
 			return false
 		}
 		st.probeInFlight = true
+		st.probeClaimedAt = now
 		return true
 	}
 	return false
@@ -4277,6 +4293,7 @@ func (e *Engine) breakerFailureLocked(provider, reason string) {
 		// open cycle, not the same one).
 		wasOpen, wasProbe := !st.openedAt.IsZero(), st.probeInFlight
 		st.probeInFlight = false
+		st.probeClaimedAt = time.Time{}
 		st.consecutiveFailures = threshold
 		st.trips++
 		st.openedAt = e.clk().now()
@@ -4304,6 +4321,7 @@ func (e *Engine) breakerNeutral(provider string) {
 	defer e.mu.Unlock()
 	if st := e.breakers[provider]; st != nil {
 		st.probeInFlight = false
+		st.probeClaimedAt = time.Time{}
 	}
 }
 
@@ -4891,7 +4909,7 @@ func (e *Engine) callChat(ctx context.Context, att Attempt, req provider.ChatReq
 		e.learnRateLimit(att, resp.RateLimit)
 	}
 	if err != nil {
-		e.learnRateLimitError(att, err)
+		e.learnRateLimitError(att, err, req.CallerID)
 	}
 	return attemptResult{att: att, resp: resp, err: err, latencyMs: time.Since(start).Milliseconds(), upstreamRttMs: upstreamRtt.Milliseconds(), called: true, reasoning: label}
 }
@@ -5898,6 +5916,13 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 		}
 		chain = kept
 	}
+	// A10 — banked-reset redemption. A subscription session limit that
+	// has reset leaves an old window behind: what that window had
+	// charged is given back to the account it belonged to, so the
+	// account's rolling 5-hour budget starts the new window fresh.
+	// The redemption is recorded and credited here, before the dial,
+	// so a banked reset is actually redeemed instead of dropped.
+	e.redeemBankedResets(ctx, req, chain, time.Now())
 
 	// Hedging vs explicit order (CHECKLIST 191): when the chain
 	// order is EXPLICIT — a per-request contract order, a
@@ -7073,6 +7098,13 @@ func (e *Engine) chatStreamWithChainStrategy(ctx context.Context, chain []Attemp
 	// provider goes first when it still serves this model; a
 	// failure fails over to the rest of the chain.
 	chain = pinChain(chain, req.PinProviderID)
+	// A10 — banked-reset redemption, the streaming twin of the
+	// non-streaming path: a subscription session limit that has reset
+	// leaves an old window behind, and its unused remainder is banked
+	// and credited back to the account the window belonged to. The
+	// credit lands before the dial, so the account's budget changes
+	// on the very next request.
+	e.redeemBankedResets(ctx, req, chain, time.Now())
 	strategy := e.effectiveStrategy(reqStrategy, req.Model)
 	// Nestable strategy tree (CHECKLIST 177): same rule as the
 	// non-streaming path — when a tree orders this request the
@@ -7178,7 +7210,7 @@ func (e *Engine) bridgeStream(ctx context.Context, att Attempt, client provider.
 				})
 			})
 			if err != nil {
-				e.learnRateLimitError(att, err)
+				e.learnRateLimitError(att, err, req.CallerID)
 				_ = send(StreamEvent{Err: err})
 				return
 			}
@@ -7204,7 +7236,7 @@ func (e *Engine) bridgeStream(ctx context.Context, att Attempt, client provider.
 			return send(StreamEvent{Delta: delta})
 		})
 		if err != nil {
-			e.learnRateLimitError(att, err)
+			e.learnRateLimitError(att, err, req.CallerID)
 			_ = send(StreamEvent{Err: err})
 			return
 		}

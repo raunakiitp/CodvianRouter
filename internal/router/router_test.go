@@ -2772,18 +2772,44 @@ func TestQualityLoopRankingCostBenchmark(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		chain = append(chain, Attempt{ProviderID: fmt.Sprintf("prov%d", i), Model: "model1"})
 	}
-	start := time.Now()
-	for i := 0; i < 1000; i++ {
-		eng.orderAttempts(chain, "balanced", "", false)
+
+	// One warm-up batch (discarded), then ten measured batches
+	// of 2000 orderings. The assertion uses the FASTEST batch
+	// average: contention on a shared CI runner only ever adds
+	// wall-clock time, so the fastest batch is the closest
+	// estimate of the ranking's own cost, while a single
+	// batch's mean measures the host's load as much as the
+	// code. The original single-batch form failed the full
+	// -race gate at 140 us/ordering on unchanged code
+	// (2026-12-20, run 50551432578); locally, batches of 1000
+	// ranged 26-182 us under load and a best-of-5 worst case
+	// reached 99 us, hence ten larger batches. A genuinely
+	// slower ranking raises even the fastest batch, so the
+	// gate still bites.
+	batch := func() int64 {
+		start := time.Now()
+		for i := 0; i < 2000; i++ {
+			eng.orderAttempts(chain, "balanced", "", false)
+		}
+		return time.Since(start).Microseconds() / 2000
 	}
-	elapsed := time.Since(start)
+	batch() // warm-up
+	best := int64(-1)
+	for b := 0; b < 10; b++ {
+		avg := batch()
+		t.Logf("batch %d: %d us per ordering", b, avg)
+		if best < 0 || avg < best {
+			best = avg
+		}
+	}
+	t.Logf("Best ranking overhead: %d us per ordering (bound %d us)", best, rankingCostBoundUS)
 
-	avgPerRequest := elapsed.Microseconds() / 1000
-	t.Logf("Avg ranking overhead: %d us per ordering (1000 orderings in %v)", avgPerRequest, elapsed)
-
-	// The ranking should stay under 100us per ordering (flat cost)
-	if avgPerRequest > 100 {
-		t.Errorf("Ranking cost too high: %d us/ordering (expected < 100 us)", avgPerRequest)
+	// The ranking should stay under the bound per ordering
+	// (flat cost). The bound is build-tagged: the strict
+	// production budget without the race detector, a re-scaled
+	// load allowance under -race (ranking_bound_race_test.go).
+	if best > rankingCostBoundUS {
+		t.Errorf("Ranking cost too high: %d us/ordering (expected < %d us)", best, rankingCostBoundUS)
 	}
 }
 
