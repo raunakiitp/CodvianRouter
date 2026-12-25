@@ -269,7 +269,7 @@ func (l *Ledger) PoolSaturationByWindow(ctx context.Context, pool QuotaPool, now
 		if !ok {
 			continue
 		}
-		used, err := l.poolDimensionUsed(ctx, pool, dim, nil, start, end)
+		used, err := l.poolDimensionUsed(ctx, dim.Unit, dim.Window, nil, start, end)
 		if err != nil {
 			return nil, err
 		}
@@ -366,7 +366,7 @@ func (l *Ledger) CheckPoolSchedules(ctx context.Context, pool QuotaPool, now tim
 		if !ok {
 			return nil, fmt.Errorf("ledger: unknown schedule budget window %q", s.BudgetWindow)
 		}
-		used, err := l.poolDimensionUsed(ctx, pool, dim, nil, start, end)
+		used, err := l.poolDimensionUsed(ctx, dim.Unit, dim.Window, nil, start, end)
 		if err != nil {
 			return nil, err
 		}

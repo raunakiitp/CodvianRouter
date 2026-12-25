@@ -103,6 +103,12 @@ type GatewayKey struct {
 	// key that was disabled. Rotation inherits the flag, so
 	// rotating a disabled key cannot silently re-enable it.
 	Disabled bool `json:"disabled,omitempty"`
+	// Leased is the exclusive-lease flag (Lane D1): a leased key can
+	// only be used by its lessee; other keys in the same key pool are
+	// refused while the lease is held. Cleared by POST /admin/keys/{id}
+	// (enable). Leases do not expire automatically; they must be
+	// explicitly released by an operator.
+	Leased bool `json:"leased,omitempty"`
 	// AllowUsageCommand gates GET /api/usage/om-usage (M5.7,
 	// the sector-typical allowUsageCommand): the terminal-friendly
 	// usage command answers only for keys the operator

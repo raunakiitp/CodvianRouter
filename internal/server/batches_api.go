@@ -256,6 +256,23 @@ func (s *Server) handleBatchesCreate(w http.ResponseWriter, r *http.Request) {
 	if refused := s.enforceBatchModelPolicy(w, r, fs, req.InputFileID); refused {
 		return
 	}
+	// Pool gates (quota pools, key pools, quota schedules, internal budgets)
+	// Must run at create time so the batch is refused if any gate blocks.
+	// Mirrors handleChatCompletions gate order.
+	if refused := s.checkQuotaPools(w, r); refused {
+		return
+	}
+	if refused := s.checkKeyPools(w, r); refused {
+		return
+	}
+	if refused := s.checkQuotaSchedules(w, r); refused {
+		return
+	}
+	// Internal budgets: pass empty model since batch lines have multiple models;
+	// the gate will check pool-level budgets which don't require a specific model.
+	if refused := s.checkInternalBudgets(w, r, ""); refused {
+		return
+	}
 	b, err := st.createBatch(req.InputFileID, req.Endpoint, window, metadata, keyID)
 	if err != nil {
 		s.logger.Printf("batches create: store failed: %v", err)

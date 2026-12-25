@@ -758,6 +758,11 @@ func (s *Server) a2aAdmit(ctx context.Context, r *http.Request, keyID string, ms
 	if refused := s.checkQuotaPools(rec, r); refused {
 		return fail(rec, "quota pools", resID)
 	}
+	// Lane D1 key pools (fair-share + lease exclusivity): decided
+	// before the traffic check, right after the quota-pool gate.
+	if refused := s.checkKeyPools(rec, r); refused {
+		return fail(rec, "key pools", resID)
+	}
 	collect(rec)
 	// Quota schedules, right after the pool gate.
 	rec = httptest.NewRecorder()
