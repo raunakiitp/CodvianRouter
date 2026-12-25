@@ -21,7 +21,9 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -699,7 +701,103 @@ func TestA2ASkillsE2EInvokeConductor(t *testing.T) {
 	}
 }
 
-// a2aSkillsE2ECovered is the set of skills this file exercises over
+// TestA2ASkillsE2EInvokeConductorDispatch: the conductor is
+// dispatchable over the real HTTP surface against a stub fleet
+// member. The production serverMCPSource implements ConductorSource
+// (FleetProfiles read from the config's fleet block; FleetClient
+// nil means the real HTTPFleetClient), so the dispatch runs over
+// real HTTP to the configured endpoint with the profile's bearer
+// token and returns the fleet's own result — nothing fabricated.
+func TestA2ASkillsE2EInvokeConductorDispatch(t *testing.T) {
+	var gotAuth, gotTask, gotProfile string
+	fleet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/dispatch" {
+			http.Error(w, "unexpected fleet route "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer stub-fleet-token" {
+			http.Error(w, "unauthorized fleet dispatch", http.StatusUnauthorized)
+			return
+		}
+		var req struct {
+			Task    string `json:"task"`
+			Profile string `json:"profile"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad fleet request", http.StatusBadRequest)
+			return
+		}
+		gotAuth, gotTask, gotProfile = r.Header.Get("Authorization"), req.Task, req.Profile
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":        "completed",
+			"files_changed": []string{"internal/server/mcp_http.go"},
+			"cost_usd":      3.25,
+		})
+	}))
+	defer fleet.Close()
+
+	cfg := config.DefaultConfig(t.TempDir())
+	cfg.A2AEnabled = true
+	cfg.Providers = []config.ProviderConfig{{
+		ID:              "p-alpha",
+		Name:            "Alpha",
+		Enabled:         true,
+		WireFormat:      "openai",
+		BaseURL:         "https://alpha.invalid",
+		APIKeyEncrypted: "sealed",
+		Models:          []provider.Model{{ID: "model-a"}},
+	}}
+	cfg.Fleet = []config.FleetProfile{{
+		Name:      "stub",
+		Endpoint:  fleet.URL + "/dispatch",
+		Token:     "stub-fleet-token",
+		TimeoutMS: 5000,
+	}}
+
+	srv := newTestServer(t, &fakeEngine{},
+		WithConfig(cfg),
+		WithStaticKeys(a2aSkillsE2EKey),
+		WithListenAddr("127.0.0.1:20131"),
+	)
+
+	status, out := a2aPost(t, srv, a2aSkillsBody("conductor-cli-stub", `{"task":"fix the retry loop"}`), a2aSkillsE2EKey)
+	if status != http.StatusOK {
+		t.Fatalf("conductor-cli-stub invoke: HTTP status %d, want 200: %v", status, out)
+	}
+	res, ok := out["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("conductor-cli-stub invoke has no result object: %v", out)
+	}
+	if want := "stub"; res["profile"] != want {
+		t.Errorf("profile = %q, want %q", res["profile"], want)
+	}
+	if want := "bound-profile"; res["profile_selected_by"] != want {
+		t.Errorf("profile_selected_by = %q, want %q", res["profile_selected_by"], want)
+	}
+	if want := "completed"; res["status"] != want {
+		t.Errorf("status = %q, want %q", res["status"], want)
+	}
+	if want := []any{"internal/server/mcp_http.go"}; !reflect.DeepEqual(res["files_changed"], want) {
+		t.Errorf("files_changed = %v, want %v", res["files_changed"], want)
+	}
+	if res["cost_known"] != true {
+		t.Errorf("cost_known = %v, want true", res["cost_known"])
+	}
+	if got := res["cost_usd"]; got != 3.25 {
+		t.Errorf("cost_usd = %v, want 3.25", got)
+	}
+	if gotTask != "fix the retry loop" {
+		t.Errorf("fleet task = %q, want the invoke task verbatim", gotTask)
+	}
+	if gotProfile != "stub" {
+		t.Errorf("fleet profile = %q, want %q", gotProfile, "stub")
+	}
+	if gotAuth != "Bearer stub-fleet-token" {
+		t.Errorf("fleet Authorization = %q, want the profile's bearer token", gotAuth)
+	}
+}
+
 // real HTTP. TestA2ASkillsE2ECardMatchesInvokeSurface checks it
 // against the live registry, so a newly registered skill cannot slip
 // in without an end-to-end test.

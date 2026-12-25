@@ -114,6 +114,9 @@ type Config struct {
 	// unset. The prune interval is NOT a config key (§2): the
 	// sweep runs hourly, fixed in code.
 	A2A *A2AConfig `json:"a2a,omitempty"`
+
+	// Fleet is the operator-configured fleet the G33 conductor dispatches coding tasks through (internal/a2a): one entry per fleet profile, naming its endpoint and the bearer token the fleet client authenticates with. One bound conductor-cli-<profile> skill exists per profile in this block; an empty block exposes no fleet skills and the conductor fails honestly instead of inventing an endpoint. Tokens are credentials: never echoed into results, card descriptors or errors.
+	Fleet []FleetProfile `json:"fleet,omitempty"`
 	// AutoRouter tunes the local auto-router ("auto/*" virtual
 	// models). Omitted entirely means defaults: threshold 0.5,
 	// fallback tier reasoning, no tier models (so auto-routing
@@ -1899,6 +1902,50 @@ func DefaultDataDir() (string, error) {
 	return filepath.Join(home, ".local", "share", "codvian-router"), nil
 }
 
+// FleetProfile is one configured external fleet endpoint the G33
+// conductor dispatches a coding task through (internal/a2a, G33).
+// Name is the profile the conductor skill is bound to
+// (conductor-cli-<name>). Endpoint is the fleet's dispatch URL and
+// Token is the bearer credential the fleet client authenticates
+// with -- never echoed into skill results, agent-card descriptors
+// or errors. TimeoutMS is the per-dispatch timeout (0 means the
+// a2a package default).
+type FleetProfile struct {
+	Name      string `json:"name"`
+	Endpoint  string `json:"endpoint"`
+	Token     string `json:"token"`
+	TimeoutMS int    `json:"timeout_ms"`
+}
+
+// Validate reports whether the profile is usable: a non-empty name
+// safe to bind inside a skill id (no whitespace, no slashes), an
+// absolute http(s) endpoint, a token (the fleet client
+// authenticates every dispatch -- a keyless profile is rejected,
+// never dispatched without credentials), and a non-negative
+// timeout.
+func (p FleetProfile) Validate() error {
+	if p.Name == "" {
+		return errors.New("config: fleet profile: name is required")
+	}
+	if strings.ContainsAny(p.Name, " \t\r\n/") {
+		return fmt.Errorf("config: fleet profile %q: name must not contain whitespace or slashes", p.Name)
+	}
+	if p.Endpoint == "" {
+		return fmt.Errorf("config: fleet profile %q: endpoint is required", p.Name)
+	}
+	u, err := url.Parse(p.Endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("config: fleet profile %q: endpoint %q must be an absolute http(s) URL", p.Name, p.Endpoint)
+	}
+	if p.Token == "" {
+		return fmt.Errorf("config: fleet profile %q: token is required -- the fleet client authenticates every dispatch", p.Name)
+	}
+	if p.TimeoutMS < 0 {
+		return fmt.Errorf("config: fleet profile %q: timeout_ms must be >= 0 (0 = the a2a default)", p.Name)
+	}
+	return nil
+}
+
 // DefaultConfigPath returns the default config file path
 // (~/.config/codvian-router/config.json).
 func DefaultConfigPath() (string, error) {
@@ -2078,6 +2125,23 @@ func (c *Config) Validate() error {
 	}
 	if c.A2A != nil && c.A2A.MaxTasksPerKey < 0 {
 		return fmt.Errorf("config: a2a.max_tasks_per_key must not be negative (got %d)", c.A2A.MaxTasksPerKey)
+	}
+
+	// Fleet profiles (G33): every configured profile validates at load
+	// — a bad endpoint or a keyless profile fails here, never at
+	// first dispatch.
+	seenFleet := make(map[string]int, len(c.Fleet))
+	for i, p := range c.Fleet {
+		if err := p.Validate(); err != nil {
+			return fmt.Errorf("config: fleet[%d]: %w", i, err)
+		}
+		// Duplicate names would bind two conductor-cli-<name>
+		// skills to one id and make profile selection ambiguous
+		// — reject at load, never first-match silently.
+		if first, dup := seenFleet[p.Name]; dup {
+			return fmt.Errorf("config: fleet[%d]: duplicate fleet profile name %q (first at fleet[%d])", i, p.Name, first)
+		}
+		seenFleet[p.Name] = i
 	}
 	// Semantic threshold (M6.7): 0 means unset (default 0.85);
 	// a configured value must be within [0.85, 1.0]. Rejected

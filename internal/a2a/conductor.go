@@ -236,9 +236,11 @@ func (HTTPFleetClient) DispatchFleetTask(ctx context.Context, p FleetProfile, ta
 // the conductor skills: a source that knows the configured fleet
 // profiles (and, optionally, a fleet client to dispatch through —
 // nil means the real HTTPFleetClient) implements it. The
-// production sources do not implement it yet; until one does, the
-// conductor skill fails with an honest "no fleet profiles
-// configured" and the agent card carries no conductor-cli-* skill.
+// production serverMCPSource implements it (G33): it serves the
+// live config's fleet block, so a configured profile is
+// dispatchable and advertised on the agent card; with no fleet
+// block the conductor fails with an honest "no fleet profiles
+// configured" and the card carries no conductor-cli-* skill.
 type ConductorSource interface {
 	FleetProfiles() []FleetProfile
 	FleetClient() FleetClient
