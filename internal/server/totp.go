@@ -312,11 +312,54 @@ func (st *totpStore) ConfirmEnrollment(code string) ([]string, error) {
 
 // VerifyLoginCode checks a TOTP code or backup code for login. Returns
 // true when the code is valid and (for TOTP codes) not a replay.
+//
+// Dispatch is by code shape, and the shapes cannot overlap: a TOTP code
+// is exactly 6 digits, a backup code is exactly 12 hex characters. A
+// 6-digit code can never match a backup hash and a 12-character code can
+// never be a TOTP code, so each shape is checked only against its own
+// verifier. This matters for timing, not just tidiness: checking a TOTP
+// code against every backup hash first costs one Argon2id verification
+// (64 MiB, t=3) per stored backup code before the time-based check even
+// runs, and callers that probe both fields (rotate/disable pass an empty
+// backup_code alongside the TOTP code) paid that loop twice. Under load
+// the accumulated Argon2id work exceeded the 30-second TOTP step, so a
+// code minted at request time was already stale when finally validated
+// and legitimate rotations were refused with 403. Shape dispatch keeps
+// the expensive backup verification for backup-shaped input only; empty
+// or malformed input matches neither shape and fails immediately.
 func (st *totpStore) VerifyLoginCode(code string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	// Try backup code first (single-use, no time step).
+	if isBackupCodeShape(code) {
+		return st.verifyBackupLoginCodeLocked(code)
+	}
+	if !isTOTPCodeShape(code) {
+		return false
+	}
+
+	// TOTP code (time-based, replay-protected).
+	if st.state.SecretCipher != "" {
+		secret := st.state.SecretCipher
+		if st.vault != nil {
+			plain, err := st.vault.Unseal(secret)
+			if err != nil {
+				return false
+			}
+			secret = string(plain)
+		}
+		if totpValidateCode(secret, code, time.Now(), st.usedCodes) {
+			st.pruneUsedCodes()
+			return true
+		}
+	}
+	return false
+}
+
+// verifyBackupLoginCodeLocked checks a backup-shaped code against the
+// stored Argon2id hashes, consuming it on success (single-use). The
+// caller holds st.mu.
+func (st *totpStore) verifyBackupLoginCodeLocked(code string) bool {
 	for i, hash := range st.state.BackupCodeHashes {
 		if verifyBackupCode(code, hash) {
 			// Consume the backup code: remove its hash.
@@ -328,24 +371,38 @@ func (st *totpStore) VerifyLoginCode(code string) bool {
 			return true
 		}
 	}
+	return false
+}
 
-	// Try TOTP code (time-based, replay-protected).
-	if st.state.SecretCipher != "" {
-		secret := st.state.SecretCipher
-		if st.vault != nil {
-			plain, err := st.vault.Unseal(secret)
-			if err != nil {
-				return false
-			}
-			secret = string(plain)
-		}
-		result := totpValidateCode(secret, code, time.Now(), st.usedCodes)
-		if result {
-			st.pruneUsedCodes()
-			return true
+// isTOTPCodeShape reports whether code has the shape of a TOTP code:
+// exactly totpCodeDigits decimal digits.
+func isTOTPCodeShape(code string) bool {
+	if len(code) != totpCodeDigits {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// isBackupCodeShape reports whether code has the shape of a backup code:
+// exactly totpBackupCodeLen hex characters (randomBackupCodes mints
+// lowercase hex; uppercase is still backup-shaped input and is checked
+// against the hashes, where it simply will not match).
+func isBackupCodeShape(code string) bool {
+	if len(code) != totpBackupCodeLen {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 // sealSecret encrypts secret with the vault when one is configured; a nil

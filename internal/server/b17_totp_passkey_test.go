@@ -1064,3 +1064,66 @@ func mustJSON(t *testing.T, v any) []byte {
 	}
 	return raw
 }
+
+// TestVerifyLoginCodeShapeDispatchAvoidsBackupArgon is the regression
+// test for the rotate timing flake: VerifyLoginCode used to check every
+// input against all stored backup-code Argon2id hashes before the TOTP
+// check, and rotate/disable probe it twice (TOTP code, then empty
+// backup_code), so under load the Argon2id work alone could exceed the
+// 30-second TOTP step and a freshly minted code was stale by validation
+// time (rotate refused 403). Shape dispatch must keep TOTP-shaped and
+// empty/malformed input off the backup Argon2id path entirely, while
+// backup-shaped input still verifies (and is consumed) and a valid TOTP
+// code still verifies.
+func TestVerifyLoginCodeShapeDispatchAvoidsBackupArgon(t *testing.T) {
+	st := newTotpStore(nil, "")
+	secret := totpNextSecret(t)
+	backup := randomBackupCodes(1, totpBackupCodeLen)[0]
+	hash, err := hashBackupCode(backup)
+	if err != nil {
+		t.Fatalf("hashBackupCode: %v", err)
+	}
+	st.state.Enabled = true
+	st.state.SecretCipher = secret
+	// A full set of stored backup hashes, as after enrollment. The real
+	// hash is first so the backup verification below stays one Argon2id.
+	st.state.BackupCodeHashes = make([]string, totpBackupCodeCount)
+	for i := range st.state.BackupCodeHashes {
+		st.state.BackupCodeHashes[i] = hash
+	}
+
+	// TOTP-shaped (wrong) and empty input must fail fast: neither may
+	// run the backup Argon2id loop. The old implementation ran
+	// totpBackupCodeCount Argon2id verifications per call here.
+	start := time.Now()
+	if st.VerifyLoginCode("000000") {
+		t.Fatal("wrong TOTP-shaped code verified")
+	}
+	if st.VerifyLoginCode("") {
+		t.Fatal("empty code verified")
+	}
+	if st.VerifyLoginCode("not-a-code!") {
+		t.Fatal("malformed code verified")
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("TOTP-shaped/empty/malformed verification took %v; backup Argon2id loop must not run for non-backup shapes", elapsed)
+	}
+
+	// A valid TOTP code still verifies (retry across a step boundary).
+	verified := false
+	for attempt := 0; attempt < 3 && !verified; attempt++ {
+		step := uint64(time.Now().Unix() / totpInterval)
+		verified = st.VerifyLoginCode(totpCodeForStep(t, secret, step))
+	}
+	if !verified {
+		t.Fatal("valid TOTP code did not verify")
+	}
+
+	// A backup code still verifies exactly once.
+	if !st.VerifyLoginCode(backup) {
+		t.Fatal("backup code did not verify")
+	}
+	if len(st.state.BackupCodeHashes) != totpBackupCodeCount-1 {
+		t.Fatalf("backup hashes after consumption = %d, want %d", len(st.state.BackupCodeHashes), totpBackupCodeCount-1)
+	}
+}

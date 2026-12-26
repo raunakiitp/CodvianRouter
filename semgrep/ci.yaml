@@ -1,0 +1,49 @@
+# Semgrep ruleset for the Codvian Router CI gate (D10 / G42 CI breadth).
+#
+# Scope: patterns provably absent from the tree today, so any finding is
+# a regression and fails the `semgrep` job in .github/workflows/ci.yml
+# (blocking). Intentional, reviewed patterns are deliberately not
+# flagged — e.g. internal/server/totp.go's SHA-1 is RFC 6238-mandated
+# TOTP, not a bug, so no rule targets crypto/sha1 here.
+#
+# Each rule uses `pattern-either` for its alternatives. A rule's
+# `patterns:` list is ANDed: every pattern must match the same
+# expression, so listing five different API calls there would make the
+# rule unsatisfiable (an earlier revision did exactly that and the gate
+# stayed green with 0 findings). The weak-cipher rule likewise needs
+# either import, not both.
+#
+# Rules are deliberately narrow: Semgrep complements CodeQL (also added
+# in ci.yml), it is not a catch-all. Every rule targets real defects
+# (world-writable file modes, deprecated weak ciphers), not style.
+rules:
+  - id: GO.WORLD_WRITABLE_FILE_MODE
+    languages: [go]
+    message: "World-writable file mode (0777/0o777/511) lets any local user read or write the file; use 0755/0600 or honor the umask"
+    severity: ERROR
+    patterns:
+      - pattern-either:
+          - pattern: os.WriteFile($PATH, $DATA, 0777)
+          - pattern: os.WriteFile($PATH, $DATA, 511)
+          - pattern: os.WriteFile($PATH, $DATA, 0o777)
+          - pattern: os.OpenFile($PATH, $FLAGS, 0777)
+          - pattern: os.OpenFile($PATH, $FLAGS, 511)
+          - pattern: os.OpenFile($PATH, $FLAGS, 0o777)
+          - pattern: os.MkdirAll($PATH, 0777)
+          - pattern: os.MkdirAll($PATH, 511)
+          - pattern: os.MkdirAll($PATH, 0o777)
+          - pattern: os.Mkdir($PATH, 0777)
+          - pattern: os.Mkdir($PATH, 511)
+          - pattern: os.Mkdir($PATH, 0o777)
+          - pattern: os.Chmod($PATH, 0777)
+          - pattern: os.Chmod($PATH, 511)
+          - pattern: os.Chmod($PATH, 0o777)
+
+  - id: GO.DEPRECATED_WEAK_CIPHER
+    languages: [go]
+    message: "crypto/des and crypto/rc4 are deprecated and cryptographically weak; use AES-GCM or ChaCha20-Poly1305"
+    severity: ERROR
+    patterns:
+      - pattern-either:
+          - pattern: import "crypto/des"
+          - pattern: import "crypto/rc4"

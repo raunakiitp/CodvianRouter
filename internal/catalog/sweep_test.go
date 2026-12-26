@@ -73,6 +73,7 @@ var sweepAllowList = map[string]string{
 	"amazon-q":        "wire format unknown: the documented surface is the Amazon Q / CodeWhisperer protocol, not chat completions",
 	"kiro":            "wire format unknown: the documented surface is the Kiro / CodeWhisperer protocol, not chat completions",
 	"cursor":          "wire format unknown: the documented surface is Cursor's Connect protocol, not chat completions",
+	"cursor-api":      "wire format cursor: the documented surface is Cursor's Cloud Agents API (agents/runs/stream), not chat completions; the sweep cannot drive a non-chat wire",
 	"ghe-copilot":     "wire format unknown: the documented enterprise Copilot domains carry GitHub's own protocol, not a documented chat-completions shape",
 	"renderhour":      "wire format unknown: the documented surface is an MCP server over streamable HTTP, not chat completions",
 	"opencode-server": "wire format unknown: the documented surface is opencode's own REST/SSE API, not chat completions",
@@ -116,8 +117,17 @@ var sweepAllowList = map[string]string{
 func sweepAllowListStale(p Provider) bool {
 	// Only unknown-wire routable entries are allow-listed today. If
 	// the entry's wire became known (or it lost its base URL / left
-	// the live catalog) the reason no longer applies.
-	return p.DefaultWireFormat() != WireUnknown
+	// the live catalog) the reason no longer applies — but only if
+	// the sweep can actually exercise that wire. A known non-chat
+	// wire (e.g. cursor) that the mock cannot drive stays allow-listed.
+	wf := p.DefaultWireFormat()
+	if wf == WireUnknown {
+		return false
+	}
+	if !sweepHandledWires[wf] {
+		return false
+	}
+	return true
 }
 
 // sweepHandledWires are the wire formats the mock upstream can speak.

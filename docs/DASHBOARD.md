@@ -81,7 +81,7 @@ Navigation shows live counters in the labels themselves — e.g.
 `Providers 0 of 0` and `Models —` on a fresh install, updating as data
 arrives.
 
-## The views (48)
+## The views (53)
 
 ### Overview
 
@@ -264,6 +264,22 @@ Label: **Tokens**. Gateway keys — token inventory and lifecycle.
 ### Tools
 
 Label: **Tools**. The tool catalog.
+
+### Radar
+
+Label: **Radar**. Traffic curve from the real recorded usage ledger — hourly buckets of requests, OK/error split and completion tokens for the last 24 hours. No ledger, no curve: an honest empty state.
+
+### Traffic Inspector
+
+Label: **Traffic Inspector**. Per-request inspection from the actual access-log capture ring (method, path, model, status, latency, request id — no message content, no keys). No capture ring: honest unavailable state.
+
+### Agent Skills
+
+Label: **Agent Skills**. The A2A agent skill catalog — names, descriptions and input/output modes derived from the live SkillSource. No skills are ever invented.
+
+### Media Providers
+
+Label: **Media Providers**. Catalog providers in media categories (audio, search) with their live connection state. No media-category providers: an honest empty state.
 
 ### Batch
 
