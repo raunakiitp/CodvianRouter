@@ -7,7 +7,7 @@
 # Scope `admin` implies every scope. LOCAL_ONLY = loopback-only
 # even with a valid key. Destructive routes need a typed
 # {"confirm": "<phrase>"} body in addition to the key.
-# Routes: 441
+# Routes: 443
 
 ## Auth
 header: Authorization: Bearer <gateway-key>
@@ -29,12 +29,14 @@ POST /dashboard/auth/passkey/register/begin | MANAGEMENT | scopes=admin | auth=k
 POST /dashboard/auth/passkey/register/finish | MANAGEMENT | scopes=admin | auth=key | Finishes WebAuthn registration: verifies the attestation object and client data, then stores the credential public key bound to the operator. Requires a dashboard session or an admin gateway key.
 POST /dashboard/auth/passkey/authenticate/begin | MANAGEMENT | scopes=admin | auth=key | Begins WebAuthn authentication (passkey sign-in): returns a single-use challenge and the list of registered credentials for the operator. No credential required — this is the login surface.
 POST /dashboard/auth/passkey/authenticate/finish | MANAGEMENT | scopes=admin | auth=key | Finishes WebAuthn authentication: verifies the assertion signature against the stored public key, updates the sign count and mints a dashboard session cookie on success. No credential required — this is the login surface.
+POST /dashboard/auth/passkey/revoke | MANAGEMENT | scopes=admin | auth=key | Revokes one registered passkey credential (DeleteCredential): deletes the stored public key so it can no longer sign in. A session operator may revoke only their own credentials; an admin gateway key may revoke any.
 GET /dashboard/auth/totp/status | MANAGEMENT | scopes=admin | auth=key | Reports whether TOTP is enrolled/enabled and how many backup codes remain.
 POST /dashboard/auth/totp/enroll | MANAGEMENT | scopes=admin | auth=key | Begins TOTP enrollment: generates a secret and returns an otpauth:// provisioning URI (QR code). Requires a valid session or admin gateway key.
 POST /dashboard/auth/totp/confirm | MANAGEMENT | scopes=admin | auth=key | Confirms TOTP enrollment with a valid 6-digit code; activates TOTP and mints single-use backup codes (shown once).
 POST /dashboard/auth/totp/verify | MANAGEMENT | scopes=admin | auth=key | Verifies a TOTP or backup code for login step 2; on success sets the session cookie.
 POST /dashboard/auth/totp/disable | MANAGEMENT | scopes=admin | auth=key | Disables TOTP. Requires a valid session plus current password and TOTP/backup code, or an admin gateway key.
 POST /dashboard/auth/totp/backup-codes | MANAGEMENT | scopes=admin | auth=key | Regenerates single-use backup codes. Requires a valid session and current password.
+POST /dashboard/auth/totp/rotate | MANAGEMENT | scopes=admin | auth=key | Rotates the TOTP secret: replaces the enrolled secret so the old code stops working immediately. With a session cookie requires the current password plus a current TOTP or backup code (an admin gateway key stands in for both), plus a valid code from the new secret before activation; invalidates all backup codes and mints a fresh set. Requires TOTP to be enabled.
 GET /dashboard/operator-sessions | MANAGEMENT | scopes=- | auth=exempt | Every active operator dashboard session: operator name, role, issued time, last-seen time, peer and the session's token id (jti) — never the token value itself. Session-gated feed (dashboard session or gateway key).
 POST /dashboard/operator-sessions/{jti}/revoke | ALWAYS_PROTECTED | scopes=admin | auth=key | Revokes exactly one operator dashboard session by token id (jti): the revoked session's next request fails auth while the operator's other sessions keep working. Owner/admin only — the handler enforces the caller identity; management auth (admin gateway key) required.
 GET /dashboard/oauth/connect/{provider} | MANAGEMENT | scopes=admin | auth=key | Starts an OAuth authorization flow for the given provider (github, google, microsoft). Redirects to the provider's authorization URL. Requires CODVIAN_OAUTH_<PROVIDER>_CLIENT_ID/SECRET env vars.

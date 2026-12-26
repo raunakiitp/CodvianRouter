@@ -2111,6 +2111,7 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/dashboard/auth/passkey/register/finish", s.handlePasskeyRegisterFinish)
 	s.register(mux, "POST", "/dashboard/auth/passkey/authenticate/begin", s.handlePasskeyAuthenticateBegin)
 	s.register(mux, "POST", "/dashboard/auth/passkey/authenticate/finish", s.handlePasskeyAuthenticateFinish)
+	s.register(mux, "POST", "/dashboard/auth/passkey/revoke", s.handlePasskeyRevoke)
 	// PR #51 TOTP endpoints:
 	s.register(mux, "GET", "/dashboard/auth/totp/status", s.handleTotpStatus)
 	s.register(mux, "POST", "/dashboard/auth/totp/enroll", s.handleTotpEnroll)
@@ -2118,6 +2119,7 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/dashboard/auth/totp/verify", s.handleTotpVerify)
 	s.register(mux, "POST", "/dashboard/auth/totp/disable", s.handleTotpDisable)
 	s.register(mux, "POST", "/dashboard/auth/totp/backup-codes", s.handleTotpBackupCodes)
+	s.register(mux, "POST", "/dashboard/auth/totp/rotate", s.handleTotpRotate)
 	// PR #52 OAuth provider connections:
 	s.register(mux, "GET", "/dashboard/oauth/connect/{provider}", s.handleOAuthConnect)
 	s.register(mux, "GET", "/dashboard/oauth/callback/{provider}", s.handleOAuthCallback)
