@@ -28,7 +28,6 @@
   "internal/router/breaker_profile.go": 25,
   "internal/router/breaker_store.go": 16,
   "internal/router/budgetdegrade.go": 28,
-  "internal/router/cache.go": 44,
   "internal/router/cascade.go": 50,
   "internal/router/clock.go": 5,
   "internal/router/combo.go": 154,
