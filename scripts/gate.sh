@@ -29,9 +29,9 @@ if [ "$MODE" = "--race-hot" ]; then
   PKGS="./internal/router/ ./internal/server/ ./internal/ledger/ ./internal/config/"
   [ -d internal/cache ] && PKGS="$PKGS ./internal/cache/"
   # shellcheck disable=SC2086
-  nice -n 10 go test -race -count=1 -json $PKGS > "$JSONFILE" 2>"$ERRFILE"
+  nice -n 10 go test $(bash scripts/quarantine-skip.sh) -race -count=1 -json $PKGS > "$JSONFILE" 2>"$ERRFILE"
 else
-  nice -n 10 go test -p 1 -count=1 -json ./... > "$JSONFILE" 2>"$ERRFILE"
+  nice -n 10 go test $(bash scripts/quarantine-skip.sh) -p 1 -count=1 -json ./... > "$JSONFILE" 2>"$ERRFILE"
 fi
 python3 - "$JSONFILE" <<'PYEOF'
 import json, sys

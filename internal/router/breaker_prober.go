@@ -1,11 +1,30 @@
-// Background prober for circuit breaker eager recovery.
+// Background prober for circuit breaker probe-slot rescue.
 // The sector baseline (RESILIENCE_GUIDE) describes "lazy recovery":
 // when a breaker's OPEN window elapses, the next read refreshes
-// it to HALF_OPEN, and the next successful probe closes it.
-// Under low traffic, a recovered provider can stay excluded
-// indefinitely because no read arrives to trigger the transition.
-// This prober runs on a schedule and explicitly flips elapsed
-// OPEN breakers to HALF_OPEN so the next request can probe them.
+// it to HALF_OPEN, and the next successful probe closes it. That
+// transition needs no prober: HALF_OPEN is computed from openedAt
+// plus the open window, and breakerAllow claims the probe slot on
+// the next request.
+//
+// What lazy recovery cannot do is rescue a probe slot that was
+// claimed but never resolved. A claim is resolved by the attempt
+// that holds it (success deletes the state, failure reopens,
+// neutral releases) — but a claimed attempt can still be skipped
+// by a later gate (model lockout, terminal credential, token or
+// budget limits) before it ever dials, and then nothing resolves
+// the claim: probeInFlight stays set and every later breakerAllow
+// refuses the provider forever. This prober runs on a schedule
+// and clears a held slot ONLY once the claim is genuinely stale —
+// older than every bound a live probe attempt can run under (see
+// probeStaleAfter) — so an abandoned claim never wedges the
+// breaker, and a probe that is legitimately still running never
+// loses its slot to a second concurrent probe.
+//
+// The claim's age is measured from probeClaimedAt (stamped by
+// breakerAllow when it claims the slot), never from openedAt:
+// openedAt predates every claim by the whole open window, so
+// ageing from it cleared slots claimed milliseconds earlier and
+// broke breakerAllow's single-probe guarantee.
 //
 // No new config, no new flags — the prober starts automatically
 // when the engine is built and stops when the context is cancelled.
@@ -28,10 +47,12 @@ type breakerProberConfig struct {
 // 1 min (local profile), so 10 s gives ~6 scans per cooldown.
 const defaultProberInterval = 10 * time.Second
 
-// breakerProber is the background worker that scans for breakers
-// whose OPEN window has elapsed and flips them to HALF_OPEN by
-// clearing the probeInFlight flag (which allows breakerAllow to
-// claim the probe slot on the next request).
+// breakerProber is the background worker that scans for held
+// probe slots whose claim has gone stale (see probeStaleAfter)
+// and clears them by resetting the probeInFlight flag (which
+// allows breakerAllow to claim the probe slot on the next
+// request). Fresh claims are never touched: the single-probe
+// guarantee holds for as long as a probe can legitimately run.
 type breakerProber struct {
 	e *Engine
 	// interval is how often the prober scans for elapsed breakers.
@@ -69,9 +90,9 @@ func (e *Engine) startBreakerProber() func() {
 	}
 }
 
-// run is the prober's main loop. It scans for providers whose
-// breaker is OPEN but whose open window has elapsed, and clears
-// the probeInFlight flag so the next request can claim the probe.
+// run is the prober's main loop. It scans for held probe slots
+// whose claim has gone stale and clears the probeInFlight flag
+// so the next request can claim the probe.
 func (p *breakerProber) run(ctx context.Context) {
 	defer p.wg.Done()
 	ticker := time.NewTicker(p.interval)
@@ -86,43 +107,82 @@ func (p *breakerProber) run(ctx context.Context) {
 	}
 }
 
-// probeOnce scans all breakers and flips any elapsed OPEN ones to
-// HALF_OPEN by clearing probeInFlight. It does NOT change the
-// consecutiveFailures count or the trips count — the breaker
-// remains at the threshold, and a successful probe will call
-// breakerSuccess which deletes the state entirely (resetting the
-// escalation). A failed probe will reopen with an escalated
-// openFor (breakerFailureLocked handles the probeInFlight case).
+// probeStaleSlack is the grace added on top of the longest
+// attempt bound before a held probe claim counts as stale. When
+// the binding bound fires, the attempt still has to unwind and
+// record its outcome (noteSuccess / noteFailure / breakerNeutral)
+// before the claim clears; that bookkeeping is in-process and
+// normally sub-second, and the slack absorbs scheduling delays
+// on a loaded host without materially delaying the rescue of a
+// genuinely abandoned claim (whose delay is dominated by the
+// bound itself).
+const probeStaleSlack = 30 * time.Second
+
+// probeStaleAfter is how old a probe claim must be before the
+// prober may clear it: longer than any probe attempt can
+// legitimately run, so a live probe never loses its slot, while
+// an abandoned claim still clears in bounded time.
+//
+// A claimed probe is one attempt, and every attempt the engine
+// dials is bounded in code:
+//   - a non-streaming attempt by perTargetTimeout (default
+//     DefaultPerTargetTimeout, 120 s; the provider client's own
+//     120 s default timeout sits inside the same bound);
+//   - a streaming attempt by streamMaxLifetime (default
+//     DefaultStreamMaxLifetime, 30 min): a stream that never
+//     produces a first event is cut far earlier (preread +
+//     throughput watchdog, ~65 s), but a producing stream
+//     legitimately holds its claim until it ends, so the
+//     lifetime cap is the binding bound;
+//   - any attempt by the per-combo DeadlineBudget when one is
+//     configured (it bounds the whole request, probe included).
+//
+// The threshold is the LARGEST enabled bound plus probeStaleSlack
+// — the maximum, never the minimum, because the prober cannot
+// know which kind of attempt holds the claim. When the operator
+// disabled every engine bound (per-target timeout off, stream
+// lifetime off, no deadline budget), an attempt is bounded only
+// by the caller's context, which the engine cannot see; the
+// threshold then falls back to DefaultStreamMaxLifetime, the
+// engine's own default worst-case stream bound, so an abandoned
+// claim still clears instead of wedging the breaker forever.
+func (e *Engine) probeStaleAfter() time.Duration {
+	bound := max(e.perTargetTimeout(), e.streamMaxLifetime(), e.cfg.DeadlineBudget)
+	if bound <= 0 {
+		bound = DefaultStreamMaxLifetime
+	}
+	return bound + probeStaleSlack
+}
+
+// probeOnce scans all breakers and clears every held probe slot
+// whose claim is genuinely stale: the claim age (now minus
+// probeClaimedAt, the stamp breakerAllow set when it claimed the
+// slot) has reached probeStaleAfter, so no live attempt can
+// still hold it. A fresh claim is never cleared, however long
+// ago the breaker opened — ageing from openedAt was the defect
+// this replaces, since openedAt predates every claim by the
+// whole open window. A held slot with no claim stamp is cleared
+// at once: breakerAllow always stamps, so an unstamped slot has
+// no live probe behind it and must not wedge the breaker.
+//
+// Clearing does NOT change the consecutiveFailures count or the
+// trips count — the breaker remains at the threshold, and a
+// successful probe will call breakerSuccess which deletes the
+// state entirely (resetting the escalation). A failed probe
+// will reopen with an escalated openFor (breakerFailureLocked
+// handles the probeInFlight case).
 func (p *breakerProber) probeOnce() {
-	now := time.Now()
+	now := p.e.clk().now()
+	staleAfter := p.e.probeStaleAfter()
 	p.e.mu.Lock()
 	defer p.e.mu.Unlock()
-	for provider, st := range p.e.breakers {
-		if st == nil {
+	for _, st := range p.e.breakers {
+		if st == nil || !st.probeInFlight {
 			continue
 		}
-		// Only act on breakers that are OPEN (have an openedAt and
-		// the open window has elapsed) but still have probeInFlight
-		// set — these are the ones the lazy recovery would leave
-		// stuck until a read arrives.
-		if !st.openedAt.IsZero() && !st.probeInFlight {
-			// Already flipped by a prior probe or never claimed.
-			continue
-		}
-		openFor := p.e.openForOf(provider, st)
-		if now.Sub(st.openedAt) >= openFor {
-			// The open window has elapsed. Clear probeInFlight so
-			// the next breakerAllow call can claim the probe slot.
-			// This is the eager recovery action: instead of waiting
-			// for a read to refresh the state, we proactively make
-			// the breaker probe-eligible.
-			if st.probeInFlight {
-				st.probeInFlight = false
-				// Optional: notify observers that the breaker is now
-				// HALF_OPEN (probe-eligible). The existing
-				// ProviderRecovered event fires on success, not on
-				// transition to HALF_OPEN, so we don't fire here.
-			}
+		if st.probeClaimedAt.IsZero() || now.Sub(st.probeClaimedAt) >= staleAfter {
+			st.probeInFlight = false
+			st.probeClaimedAt = time.Time{}
 		}
 	}
 }

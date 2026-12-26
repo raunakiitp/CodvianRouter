@@ -1,0 +1,18 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: codvian-router
+  namespace: codvian-router
+  labels:
+    app.kubernetes.io/name: codvian-router
+    app.kubernetes.io/instance: codvian-router
+spec:
+  # One replica: minAvailable: 1 would allow ZERO disruptions and make
+  # every node drain/cordon eviction block indefinitely. maxUnavailable: 1
+  # permits the single pod to be evicted (it is recreated), so node drains
+  # and cluster upgrades are not deadlocked.
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: codvian-router
+      app.kubernetes.io/instance: codvian-router
