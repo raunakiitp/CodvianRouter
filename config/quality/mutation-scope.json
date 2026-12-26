@@ -19,16 +19,16 @@
     "killed": 2020,
     "survived": 683,
     "source": "docs/mutation-baseline.json and config/quality/quality-baseline.json - UNCHANGED by any widening; the scope ratchet fails if this floor drifts from the quality baseline",
-    "census_source": "CI run 50472334640 (the #410 deciding run, main 5659e7c), its combined bucket reports; baseline-package production sources unchanged between 5659e7c and main f68853b4 (verified by git diff: aa45bfc..f68853b4 touches only test files in internal/router, plus internal/tray which is outside the measured scope); router row re-measured for the refresh onto a559ad34 (PR #424 banked reset): CI run 50855805714 (PR #424 head fcce9b6, tree byte-identical to a559ad34) mutation-ratchet job 157085096678 combined report measured internal/router at 2,571 mutants (killed 1875 / lived 424 / timed out 22 / not covered 173 / not viable 77) - the delta over the previous census is exactly bankedreset.go (13 mutants, killed 9 / lived 4, all covered), with strategy and evalharness re-measured identical to the recorded census; the repo planner (scripts/mutation-plan.sh) re-measured the merged tree at 3,701 mutants over 93 files, 0 buckets over budget; router row re-measured again for the refresh onto 57679df8 (PR #475 breaker-prober claim age): CI run 50898192377 (PR #475 head def2def9, router tree identical to 57679df8) mutation-ratchet job 157232813482 combined report measured internal/router at 2,575 mutants (killed 1879 / lived 423 / timed out 22 / not covered 174 / not viable 77) - the delta is exactly breaker_prober.go re-measured 6 -> 10 mutants (killed 8 / lived 0 / not covered 2), router.go and bankedreset.go identical to the previous measurement, strategy and evalharness identical to the recorded census; planner re-measured the merged tree at 3,705 mutants over 93 files, 0 buckets over budget",
+    "census_source": "CI run 50472334640 (the #410 deciding run, main 5659e7c), its combined bucket reports; baseline-package production sources unchanged between 5659e7c and main f68853b4 (verified by git diff: aa45bfc..f68853b4 touches only test files in internal/router, plus internal/tray which is outside the measured scope); router row re-measured for the refresh onto a559ad34 (PR #424 banked reset): CI run 50855805714 (PR #424 head fcce9b6, tree byte-identical to a559ad34) mutation-ratchet job 157085096678 combined report measured internal/router at 2,571 mutants (killed 1875 / lived 424 / timed out 22 / not covered 173 / not viable 77) - the delta over the previous census is exactly bankedreset.go (13 mutants, killed 9 / lived 4, all covered), with strategy and evalharness re-measured identical to the recorded census; the repo planner (scripts/mutation-plan.sh) re-measured the merged tree at 3,701 mutants over 93 files, 0 buckets over budget; router row re-measured again for the refresh onto 57679df8 (PR #475 breaker-prober claim age): CI run 50898192377 (PR #475 head def2def9, router tree identical to 57679df8) mutation-ratchet job 157232813482 combined report measured internal/router at 2,575 mutants (killed 1879 / lived 423 / timed out 22 / not covered 174 / not viable 77) - the delta is exactly breaker_prober.go re-measured 6 -> 10 mutants (killed 8 / lived 0 / not covered 2), router.go and bankedreset.go identical to the previous measurement, strategy and evalharness identical to the recorded census; planner re-measured the merged tree at 3,705 mutants over 93 files, 0 buckets over budget; router row re-measured again for PR #414 (dead in-engine cache removal): CI run 51872669657 (head 639b7dce, main 18270995) mutation-ratchet job 160457774492 measured internal/router at 2,531 mutants (killed 1844 / lived 415 / timed out 23 / not covered 172 / not viable 77, rate 81.63) - the population delta over the previous census is exactly the deleted internal/router/cache.go (44 mutants, density row removed in the same PR), strategy and evalharness re-measured identical to the recorded census, and the 74.73 floor is untouched",
     "census": {
       "internal/router": {
-        "mutants": 2575,
-        "killed": 1879,
-        "lived": 423,
-        "timed_out": 22,
-        "not_covered": 174,
+        "mutants": 2531,
+        "killed": 1844,
+        "lived": 415,
+        "timed_out": 23,
+        "not_covered": 172,
         "not_viable": 77,
-        "killed_rate_percent": 81.62
+        "killed_rate_percent": 81.63
       },
       "internal/strategy": {
         "mutants": 507,
