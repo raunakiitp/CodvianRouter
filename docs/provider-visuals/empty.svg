@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 420" width="700" height="420" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Providers — codvian-router provider">
+<rect width="700" height="420" fill="#0f172a"/>
+<rect x="1" y="1" width="698" height="418" rx="16" fill="none" stroke="#334155"/>
+<text x="32" y="52" fill="#e2e8f0" font-size="24" font-weight="700">Providers</text>
+<text x="32" y="402" fill="#94a3b8" font-size="11">Source: GET /dashboard/providers — zero live providers.</text>
+<text x="32" y="200" fill="#94a3b8" font-size="14">No providers registered — honest empty state.</text>
+<text x="32" y="224" fill="#94a3b8" font-size="12">Add one with POST /api/providers; each provider gets its own visual here.</text>
+</svg>

@@ -38,12 +38,12 @@
   <polygon points="743,172 755,178 743,184" fill="#b692f6"/><circle r="6" fill="#6ea8fe"><animateMotion dur="3.0s" repeatCount="indefinite" path="M232,178 L745,178"/></circle><g class="rise">
   <rect x="40" y="270" width="880" height="200" rx="12" fill="#111a30" stroke="#1e2a44"/>
   <text x="64" y="304" fill="#e8eefc" font-size="15" font-weight="600">Real 201 response from POST /api/providers</text>
-  <text x="64" y="336" fill="#8aa0c8" font-size="13">name       mock-a</text>
-  <text x="64" y="360" fill="#8aa0c8" font-size="13">id         prov_0c64c4bce2df8f73</text>
-  <text x="64" y="384" fill="#8aa0c8" font-size="13">wire_format openai · verification unverified · enabled true</text>
-  <text x="64" y="408" fill="#8aa0c8" font-size="13">models discovered from the live probe: bench-model</text>
-  <text x="64" y="432" fill="#5bd6a0" font-size="13" font-weight="600">routing_live: true — routes immediately</text>
-  <circle cx="884" cy="304" r="7" fill="#5bd6a0" class="pulse"/>
+  <text x="64" y="336" fill="#8aa0c8" font-size="13">name       </text>
+  <text x="64" y="360" fill="#8aa0c8" font-size="13">id         </text>
+  <text x="64" y="384" fill="#8aa0c8" font-size="13">wire_format  · verification  · enabled false</text>
+  <text x="64" y="408" fill="#8aa0c8" font-size="13">models discovered from the live probe: </text>
+  <text x="64" y="432" fill="#f2b04a" font-size="13" font-weight="600">routing_live: false</text>
+  <circle cx="884" cy="304" r="7" fill="#f2b04a" class="pulse"/>
 </g>
 <text x="40" y="546" fill="#5c7099" font-size="12">Source: the 201 body the gateway returned to POST /api/providers (key tested against the upstream mock).</text>
 </svg>
