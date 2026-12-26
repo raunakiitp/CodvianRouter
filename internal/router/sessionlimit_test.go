@@ -166,3 +166,105 @@ func TestSessionLimitWithoutResetEarnsOnlyTransientCooldown(t *testing.T) {
 		t.Fatal("no transient cooldown was applied for a limit response that named no reset")
 	}
 }
+
+// The claim half's trigger: a limit response recorded through the
+// engine runs a reset-credit claim attempt off the record path — the
+// profile organization UUID is memoised and the credit listing is
+// read, so the limited credential reports a claimable credit. If the
+// trigger in RecordLimit is removed, the fetcher is never called and
+// this test times out.
+func TestSessionLimitClaimAttemptTriggeredFromLimitResponse(t *testing.T) {
+	resetAt := time.Now().Add(30 * time.Minute).Truncate(time.Second)
+	limited := errClient(&provider.RateLimitError{Body: "limit", Signals: &adaptive.RateLimitSignals{
+		SessionLimitResetAt: &resetAt,
+		SessionLimitStatus:  "rejected",
+		SessionLimitClaim:   "5h",
+	}})
+	healthy := okClient("healthy-served")
+	eng := NewEngine(map[string]provider.Client{"limited": limited, "healthy": healthy}, nil, sessionLimitChainConfig())
+	tr := oauth.NewSessionLimitTracker()
+	fetches := make(chan string, 4)
+	tr.SetClaimFetcher(func(ctx context.Context, providerID, key string) (string, []oauth.ResetCredit, error) {
+		fetches <- providerID + "/" + key
+		return "org-uuid-1", []oauth.ResetCredit{{
+			Program: "cedar_ember", Eligible: true, ResetsLeft: 1, ResetsTotal: 1,
+		}}, nil
+	})
+	eng.SetSessionLimits(tr)
+
+	if _, _, err := eng.ChatWithChain(context.Background(), sessionLimitChainConfig().ChainFor("m"), provider.ChatRequest{
+		Model:    "m",
+		Messages: []provider.Message{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+
+	select {
+	case got := <-fetches:
+		if got != "limited/" {
+			t.Fatalf("claim attempt fetched for %q, want the limited credential", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no reset-credit claim attempt was triggered off the limit-record path")
+	}
+
+	// The attempt memoises the profile organization UUID and the
+	// listing; the limited credential reports the credit claimable.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st := tr.Status("limited", "", time.Now())
+		if st.OrgUUID == "org-uuid-1" && len(st.Credits) == 1 {
+			if !st.Claimable {
+				t.Fatalf("status = %+v, want the available credit claimable while limited", st)
+			}
+			if st.AvailableResets != 1 {
+				t.Fatalf("available resets = %d, want 1", st.AvailableResets)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("claim attempt did not memoise org UUID + listing: %+v", st)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A credential inside its claim-attempt backoff is filtered out
+// before any dial even with no stated reset recorded: the backoff
+// the failed attempt recorded is an exclusion, not just a retry
+// gate. Removing the BackoffUntil consult from the filter dials the
+// credential and fails this test.
+func TestSessionLimitBackoffExcludesCredential(t *testing.T) {
+	limited := okClient("limited-served")
+	healthy := okClient("healthy-served")
+	eng := NewEngine(map[string]provider.Client{"limited": limited, "healthy": healthy}, nil, sessionLimitChainConfig())
+	tr := oauth.NewSessionLimitTracker()
+	eng.SetSessionLimits(tr)
+	// Backoff only: no reset, no cooldown.
+	tr.RecordBackoff("limited", "", time.Now())
+
+	resp, trace, err := eng.ChatWithChain(context.Background(), sessionLimitChainConfig().ChainFor("m"), provider.ChatRequest{
+		Model:    "m",
+		Messages: []provider.Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if resp.Content != "healthy-served" {
+		t.Fatalf("content = %q, want the healthy candidate to serve", resp.Content)
+	}
+	if n := limited.chatCalls(); n != 0 {
+		t.Fatalf("the backing-off credential was dialled %d time(s); the backoff must exclude it before any dial", n)
+	}
+	found := false
+	if trace != nil {
+		for _, att := range trace.Attempts {
+			if att.Outcome == "skipped_session_limit" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("the trace carries no skipped_session_limit entry for the backoff exclusion: %+v", trace)
+	}
+}

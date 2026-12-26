@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/raunakiitp/codvian-router/internal/server"
 )
 
 // cliIndexRun returns the index in s at which a run of n or more spaces
@@ -277,6 +279,38 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	wantPkgs := countPackages(filepath.Join("..", ".."))
 	if readmePkgs != wantPkgs {
 		t.Errorf("README.md says %d packages, but the tree has %d packages", readmePkgs, wantPkgs)
+	}
+
+	// Registered-routes count: the README's "**N registered routes**"
+	// headline, its per-method breakdown and its tier breakdown are
+	// pinned to the live route table, so the figure cannot rot when
+	// a route is added or removed.
+	routes := server.RouteTable()
+	routesRe := regexp.MustCompile(`\*\*(\d+) registered routes\*\* \((\d+) GET · (\d+) POST · (\d+) DELETE · (\d+) PATCH ·\s*(\d+) PUT\), tiered as (\d+) local-only, (\d+) always-protected and (\d+) management\.`)
+	m := routesRe.FindStringSubmatch(text)
+	if m == nil {
+		t.Fatalf("README.md does not state the registered-routes figure in the pinned shape")
+	}
+	byMethod := map[string]int{}
+	byTier := map[server.GuardTier]int{}
+	for _, r := range routes {
+		byMethod[r.Method]++
+		byTier[r.Tier]++
+	}
+	wantRoutes := []int{
+		len(routes), byMethod["GET"], byMethod["POST"], byMethod["DELETE"],
+		byMethod["PATCH"], byMethod["PUT"], byTier[server.TierLocalOnly],
+		byTier[server.TierAlwaysProtected], byTier[server.TierManagement],
+	}
+	labels := []string{"registered routes", "GET", "POST", "DELETE", "PATCH", "PUT", "local-only", "always-protected", "management"}
+	for i, want := range wantRoutes {
+		got, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			t.Fatalf("README.md %s count %q is not a number", labels[i], m[i+1])
+		}
+		if got != want {
+			t.Errorf("README.md says %d %s, but the route table has %d", got, labels[i], want)
+		}
 	}
 
 	// Packages with tests: the "**N packages with tests**" figure is a

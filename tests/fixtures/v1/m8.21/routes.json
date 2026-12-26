@@ -1985,6 +1985,42 @@
   },
   {
     "method": "GET",
+    "path": "/api/session-limits/reset-credits",
+    "tier": "MANAGEMENT",
+    "spawn_capable": false,
+    "description": "One credential's subscription session-limit state and reset-credit listing (provider + key query parameters): exclusion and claim-backoff instants, the memoised profile organization UUID, and the upstream-reported reset credits with per-credit availability. Management auth (admin scope) required; 503 when the session-limit tracker is not wired.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/session-limits/reset-credits/refresh",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Run one reset-credit claim attempt for a credential (JSON provider + key): reads the profile organization UUID and credit listing from the upstream account endpoints and answers with the fresh listing. Management auth (admin scope) required; 422 when the claim half does not apply, 429 inside the 15-minute backoff, 502 when the attempt cannot complete.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/session-limits/reset-credits/claim",
+    "tier": "ALWAYS_PROTECTED",
+    "spawn_capable": false,
+    "description": "Run one reset-credit claim attempt and answer whether a credit is claimable for the limited credential, with the organization UUID and upstream redeem coordinates. The router never spends the credit automatically; the spend stays a first-party operator action. Management auth (admin scope) required.",
+    "auth_exempt": false,
+    "scopes": [
+      "admin"
+    ],
+    "bootstrap": false
+  },
+  {
+    "method": "GET",
     "path": "/api/telemetry/model-latency-stats",
     "tier": "MANAGEMENT",
     "spawn_capable": false,
