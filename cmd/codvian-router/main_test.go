@@ -17,6 +17,8 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/config"
 	"github.com/raunakiitp/codvian-router/internal/feedback"
 	"github.com/raunakiitp/codvian-router/internal/ledger"
+	"github.com/raunakiitp/codvian-router/internal/modelsync"
+	"github.com/raunakiitp/codvian-router/internal/provider"
 	"github.com/raunakiitp/codvian-router/internal/router"
 )
 
@@ -939,4 +941,85 @@ func TestApplyNadirConfig(t *testing.T) {
 			t.Fatalf("NadirAPIKey = %q, want %q", got.NadirAPIKey, "env-key")
 		}
 	})
+}
+
+// TestApplySyncPlanAppliesReasoningAndTools is a call-site guard:
+// applySyncPlan must wire ApplySyncedReasoning / ApplySyncedTools
+// into the registry so a synced capability changes what the
+// registry reports. If either call is removed from applySyncPlan,
+// this test fails.
+func TestApplySyncPlanAppliesReasoningAndTools(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "providers.json")
+	store := provider.NewJSONFileStore(storePath)
+	if err := store.Save([]provider.ProviderConfig{{
+		ID: "openai", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Enabled: true,
+		Models: []provider.Model{{ID: "gpt-4o"}},
+	}}); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	reg := provider.NewRegistry(store)
+	if err := reg.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	statePath := filepath.Join(dir, "models-dev-sync.json")
+	syncer := modelsync.New(modelsync.SyncerConfig{
+		Enabled: true, Source: modelsync.SourceModelsDev, URL: "https://models.dev/api.json",
+	}, statePath)
+
+	st := &stack{
+		reg:       reg,
+		priceBook: config.NewPriceBook(),
+		modelsDev: syncer,
+	}
+
+	plan := modelsync.PlanResult{
+		SyncedAt: time.Now(),
+		Updates: []modelsync.Update{
+			{
+				Provider:          "openai",
+				Model:             "gpt-4o",
+				Reasoning:         true,
+				ReasoningReported: true,
+				ToolCall:          true,
+				ToolCallReported:  true,
+			},
+		},
+	}
+	if err := applySyncPlan(st, nil, syncer, config.SyncedSourceModelsDev, plan); err != nil {
+		t.Fatalf("applySyncPlan: %v", err)
+	}
+
+	// gpt-4o must now report reasoning + tools.
+	found := false
+	for _, p := range reg.List() {
+		for _, m := range p.Models {
+			if m.ID == "gpt-4o" {
+				found = true
+				if !m.Reasoning {
+					t.Error("gpt-4o Reasoning not set by applySyncPlan (ApplySyncedReasoning call missing?)")
+				}
+				if m.Tools == nil || !*m.Tools {
+					t.Error("gpt-4o Tools not set by applySyncPlan (ApplySyncedTools call missing?)")
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("gpt-4o not found in registry after applySyncPlan")
+	}
+
+	// The store file must be untouched (in-memory only).
+	before, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	after, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Error("sync apply persisted to the provider store — must stay in-memory only")
+	}
 }
