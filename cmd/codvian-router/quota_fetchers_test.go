@@ -12,9 +12,10 @@ package main
 //     the production builder really does build a fetcher for every
 //     provider this lane added, with that provider's id, and builds
 //     NONE for a provider with no documented endpoint.
-//   - the SOURCE guard (TestOpenStackCallsBuildQuotaFetchers): the
-//     running binary's wiring still calls that builder, so the
-//     fetchers reach the quota service.
+//   - the CALL-SITE guard (TestOpenStackCallsBuildQuotaFetchers): an
+//     AST walk of openStack (not a substring match, so a comment or a
+//     dead string cannot satisfy it) proving the builder's result is
+//     assigned and handed to quota.NewService.
 //
 // Bite proof (toggle evidence): with the quota.NewFetcher call inside
 // buildQuotaFetchers removed, the functional guard FAILS (no fetcher
@@ -22,8 +23,9 @@ package main
 // openStack removed, the source guard FAILS.
 
 import (
-	"os"
-	"strings"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"testing"
 
 	"github.com/raunakiitp/codvian-router/internal/provider"
@@ -84,12 +86,76 @@ func TestBuildQuotaFetchersWiresEveryDocumentedProvider(t *testing.T) {
 }
 
 func TestOpenStackCallsBuildQuotaFetchers(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "main.go", nil, 0)
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("parse main.go: %v", err)
 	}
-	if !strings.Contains(string(src), "quotaFetchers := buildQuotaFetchers(") {
+	var openStack *ast.FuncDecl
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "openStack" && fn.Recv == nil {
+			openStack = fn
+		}
+	}
+	if openStack == nil {
+		t.Fatal("openStack not found in main.go")
+	}
+	builtVar := ""
+	handedToService := false
+	ast.Inspect(openStack.Body, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, rhs := range assign.Rhs {
+			call, ok := rhs.(*ast.CallExpr)
+			if !ok || i >= len(assign.Lhs) {
+				continue
+			}
+			lhs, ok := assign.Lhs[i].(*ast.Ident)
+			if !ok {
+				continue
+			}
+			switch fun := call.Fun.(type) {
+			case *ast.Ident:
+				if fun.Name == "buildQuotaFetchers" {
+					builtVar = lhs.Name
+				}
+			case *ast.SelectorExpr:
+				if pkg, ok := fun.X.(*ast.Ident); ok && pkg.Name == "quota" && fun.Sel.Name == "NewService" && builtVar != "" {
+					for _, arg := range call.Args {
+						if id, ok := arg.(*ast.Ident); ok && id.Name == builtVar {
+							handedToService = true
+						}
+					}
+				}
+			}
+		}
+		return true
+	})
+	if builtVar == "" {
 		t.Fatal("openStack no longer calls buildQuotaFetchers: the live quota fetchers would never reach the quota service")
+	}
+	if !handedToService {
+		t.Fatalf("openStack builds %s via buildQuotaFetchers but never hands it to quota.NewService", builtVar)
+	}
+}
+
+// TestBuildQuotaFetchersKeyLessProviders: a nil keyFor still builds
+// fetchers (the credential check fails closed at Fetch time, see
+// internal/quota), and a disabled provider with a documented
+// endpoint (CatalogID xkiro) gets no fetcher at all.
+func TestBuildQuotaFetchersKeyLessProviders(t *testing.T) {
+	providers := []*provider.Provider{
+		{ID: "xkiro", BaseURL: "https://api.xkiro.com/v1", Enabled: true},
+		{ID: "disabled-xkiro", CatalogID: "xkiro", BaseURL: "https://api.xkiro.com/v1", Enabled: false},
+	}
+	fetchers := buildQuotaFetchers(providers, nil)
+	if _, ok := fetchers["xkiro"]; !ok {
+		t.Fatalf("buildQuotaFetchers with nil keyFor built no fetcher for xkiro")
+	}
+	if _, ok := fetchers["disabled-xkiro"]; ok {
+		t.Errorf("buildQuotaFetchers built a fetcher for a disabled provider")
 	}
 }
 
