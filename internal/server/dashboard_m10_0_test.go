@@ -139,9 +139,11 @@ func TestDashboardM10_0NavSlots(t *testing.T) {
 	// prices, compression) = 37. Plus the ten G35 dashboard views
 	// (gamification, free-tiers, conductor, playground, relay,
 	// log-export, chaos, onboarding, tokens, tools) = 48. Plus the
-	// observability view = 49. Plus the G45 eval-compare view = 50.
-	if got := strings.Count(body, "data-view="); got != 50 {
-		t.Errorf("nav data-view count = %d, want 50 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4 + 10 G35 views + 1 observability + 1 G45 eval-compare)", got)
+	// observability view = 49. Plus the four D9 views (radar,
+	// traffic-inspector, agent-skills, media-providers) = 53; plus
+	// the G45 eval-compare view = 54.
+	if got := strings.Count(body, "data-view="); got != 54 {
+		t.Errorf("nav data-view count = %d, want 54 (20 - 2 removed - 1 dup batch + 14 new + 1 P1.1 Quota + 1 A9.2 org-actions + 4 A9.4 DASH-4 + 10 G35 views + 1 observability + 4 D9 views + 1 G45 eval-compare)", got)
 	}
 	// No nav button may point at a missing section: every data-view
 	// value must have a matching id="view-<name>" section, so no dead

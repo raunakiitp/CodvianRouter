@@ -1683,6 +1683,13 @@ func NewClient(baseURL, apiKey string, opts ...ClientOption) (Client, error) {
 	if c.wireFormat == WireFormatVertex {
 		return &vertexClient{openAIClient: c}, nil
 	}
+	if c.wireFormat == WireFormatCursor {
+		// Wire the cursor client through the same production factory:
+		// ValidateBaseURL with private-destination policy, TFO/egress-guarded
+		// transport, pool-attachable transport, and the catalog-resolved
+		// auth headers (WithAuthHeaders) forwarded onto all cursor paths.
+		return newCursorClientWithTransport(c.baseURL, c.apiKey, c.httpClient, c.customHTTP, c.authHeaders), nil
+	}
 	// Per-provider quirks (A1 gap 3): consult the quirk table after the
 	// wire selection. Only the generic OpenAI-compatible client applies
 	// quirks — the native-wire wrappers above returned already, and their

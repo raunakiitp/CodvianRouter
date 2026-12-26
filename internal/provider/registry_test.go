@@ -281,6 +281,20 @@ func TestDetectWireFormat(t *testing.T) {
 	}
 }
 
+// TestCatalogWireCursor proves the catalog wire for Cursor resolves to
+// WireFormatCursor (not WireOpenAI) through catalogWireForBaseURL, so the
+// cursor client is reachable in production instead of being mis-wired as
+// OpenAI-shaped.
+func TestCatalogWireCursor(t *testing.T) {
+	if got := catalogWireForBaseURL("https://api.cursor.com", "k"); got != WireFormatCursor {
+		t.Errorf("catalogWireForBaseURL(api.cursor.com) = %q, want %q", got, WireFormatCursor)
+	}
+	// Any other host falls back to OpenAI (safe default), not cursor.
+	if got := catalogWireForBaseURL("https://example.com", "k"); got == WireFormatCursor {
+		t.Errorf("catalogWireForBaseURL(example.com) unexpectedly = %q", got)
+	}
+}
+
 func TestCodvianPreset(t *testing.T) {
 	if CodvianPreset.Name != "Codvian" {
 		t.Errorf("preset name = %q", CodvianPreset.Name)

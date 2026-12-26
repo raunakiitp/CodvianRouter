@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Mutation matrix plan: the FULL measured scope (internal/router,
-# internal/strategy, internal/compress/evalharness) split into jobs
+# Mutation matrix plan: the FULL measured scope split into jobs
 # that can each finish inside a hosted runner, WITHOUT reducing the
 # scope.
 #
@@ -52,6 +51,7 @@
 #                            bucket and measured with 1 worker (default 45)
 #   MUTATION_DENSITY_FILE    density table path (must be complete)
 #   MUTATION_COST_FILE       measured cost table path
+#   MUTATION_SCOPE_FILE      measured scope + per-package census path
 #   MUTATION_PLAN_VERBOSE    also print the per-file price table
 #                            (the per-bucket allocation table is
 #                            always printed on stderr)
@@ -101,15 +101,36 @@ BUDGET_FLOOR="${MUTATION_BUDGET_SECONDS:-2700}"
 WORKERS_LIGHT="${MUTATION_WORKERS:-2}"
 DENSITY="${MUTATION_DENSITY_FILE:-config/quality/mutation-density.json}"
 COST="${MUTATION_COST_FILE:-config/quality/mutation-cost.json}"
-PACKAGES=(./internal/router ./internal/strategy ./internal/compress/evalharness)
-python3 - "$PER_MUTANTS" "$PER_FILES" "$BUDGET_FLOOR" "$WORKERS_LIGHT" "$DENSITY" "$COST" "$PLAN_OUT" "$GH_OUT" "${PACKAGES[@]}" <<'PY'
+# The measured scope comes from ONE file, config/quality/mutation-scope.json:
+# the baseline population (internal/router, internal/strategy,
+# internal/compress/evalharness - the three packages the recorded
+# 74.73% baseline was measured over) plus every package a widening
+# added, each with the per-package census that widening measured. The
+# plan, the combine and the ratchet all read that file, so the measured
+# scope and the recorded census can never drift apart.
+SCOPE="${MUTATION_SCOPE_FILE:-config/quality/mutation-scope.json}"
+python3 - "$PER_MUTANTS" "$PER_FILES" "$BUDGET_FLOOR" "$WORKERS_LIGHT" "$DENSITY" "$COST" "$PLAN_OUT" "$GH_OUT" "$SCOPE" <<'PY'
 import json, re, os, sys, math
 
 per_mutants = int(sys.argv[1]); per_files = int(sys.argv[2]); budget_floor = int(sys.argv[3])
 per_cost = int(os.environ.get("MUTATION_BUCKET_COST_SECONDS", "900"))
 workers_light = int(sys.argv[4]); density_path = sys.argv[5]; cost_path = sys.argv[6]
-plan_out = sys.argv[7]; gh_out = sys.argv[8]
-packages = sys.argv[9:]
+plan_out = sys.argv[7]; gh_out = sys.argv[8]; scope_path = sys.argv[9]
+
+# The measured scope comes from ONE file: config/quality/mutation-scope.json.
+# It carries the baseline population (the three packages the 74.73%
+# baseline was measured over) and every package a widening added, with
+# the per-package census that widening measured.
+if not os.path.exists(scope_path):
+    sys.stderr.write("mutation plan: REFUSED - no scope file at %s\n" % scope_path)
+    raise SystemExit(1)
+with open(scope_path, encoding="utf-8") as f:
+    scope = json.load(f)
+packages = list(scope.get("baseline", {}).get("packages", []))
+packages += [p for p in scope.get("packages", {}) if p not in packages]
+if not packages:
+    sys.stderr.write("mutation plan: REFUSED - %s lists no package\n" % scope_path)
+    raise SystemExit(1)
 
 
 def refuse(message):
@@ -132,10 +153,19 @@ if not isinstance(density, dict):
 # falls back to the WORST measured per-mutant cost in the WHOLE table
 # times its mutant count, so an unmeasured file is never treated as
 # free and never packs into a cheap bucket at a fantasy cost.
+# The baseline scope's rows are keyed by bare file name (that is what
+# the CI log parser produced). The widened packages' rows are keyed by
+# PACKAGE PATH in "files_by_path", because two packages can hold a file
+# with the same name (internal/router/tree.go and
+# internal/strategytree/tree.go) and a basename-only lookup would then
+# charge one package the other package's measured cost. The path-keyed
+# rows are merged in LAST, so a path key always wins over a basename.
 cost = {}
 if os.path.exists(cost_path):
     with open(cost_path, encoding="utf-8") as f:
-        cost = json.load(f).get("files", {})
+        cost_doc = json.load(f)
+    cost = dict(cost_doc.get("files", {}))
+    cost.update(cost_doc.get("files_by_path", {}))
 
 
 def pkg_dir(pkg):
@@ -169,20 +199,29 @@ WORST_PER_MUTANT = max(
 # with no measurement cannot be proven heavy and is not marked heavy; it
 # is already isolated by the unpriced-file rule.
 HEAVY_MAX_SECONDS = float(os.environ.get("MUTATION_HEAVY_MAX_SECONDS", "45"))
-HEAVY = {
-    name for name, row in cost.items()
-    if int(row.get("mutants_observed") or 0) > 0
-    and float(row.get("max_seconds") or 0.0) >= HEAVY_MAX_SECONDS
-}
 
 
-def measured_price(name):
+def cost_row(pkg, name):
+    """The cost row for one file: the PATH key wins over the bare
+    file name, so a widened package's tree.go never inherits the
+    baseline scope's tree.go price (or its heaviness)."""
+    return cost.get(pkg_dir(pkg) + "/" + name) or cost.get(name)
+
+
+def is_heavy(pkg, name):
+    row = cost_row(pkg, name)
+    return bool(row) and int(row.get("mutants_observed") or 0) > 0 \
+        and float(row.get("max_seconds") or 0.0) >= HEAVY_MAX_SECONDS
+
+
+def measured_price(pkg, name):
     """The MEASURED price of one file from the cost table, or None
     when the table holds NO measurement for it: no row at all, or a row
     that observed no mutant (the log parser attributed no mutants to
     that file). A row that carries a non-zero total_seconds but no
-    observed mutant is the ABSENCE of a measurement, not a price."""
-    row = cost.get(name)
+    observed mutant is the ABSENCE of a measurement, not a price. The
+    PATH key wins over the bare file name (see cost_row)."""
+    row = cost_row(pkg, name)
     if not row:
         return None
     if int(row.get("mutants_observed") or 0) <= 0:
@@ -193,7 +232,7 @@ def measured_price(name):
     return float(total)
 
 
-def price_for(name, mutants):
+def price_for(pkg, name, mutants):
     """(cost_seconds, priced, why) for one file.
 
     A file with density 0 is a KNOWN-zero file: its price is exactly
@@ -205,7 +244,7 @@ def price_for(name, mutants):
     conservative worst-case floor otherwise."""
     if mutants == 0:
         return 0.0, True, "known-zero"
-    measured = measured_price(name)
+    measured = measured_price(pkg, name)
     if measured is not None:
         return measured, True, "measured"
     return WORST_PER_MUTANT * mutants, False, "worst-case"
@@ -268,7 +307,7 @@ prices_by_pkg = {}
 for pkg in packages:
     d = pkg.strip("./")
     files = files_by_pkg[pkg]
-    prices = {f: price_for(f, weights[d + "/" + f]) for f in files}
+    prices = {f: price_for(pkg, f, weights[d + "/" + f]) for f in files}
     prices_by_pkg[pkg] = prices
     for f in files:
         planned[(pkg, f)] = (prices[f][0], prices[f][1], weights[d + "/" + f])
@@ -299,7 +338,7 @@ for pkg in packages:
         # An unpriced file (worst-case guess) and a HEAVY file (slowest
         # measured mutant near the timeout) are each isolated: neither
         # shares a bucket with another mutant-bearing file.
-        isolated = (not priced) or (f in HEAVY)
+        isolated = (not priced) or is_heavy(pkg, f)
         if current and (current_isolated or isolated
                         or current_cost + c > per_cost
                         or current_mutants + w > per_mutants):
@@ -326,7 +365,7 @@ for pkg in packages:
         # it, so the heavy file's job measures only its own mutants.
         candidates = [
             b for b in buckets
-            if not any(g in HEAVY for g in b)
+            if not any(is_heavy(pkg, g) for g in b)
             and sum(prices[g][0] for g in b) < per_cost
             and sum(weights[d + "/" + g] for g in b) < per_mutants
         ]
@@ -361,7 +400,7 @@ for pkg in packages:
         # attempts. One worker halves that concurrent load; the
         # bucket's budget formula scales with the worker count, so the
         # measurement still fits its budget.
-        heavy_bucket = len(bucket) == 1 and bucket[0] in HEAVY
+        heavy_bucket = len(bucket) == 1 and is_heavy(pkg, bucket[0])
         workers = 1 if heavy_bucket else workers_light
         # The budget follows the MEASURED cost of the bucket with a 2.5x
         # margin, so a bucket is not cut short by its own budget
@@ -396,16 +435,19 @@ for pkg in packages:
         })
 
 # The scope check: every source file of every measured package is in
-# exactly one bucket.
+# exactly one bucket. The identity of a file is its PACKAGE plus its
+# name: two packages can hold a file with the same name
+# (internal/router/tree.go and internal/strategytree/tree.go), and a
+# name-only check would call that a duplicate.
 seen = set()
 for b in include:
     for f in b["bucket"].split(","):
-        if f in seen:
-            raise SystemExit("mutation plan: %s appears in two buckets" % f)
-        seen.add(f)
+        if (b["package"], f) in seen:
+            raise SystemExit("mutation plan: %s/%s appears in two buckets" % (b["package"], f))
+        seen.add((b["package"], f))
 for pkg in packages:
     for f in files_by_pkg[pkg]:
-        if f not in seen:
+        if (pkg, f) not in seen:
             raise SystemExit("mutation plan: %s/%s is in no bucket" % (pkg, f))
 
 # The plan guard: the plan is published only when (a) every source
@@ -435,7 +477,7 @@ for job in include:
             # A known-zero file is priced at 0 by construction and is
             # allowed to share a bucket; it is not an unpriced guess.
             continue
-        measured = measured_price(f)
+        measured = measured_price(pkg, f)
         expected = measured if measured is not None else WORST_PER_MUTANT * w
         if abs(prices_by_pkg[pkg][f][0] - expected) > 1e-9:
             errors.append("%s/%s is planned at %.3fs but its price is %.3fs"
@@ -443,11 +485,11 @@ for job in include:
         if measured is None and len(bucket_files) != 1:
             errors.append("%s has no measured price but shares bucket %s with "
                           "%d other file(s)" % (f, job["name"], len(bucket_files) - 1))
-        if f in HEAVY and len(bucket_files) != 1:
+        if is_heavy(pkg, f) and len(bucket_files) != 1:
             errors.append("%s is HEAVY (slowest measured mutant >= %.0fs) but shares "
                           "bucket %s with %d other file(s); a heavy file is measured "
                           "alone" % (f, HEAVY_MAX_SECONDS, job["name"], len(bucket_files) - 1))
-    heavy_bucket = len(bucket_files) == 1 and bucket_files[0] in HEAVY
+    heavy_bucket = len(bucket_files) == 1 and is_heavy(pkg, bucket_files[0])
     if heavy_bucket and job["workers"] != 1:
         errors.append("bucket %s is HEAVY but runs %d workers; a heavy bucket "
                       "runs exactly 1" % (job["name"], job["workers"]))
@@ -505,7 +547,7 @@ if os.environ.get("MUTATION_PLAN_VERBOSE") == "1":
     for (pkg, f), (price, _flag, mutants) in sorted(planned.items()):
         sys.stderr.write("%-32s %-28s %8d %10.2f  %s\n"
                          % (pkg.strip("./"), f, mutants, price,
-                            "measured" if measured_price(f) is not None else ("known-zero" if mutants == 0 else "worst-case (unpriced)")))
+                            "measured" if measured_price(pkg, f) is not None else ("known-zero" if mutants == 0 else "worst-case (unpriced)")))
 sys.stderr.write("plan guard: PASS - every source file has an explicit density row, "
                  "no bucket sums to 0 mutants, every unpriced mutant-bearing file is "
                  "alone in its bucket, every HEAVY file is alone at 1 worker, "
