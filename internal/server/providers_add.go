@@ -300,7 +300,10 @@ func classifyAddError(err error) (int, string) {
 		case http.StatusTooManyRequests:
 			return http.StatusBadGateway, "upstream rate-limited the key test (HTTP 429) — try again shortly"
 		default:
-			return http.StatusBadGateway, fmt.Sprintf("upstream error during the key test (HTTP %d)", upErr.StatusCode)
+			// Return the upstream's specific status rather than a
+			// generic 502, so the caller learns the real failure
+			// mode (500, 503, 504, ...) instead of an invented one.
+			return upErr.StatusCode, fmt.Sprintf("upstream error during the key test (HTTP %d)", upErr.StatusCode)
 		}
 	}
 	var rlErr *provider.RateLimitError

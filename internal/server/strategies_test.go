@@ -38,6 +38,12 @@ func (f *strategyFakeEngine) LastRouting() (router.RoutingInfo, bool) {
 	return f.last, f.hasLast
 }
 
+var _ strategyReporter = (*strategyFakeEngine)(nil)
+
+func (f *strategyFakeEngine) LastRoutingFor(requestID string) (router.RoutingInfo, bool) {
+	return f.last, true
+}
+
 func (f *strategyFakeEngine) StrategyState() (string, map[string]string) {
 	out := make(map[string]string, len(f.chains))
 	for k, v := range f.chains {

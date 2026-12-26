@@ -356,6 +356,26 @@ func (r *Registry) SetHTTPAdapter(fn HTTPAdapterFunc) {
 	r.httpAdapter = fn
 }
 
+// ClientFactory returns the registry's client factory (the function
+// used by ClientFor/ClientForKey to build upstream clients). Nil means
+// the default provider.NewClient.
+func (r *Registry) ClientFactory() ClientFactory {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.newClient
+}
+
+// SetClientFactory overrides how upstream clients are built.
+// Called once at startup before any client is built; every client
+// built afterwards goes through the new factory. This is the
+// production path for wrapping the base factory (e.g. the
+// WebExecClientFactory wrapper for WebCookie origins).
+func (r *Registry) SetClientFactory(f ClientFactory) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.newClient = f
+}
+
 // httpAdapterSetter is implemented by clients that can carry the
 // plugin adapter hook (openAIClient, promoted to every native-wire
 // wrapper through the embedded client). Factory-built fakes in
