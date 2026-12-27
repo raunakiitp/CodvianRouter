@@ -1154,6 +1154,13 @@ type g35AgentSkillsResponse struct {
 	SourceLive bool            `json:"source_live"`
 }
 
+// Agent card default modes — single source of truth for both the
+// agent card (a2a_card.go) and this dashboard feed.
+var (
+	agentCardDefaultInputModes  = []string{"text"}
+	agentCardDefaultOutputModes = []string{"text"}
+)
+
 // handleAgentSkills serves GET /dashboard/agent-skills.
 func (s *Server) handleAgentSkills(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -1171,11 +1178,8 @@ func (s *Server) handleAgentSkills(w http.ResponseWriter, r *http.Request) {
 			Name:        d.Name,
 			Description: d.Description,
 			Tags:        d.Tags,
-			// Modes match the agent card defaults (a2a_card.go
-			// DefaultInputModes/DefaultOutputModes): every skill
-			// takes and returns text.
-			InputModes:  []string{"text"},
-			OutputModes: []string{"text"},
+			InputModes:  agentCardDefaultInputModes,
+			OutputModes: agentCardDefaultOutputModes,
 		})
 	}
 	resp.Total = len(resp.Skills)
@@ -1226,14 +1230,22 @@ func (s *Server) handleMediaProviders(w http.ResponseWriter, r *http.Request) {
 		Providers: []g35MediaProviderEntry{},
 	}
 	live := map[string]providerDashboardLive{}
+	liveByCatalogID := map[string]providerDashboardLive{}
 	if s.dashboardProviders != nil {
 		for _, p := range s.dashboardProviders.DashboardProviders() {
 			live[p.ID] = providerDashboardLive{connected: true, enabled: p.Enabled}
 			if p.Name != "" && p.Name != p.ID {
 				live[p.Name] = providerDashboardLive{connected: true, enabled: p.Enabled}
 			}
+			// CatalogID is the real production link from a registry
+			// provider (generated prov_xxx id) to its catalog entry.
+			if p.CatalogID != "" {
+				liveByCatalogID[p.CatalogID] = providerDashboardLive{connected: true, enabled: p.Enabled}
+			}
 		}
 	}
+	// The embedded catalog is the wired source for this feed: it is
+	// always present, even when no registry provider is connected.
 	resp.CatalogWired = true
 	for _, cat := range mediaCategories {
 		for _, p := range catalog.ByCategory(cat) {
@@ -1243,7 +1255,11 @@ func (s *Server) handleMediaProviders(w http.ResponseWriter, r *http.Request) {
 				Category:     string(p.Category),
 				Verification: string(p.Verification),
 			}
-			if lv, ok := live[p.ID]; ok {
+			if lv, ok := liveByCatalogID[p.ID]; ok {
+				entry.Present = true
+				entry.Enabled = lv.enabled
+				entry.Connected = lv.connected && lv.enabled
+			} else if lv, ok := live[p.ID]; ok {
 				entry.Present = true
 				entry.Enabled = lv.enabled
 				entry.Connected = lv.connected && lv.enabled
