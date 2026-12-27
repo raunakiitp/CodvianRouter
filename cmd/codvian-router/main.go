@@ -2417,6 +2417,26 @@ func modelsDevApplyStateWindows(syncer *modelsync.Syncer, reg *provider.Registry
 			}
 		}
 	}
+	// Reasoning / tools (B4 models.dev sync): re-apply persisted
+	// reasoning/tool-call flags at startup, same only-true
+	// contract as vision — a false entry may predate capability
+	// reporting, and clearing a live flag from stale state
+	// would be wrong.
+	for key, e := range st.Entries {
+		if _, ok := current[key]; !ok {
+			continue // provider/model gone
+		}
+		if e.Reasoning {
+			if err := reg.ApplySyncedReasoning(e.Provider, e.Model, true); err != nil {
+				fmt.Fprintf(os.Stderr, "codvian-router: models.dev sync: cannot apply saved reasoning flag for %s/%s: %v\n", e.Provider, e.Model, err)
+			}
+		}
+		if e.ToolCall {
+			if err := reg.ApplySyncedTools(e.Provider, e.Model, true); err != nil {
+				fmt.Fprintf(os.Stderr, "codvian-router: models.dev sync: cannot apply saved tool-call flag for %s/%s: %v\n", e.Provider, e.Model, err)
+			}
+		}
+	}
 }
 
 // applySyncPlan installs one sync plan from either price
@@ -2463,6 +2483,22 @@ func applySyncPlan(st *stack, srv *server.Server, syncer *modelsync.Syncer, sour
 		}
 		if u.VideoReported {
 			if err := st.reg.ApplySyncedVideo(u.Provider, u.Model, u.Video, u.VideoReported); err != nil {
+				return err
+			}
+		}
+		// Reasoning / tools (B4 models.dev sync): the feed's
+		// capability flags (or their absence) for this model —
+		// apply them in memory only, like the window. A
+		// reported-without-reasoning/tool-call clears a
+		// previously synced flag; an unreported model leaves
+		// the flag alone.
+		if u.ReasoningReported {
+			if err := st.reg.ApplySyncedReasoning(u.Provider, u.Model, u.Reasoning); err != nil {
+				return err
+			}
+		}
+		if u.ToolCallReported {
+			if err := st.reg.ApplySyncedTools(u.Provider, u.Model, u.ToolCall); err != nil {
 				return err
 			}
 		}
