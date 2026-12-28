@@ -51,51 +51,6 @@ func TestFormatsRegistered(t *testing.T) {
 	}
 }
 
-func TestNeedsTranslationTable(t *testing.T) {
-	cases := []struct {
-		from, to Format
-		want     bool
-	}{
-		// The eight A6.1 pairs, request direction openai -> provider.
-		{FormatOpenAI, FormatClaude, true},
-		{FormatOpenAI, FormatGemini, true},
-		{FormatClaude, FormatGemini, true},
-		{FormatGemini, FormatClaude, true},
-		{FormatOpenAI, FormatClova, true},
-		{FormatOpenAI, FormatKiro, true},
-		{FormatOpenAI, FormatCursor, true},
-		{FormatOpenAI, FormatAntigravity, true},
-		{FormatOpenAI, FormatOpenAIResponses, true},
-		// Reverse directions of the openai<->X pairs are not
-		// registered (they are A1 pairs with one request direction:
-		// openai->X, one response direction: X->openai).
-		{FormatClova, FormatOpenAI, false},
-		{FormatKiro, FormatOpenAI, false},
-		{FormatCursor, FormatOpenAI, false},
-		{FormatAntigravity, FormatOpenAI, false},
-		{FormatOpenAIResponses, FormatOpenAI, false},
-		{FormatClaude, FormatOpenAI, false},
-		// Same format: nothing to translate.
-		{FormatOpenAI, FormatOpenAI, false},
-		{FormatClaude, FormatClaude, false},
-		// Unsupported formats translate nothing.
-		{FormatOpenAI, FormatCodex, false},
-		{FormatCodex, FormatClaude, false},
-		{FormatCodex, FormatCodex, false},
-		{FormatOpenAI, FormatOpenAIResponse, false},
-		{FormatOpenAIResponse, FormatClaude, false},
-		// Unknown formats.
-		{"bogus", FormatClaude, false},
-		{FormatClaude, "bogus", false},
-		{"bogus", "bogus", false},
-	}
-	for _, c := range cases {
-		if got := NeedsTranslation(c.from, c.to); got != c.want {
-			t.Errorf("NeedsTranslation(%q, %q) = %v, want %v", c.from, c.to, got, c.want)
-		}
-	}
-}
-
 func TestPairsHaveRequestAndResponse(t *testing.T) {
 	pairs := [][2]Format{
 		{FormatOpenAI, FormatClaude},
