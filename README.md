@@ -405,8 +405,8 @@ with real keys touch the network.
 
 ## API compatibility
 
-**444 registered routes** (228 GET · 155 POST · 28 DELETE · 27 PATCH ·
-6 PUT), tiered as 12 local-only, 87 always-protected and 345 management.
+**445 registered routes** (229 GET · 155 POST · 28 DELETE · 27 PATCH ·
+6 PUT), tiered as 12 local-only, 87 always-protected and 346 management.
 The full list with request/response shapes is generated into
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md) (regeneration is
 reproducible and checked).
@@ -973,7 +973,7 @@ an earlier row, and never back-filled with a guess.
 
 | Release | Providers | Models | Strategies | Routes |
 |---|---|---|---|---|
-| main (2026-12-24) | 648 | 3704 | 41 | 444 |
+| main (2026-12-24) | 648 | 3704 | 41 | 445 |
 
 - **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
 - **Models** — distinct model ids in the catalog's model data (the same
@@ -994,7 +994,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **78 packages with tests** (of **79** packages), **6,778 test functions** (6778 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **78 packages with tests** (of **79** packages), **6,784 test functions** (6784 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
