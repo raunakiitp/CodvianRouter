@@ -1,6 +1,7 @@
 package quality
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -135,6 +136,20 @@ func process(x int) int {
 	}
 	if res.DuplicationPercent <= 0 {
 		t.Fatalf("identical functions must register as duplicated, got %+v", res)
+	}
+
+	// Pin the arithmetic: the percentage is the duplicated share of lines
+	// scaled by 100, so it agrees with the reported line counts. Dropping
+	// the *100 factor would report a 0..1 ratio and fail here.
+	if res.Lines == 0 || res.DuplicatedLines == 0 {
+		t.Fatalf("clone fixture must report line counts, got %+v", res)
+	}
+	wantPct := 100 * float64(res.DuplicatedLines) / float64(res.Lines)
+	if math.Abs(res.DuplicationPercent-wantPct) > 1e-9 {
+		t.Fatalf("duplication percent = %v, want 100*%d/%d = %v", res.DuplicationPercent, res.DuplicatedLines, res.Lines, wantPct)
+	}
+	if res.DuplicationPercent <= 0 || res.DuplicationPercent > 100 {
+		t.Fatalf("duplication percent must be in (0, 100], got %v", res.DuplicationPercent)
 	}
 
 	distinct := t.TempDir()
