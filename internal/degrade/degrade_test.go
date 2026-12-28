@@ -11,6 +11,7 @@ import (
 	"github.com/raunakiitp/codvian-router/internal/cache"
 	"github.com/raunakiitp/codvian-router/internal/coalescing"
 	"github.com/raunakiitp/codvian-router/internal/provider"
+	"github.com/raunakiitp/codvian-router/internal/router"
 	"github.com/raunakiitp/codvian-router/internal/server"
 )
 
@@ -1241,5 +1242,87 @@ func TestCacheableResponsesExcluded(t *testing.T) {
 	}
 	if inner.chatCalls != 2 {
 		t.Fatalf("inner chat calls = %d, want 2 (seed + the failed Responses attempt, no cache shortcut)", inner.chatCalls)
+	}
+}
+
+// obsEngine is a fake server.Engine that reports live observability
+// accessor values, so StaleEngine's delegation can be exercised with
+// known inputs.
+type obsEngine struct {
+	ttft        []router.TTFTStat
+	relay       router.RelayStatus
+	relayOk     bool
+	compression uint64
+	ledger      uint64
+	session     bool
+}
+
+func (e obsEngine) Chat(ctx context.Context, req provider.ChatRequest) (*provider.ChatResponse, error) {
+	return &provider.ChatResponse{Content: "ok"}, nil
+}
+func (e obsEngine) ChatStream(ctx context.Context, req provider.ChatRequest, onDelta func(string) error) (*provider.ChatResponse, error) {
+	return &provider.ChatResponse{Content: "ok"}, nil
+}
+func (e obsEngine) AllTTFTStats() []router.TTFTStat             { return e.ttft }
+func (e obsEngine) LastRelayStatus() (router.RelayStatus, bool) { return e.relay, e.relayOk }
+func (e obsEngine) CompressionPoolSubmitted() uint64            { return e.compression }
+func (e obsEngine) LedgerRecordAttempts() uint64                { return e.ledger }
+func (e obsEngine) SessionLimitsInstalled() bool                { return e.session }
+
+// TestStaleEngineDelegatesObservabilityAccessors: StaleEngine forwards
+// the five observability accessors to the wrapped engine, so the
+// production feed (GET /dashboard/observability, reached through the
+// same interface probe) reflects the real engine's live state instead
+// of constant zeros.
+func TestStaleEngineDelegatesObservabilityAccessors(t *testing.T) {
+	inner := obsEngine{
+		ttft:        []router.TTFTStat{{ProviderID: "prov-a", AvgMs: 300, Samples: 3}},
+		relay:       router.RelayStatus{FromProvider: "prov-b", HandoffActive: true, Messages: 7},
+		relayOk:     true,
+		compression: 42,
+		ledger:      9,
+		session:     true,
+	}
+	eng := WrapWithSemantic(inner, nil, nil, DefaultPolicy())
+	se := eng.(*StaleEngine)
+
+	if got := se.AllTTFTStats(); len(got) != 1 || got[0].ProviderID != "prov-a" || got[0].Samples != 3 {
+		t.Fatalf("AllTTFTStats = %+v, want one prov-a sample with 3 samples", got)
+	}
+	st, ok := se.LastRelayStatus()
+	if !ok || st.FromProvider != "prov-b" || !st.HandoffActive || st.Messages != 7 {
+		t.Fatalf("LastRelayStatus = %+v, ok=%v, want handoff relay from prov-b with 7 messages", st, ok)
+	}
+	if got := se.CompressionPoolSubmitted(); got != 42 {
+		t.Errorf("CompressionPoolSubmitted = %d, want 42", got)
+	}
+	if got := se.LedgerRecordAttempts(); got != 9 {
+		t.Errorf("LedgerRecordAttempts = %d, want 9", got)
+	}
+	if got := se.SessionLimitsInstalled(); !got {
+		t.Error("SessionLimitsInstalled = false, want true")
+	}
+}
+
+// TestStaleEngineObservabilityZeroWhenInnerSilent: an inner engine
+// that implements none of the accessors yields the honest zero state
+// — never an invented number.
+func TestStaleEngineObservabilityZeroWhenInnerSilent(t *testing.T) {
+	eng := WrapWithSemantic(&fakeEngine{}, nil, nil, DefaultPolicy())
+	se := eng.(*StaleEngine)
+	if got := se.AllTTFTStats(); len(got) != 0 {
+		t.Errorf("AllTTFTStats = %+v, want empty", got)
+	}
+	if _, ok := se.LastRelayStatus(); ok {
+		t.Error("LastRelayStatus ok = true, want false")
+	}
+	if got := se.CompressionPoolSubmitted(); got != 0 {
+		t.Errorf("CompressionPoolSubmitted = %d, want 0", got)
+	}
+	if got := se.LedgerRecordAttempts(); got != 0 {
+		t.Errorf("LedgerRecordAttempts = %d, want 0", got)
+	}
+	if got := se.SessionLimitsInstalled(); got {
+		t.Error("SessionLimitsInstalled = true, want false")
 	}
 }

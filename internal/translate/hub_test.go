@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -474,12 +475,12 @@ func TestGateThreadUnsupported(t *testing.T) {
 	if err == nil {
 		t.Fatal("GateThread(openai -> claude, thread-1) must fail")
 	}
-	if !IsThreadUnsupported(err) {
+	var te *threadUnsupportedError
+	if !errors.As(err, &te) {
 		t.Fatalf("err = %v, want a thread-unsupported error", err)
 	}
-	code, ok := ThreadCode(err)
-	if !ok || code != "thread_unsupported_request" {
-		t.Fatalf("ThreadCode = %q, %v, want thread_unsupported_request", code, ok)
+	if te.Code() != "thread_unsupported_request" {
+		t.Fatalf("thread code = %q, want thread_unsupported_request", te.Code())
 	}
 	if !strings.Contains(err.Error(), "thread-1") || !strings.Contains(err.Error(), "openai -> claude") {
 		t.Errorf("message = %q, want the thread id and direction", err.Error())
