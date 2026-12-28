@@ -173,3 +173,45 @@ func TestSelfServiceQuotaSurfaceUnavailable(t *testing.T) {
 		t.Fatalf("summary = %+v, want 1 unavailable / 0 live", usage.Summary)
 	}
 }
+
+// TestQuotaSelfServiceMethodNotAllowed proves that unsupported methods
+// on the quota self-service routes answer 405 (Method Not Allowed),
+// not 404/500. This exercises the method guard on the production routes.
+func TestQuotaSelfServiceMethodNotAllowed(t *testing.T) {
+	cfg := config.DefaultConfig(t.TempDir())
+	_, raw := issueScopedKey(t, cfg, "quota-operator", []string{"admin"})
+	svc := quota.NewService(nil, map[string]quota.Fetcher{
+		"moonshot": staticQuotaFetcher{provider: "moonshot", reading: quota.Reading{Unit: quota.UnitUSD, Remaining: 42.5}},
+	}, quota.NewCache(time.Minute, 5*time.Minute), nil)
+	srv := newTestServer(t, &fakeEngine{}, WithConfig(cfg), WithQuotaService(svc))
+
+	// POST to GET-only /v1/me/quota/{provider}
+	rec := doReq(t, srv, http.MethodPost, "/v1/me/quota/moonshot", "{}", raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /v1/me/quota/moonshot = %d, want 405", rec.Code)
+	}
+	// DELETE to GET-only /v1/me/quota/{provider}
+	rec = doReq(t, srv, http.MethodDelete, "/v1/me/quota/moonshot", "", raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("DELETE /v1/me/quota/moonshot = %d, want 405", rec.Code)
+	}
+	// GET to PATCH-only /api/v1/me/quota/{provider}
+	rec = doReq(t, srv, http.MethodGet, "/api/v1/me/quota/moonshot", "", raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /api/v1/me/quota/moonshot = %d, want 405", rec.Code)
+	}
+	// POST to PATCH-only /api/v1/me/quota/{provider}
+	rec = doReq(t, srv, http.MethodPost, "/api/v1/me/quota/moonshot", "{}", raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /api/v1/me/quota/moonshot = %d, want 405", rec.Code)
+	}
+	// PUT to both routes
+	rec = doReq(t, srv, http.MethodPut, "/v1/me/quota/moonshot", "{}", raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("PUT /v1/me/quota/moonshot = %d, want 405", rec.Code)
+	}
+	rec = doReq(t, srv, http.MethodPut, "/api/v1/me/quota/moonshot", "{}", raw)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("PUT /api/v1/me/quota/moonshot = %d, want 405", rec.Code)
+	}
+}
