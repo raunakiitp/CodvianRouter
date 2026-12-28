@@ -850,6 +850,33 @@ func TestG35MediaProvidersView(t *testing.T) {
 	}
 }
 
+// TestG35MediaProvidersJoinArms isolates each join arm: CatalogID-only
+// (production shape: generated registry id, unrelated display name),
+// Name-only (no CatalogID, unrelated id), and a disabled CatalogID
+// match that must read present but never connected.
+func TestG35MediaProvidersJoinArms(t *testing.T) {
+	srv := newTestServer(t, &fakeEngine{}, WithDashboardProviders(g35MediaLister{provs: []provider.DashboardProvider{
+		{ID: "prov_catalogonly", Name: "Renamed By Operator", CatalogID: "deepgram", Enabled: true},
+		{ID: "prov_nameonly", Name: "AssemblyAI", Enabled: true},
+		{ID: "prov_disabled", Name: "Also Renamed", CatalogID: "perplexity-search", Enabled: false},
+	}}))
+	feed := g35GetFeed(t, srv, "/dashboard/media-providers")
+	byID := map[string]map[string]any{}
+	for _, p := range feed["providers"].([]any) {
+		m, _ := p.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	if dg := byID["deepgram"]; dg == nil || dg["present"] != true || dg["enabled"] != true || dg["connected"] != true {
+		t.Errorf("deepgram = %#v, want present/enabled/connected=true via CatalogID arm alone", dg)
+	}
+	if aa := byID["assemblyai"]; aa == nil || aa["present"] != true || aa["enabled"] != true || aa["connected"] != true {
+		t.Errorf("assemblyai = %#v, want present/enabled/connected=true via Name arm alone", aa)
+	}
+	if ps := byID["perplexity-search"]; ps == nil || ps["present"] != true || ps["enabled"] != false || ps["connected"] != false {
+		t.Errorf("perplexity-search = %#v, want present=true enabled=false connected=false via disabled CatalogID arm", ps)
+	}
+}
+
 // g35MediaLister feeds fixed dashboard providers to the media join test.
 type g35MediaLister struct {
 	provs []provider.DashboardProvider
