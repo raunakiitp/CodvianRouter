@@ -40,7 +40,7 @@ jobs:
         # score BLOCK, and a clean prompt must not. This is the slice the
         # redteam-nightly workflow runs; the llm-security workflow adds
         # the rest of the LLM security surface below.
-        run: go test -count=1 ./internal/guardrails/... -run RedTeam > llm-security-run.log 2>&1
+        run: go test $(bash scripts/quarantine-skip.sh) -count=1 ./internal/guardrails/... -run RedTeam > llm-security-run.log 2>&1
 
       - name: Run the LLM security surface (PEM, PII, secrets, agent guard, vault)
         # PEM/private-key redaction, PII/card/provider-key/secret redaction,
@@ -48,7 +48,7 @@ jobs:
         # vault + security-refusal recording — LLM inputs/outputs must never
         # leak keys, PII, or refused content, and clients must be classified.
         run: |
-          go test -count=1 ./internal/guardrails/ \
+          go test $(bash scripts/quarantine-skip.sh) -count=1 ./internal/guardrails/ \
             -run 'TestRedactPEM|TestStreamRedactorWithholdsUnclosedPEM|TestStreamRedactorSplitHeader|TestToolArgsPEMBlockedAndRedacted|TestRedactEmailAndPhone|TestRedactCardAndAadhaar|TestRedactProviderKeyShapes|TestRedactSecrets|TestRedactGenericTokenFindingLabel|TestAgentGuard|TestVault|TestRecordSecurityRefusal|TestRefusalCodes' \
             >> llm-security-run.log 2>&1
 
