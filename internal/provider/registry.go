@@ -356,26 +356,39 @@ func (r *Registry) SetHTTPAdapter(fn HTTPAdapterFunc) {
 	r.httpAdapter = fn
 }
 
-// httpAdapterSetter is implemented by clients that can carry the
-// plugin adapter hook (openAIClient, promoted to every native-wire
+// providerIDSetter is implemented by clients that can carry their
+// registry provider ID (openAIClient, promoted to every native-wire
 // wrapper through the embedded client). Factory-built fakes in
 // tests do not implement it and are left alone.
+type providerIDSetter interface {
+	setProviderID(providerID string)
+}
+
+// httpAdapterSetter is implemented by clients that can carry the
+// plugin adapter hook (openAIClient, promoted to every native-wire
+// wrapper through the embedded client).
 type httpAdapterSetter interface {
 	setHTTPAdapter(providerID string, fn HTTPAdapterFunc)
 }
 
 // attachHTTPAdapter gives a freshly built client its provider ID
-// and the adapter hook, when one is installed. A nil hook means no
-// adapter: the client is returned untouched.
+// unconditionally, plus the adapter hook when one is installed.
+// Identity must not depend on the hook: with no adapter installed
+// (the default production configuration) the client still needs its
+// provider ID for the catalog max-output clamp and the prompt-cache
+// markers, which key off it. A nil hook means no adapter rewrite —
+// never no identity.
 func (r *Registry) attachHTTPAdapter(providerID string, client Client) Client {
+	if s, ok := client.(providerIDSetter); ok {
+		s.setProviderID(providerID)
+	}
 	r.mu.RLock()
 	fn := r.httpAdapter
 	r.mu.RUnlock()
-	if fn == nil {
-		return client
-	}
-	if s, ok := client.(httpAdapterSetter); ok {
-		s.setHTTPAdapter(providerID, fn)
+	if fn != nil {
+		if s, ok := client.(httpAdapterSetter); ok {
+			s.setHTTPAdapter(providerID, fn)
+		}
 	}
 	return client
 }
