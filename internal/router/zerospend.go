@@ -35,7 +35,6 @@ package router
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -65,13 +64,6 @@ func (e *ZeroSpendNoVerifiedCandidateError) Error() string {
 	return fmt.Sprintf(
 		"zero-spend guarantee: no candidate could be verified free by a live quota check (%d candidate(s) excluded: %s); the request was refused instead of spending",
 		e.Candidates, strings.Join(e.Reasons, "; "))
-}
-
-// IsZeroSpendNoVerifiedCandidate reports whether err is (or wraps) a
-// ZeroSpendNoVerifiedCandidateError.
-func IsZeroSpendNoVerifiedCandidate(err error) bool {
-	var ze *ZeroSpendNoVerifiedCandidateError
-	return errors.As(err, &ze)
 }
 
 // filterZeroSpend keeps only the candidates the verifier confirms are

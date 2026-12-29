@@ -31,6 +31,7 @@ if ! python3 scripts/gen-api-docs.py >"$WORK/gen.log" 2>&1; then
 fi
 
 STALE=0
+DRIFT=0
 if git diff --quiet -- "${OUTPUTS[@]}"; then
   echo "docs-sync: in sync — the committed generated docs match the guard route table"
 else
@@ -44,8 +45,12 @@ else
   fi
   # Leave the tree exactly as the gate found it.
   git checkout -- "${OUTPUTS[@]}" 2>/dev/null || true
+  DRIFT=1
 fi
 
 printf '{"metrics":{"generated_docs_stale_days":%s}}\n' "$STALE" > "$MEASURED"
 GOFLAGS=-buildvcs=false go run ./scripts/qualitymetrics compare "$BASELINE" "$MEASURED" generated_docs_stale_days
+if [ "$DRIFT" -eq 1 ]; then
+  exit 1
+fi
 echo "docs-sync: PASS"
