@@ -1,17 +1,18 @@
-// ServeCache on an unwired engine: the flag is set, but no cache
-// layers are wired. The cache is therefore NOT live — every
-// cacheable request still dials the provider.
-//
-// Companion control: TestServeCacheWiredEngineServesFromCache proves
-// the gate works the other way once layers are installed via
-// Engine.SetCaches.
+// ServeCache is kept on Config for source compatibility, but the
+// Engine no longer consults any cache: the degrade wrapper is the
+// single cache owner and the Engine holds no cache layers at all.
+// These guards pin that comment on Config.ServeCache
+// (internal/router/router.go): with ServeCache=true, two identical
+// cacheable requests still dial the provider twice, exactly as with
+// the flag off. If the Engine ever served a hit itself again, the
+// second request would be answered from cache and the provider would
+// be called once.
 package router
 
 import (
 	"context"
 	"testing"
 
-	"github.com/raunakiitp/codvian-router/internal/cache"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 )
 
@@ -24,23 +25,15 @@ func servecacheUnwiredReq() provider.ChatRequest {
 	}
 }
 
-// TestServeCacheUnwiredEngineDialsProviderEveryTime pins the comment on
-// Config.ServeCache (internal/router/router.go): ServeCache=true on an
-// engine whose exactCache/semanticCache layers are nil serves no hits,
-// so two identical cacheable requests dial the provider twice. If the
-// cache were live (layers silently wired), the second request would be
-// served from cache and the provider would be called once.
-func TestServeCacheUnwiredEngineDialsProviderEveryTime(t *testing.T) {
+func servecacheDialCount(t *testing.T, serveCache bool) int {
+	t.Helper()
 	fc := okClient("live-answer")
 	cfg := testConfig()
-	cfg.ServeCache = true
+	cfg.ServeCache = serveCache
 	cfg.ChainFor = func(model string) []Attempt {
 		return []Attempt{{ProviderID: "a", Model: model}}
 	}
 	eng := NewEngine(map[string]provider.Client{"a": fc}, nil, cfg)
-	if eng.exactCache != nil || eng.semanticCache != nil {
-		t.Fatalf("NewEngine wired a cache layer; want both nil so the unwired cache is off")
-	}
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
 		resp, err := eng.Chat(ctx, servecacheUnwiredReq())
@@ -48,35 +41,26 @@ func TestServeCacheUnwiredEngineDialsProviderEveryTime(t *testing.T) {
 			t.Fatalf("request %d: %v", i, err)
 		}
 		if resp.Content != "live-answer" {
-			t.Fatalf("request %d content = %q, want the live answer (unwired cache must not serve)", i, resp.Content)
+			t.Fatalf("request %d content = %q, want the live answer (engine cache must not serve)", i, resp.Content)
 		}
 	}
-	if got := fc.chatCalls(); got != 2 {
-		t.Fatalf("provider calls = %d, want 2: an unwired cache serves no hits", got)
+	return fc.chatCalls()
+}
+
+// TestServeCacheFlagDoesNotServeFromEngineCache pins the ServeCache
+// comment: setting the flag changes nothing, because the Engine holds
+// no cache layers — the degrade wrapper owns caching.
+func TestServeCacheFlagDoesNotServeFromEngineCache(t *testing.T) {
+	if got := servecacheDialCount(t, true); got != 2 {
+		t.Fatalf("provider calls = %d, want 2: ServeCache=true must not serve from an engine cache", got)
 	}
 }
 
-// TestServeCacheWiredEngineServesFromCache is the control: with the
-// exact layer wired through SetCaches, the second identical request is
-// served from the cache with zero extra provider calls.
-func TestServeCacheWiredEngineServesFromCache(t *testing.T) {
-	exact := cache.NewExactCache(16)
-	fc := okClient("live-answer")
-	cfg := testConfig()
-	cfg.ServeCache = true
-	cfg.ChainFor = func(model string) []Attempt {
-		return []Attempt{{ProviderID: "a", Model: model}}
-	}
-	eng := NewEngine(map[string]provider.Client{"a": fc}, nil, cfg)
-	eng.SetCaches(exact, nil)
-	req := servecacheUnwiredReq()
-	if _, err := eng.Chat(context.Background(), req); err != nil {
-		t.Fatalf("first Chat: %v", err)
-	}
-	if _, err := eng.Chat(context.Background(), req); err != nil {
-		t.Fatalf("second Chat: %v", err)
-	}
-	if got := fc.chatCalls(); got != 1 {
-		t.Fatalf("provider calls = %d, want 1 (second request served from the wired cache)", got)
+// TestServeCacheDisabledDialsProviderEveryTime is the control: with
+// the flag off the same two requests also dial twice, so the flag
+// makes no difference to routing.
+func TestServeCacheDisabledDialsProviderEveryTime(t *testing.T) {
+	if got := servecacheDialCount(t, false); got != 2 {
+		t.Fatalf("provider calls = %d, want 2 with ServeCache off", got)
 	}
 }

@@ -233,6 +233,14 @@ type KeyBudgetStatus struct {
 	ActiveWindow   string                `json:"active_window"`
 	ActiveLimitUSD *float64              `json:"active_limit_usd,omitempty"`
 	WarningReached bool                  `json:"warning_reached"`
+	// BankedAllowanceUSD is the amount a redeemed banked reset gave
+	// this account back: the unused remainder of the window the
+	// provider's session-limit reset restored (A10). It rides the
+	// window that follows the reset and expires with it, so it can
+	// never grow the account's allowance forever. The 5-hour cap is
+	// enforced against the configured limit PLUS this allowance; the
+	// calendar windows are not extended by it.
+	BankedAllowanceUSD float64 `json:"banked_allowance_usd"`
 }
 
 // keyBudgetMemoKey is the context key for the per-request
@@ -831,10 +839,19 @@ func (l *Ledger) keyBudgetStatusWithBudget(ctx context.Context, keyID string, no
 		return st, err
 	}
 	st.SpentUSD += reserved
+	// A10: the banked allowance a redeemed session-limit reset gave
+	// this account back. It extends the 5-hour cap only (the window
+	// the provider's session window mirrors), and it expires with the
+	// window it belongs to — never forever.
+	allowance, err := l.BankedAllowanceUSD(ctx, keyID, now)
+	if err != nil {
+		return st, err
+	}
+	st.BankedAllowanceUSD = allowance
 	if st.HasBudget {
-		remaining := st.LimitUSD - st.SpentUSD
+		remaining := effectiveKeyBudgetLimit(st) - st.SpentUSD
 		st.RemainingUSD = &remaining
-		st.AtLimit = st.SpentUSD >= st.LimitUSD
+		st.AtLimit = st.SpentUSD >= effectiveKeyBudgetLimit(st)
 	}
 	// M5.1 calendar windows: spend is computed for all three
 	// windows whether or not a limit is set, so the operator sees
@@ -1003,27 +1020,42 @@ func (l *Ledger) CheckKeyBudget(ctx context.Context, keyID string, models []stri
 	return enforceKeyBudgetUnpriced(ctx, l, keyID, models, priced, now, b, st)
 }
 
+// effectiveKeyBudgetLimit is the cap the rolling 5-hour window is
+// enforced against: the configured limit plus the account's active
+// banked allowance (A10 — the amount a redeemed session-limit reset
+// gave the account back). The calendar windows are NOT extended by the
+// allowance: only the 5-hour window mirrors the provider's session
+// window.
+func effectiveKeyBudgetLimit(st KeyBudgetStatus) float64 {
+	return st.LimitUSD + st.BankedAllowanceUSD
+}
+
 // enforceKeyBudgetCaps enforces the 5h cap and EVERY set calendar
-// window against a status (which already counts settled +
-// reserved spend), plus an extra committed amount: 0 for a plain
-// check, the new estimate for a ReserveSpend call. B2: each
-// window gates on its OWN period's spend — daily [today
-// resetTime, tomorrow resetTime), weekly [Monday resetTime, next
-// Monday resetTime), monthly [1st resetTime, next 1st resetTime),
-// all UTC (BudgetWindowFor) — so a request is refused with a 402
-// naming the first breached window (5h first, then daily,
-// weekly, monthly) as soon as ANY cap is reached. A window with
-// no limit set never gates. The extra estimate counts against
-// every window at once: the request's cost lands in all three
+// window against a status (which already counts settled + reserved
+// spend), plus an extra committed amount: 0 for a plain check, the
+// new estimate for a ReserveSpend call. B2: each window gates on its
+// OWN period's spend — daily [today resetTime, tomorrow resetTime),
+// weekly [Monday resetTime, next Monday resetTime), monthly [1st
+// resetTime, next 1st resetTime), all UTC (BudgetWindowFor) — so a
+// request is refused with a 402 naming the first breached window (5h
+// first, then daily, weekly, monthly) as soon as ANY cap is reached.
+// A window with no limit set never gates. The extra estimate counts
+// against every window at once: the request's cost lands in all three
 // periods, so it must fit all three.
+//
+// A10: the 5h cap is the configured limit plus the account's active
+// banked allowance — the amount a redeemed session-limit reset gave
+// the account back — so a banked reset actually restores the
+// allowance it banks.
 func enforceKeyBudgetCaps(st KeyBudgetStatus, b KeyBudget, extra float64) error {
-	if st.SpentUSD+extra >= b.LimitUSD {
+	limit5h := effectiveKeyBudgetLimit(st)
+	if st.SpentUSD+extra >= limit5h {
 		return &BudgetExceededError{
 			KeyID:        st.KeyID,
 			Window:       "5h",
-			CapUSD:       b.LimitUSD,
+			CapUSD:       limit5h,
 			SpentUSD:     st.SpentUSD + extra,
-			RemainingUSD: b.LimitUSD - (st.SpentUSD + extra),
+			RemainingUSD: limit5h - (st.SpentUSD + extra),
 		}
 	}
 	// B2: every set calendar window gates, not just the one

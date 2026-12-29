@@ -293,7 +293,7 @@ func (e *Engine) callAudio(ctx context.Context, att Attempt, req AudioRequest, e
 		// a 429's parsed headers pace the limiter and teach
 		// the measured quota fraction (the error already
 		// carries the signals — see learnRateLimitError).
-		e.learnRateLimitError(att, err)
+		e.learnRateLimitError(att, err, req.CallerID)
 		return nil, attemptResult{att: att, err: err, latencyMs: time.Since(start).Milliseconds(), called: true}
 	}
 	if presp == nil {

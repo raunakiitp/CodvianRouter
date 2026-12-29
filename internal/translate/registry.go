@@ -84,6 +84,12 @@ type Pair struct {
 	From, To Format
 	// Request converts a From-format request into a To-format request.
 	Request func(any) (any, error)
+	// Followup converts a follow-up request in the From format into a
+	// To-format follow-up request: the continuation of a conversation the
+	// provider already holds server-side (e.g. a Cursor create request's
+	// follow-up turn). Nil means follow-up conversion is not supported on
+	// this pair; callers must check before invoking it.
+	Followup func(any) (any, error)
 	// Response converts a To-format response back into a From-format
 	// response.
 	Response func(any) (any, error)
@@ -166,25 +172,6 @@ func FormatInfoOf(name Format) (*FormatInfo, bool) { return defaultRegistry.Form
 
 // PairForOf returns the default registry's pair for From -> To.
 func PairForOf(from, to Format) (*Pair, bool) { return defaultRegistry.PairFor(from, to) }
-
-// NeedsTranslation reports whether a From -> To translation exists:
-// both formats must be registered and supported, distinct, and a
-// request+response pair must be registered for the direction.
-func NeedsTranslation(from, to Format) bool {
-	if from == to {
-		return false
-	}
-	fi, ok := FormatInfoOf(from)
-	if !ok || !fi.Supported {
-		return false
-	}
-	ti, ok := FormatInfoOf(to)
-	if !ok || !ti.Supported {
-		return false
-	}
-	_, ok = PairForOf(from, to)
-	return ok
-}
 
 // ---------------------------------------------------------------------------
 // Registration of the A6.1 pair set.
@@ -277,6 +264,7 @@ func init() {
 	RegisterPair(&Pair{
 		From: FormatOpenAI, To: FormatCursor,
 		Request:  func(req any) (any, error) { return ConvertCursorCreateRequest(mustChatRequest(req)) },
+		Followup: func(req any) (any, error) { return ConvertCursorFollowupRequest(mustChatRequest(req)) },
 		Response: func(resp any) (any, error) { return ConvertCursorRunResult(mustCursorResultEvent(resp), "") },
 		MapError: MapCursorToOpenAI,
 		Stream: func(r io.Reader, emit func(wire.ChatChunk) error) (wire.StreamResult, error) {
