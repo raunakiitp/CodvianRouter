@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/adaptive"
+	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/guardrails"
 	"github.com/raunakiitp/codvian-router/internal/reasoning"
 	"github.com/raunakiitp/codvian-router/internal/stage"
@@ -1614,8 +1615,10 @@ type openAIClient struct {
 	quirks quirkSet
 	// providerID is the registry ID of the provider this client
 	// serves ("" for ad-hoc clients built outside the registry,
-	// e.g. probes). It is passed to httpAdapter so one func can
-	// serve many providers. Set by the registry only.
+	// e.g. probes). The registry sets it on every client it builds
+	// (setProviderID), adapter or not: the catalog max-output clamp
+	// and the prompt-cache markers key off it, and it is passed to
+	// httpAdapter so one func can serve many providers.
 	providerID string
 	// httpAdapter, when non-nil, rewrites each outgoing request
 	// through the plugin adapter for providerID (CHECKLIST 201).
@@ -1624,12 +1627,22 @@ type openAIClient struct {
 	httpAdapter HTTPAdapterFunc
 }
 
-// setHTTPAdapter attaches a provider-adapter hook to this client
-// (registry only). The method is promoted through the embedded
-// *openAIClient to every native-wire wrapper, so one type assertion
-// in the registry covers all wires.
-func (c *openAIClient) setHTTPAdapter(providerID string, fn HTTPAdapterFunc) {
+// setProviderID records the registry ID of the provider this client
+// serves (registry only). It is unconditional: identity-dependent
+// behaviour — the catalog max-output clamp, prompt-cache markers,
+// provider quirks keyed by ID — must work whether or not a plugin
+// HTTP adapter is installed. The method is promoted through the
+// embedded *openAIClient to every native-wire wrapper, so one type
+// assertion in the registry covers all wires.
+func (c *openAIClient) setProviderID(providerID string) {
 	c.providerID = providerID
+}
+
+// setHTTPAdapter attaches a provider-adapter hook to this client
+// (registry only). Identity is set separately by setProviderID; this
+// only installs the hook.
+func (c *openAIClient) setHTTPAdapter(providerID string, fn HTTPAdapterFunc) {
+	c.setProviderID(providerID)
 	c.httpAdapter = fn
 }
 
@@ -2435,7 +2448,7 @@ func (c *openAIClient) toChatCompletionRequest(req ChatRequest) (chatCompletionR
 		Model:           req.Model,
 		Messages:        messages,
 		Stream:          req.Stream,
-		MaxTokens:       req.MaxTokens,
+		MaxTokens:       clampMaxOutput(c.providerID, req.Model, req.MaxTokens),
 		Temperature:     req.Temperature,
 		TopP:            req.TopP,
 		ReasoningEffort: req.ReasoningEffort,
@@ -2457,6 +2470,33 @@ func (c *openAIClient) toChatCompletionRequest(req ChatRequest) (chatCompletionR
 	// gate checks providerID).
 	c.applyOpenRouterPromptCacheMarker(&out, req)
 	return out, nil
+}
+
+// clampMaxOutput ceilings maxTokens at the catalog-declared models.dev
+// limit.output for (providerID, model) when the catalog declares one and
+// the request asks for more. A zero maxTokens means "provider default"
+// and is left alone; an ad-hoc client with no provider ID (built outside
+// the registry) is never clamped, and a model unknown to the catalog is
+// never clamped: limits are never invented, and nothing is clamped for a
+// provider that declares no maximum.
+func clampMaxOutput(providerID, model string, maxTokens int) int {
+	if maxTokens <= 0 || providerID == "" {
+		return maxTokens
+	}
+	if max, ok := catalog.MaxOutputForModel(providerID, model); ok && maxTokens > max {
+		return max
+	}
+	return maxTokens
+}
+
+// clampRequestMaxOutput clamps one request's max_tokens to the
+// catalog-declared models.dev limit.output for this client's provider
+// and model. It is the production-path entry point: every client that
+// sends max_tokens calls it before the wire conversion, so the upstream
+// never sees a max_tokens the catalog doesn't declare for the model.
+func (c *openAIClient) clampRequestMaxOutput(req ChatRequest) ChatRequest {
+	req.MaxTokens = clampMaxOutput(c.providerID, req.Model, req.MaxTokens)
+	return req
 }
 
 // MergeToolCallDeltas folds streaming tool-call deltas into the
@@ -2502,60 +2542,148 @@ func (c *openAIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse
 	}
 	r := req
 	r.Stream = false // Chat is the non-streaming call, whatever the caller set.
-	stopTranslate := stage.Begin("w_translate")
-	wireReq, err := c.toChatCompletionRequest(r)
-	stopTranslate()
+	// chatAttempt performs one full translate/marshal/dial/parse hop
+	// against the upstream and is the single call site the reactive
+	// strip-retry re-dials on a terminal upstream 400.
+	chatAttempt := func(attemptReq ChatRequest) (*ChatResponse, error) {
+		stopTranslate := stage.Begin("w_translate")
+		wireReq, err := c.toChatCompletionRequest(attemptReq)
+		stopTranslate()
+		if err != nil {
+			return nil, err
+		}
+		stopMarshal := stage.Begin("w_marshal")
+		payload, err := c.chatPayloadForQuirks(&wireReq)
+		stopMarshal()
+		if err != nil {
+			return nil, fmt.Errorf("encoding chat request: %w", err)
+		}
+		stopNewReq := stage.Begin("w_newreq")
+		httpReq, err := c.newRequest(ctx, http.MethodPost, c.chatURLForModel(wireReq.Model), payload)
+		stopNewReq()
+		if err != nil {
+			return nil, err
+		}
+		// Rate-limit learning (M5.13): the response headers carry the
+		// upstream's remaining budget — parse them onto the response
+		// so the router can pace the adaptive limiter before the 429.
+		stopHTTP := stage.Begin("w_http")
+		body, header, err := c.do(httpReq)
+		stopHTTP()
+		if err != nil {
+			return nil, err
+		}
+		stopRL := stage.Begin("w_ratelimit_parse")
+		signals := adaptive.ParseRateLimitHeaders(header, time.Now())
+		stopRL()
+		var decoded chatCompletionResponse
+		stopParse := stage.Begin("w_parse")
+		err = json.Unmarshal(body, &decoded)
+		stopParse()
+		if err != nil {
+			return nil, &UpstreamError{StatusCode: http.StatusOK, Retryable: false, Body: "malformed chat response: " + err.Error()}
+		}
+		if len(decoded.Choices) == 0 {
+			return nil, &UpstreamError{StatusCode: http.StatusOK, Retryable: false, Body: "upstream returned no choices"}
+		}
+		choice := decoded.Choices[0]
+		toolCalls := choice.Message.ToolCalls
+		if c.quirks.BindWebTools && len(toolCalls) == 0 && choice.Message.Content != "" {
+			toolCalls = parseBoundToolCalls(choice.Message.Content)
+		}
+		return &ChatResponse{
+			Content:      choice.Message.Content,
+			Usage:        decoded.usage(),
+			Model:        decoded.Model,
+			ToolCalls:    toolCalls,
+			FinishReason: choice.FinishReason,
+			Reasoning:    choice.Message.Reasoning,
+			RateLimit:    &signals,
+		}, nil
+	}
+
+	resp, err := chatAttempt(r)
+	// Reactive strip-retry (Lane G17 C2): today a plain upstream 400
+	// stops the failover chain. When the upstream answers a terminal
+	// 400, retry once on the same target with the parameters most
+	// likely to have provoked it stripped (temperature, top_p, stop);
+	// model, messages, tools and max_tokens are untouched. The second
+	// answer stands, success or error — at most one retry, and only
+	// when the upstream actually answered 400.
+	if err != nil && isStripRetryable(err) && hasStrippableParams(r) {
+		resp, err = chatAttempt(stripFor400Retry(r))
+	}
 	if err != nil {
 		return nil, err
 	}
-	stopMarshal := stage.Begin("w_marshal")
-	payload, err := c.chatPayloadForQuirks(&wireReq)
-	stopMarshal()
-	if err != nil {
-		return nil, fmt.Errorf("encoding chat request: %w", err)
+	return resp, nil
+}
+
+// isStripRetryable is the call-site guard for the reactive strip-retry:
+// a terminal upstream 400 — an *UpstreamError with HTTP 400 that is
+// not marked retryable. A model-not-found 400 (entry 151 signal) is
+// retryable and fails over instead; 429/5xx and everything else never
+// strip-retry.
+func isStripRetryable(err error) bool {
+	var upErr *UpstreamError
+	if !errors.As(err, &upErr) {
+		return false
 	}
-	stopNewReq := stage.Begin("w_newreq")
-	httpReq, err := c.newRequest(ctx, http.MethodPost, c.chatURLForModel(wireReq.Model), payload)
-	stopNewReq()
-	if err != nil {
-		return nil, err
+	return upErr.StatusCode == http.StatusBadRequest && !upErr.Retryable
+}
+
+// stripFor400Retry returns a copy of req with the parameters most
+// likely to have provoked an upstream 400 removed: temperature, top_p
+// and stop. max_tokens is kept (the production max-output clamp,
+// clampMaxOutput in toChatCompletionRequest and the native-wire
+// clients, already ceilinged it to the catalog-declared models.dev
+// limit.output for known models) and model/messages/tools are
+// untouched.
+func stripFor400Retry(req ChatRequest) ChatRequest {
+	out := req
+	out.Temperature = 0
+	out.TopP = 0
+	out.Stop = nil
+	return out
+}
+
+// hasStrippableParams reports whether req carries any parameter the
+// strip-retry would remove. With nothing to strip the retry would
+// re-send the identical request, so it never fires.
+func hasStrippableParams(req ChatRequest) bool {
+	return req.Temperature != 0 || req.TopP != 0 || len(req.Stop) > 0
+}
+
+// stripRetryChat runs one chat attempt and, on a terminal upstream
+// 400 with strippable parameters present, retries exactly once on
+// the same target with temperature/top_p/stop stripped. Every wire's
+// Chat goes through it, so the reactive strip-retry covers the
+// native wires (Anthropic, Gemini, Cohere, Bedrock, Vertex) exactly
+// as it covers the OpenAI wire. The second answer stands.
+func stripRetryChat(req ChatRequest, attempt func(ChatRequest) (*ChatResponse, error)) (*ChatResponse, error) {
+	resp, err := attempt(req)
+	if err != nil && isStripRetryable(err) && hasStrippableParams(req) {
+		resp, err = attempt(stripFor400Retry(req))
 	}
-	// Rate-limit learning (M5.13): the response headers carry the
-	// upstream's remaining budget — parse them onto the response
-	// so the router can pace the adaptive limiter before the 429.
-	stopHTTP := stage.Begin("w_http")
-	body, header, err := c.do(httpReq)
-	stopHTTP()
-	if err != nil {
-		return nil, err
+	return resp, err
+}
+
+// stripRetryStream is stripRetryChat for streaming: the stripped
+// retry fires only when the terminal 400 arrived before any chunk
+// was emitted to the caller. Once a chunk has been delivered the
+// stream is committed and the error stands — re-dialing would
+// duplicate output the caller already saw.
+func stripRetryStream(req ChatRequest, onChunk func(StreamChunk) error, attempt func(ChatRequest, func(StreamChunk) error) (*ChatResponse, error)) (*ChatResponse, error) {
+	emitted := false
+	track := func(chunk StreamChunk) error {
+		emitted = true
+		return onChunk(chunk)
 	}
-	stopRL := stage.Begin("w_ratelimit_parse")
-	signals := adaptive.ParseRateLimitHeaders(header, time.Now())
-	stopRL()
-	var decoded chatCompletionResponse
-	stopParse := stage.Begin("w_parse")
-	err = json.Unmarshal(body, &decoded)
-	stopParse()
-	if err != nil {
-		return nil, &UpstreamError{StatusCode: http.StatusOK, Retryable: false, Body: "malformed chat response: " + err.Error()}
+	resp, err := attempt(req, track)
+	if err != nil && !emitted && isStripRetryable(err) && hasStrippableParams(req) {
+		resp, err = attempt(stripFor400Retry(req), onChunk)
 	}
-	if len(decoded.Choices) == 0 {
-		return nil, &UpstreamError{StatusCode: http.StatusOK, Retryable: false, Body: "upstream returned no choices"}
-	}
-	choice := decoded.Choices[0]
-	toolCalls := choice.Message.ToolCalls
-	if c.quirks.BindWebTools && len(toolCalls) == 0 && choice.Message.Content != "" {
-		toolCalls = parseBoundToolCalls(choice.Message.Content)
-	}
-	return &ChatResponse{
-		Content:      choice.Message.Content,
-		Usage:        decoded.usage(),
-		Model:        decoded.Model,
-		ToolCalls:    toolCalls,
-		FinishReason: choice.FinishReason,
-		Reasoning:    choice.Message.Reasoning,
-		RateLimit:    &signals,
-	}, nil
+	return resp, err
 }
 
 // simpleChatAllowed reports whether req qualifies for the simple-chat
@@ -2704,7 +2832,19 @@ func (c *openAIClient) ChatStream(ctx context.Context, req ChatRequest, onDelta 
 // tool-call deltas, finish reason, usage). The returned ChatResponse
 // holds the reassembled result. If onChunk returns an error,
 // streaming stops and that error is returned.
+// ChatStreamChunks runs one streaming attempt with the reactive
+// strip-retry on a terminal upstream 400 that arrives before any
+// chunk is emitted (see stripRetryStream).
 func (c *openAIClient) ChatStreamChunks(ctx context.Context, req ChatRequest, onChunk func(StreamChunk) error) (*ChatResponse, error) {
+	if onChunk == nil {
+		onChunk = func(StreamChunk) error { return nil }
+	}
+	return stripRetryStream(req, onChunk, func(r ChatRequest, oc func(StreamChunk) error) (*ChatResponse, error) {
+		return c.chatStreamChunksOnce(ctx, r, oc)
+	})
+}
+
+func (c *openAIClient) chatStreamChunksOnce(ctx context.Context, req ChatRequest, onChunk func(StreamChunk) error) (*ChatResponse, error) {
 	if req.Model == "" {
 		return nil, errors.New("chat request model is empty")
 	}
