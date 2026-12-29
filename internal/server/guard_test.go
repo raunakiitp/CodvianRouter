@@ -80,7 +80,7 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 		"GET /api/mcp/sse", "POST /api/mcp/sse", "POST /api/mcp/stream", "GET /api/mcp/stream", "DELETE /api/mcp/stream/{id}",
 		"GET /api/mcp/tools", "GET /api/mcp/audit/stats", "POST /api/mcp/restart",
 		"GET /dashboard/models", "POST /dashboard/models/refresh", "GET /dashboard/memstats", "GET /dashboard/catalog-audit", "GET /dashboard/logs",
-		"GET /dashboard/usage", "GET /dashboard/keys",
+		"GET /dashboard/usage", "GET /dashboard/keys", "GET /dashboard/observability",
 		"POST /dashboard/auth/setup", "POST /dashboard/auth/login", "POST /dashboard/auth/logout", "POST /dashboard/auth/change", "GET /dashboard/auth/passkey/status", "POST /dashboard/auth/passkey/authenticate/begin", "POST /dashboard/auth/passkey/authenticate/finish", "POST /dashboard/auth/passkey/register/begin", "POST /dashboard/auth/passkey/register/finish",
 		// PR #51 TOTP endpoints
 		"GET /dashboard/auth/totp/status", "POST /dashboard/auth/totp/enroll", "POST /dashboard/auth/totp/confirm",
@@ -292,8 +292,8 @@ func TestRouteTableSpawnCapableAreLocalOnly(t *testing.T) {
 	for _, r := range table {
 		counts[r.Tier]++
 	}
-	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 347 {
-		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/347: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +4 MANAGEMENT for the D9 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint; +1 MANAGEMENT for the OCR async job poll GET /v1/ocr/jobs/{id}; +1 MANAGEMENT for the empty-turn health route GET /v1/health/models, classified TierManagement in guard.go because it exposes per-model health counts/streaks behind the gateway key, not a spawn-capable or always-protected surface; +3 MANAGEMENT for the G41 operator surface: GET /admin/traffic, GET /admin/traffic/{id}, POST /admin/traffic/replay)", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
+	if counts[TierLocalOnly] != 12 || counts[TierAlwaysProtected] != 85 || counts[TierManagement] != 348 {
+		t.Errorf("tier counts = LOCAL_ONLY %d, ALWAYS_PROTECTED %d, MANAGEMENT %d (want 12/85/348: +16 ALWAYS_PROTECTED / +5 MANAGEMENT for the A11 role, operator, org/team lifecycle, invite and org-select routes; +4 MANAGEMENT for the G6 self-service quota surface; +1 MANAGEMENT for the G19 antigravity intake route; +1 MANAGEMENT for the G28 modality-bridge settings surface; +5 MANAGEMENT for the G24 passkey dashboard sign-in routes; +1 MANAGEMENT + 1 ALWAYS_PROTECTED for the G36 operator session list and per-session revoke; +1 MANAGEMENT for the G32 inbound Telegram chat bot webhook; +12 MANAGEMENT for the G35 dashboard feed views; +4 MANAGEMENT for the D9 dashboard feed views; +1 MANAGEMENT for the G45 per-provider comparison endpoint; +1 MANAGEMENT for the OCR async job poll GET /v1/ocr/jobs/{id}; +1 MANAGEMENT for the empty-turn health route GET /v1/health/models, classified TierManagement in guard.go because it exposes per-model health counts/streaks behind the gateway key, not a spawn-capable or always-protected surface; +1 MANAGEMENT for the observability dashboard feed GET /dashboard/observability; +3 MANAGEMENT for the G41 operator surface: GET /admin/traffic, GET /admin/traffic/{id}, POST /admin/traffic/replay", counts[TierLocalOnly], counts[TierAlwaysProtected], counts[TierManagement])
 	}
 }
 
@@ -1129,13 +1129,14 @@ func TestExemptRoutesAreReadOnlyGet(t *testing.T) {
 		t.Error("no AuthExempt routes at all — /healthz, /openapi.json and the dashboard feeds must stay public")
 	}
 	// The review outcome, pinned: only the genuinely public
-	// surface stays exempt (health, openapi, static dashboard,
-	// read-only feeds, public catalog, GET /api/pricing in M8.15,
+	// surface stays exempt (health, openapi.json, static dashboard,
+	// read-only feeds, public catalog, pricing, agent card,
+	// GET /api/pricing in M8.15,
 	// GET /.well-known/agent.json in M9.9 — the A2A agent card,
 	// public by spec: a discovery document clients must fetch
 	// before they can present a credential — and GET
-	if exempt != 84 {
-		t.Errorf("exempt route count = %d, want 84 (health, openapi.json, static dashboard, read-only feeds, public catalog, pricing, agent card, G36 operator-session feed, G32 telegram webhook, G35 dashboard feed views, 4 D9 dashboard feed views)", exempt)
+	if exempt != 85 {
+		t.Errorf("exempt route count = %d, want 85 (health, openapi.json, static dashboard, read-only feeds, public catalog, pricing, agent card, G36 operator-session feed, G32 telegram webhook, G35 dashboard feed views, 4 D9 dashboard feed views, observability feed)", exempt)
 	}
 }
 

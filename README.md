@@ -405,8 +405,8 @@ with real keys touch the network.
 
 ## API compatibility
 
-**404 registered routes** (202 GET · 142 POST · 28 DELETE · 26 PATCH ·
-6 PUT), tiered as 12 local-only, 84 always-protected and 308 management.
+**442 registered routes** (228 GET · 153 POST · 28 DELETE · 27 PATCH ·
+6 PUT), tiered as 12 local-only, 85 always-protected and 345 management.
 The full list with request/response shapes is generated into
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md) (regeneration is
 reproducible and checked).
@@ -973,7 +973,7 @@ an earlier row, and never back-filled with a guess.
 
 | Release | Providers | Models | Strategies | Routes |
 |---|---|---|---|---|
-| main (2026-12-12) | 648 | 3704 | 41 | 444 |
+| main (2026-12-12) | 648 | 3704 | 41 | 445 |
 
 - **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
 - **Models** — distinct model ids in the catalog's model data (the same
@@ -994,8 +994,14 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **78 packages with tests** (of **79** packages), **6,785 test functions** (6785 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **79 packages with tests** (of **79** packages), **6,799 test functions** (6799 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
+- `cmd/codvian-router`'s `TestMain` opts its CLI tests into local loopback endpoints
+  (`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`) because the SSRF guard rejects
+  private endpoints by default — that secure default is production behaviour and
+  the opt-in is test-only. The tests therefore run under plain
+  `go test ./cmd/codvian-router/` (or `go test ./...`; CI runs
+  `go test ./... -race -count=1` via `scripts/ci.sh`) with no extra flags.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
   music) are tested against deterministic mock upstreams, and this README

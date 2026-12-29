@@ -848,6 +848,74 @@ func (e *StaleEngine) StreamLifetimeExceededCount() uint64 {
 	return 0
 }
 
+// AllTTFTStats forwards the wrapped engine's per-provider predictive
+// TTFT stats (mean ms + sample count) to the dashboard observability
+// feed (GET /dashboard/observability, predictive_ttft). Same decorator
+// rule as RefusalChainStats: a value recorded by the engine underneath
+// must still reach the feed. An inner engine that does not report TTFT
+// stats yields an empty slice — never an invented sample.
+func (e *StaleEngine) AllTTFTStats() []router.TTFTStat {
+	if fp, ok := e.engine.(interface {
+		AllTTFTStats() []router.TTFTStat
+	}); ok {
+		return fp.AllTTFTStats()
+	}
+	return nil
+}
+
+// LastRelayStatus forwards the wrapped engine's last context-relay
+// snapshot to the observability feed (last_relay_status). Same
+// decorator rule: the relay outcome recorded by the engine underneath
+// must still reach the feed. An inner engine without the accessor
+// reports no relay record (ok=false).
+func (e *StaleEngine) LastRelayStatus() (router.RelayStatus, bool) {
+	if fp, ok := e.engine.(interface {
+		LastRelayStatus() (router.RelayStatus, bool)
+	}); ok {
+		return fp.LastRelayStatus()
+	}
+	return router.RelayStatus{}, false
+}
+
+// CompressionPoolSubmitted forwards the wrapped engine's live count
+// of headroom compression jobs accepted (compression_pool_submitted).
+// Same decorator rule: a count recorded by the engine underneath must
+// still reach the feed; an inner engine without it reports 0.
+func (e *StaleEngine) CompressionPoolSubmitted() uint64 {
+	if fp, ok := e.engine.(interface {
+		CompressionPoolSubmitted() uint64
+	}); ok {
+		return fp.CompressionPoolSubmitted()
+	}
+	return 0
+}
+
+// LedgerRecordAttempts forwards the wrapped engine's live ledger
+// RecordAttempt count (ledger_record_attempts). Same decorator rule:
+// an attempt recorded by the engine underneath must still reach the
+// feed; an inner engine without it reports 0.
+func (e *StaleEngine) LedgerRecordAttempts() uint64 {
+	if fp, ok := e.engine.(interface {
+		LedgerRecordAttempts() uint64
+	}); ok {
+		return fp.LedgerRecordAttempts()
+	}
+	return 0
+}
+
+// SessionLimitsInstalled forwards the wrapped engine's
+// session-limit-tracker wiring flag (session_limits_installed).
+// Same decorator rule: an inner engine without the accessor reports
+// false.
+func (e *StaleEngine) SessionLimitsInstalled() bool {
+	if fp, ok := e.engine.(interface {
+		SessionLimitsInstalled() bool
+	}); ok {
+		return fp.SessionLimitsInstalled()
+	}
+	return false
+}
+
 // LastServedStale reports whether the most recent Chat or ChatStream
 // call on this wrapper served a stale cached response. It is false
 // after a fresh success, after a failure with no stale fallback, and

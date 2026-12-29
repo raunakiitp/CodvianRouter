@@ -16,8 +16,8 @@
 // permanent blank answer).
 //
 // The guard runs at every store site (degrade.StaleEngine.store,
-// server.storeMessagesCache, router.Engine.engineCacheStore), so no
-// path can smuggle a poisoned entry into the exact or semantic layer.
+// server.storeMessagesCache), so no path can smuggle a poisoned entry
+// into the exact or semantic layer.
 package cache
 
 import "strings"
