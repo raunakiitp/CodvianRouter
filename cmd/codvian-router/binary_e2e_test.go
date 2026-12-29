@@ -116,6 +116,12 @@ func TestBinaryE2EBootsAndServes(t *testing.T) {
 		// The stub upstream is a LOCAL provider on loopback — the
 		// documented operator opt-in for local Ollama-style setups.
 		"CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1",
+		// This test asserts serving behaviour, not host state:
+		// the production load shedder reads real host CPU/memory,
+		// so a busy CI runner would shed the chat call below
+		// nondeterministically. Shedding is pinned separately by
+		// the admission tests with a fake prober.
+		"CODVIAN_ROUTER_DISABLE_LOADSHED=1",
 	)
 
 	run := func(name string, args ...string) (string, int) {

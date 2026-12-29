@@ -474,7 +474,7 @@ func TestL6b2ProviderLoginNoFlow(t *testing.T) {
 	cases := []struct{ id, extra string }{
 		{"groq", "not a catalog OAuth provider"}, // unknown to the registry
 		{"antigravity", "import route"},          // paste-token import only
-		{"renderhour", "no login flow exists"},   // honestly unimplemented
+		{"qoder", "no login flow exists"},        // honestly unimplemented (no published authorize/token endpoints)
 	}
 	for _, c := range cases {
 		before := g.count()

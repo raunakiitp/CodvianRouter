@@ -658,7 +658,7 @@ Notes:
 | volcengine | api-key | bearer | https://ark.cn-beijing.volces.com/api/v3 | static (19 models) | from-reference-metadata-only |
 | volcengine-agent-plan | api-key | bearer | https://ark.cn-beijing.volces.com/api/plan/v3 | static (19 models) | verified-from-docs |
 | volcengine-coding-plan | api-key | bearer | https://ark.cn-beijing.volces.com/api/coding/v3 | static (14 models) | from-reference-metadata-only |
-| voyage-ai | api-key | bearer | https://api.voyageai.com/v1 | none (live /v1/models at add) | verified-from-docs |
+| voyage-ai | api-key | bearer | https://api.voyageai.com/v1 | static (16 models) | verified-from-docs |
 | vultr | api-key | bearer | https://api.vultrinference.com/v1 | static (9 models) | verified-from-docs |
 | wafer | api-key | bearer | https://pass.wafer.ai/v1 | static (11 models) | from-reference-metadata-only |
 | wallaby | api-key | bearer | https://api.wallabytoken.com/v1 | static (3 models) | from-reference-metadata-only |

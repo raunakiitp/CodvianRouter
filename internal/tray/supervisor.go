@@ -270,15 +270,70 @@ func renamePIDFile(tmp, dst string) error {
 	return err
 }
 
-// removePIDFile deletes the PID file, ignoring a file that is
-// already gone. Called when the supervised gateway stops for good,
-// so a later `status` does not report a dead pid as running.
+// PID-file removal bounds: how long removePIDFile keeps retrying
+// before giving up, and the pause between attempts. The happy path
+// (first removal succeeds and the name is gone) never sleeps.
+const (
+	pidFileRemoveDeadline = 3 * time.Second
+	pidFileRemovePoll     = 25 * time.Millisecond
+)
+
+// removePIDFile deletes the PID file and does not return until the
+// name is actually gone (or the bounded deadline passes). Called
+// when the supervised gateway stops for good, so a later `status`
+// does not report a dead pid as running.
+//
+// A single os.Remove is not enough on Windows: a scanner
+// (Defender/indexer) briefly holding the file makes the removal
+// fail with "Access is denied", and a file whose deletion is
+// pending (deleted, but a handle is still open) makes a Stat of
+// the path fail with "Access is denied" instead of reporting the
+// file as not existing. removeFileUntilGone retries through both
+// shapes; renamePIDFile retries the same transient for the write
+// path. A removal that still fails at the deadline is reported on
+// stderr, like a failed PID-file write, instead of being silently
+// ignored — a stale PID file left behind makes `status` point at
+// a dead pid.
 func (s *Supervisor) removePIDFile() {
 	path := s.pidFilePath()
 	if path == "" {
 		return
 	}
-	_ = os.Remove(path)
+	if err := removeFileUntilGone(path, os.Remove, os.Stat, time.Sleep, pidFileRemoveDeadline, pidFileRemovePoll); err != nil {
+		fmt.Fprintf(os.Stderr, "codvian-router: tray: cannot remove PID file %s: %v\n", path, err)
+	}
+}
+
+// removeFileUntilGone removes path and then confirms with stat
+// that the name is gone, retrying every poll until deadline of
+// total waiting has passed. It returns nil only when stat reports
+// the path as not existing: a successful remove whose name is
+// still visible (Windows delete-pending: stat fails with "Access
+// is denied" until the last handle closes) is not yet gone, and
+// neither is a remove that failed transiently. The remove, stat,
+// and sleep operations are parameters so tests can replay the
+// Windows error sequence on any platform.
+func removeFileUntilGone(path string, remove func(string) error, stat func(string) (os.FileInfo, error), sleep func(time.Duration), deadline, poll time.Duration) error {
+	var lastErr error
+	waited := time.Duration(0)
+	for {
+		if err := remove(path); err == nil || os.IsNotExist(err) {
+			if _, serr := stat(path); os.IsNotExist(serr) {
+				return nil
+			} else if serr == nil {
+				lastErr = errors.New("still exists after removal")
+			} else {
+				lastErr = serr
+			}
+		} else {
+			lastErr = err
+		}
+		if waited >= deadline {
+			return lastErr
+		}
+		sleep(poll)
+		waited += poll
+	}
 }
 func (s *Supervisor) PID() int {
 	s.mu.Lock()
@@ -383,7 +438,10 @@ func (s *Supervisor) Start(ctx context.Context) error {
 // CTRL_BREAK_EVENT then Process.Kill on Windows; see
 // stopChildProcessGroup in supervisor_unix.go /
 // supervisor_windows.go) and waits for the monitor goroutine to
-// reap the child, so no zombie process is left behind. It is
+// reap the child, so no zombie process is left behind. It returns
+// only after the PID file has been removed (see removePIDFile for
+// the bounded Windows retry), so a caller may immediately Stat the
+// PID-file path or Restart without racing a late removal. It is
 // idempotent.
 func (s *Supervisor) Stop() error {
 	s.mu.Lock()
@@ -467,12 +525,18 @@ func (s *Supervisor) monitor() {
 		err := cmd.Wait() // reaps the child; no zombie remains
 		s.mu.Lock()
 		if s.stopping {
+			// Remove the PID file before publishing "stopped"
+			// or closing doneCh: a waiter (Stop, RunHeadless)
+			// must never observe the stopped state while the
+			// file still names the dead child, and a late
+			// removal must never delete the fresh PID file a
+			// Restart writes after Stop returns.
+			s.removePIDFile()
 			s.state = "stopped"
 			s.cmd = nil
 			doneCh := s.doneCh
 			s.mu.Unlock()
 			close(doneCh)
-			s.removePIDFile()
 			return
 		}
 		// A child that ran at least minRequestedRestartUptime and
@@ -515,6 +579,7 @@ func (s *Supervisor) monitor() {
 
 		s.mu.Lock()
 		if s.stopping {
+			s.removePIDFile()
 			s.state = "stopped"
 			s.cmd = nil
 			doneCh := s.doneCh
@@ -524,23 +589,23 @@ func (s *Supervisor) monitor() {
 		}
 		next, buildErr := s.buildCmd()
 		if buildErr != nil {
+			s.removePIDFile()
 			s.state = "stopped"
 			s.lastErr = buildErr
 			s.cmd = nil
 			doneCh := s.doneCh
 			s.mu.Unlock()
 			close(doneCh)
-			s.removePIDFile()
 			return
 		}
 		if startErr := next.Start(); startErr != nil {
+			s.removePIDFile()
 			s.state = "stopped"
 			s.lastErr = fmt.Errorf("tray: automatic restart failed: %w", startErr)
 			s.cmd = nil
 			doneCh := s.doneCh
 			s.mu.Unlock()
 			close(doneCh)
-			s.removePIDFile()
 			return
 		}
 		s.cmd = next
@@ -565,6 +630,10 @@ func (s *Supervisor) monitor() {
 // channel. Used when the monitor exits outside the Wait path (e.g. Stop
 // during a restart backoff).
 func (s *Supervisor) finishStopped(err error) {
+	// Remove the PID file before publishing "stopped" or closing
+	// doneCh (see the stopping path in monitor): "stopped" must
+	// always mean the PID file is already gone.
+	s.removePIDFile()
 	s.mu.Lock()
 	s.state = "stopped"
 	if err != nil {
@@ -578,7 +647,6 @@ func (s *Supervisor) finishStopped(err error) {
 		// closer and it returns right after closing.
 		close(doneCh)
 	}
-	s.removePIDFile()
 }
 
 // doneChan returns the done channel for the current run (nil when never
