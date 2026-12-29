@@ -355,3 +355,26 @@ func TestLifetimeErrResolvesCapCauseAndPlainCancel(t *testing.T) {
 		t.Errorf("lifetimeErr(live context) = %v, want nil", err)
 	}
 }
+
+// TestRecordLedgerAttemptBoundary: the exported counting path is
+// nil-safe and increments by exactly one per call.
+func TestRecordLedgerAttemptBoundary(t *testing.T) {
+	var nilEng *Engine
+	nilEng.RecordLedgerAttempt() // must not panic
+	if got := nilEng.LedgerRecordAttempts(); got != 0 {
+		t.Fatalf("nil engine LedgerRecordAttempts = %d, want 0", got)
+	}
+	eng := &Engine{}
+	if got := eng.LedgerRecordAttempts(); got != 0 {
+		t.Fatalf("fresh engine LedgerRecordAttempts = %d, want 0", got)
+	}
+	eng.RecordLedgerAttempt()
+	if got := eng.LedgerRecordAttempts(); got != 1 {
+		t.Fatalf("after one RecordLedgerAttempt = %d, want exactly 1", got)
+	}
+	eng.RecordLedgerAttempt()
+	eng.RecordLedgerAttempt()
+	if got := eng.LedgerRecordAttempts(); got != 3 {
+		t.Fatalf("after three RecordLedgerAttempt calls = %d, want exactly 3", got)
+	}
+}
