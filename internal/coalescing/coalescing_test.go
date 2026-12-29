@@ -314,3 +314,14 @@ func TestGroupLeaderContextCancelFailsWaiters(t *testing.T) {
 		t.Fatalf("waiter never finished")
 	}
 }
+
+// The sector-typical caps are pinned values: the flight timeout and
+// the in-flight cap are constants the coalescing contract names.
+func TestCoalescingPinnedCaps(t *testing.T) {
+	if FlightTimeout != 60*time.Second {
+		t.Errorf("FlightTimeout = %v, want 60s", FlightTimeout)
+	}
+	if MaxInFlight != 1000 {
+		t.Errorf("MaxInFlight = %d, want 1000", MaxInFlight)
+	}
+}

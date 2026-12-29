@@ -24,7 +24,13 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"time"
 )
+
+// trayWindowHealth is the per-probe HTTP timeout for the tray icon's
+// health tooltip. Defined here (tag-free, //go:build tray) so every
+// platform backend (windows, darwin, linux, other) shares one value.
+const trayWindowHealth = 2 * time.Second
 
 // trayWindow is the platform tray backend contract.
 type trayWindow interface {

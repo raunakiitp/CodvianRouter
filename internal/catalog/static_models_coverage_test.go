@@ -5,6 +5,11 @@ import (
 	"testing"
 )
 
+// wantEntries pins the static model-list coverage: how many live catalog
+// entries carry a non-empty Models list. A dropped seed (a provider silently
+// losing its list) fails the build instead of rotting.
+const wantEntries = 310 // 308 models.dev-sourced + the lane-G62 SubQ entry (subq-savant-1.4) + voyage-ai (Lane D6/G3, official docs)
+
 // TestStaticModelsCoverage (Lane G3) pins the static model-list coverage:
 // how many live catalog entries carry a non-empty Models list, where the
 // lists come from the models.dev snapshot in providers_models.go. The
@@ -14,7 +19,6 @@ import (
 // time covers them, and inventing IDs would breach the catalog's
 // honesty rules (see the PR for the named remainder).
 func TestStaticModelsCoverage(t *testing.T) {
-	const wantEntries = 309 // 308 models.dev-sourced + the lane-G62 SubQ entry (subq-savant-1.4)
 	var withModels, totalModels int
 	for _, p := range All() {
 		if len(p.Models) == 0 {
