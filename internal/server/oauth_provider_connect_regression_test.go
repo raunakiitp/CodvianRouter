@@ -142,6 +142,7 @@ func TestEveryImplementedOAuthHandlerIsRouteCovered(t *testing.T) {
 	t.Setenv("CODVIAN_OAUTH_OPENFERENCE_CLIENT_ID", "coverage-test-client")
 	t.Setenv("CODVIAN_OAUTH_WORKBUDDY_CLIENT_ID", "coverage-test-client")
 	t.Setenv("CODVIAN_OAUTH_WORKBUDDY_CLIENT_SECRET", "coverage-test-secret")
+	t.Setenv("CODVIAN_OAUTH_RENDERHOUR_CLIENT_ID", "coverage-test-client")
 
 	// One local mock stands in for every device provider's documented
 	// device endpoint.
