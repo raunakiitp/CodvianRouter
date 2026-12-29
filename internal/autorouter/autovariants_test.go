@@ -426,42 +426,49 @@ func TestAutoDecideKnown(t *testing.T) {
 	}
 }
 
-// TestAutoRulesScoreResolve pins how the two entry points resolve:
-// auto/rules is the rule-based balanced default (the same pick plain
-// auto's balanced path makes), auto/score is the explicit scored
-// ranking whose note carries the winning score and top factor from the
-// caller's scorer — never an invented number.
+// TestAutoRulesScoreResolve pins how the two G10 entry points resolve
+// and proves each is a genuinely rule-based path that differs from
+// balanced on the same input:
+//   - balanced (baseline): catalog order, pool[0] = cc/claude-opus
+//     (the documented "no live 16-factor scorer -> catalog order"
+//     rule).
+//   - auto/rules: cost-saver rule, cheapest priced model in pool =
+//     glm/glm-free ($0). Strategy "cost-saver", ranker/scorer ignored.
+//   - auto/score: explicit 16-factor scored ranking, ranker's first
+//     = xai/grok, strategy "balanced", note states winning score and
+//     top factor from the scorer.
 func TestAutoRulesScoreResolve(t *testing.T) {
 	cat := fixedCatalog()
 	pol := sla.DefaultPolicy()
 	// The reversing ranker's first element is the LAST catalog model.
 	rankedFirst := cat[len(cat)-1].Model // xai/grok
+	// Balanced baseline: catalog order (pool[0]) with no ranker.
+	balancedModel, _ := pickByStrategyWithPolicy("balanced", cat, pol, nil, "")
+	if balancedModel != cat[0].Model {
+		t.Fatalf("balanced baseline = %q, want %q (catalog order)", balancedModel, cat[0].Model)
+	}
 
-	// auto/rules: balanced strategy, and the exact pick plain auto's
-	// balanced path (auto/chat over the same full pool) makes.
+	// auto/rules: cost-saver rule, cheapest priced model wins.
 	rules, err := ResolveAutoVariantWithPolicyRankerAndScorer("auto/rules", cat, "", pol, reverseOrderRanker, nil)
 	if err != nil {
 		t.Fatalf("auto/rules: %v", err)
 	}
-	if rules.Strategy != "balanced" {
-		t.Errorf("auto/rules strategy = %q, want balanced", rules.Strategy)
+	if rules.Strategy != "cost-saver" {
+		t.Errorf("auto/rules strategy = %q, want cost-saver", rules.Strategy)
 	}
-	if rules.Model != rankedFirst {
-		t.Errorf("auto/rules model = %q, want %q (the ranker's first, not catalog order)", rules.Model, rankedFirst)
+	// Cheapest priced model: glm/glm-free ($0) and zhipu/glm-free-2 ($0)
+	// tie; strict-less-than picks the first, glm/glm-free.
+	if rules.Model != "glm/glm-free" {
+		t.Errorf("auto/rules model = %q, want glm/glm-free (cost-saver cheapest)", rules.Model)
 	}
-	if !strings.Contains(rules.Notes, "rule-based default") {
-		t.Errorf("auto/rules notes %q do not name the rule-based default", rules.Notes)
+	if !strings.Contains(rules.Notes, "rule-based default") || !strings.Contains(rules.Notes, "cost-saver rule") {
+		t.Errorf("auto/rules notes %q do not name the cost-saver rule", rules.Notes)
 	}
-	plain, err := ResolveAutoVariantWithPolicyRankerAndScorer("auto/chat", cat, "", pol, reverseOrderRanker, nil)
-	if err != nil {
-		t.Fatalf("auto/chat: %v", err)
-	}
-	if rules.Model != plain.Model {
-		t.Errorf("auto/rules picked %q but plain-auto balanced (auto/chat) picked %q — they must agree", rules.Model, plain.Model)
+	if rules.Model == balancedModel {
+		t.Errorf("auto/rules picked %q, same as balanced %q — the rule must diverge from balanced", rules.Model, balancedModel)
 	}
 
-	// auto/score: balanced strategy through the explicit ranker path,
-	// note states the winning score and top factor from the scorer.
+	// auto/score: explicit 16-factor scored ranking, ranker's first.
 	scorer := func(tier Tier, models []string, winner string) (ScoreDetail, bool) {
 		return ScoreDetail{Score: 0.8123, TopFactor: "quality"}, true
 	}
@@ -480,6 +487,12 @@ func TestAutoRulesScoreResolve(t *testing.T) {
 	}
 	if !strings.Contains(score.Notes, "winning score 0.8123") || !strings.Contains(score.Notes, "top factor quality") {
 		t.Errorf("auto/score notes %q do not state the winning score and top factor", score.Notes)
+	}
+	if score.Model == balancedModel {
+		t.Errorf("auto/score picked %q, same as balanced %q — the score path must diverge from balanced", score.Model, balancedModel)
+	}
+	if rules.Model == score.Model {
+		t.Errorf("auto/rules picked %q and auto/score picked %q — the two modes must diverge from each other", rules.Model, score.Model)
 	}
 
 	// Without a scorer the pick still happens but the note says the

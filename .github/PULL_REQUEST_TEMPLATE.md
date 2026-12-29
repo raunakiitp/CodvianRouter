@@ -9,8 +9,11 @@
 ## Fix validation required
 
 Every fix for a reported issue must be validated and the validation
-recorded here (see CONTRIBUTING.md). Docs-only pull requests and pull
-requests with no linked issue are exempt.
+recorded here (see CONTRIBUTING.md). Docs-only pull requests, and pull
+requests that change no production code, are exempt. A pull request with
+no linked issue fails the pr-evidence gate unless it carries the
+'evidence-override' label — link the issue (e.g. Fixes #123) or ask a
+maintainer for the override.
 
 Linked issue: #
 

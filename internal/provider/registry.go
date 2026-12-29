@@ -2030,6 +2030,8 @@ func resolveWireFormat(p *Provider, wireFormat string) string {
 		return WireFormatBedrock
 	case p.WireFormat == WireFormatVertex || wireFormat == WireFormatVertex:
 		return WireFormatVertex
+	case p.WireFormat == WireFormatCursor || wireFormat == WireFormatCursor:
+		return WireFormatCursor
 	case wireFormat == "":
 		return p.WireFormat
 	default:
@@ -2195,7 +2197,8 @@ func (r *Registry) RelayTargetForModel(model string) (*RelayTarget, error) {
 // "cohere" when it speaks Chat API v2, "bedrock-converse" when the
 // host is a Bedrock runtime host (the catalog's templated base URLs
 // never match a concrete host, so the host pattern is checked
-// directly), "openai" otherwise (unknown base, lookup error, or an
+// directly), "cursor" when it speaks the Cursor Cloud Agents API,
+// "openai" otherwise (unknown base, lookup error, or an
 // OpenAI surface). It never errors — callers treat the OpenAI
 // default as the safe fallback.
 func catalogWireForBaseURL(baseURL, apiKey string) string {
@@ -2220,6 +2223,9 @@ func catalogWireForBaseURL(baseURL, apiKey string) string {
 	}
 	if res.Wire == catalog.WireBedrock {
 		return WireFormatBedrock
+	}
+	if res.Wire == catalog.WireCursor {
+		return WireFormatCursor
 	}
 	return WireFormatOpenAI
 }

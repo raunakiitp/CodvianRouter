@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -131,6 +132,14 @@ type Service struct {
 	fetchers   map[string]Fetcher
 	baseURLFor func(providerID string) string
 	now        func() time.Time
+
+	// pagesMu/pagesConsumed meter native-unit (pages) consumption:
+	// pages_processed from completed OCR jobs is charged against the
+	// provider's live UnitPages allowance so the pre-call gate refuses
+	// once the allowance is spent. The live reading stays the allowance;
+	// consumption is local and exact.
+	pagesMu       sync.Mutex
+	pagesConsumed map[string]float64
 }
 
 // NewService returns a verification service.
@@ -296,6 +305,43 @@ func (s *Service) HasFetcher(providerID string) bool {
 	}
 	_, ok := s.fetchers[providerID]
 	return ok
+}
+
+// RecordPages charges pages to a provider's native UnitPages allowance,
+// using the pages_processed the upstream actually reported. A
+// non-positive count is a no-op (no pages_processed reported — never
+// invent a charge). Consumption is local to the gateway; the live
+// reading remains the allowance it started from.
+func (s *Service) RecordPages(ctx context.Context, providerID string, pages int) error {
+	if pages <= 0 {
+		return nil
+	}
+	s.pagesMu.Lock()
+	defer s.pagesMu.Unlock()
+	if s.pagesConsumed == nil {
+		s.pagesConsumed = map[string]float64{}
+	}
+	s.pagesConsumed[providerID] += float64(pages)
+	return nil
+}
+
+// PagesRemaining returns the provider's live UnitPages allowance minus
+// the pages already consumed by completed OCR jobs, floored at zero.
+// ok is false when the provider publishes no pages reading (or the
+// fetch failed): unknown is never read as full, and never as spent.
+func (s *Service) PagesRemaining(ctx context.Context, providerID string) (float64, bool) {
+	reading, err := s.ReadingFor(ctx, providerID)
+	if err != nil || reading.Unit != UnitPages {
+		return 0, false
+	}
+	s.pagesMu.Lock()
+	consumed := s.pagesConsumed[providerID]
+	s.pagesMu.Unlock()
+	remaining := reading.Remaining - consumed
+	if remaining < 0 {
+		remaining = 0
+	}
+	return remaining, true
 }
 
 // ProviderIDs returns the ids with a live fetcher, sorted. The bridge

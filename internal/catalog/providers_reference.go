@@ -4510,7 +4510,7 @@ var referenceProviders = []Provider{
 		Website:      "https://cursor.com/dashboard/api",
 		Category:     CategoryAPIKey,
 		BaseURLs:     nil,
-		WireFormats:  []WireFormat{WireOpenAI},
+		WireFormats:  []WireFormat{WireCursor},
 		KeyPrefix:    "",
 		KeyFormat:    "",
 		HasFreeTier:  false,
