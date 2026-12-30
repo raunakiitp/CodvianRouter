@@ -64,7 +64,7 @@ What happens on `desktop`:
 A config file that already exists (`--config PATH`) is reused; a
 custom port can be forced with `--port PORT`.
 
-## Tray menu (`-tags tray` builds, Windows)
+## Tray menu (`-tags tray` builds)
 
 Clicking the tray icon opens the menu. The three top rows are status
 displays (disabled — they show state, they are not actions); the
@@ -80,11 +80,32 @@ actions below re-use the supervisor's own operations:
 | `Open Dashboard` | Opens `http://127.0.0.1:<port>/dashboard` in the default browser. |
 | `Quit` | Stops the child and leaves the tray. |
 
-On Linux and macOS, `-tags tray` builds currently supervise the
-gateway **headless**: no tray-icon backend ships for them yet (drawing
-an icon there needs the platform GUI toolchain), the build says so
-explicitly, and `desktop` is the intended surface. This is a stated
-limitation, not a hidden fallback.
+### Platform tray backends (`-tags tray` builds)
+
+The tray icon is drawn by a platform backend; every backend is pure Go
+(stdlib + `golang.org/x/sys`, already a module dependency — no cgo, no
+GUI toolkit, no new dependency):
+
+- **Windows** — `tray_gui_windows.go`: a hidden top-level window hosts a
+  `Shell_NotifyIconW` icon via win32 (user32/shell32). Falls back to
+  headless supervision when there is no desktop session.
+- **Linux** — `tray_gui_linux.go`: an X11 client connects to `$DISPLAY`
+  over a Unix domain socket and embeds an icon into the system-tray
+  manager with the freedesktop.org `_NET_SYSTEM_TRAY` protocol
+  (`XEMBED_EMBEDDED_NOTIFY`, `_NET_WM_ICON`). Falls back to headless
+  supervision when there is no X display or no system-tray manager.
+- **macOS** — `tray_gui_darwin.go`: a menu-bar icon needs AppKit/Cocoa
+  via cgo, which is outside this dependency-free build, so
+  `trayWindowFor` reports that honestly and `desktop` supervises
+  headless. Re-implement with cgo + AppKit (`NSStatusItem`) to ship a
+  real macOS menu-bar icon.
+- **Other platforms** — `tray_gui_other.go`: no icon backend; supervises
+  headless.
+
+On any platform without a usable icon backend, the build says so
+explicitly (`codvian-router: tray: no tray icon here ...`) and `desktop`
+is the intended surface. This is a stated limitation, not a hidden
+fallback.
 
 ## Troubleshooting
 

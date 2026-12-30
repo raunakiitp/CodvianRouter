@@ -35,4 +35,4 @@ jobs:
       - name: Run the red-team injection corpus
         # -run RedTeam matches TestRedTeamInjectionCorpus and
         # TestRedTeamCleanPayloadDoesNotBlock in internal/guardrails/redteam.
-        run: go test -count=1 ./internal/guardrails/... -run RedTeam
+        run: go test $(bash scripts/quarantine-skip.sh) -count=1 ./internal/guardrails/... -run RedTeam

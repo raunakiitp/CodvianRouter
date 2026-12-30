@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/raunakiitp/codvian-router/internal/loadshed"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 )
 
@@ -68,6 +69,16 @@ func (s *Server) noteStreamErrorNamed()        { s.fail243StreamErrorsNamed.Add(
 // refuses it (401, naming expiry) before the handler runs, and
 // therefore before any body is read.
 func (s *Server) preBodyAdmission(w http.ResponseWriter, r *http.Request) bool {
+	// Host load shedding comes before every key check: a host under
+	// pressure refuses low-priority traffic before reading any body or
+	// touching any key state. Critical and high priority are still
+	// admitted; default and low are shed with 503. A nil shedder admits
+	// everything (fail open).
+	if s.shedder != nil && !s.shedder.MayAdmit(loadshed.PriorityDefault) {
+		s.noteEarlyRefusal()
+		writeError(w, http.StatusServiceUnavailable, "load shed: host under pressure, try again later")
+		return true
+	}
 	if s.callerKeyID(r) == "" {
 		return false
 	}

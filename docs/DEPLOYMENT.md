@@ -261,10 +261,15 @@ ever drift out of sync.
 | `CODVIAN_ROUTER_UPDATE_API_BASE_URL` | API base URL for `update` release verification | `cmd/codvian-router/update.go:61` |
 | `CODVIAN_ROUTER_UPDATE_DOWNLOAD_BASE_URL` | Download base URL for `update` release verification | `cmd/codvian-router/update.go:74` |
 | `CODVIAN_VIDEO_BRIDGE_TEMP` | Temp directory for video bridge frames | `internal/modality/video.go:255` |
-| `CODVIAN_WEBEXEC_NO_SANDBOX` | `1`/`true`/`yes`/`on` disables the Chrome sandbox for webexec | `internal/webexec/browser.go:70` |
+| `CODVIAN_WEBEXEC_NO_SANDBOX` | `1`/`true`/`yes`/`on` disables the Chrome sandbox for webexec | `internal/webexec/browser.go:103` |
 | `CODEX_CONFIG_PATH` | Codex config path used by setup checks | `cmd/codvian-router/setup.go:172` |
 | `GROK_HOME` / `OPENCLAUDE_CONFIG_DIR` / `WHYCODES_HOME` / `PI_CODING_AGENT_DIR` / `PRIME_AGENT_CODING_AGENT_DIR` | Third-party coding-agent config directories discovered by setup | `cmd/codvian-router/setup_ga2.go:189,344,498,548`; `cmd/codvian-router/setup_ga3.go:966` |
 | `NOAUTH_DISABLED` | Any non-empty value disables the noauth bridge entirely (kill switch) | `internal/noauth/bridge.go:26` |
+| `CODVIAN_OAUTH_RENDERHOUR_CLIENT_ID` | OAuth client ID for the RenderHour provider | `internal/oauth/providers/renderhour.go:46` |
+| `CODVIAN_ROUTER_DISABLE_LOADSHED` | `1`/`true`/`yes`/`on` disables load shedding (fail-open shedder) | `cmd/codvian-router/main.go:2725` |
+| `DISPLAY` | X11 display the Linux tray backend connects to | `internal/tray/tray_gui_linux.go:1076` |
+| `TRAY_MENU_LOG` | Path the Linux tray backend writes menu JSON to when set | `internal/tray/tray_gui_linux.go:841` |
+| `TRAY_X11_DEBUG` | Any non-empty value enables Linux tray X11 debug logging | `internal/tray/tray_gui_linux.go:215` |
 
 Go runtime knobs: `GOGC` and `GOMEMLIMIT` are read by `internal/gctune` — the Go
 runtime honours `GOMEMLIMIT` at startup and `gctune` re-applies and logs it.
