@@ -24,6 +24,7 @@ internal/config/telegrambot.go line 38
 | `BotToken` | `string` | `bot_token` | zero value (omitted from the default JSON) | BotToken is the Bot API token the gateway uses to send the model's reply back to the ch... |
 | `Model` | `string` | `model` | zero value (omitted from the default JSON) | Model is the model id every inbound chat message is routed to through the normal chat p... |
 | `BotAPIBaseURL` | `string` | `bot_api_base_url` | zero value (omitted from the default JSON) | BotAPIBaseURL overrides the Bot API origin replies are sent to. Optional; empty means D... |
+| `SenderAllowlist` | `[]int64` | `sender_allowlist` | zero value (omitted from the default JSON) | SenderAllowlist is the optional list of Telegram user IDs permitted to use the bot. Whe... |
 
 ## Used by
 

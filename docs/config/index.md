@@ -126,15 +126,15 @@ are real config-file keys and are documented here like any other.
 | [`SLAConfig`](types/SLAConfig.md) | 4 | config struct | internal/config/config.go:1345 |
 | [`ScheduleReserve`](types/ScheduleReserve.md) | 2 | config struct | internal/config/quotaschedule.go:36 |
 | [`TeamConfig`](types/TeamConfig.md) | 7 | config struct | internal/config/team.go:8 |
-| [`TelegramBotConfig`](types/TelegramBotConfig.md) | 5 | config struct | internal/config/telegrambot.go:38 |
+| [`TelegramBotConfig`](types/TelegramBotConfig.md) | 6 | config struct | internal/config/telegrambot.go:38 |
 | [`TokenLimit`](types/TokenLimit.md) | 6 | config struct | internal/config/gatewaykey.go:55 |
 | [`WaitBudgetFileConfig`](types/WaitBudgetFileConfig.md) | 4 | config struct | internal/config/config.go:1318 |
 | [`WebhookConfig`](types/WebhookConfig.md) | 6 | config struct | internal/config/quotaschedule.go:46 |
 | [`Controls`](types/Controls.md) | 4 | mcptools type | internal/mcptools/controls.go:83 |
-| [`Model`](types/Model.md) | 16 | provider type | internal/provider/provider.go:99 |
-| [`ModelFixedParams`](types/ModelFixedParams.md) | 3 | provider type | internal/provider/provider.go:203 |
+| [`Model`](types/Model.md) | 16 | provider type | internal/provider/provider.go:106 |
+| [`ModelFixedParams`](types/ModelFixedParams.md) | 3 | provider type | internal/provider/provider.go:210 |
 | [`PoolConfig`](types/PoolConfig.md) | 5 | provider type | internal/provider/pool.go:87 |
-| [`ProviderConfig`](types/ProviderConfig.md) | 17 | provider type | internal/provider/provider.go:327 |
+| [`ProviderConfig`](types/ProviderConfig.md) | 17 | provider type | internal/provider/provider.go:334 |
 | [`ProviderKey`](types/ProviderKey.md) | 5 | provider type | internal/provider/keys.go:61 |
 | [`Node`](types/Node.md) | 4 | strategytree type | internal/strategytree/tree.go:71 |
 

@@ -10,6 +10,7 @@ package router
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -319,5 +320,61 @@ func TestStreamLifetimeCapNoFailover(t *testing.T) {
 	}
 	if tr := eng.LastTrace(); tr == nil || len(tr.Attempts) != 1 {
 		t.Errorf("trace attempts = %d, want exactly 1 (no failover on cap expiry)", len(tr.Attempts))
+	}
+}
+
+// TestLifetimeErrResolvesCapCauseAndPlainCancel pins lifetimeErr
+// directly and deterministically (no timer, no sleep): a context
+// cancelled with the typed lifetime cause resolves to that typed
+// error naming the cap, a plain cancel resolves to exactly
+// context.Canceled, and a live context resolves to nil. This is
+// the distinguishing assertion for the lt != nil branch — without
+// it, killing that mutant depends on incidental timing coverage
+// from unrelated router tests.
+func TestLifetimeErrResolvesCapCauseAndPlainCancel(t *testing.T) {
+	capCtx, capCancel := context.WithCancelCause(context.Background())
+	capCancel(NewStreamLifetimeError(30 * time.Minute))
+	err := lifetimeErr(capCtx)
+	if !errors.Is(err, ErrStreamLifetimeExceeded) {
+		t.Errorf("lifetimeErr(cap-cancelled) = %v, want the typed stream-lifetime error", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "cap 30m0s") {
+		t.Errorf("lifetimeErr(cap-cancelled) = %v, want the error naming the cap (cap 30m0s)", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		t.Errorf("lifetimeErr(cap-cancelled) = %v, must not collapse to bare context.Canceled", err)
+	}
+
+	plainCtx, plainCancel := context.WithCancel(context.Background())
+	plainCancel()
+	if err := lifetimeErr(plainCtx); err != context.Canceled {
+		t.Errorf("lifetimeErr(plain cancel) = %v, want exactly context.Canceled", err)
+	}
+
+	if err := lifetimeErr(context.Background()); err != nil {
+		t.Errorf("lifetimeErr(live context) = %v, want nil", err)
+	}
+}
+
+// TestRecordLedgerAttemptBoundary: the exported counting path is
+// nil-safe and increments by exactly one per call.
+func TestRecordLedgerAttemptBoundary(t *testing.T) {
+	var nilEng *Engine
+	nilEng.RecordLedgerAttempt() // must not panic
+	if got := nilEng.LedgerRecordAttempts(); got != 0 {
+		t.Fatalf("nil engine LedgerRecordAttempts = %d, want 0", got)
+	}
+	eng := &Engine{}
+	if got := eng.LedgerRecordAttempts(); got != 0 {
+		t.Fatalf("fresh engine LedgerRecordAttempts = %d, want 0", got)
+	}
+	eng.RecordLedgerAttempt()
+	if got := eng.LedgerRecordAttempts(); got != 1 {
+		t.Fatalf("after one RecordLedgerAttempt = %d, want exactly 1", got)
+	}
+	eng.RecordLedgerAttempt()
+	eng.RecordLedgerAttempt()
+	if got := eng.LedgerRecordAttempts(); got != 3 {
+		t.Fatalf("after three RecordLedgerAttempt calls = %d, want exactly 3", got)
 	}
 }

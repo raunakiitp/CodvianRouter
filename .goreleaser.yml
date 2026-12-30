@@ -255,3 +255,15 @@ brews:
     homepage: https://github.com/raunakiitp/CodvianRouter
     description: Local-first, self-hosted LLM API router — one key, one base URL, automatic failover across any provider.
     license: MIT
+
+# GAP-TRACK PKG-5/G59: msi (Windows), dmg/pkg (macOS) and AppImage (Linux)
+# are NOT emitted by GoReleaser v2 / nfpm — they are not valid keys in this
+# file (adding them would fail `goreleaser check`), and nfpm's format list
+# is deb/rpm/apk/... only. Producing them requires separate platform-native
+# tooling (WiX/MSIX on Windows, appdmg/productbuild on macOS,
+# appimagetool on Linux) that is not part of this dependency-free, CI-safe
+# release pipeline. They are deliberately NOT added here so the packaging
+# config stays valid and every artifact it does emit (archives, the
+# desktop archive, nfpm deb/rpm, the Homebrew formula) builds in CI via
+# the `packaging` job in .github/workflows/ci.yml. Publishing of anything
+# waits for Phase I (a maintainer-created tag).

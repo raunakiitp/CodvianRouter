@@ -13,7 +13,7 @@ ModelFixedParams is the admin-set per-deployment parameter pin for one model. Ev
 
 ## Defined in
 
-internal/provider/provider.go line 203
+internal/provider/provider.go line 210
 
 ## Fields
 

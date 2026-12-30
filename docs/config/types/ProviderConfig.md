@@ -15,7 +15,7 @@ ProviderConfig is the minimal persisted shape of a Provider.  CONTRACT NOTE (202
 
 ## Defined in
 
-internal/provider/provider.go line 327
+internal/provider/provider.go line 334
 
 ## Fields
 

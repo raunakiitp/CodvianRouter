@@ -13,7 +13,7 @@ Model is a single model offered by a provider. ContextWindow and prices are best
 
 ## Defined in
 
-internal/provider/provider.go line 99
+internal/provider/provider.go line 106
 
 ## Fields
 
