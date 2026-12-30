@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-sans-serif,Segoe UI,Roboto,Helvetica,Arial,sans-serif" role="img" aria-label="Eval scorecard — codvian-router">
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+@keyframes rise  { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+@keyframes dash  { to { stroke-dashoffset:-28; } }
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+.rise {animation:rise .9s ease-out both}
+.flow {stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+</style>
+<rect width="960" height="560" fill="#0b1020"/>
+<rect x="1" y="1" width="958" height="558" rx="16" fill="none" stroke="#1e2a44"/>
+<text x="40" y="56" fill="#e8eefc" font-size="26" font-weight="700">Eval scorecard</text>
+<text x="40" y="82" fill="#8aa0c8" font-size="14">evaluation suites and their real case counts</text>
+<text x="40" y="118" fill="#8aa0c8" font-size="14">8 eval suite(s) available</text><g>
+  <text x="40" y="143" fill="#9fb3d8" font-size="13">Codex comparison (builtin)</text>
+  <text x="760" y="143" fill="#e8eefc" font-size="13" text-anchor="end">12 cases</text>
+  <rect x="40" y="150" width="720" height="20" rx="4" fill="#b692f6" opacity="0.16"/>
+  <rect x="40" y="150" height="20" rx="4" fill="#b692f6">
+    <animate attributeName="width" from="0" to="720" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="189" fill="#9fb3d8" font-size="13">Coding (builtin)</text>
+  <text x="760" y="189" fill="#e8eefc" font-size="13" text-anchor="end">10 cases</text>
+  <rect x="40" y="196" width="720" height="20" rx="4" fill="#b692f6" opacity="0.16"/>
+  <rect x="40" y="196" height="20" rx="4" fill="#b692f6">
+    <animate attributeName="width" from="0" to="600" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="235" fill="#9fb3d8" font-size="13">General quality (builtin)</text>
+  <text x="760" y="235" fill="#e8eefc" font-size="13" text-anchor="end">10 cases</text>
+  <rect x="40" y="242" width="720" height="20" rx="4" fill="#b692f6" opacity="0.16"/>
+  <rect x="40" y="242" height="20" rx="4" fill="#b692f6">
+    <animate attributeName="width" from="0" to="600" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="281" fill="#9fb3d8" font-size="13">Instruction following (builtin)</text>
+  <text x="760" y="281" fill="#e8eefc" font-size="13" text-anchor="end">11 cases</text>
+  <rect x="40" y="288" width="720" height="20" rx="4" fill="#b692f6" opacity="0.16"/>
+  <rect x="40" y="288" height="20" rx="4" fill="#b692f6">
+    <animate attributeName="width" from="0" to="660" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="327" fill="#9fb3d8" font-size="13">Multilingual (builtin)</text>
+  <text x="760" y="327" fill="#e8eefc" font-size="13" text-anchor="end">11 cases</text>
+  <rect x="40" y="334" width="720" height="20" rx="4" fill="#b692f6" opacity="0.16"/>
+  <rect x="40" y="334" height="20" rx="4" fill="#b692f6">
+    <animate attributeName="width" from="0" to="660" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="373" fill="#9fb3d8" font-size="13">Permanent regression (builtin)</text>
+  <text x="760" y="373" fill="#e8eefc" font-size="13" text-anchor="end">8 cases</text>
+  <rect x="40" y="380" width="720" height="20" rx="4" fill="#b692f6" opacity="0.16"/>
+  <rect x="40" y="380" height="20" rx="4" fill="#b692f6">
+    <animate attributeName="width" from="0" to="480" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><g>
+  <text x="40" y="419" fill="#9fb3d8" font-size="13">Reasoning &amp; logic (builtin)</text>
+  <text x="760" y="419" fill="#e8eefc" font-size="13" text-anchor="end">12 cases</text>
+  <rect x="40" y="426" width="720" height="20" rx="4" fill="#b692f6" opacity="0.16"/>
+  <rect x="40" y="426" height="20" rx="4" fill="#b692f6">
+    <animate attributeName="width" from="0" to="720" dur="1.1s" fill="freeze"/>
+  </rect>
+</g><circle r="6" fill="#b692f6"><animateMotion dur="3.2s" repeatCount="indefinite" path="M860,160 C840,300 860,410 840,470"/></circle>
+<text x="40" y="546" fill="#5c7099" font-size="12">Source: GET /api/eval/suites — suite ids, kinds and case counts read live.</text>
+</svg>

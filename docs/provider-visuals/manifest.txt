@@ -1,0 +1,3 @@
+# Provider visuals — regenerated from the live dashboard by scripts/gen-provider-visuals.go
+# name	source	provider	bytes	sha256	generated-at
+empty.svg	GET http://127.0.0.1:20128/dashboard/providers	(none)	835	d8e8fd6a48fee77e9f5f7ce74265b3f428b5f7800ccf78c1a300f8bcd3806dc9	2026-12-15T02:23:19Z

@@ -678,7 +678,7 @@ Escape-to-close.
 An animated visual walkthrough of the dashboard is generated end to end
 from a **live** gateway — nothing is staged. `scripts/gen-diagrams.go`
 reads the real dashboard endpoints and the live route table and renders
-twelve animated SVGs into [docs/diagrams/](docs/diagrams); each diagram
+fifteen animated SVGs into [docs/diagrams/](docs/diagrams); each diagram
 carries real `<animate>`/CSS-keyframe motion, and empty stores render
 honest empty states rather than invented rows. `scripts/check-diagrams.sh`
 fails if any diagram is missing, not well-formed XML, or not animated.
@@ -699,6 +699,9 @@ fails if any diagram is missing, not well-formed XML, or not animated.
 | [Webhooks](docs/diagrams/10-webhooks.svg) | `GET /api/webhooks` |
 | [Guardrails](docs/diagrams/11-guardrails.svg) | `GET /dashboard/guardrails` |
 | [Org](docs/diagrams/12-org.svg) | `GET /api/org/selected` |
+| [Routing trace](docs/diagrams/13-routing-trace.svg) | `GET /dashboard/trace` |
+| [Eval scorecard](docs/diagrams/14-eval-scorecard.svg) | `GET /api/eval/suites` |
+| [Strategy weights](docs/diagrams/15-strategy-weights.svg) | `GET /dashboard/strategies` |
 
 GitHub renders the SVGs as static images; open any file directly, or the
 [demo doc](docs/DEMO.md), to see the animation. The full end-to-end
@@ -990,7 +993,10 @@ an earlier row, and never back-filled with a guess.
   measured counts; historical rows are never rewritten with guessed
   numbers. The first row is labelled **main**, not a release, because
   the repository carries no release tags yet (`git tag | wc -l` is `0`);
-  a release row appears only once a real tag exists.
+  a release row appears only once a real tag exists. Rows are added
+  through a pull request — the release workflow commits to
+  `ci/growth-<tag>` and opens a PR against main that is merged with a
+  merge commit — never by pushing to main directly.
 
 ## Testing and CI
 

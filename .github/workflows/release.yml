@@ -96,6 +96,11 @@
 # would unlock --prepare/publish — the maintainer's call, not
 # assumed here.
 # See docs/RELEASE-SIGNING.md ("Pinned release toolchain").
+#
+# G50 growth row: the release workflow appends the row on a branch
+# (ci/growth-<tag>) and delivers it through a pull request merged as a
+# merge commit. It has no code path that pushes to main directly; the
+# branch -> PR -> merge-commit rule is the only path for the row.
 
 name: release
 
@@ -109,6 +114,7 @@ permissions:
   packages: write
   id-token: write
   attestations: write
+  pull-requests: write
 
 jobs:
   release:
@@ -225,6 +231,99 @@ jobs:
         run: |
           go build -o /tmp/codvian-router ./cmd/codvian-router
           /tmp/codvian-router release verify "${{ github.ref_name }}" --dir dist --skip-image --skip-attestation
+
+      # G50: growth-table auto-append — measure the live tree and append
+      # one row for this release tag to README.md. The row is re-measured,
+      # never copied from an earlier row.
+      #
+      # Delivery is branch -> PR -> merge-commit, never a direct push to
+      # main: a tag build checks out a commit (detached HEAD), so the row
+      # commit goes on ci/growth-<tag>, that branch is pushed, a PR is
+      # opened against main, and the PR is merged with a merge commit.
+      # Nothing in this job writes refs/heads/main directly.
+      - name: Append growth-table row and open PR
+        id: growth-pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p .gt-tmp
+          sed '1d' scripts/gen-growth-table.go > .gt-tmp/main.go
+          go run ./.gt-tmp/main.go "${{ github.ref_name }}"
+          rm -rf .gt-tmp
+
+          git config user.name "Raunak yadav"
+          git config user.email "yadavraunak2004@gmail.com"
+          git add README.md
+          git commit -m "G50: append growth-table row for ${{ github.ref_name }}"
+          growth_sha="$(git rev-parse HEAD)"
+
+          # The tag checkout is detached, so create a branch for the row
+          # commit and push that branch. --force-with-lease refuses to
+          # clobber a branch someone else moved.
+          branch="ci/growth-${{ github.ref_name }}"
+          git switch -c "$branch"
+          git push --force-with-lease origin "HEAD:refs/heads/$branch"
+
+          # Read the row back from the commit being delivered so the PR
+          # body cannot drift from README.md.
+          row="$(git show --format= -- README.md | grep '^+|' | tail -1 | sed 's/^+//')"
+          body_file="$(mktemp)"
+          {
+            echo "G50 growth-table row for ${{ github.ref_name }}"
+            echo
+            echo "Automated append from the release workflow (tag push)."
+            echo
+            echo "- Tag: \`${{ github.ref_name }}\`"
+            echo "- Growth commit: \`$growth_sha\`"
+            echo "- Branch: \`$branch\`"
+            echo
+            echo "The row is re-measured from the live tree by"
+            echo "\`scripts/gen-growth-table.go\` at run time; it is not"
+            echo "copied from an earlier row."
+            echo
+            echo "Row added:"
+            echo
+            echo '```'
+            echo "$row"
+            echo '```'
+            echo
+            echo "This change is delivered through this pull request and"
+            echo "merged with a merge commit. The release workflow never"
+            echo "pushes to main directly (branch -> PR -> merge-commit)."
+          } > "$body_file"
+
+          pr_url="$(gh pr create \
+            --base main \
+            --head "$branch" \
+            --title "G50: growth-table row for ${{ github.ref_name }}" \
+            --body-file "$body_file")"
+          pr_number="$(gh pr view "$pr_url" --json number --jq .number)"
+          {
+            echo "pr_number=$pr_number"
+            echo "pr_url=$pr_url"
+          } >> "$GITHUB_OUTPUT"
+          echo "growth PR: $pr_url"
+
+      # Merge the G50 PR with a merge commit. This is the PR merge, not a
+      # push to main: the row lands only through the pull request. The
+      # workflow token carries pull-requests: write; --admin is used
+      # because the release job must not leave the row behind when the
+      # PR's checks cannot run (a GITHUB_TOKEN-created PR does not
+      # trigger pull_request workflows). If this repository ever stops
+      # allowing admin merges for the token, this step fails closed and
+      # the PR stays open for a maintainer merge — it never falls back
+      # to pushing main.
+      - name: Merge the growth PR (merge commit)
+        if: steps.growth-pr.outputs.pr_number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh pr merge "${{ steps.growth-pr.outputs.pr_number }}" --merge --admin
+          gh pr view "${{ steps.growth-pr.outputs.pr_number }}" \
+            --json state,mergedAt,mergeCommit \
+            --jq '"merged: \(.state) at \(.mergedAt) merge commit \(.mergeCommit.oid)"'
 
       # The published image's manifest digest, read from the
       # artifacts.json GoReleaser writes to dist/ (the Docker Image

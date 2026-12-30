@@ -247,7 +247,9 @@ func TestCatalogListVerb(t *testing.T) {
 // TestCLIDocsReadmeTestFuncCount pins the README's test-function count to
 // the real count: every standard-signature func TestX(t *testing.T) plus
 // the single non-standard TestMain (cmd/codvian-router/main_testmain_test.go),
-// stated separately. It walks the whole repo so the number cannot rot.
+// stated separately. It also pins the total package count and the
+// packages-with-tests count. It walks the whole repo so the numbers
+// cannot rot.
 func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
 	if err != nil {
@@ -285,6 +287,9 @@ func TestCLIDocsReadmeTestFuncCount(t *testing.T) {
 	// It is counted the same way — go list over ./... — restricted to
 	// the packages that carry a _test.go file.
 	readmeWithTests := readmePackagesWithTests(text)
+	if readmeWithTests < 0 {
+		t.Fatalf("README.md does not state the packages-with-tests count as **N packages with tests**")
+	}
 	wantWithTests := countPackagesWithTests(filepath.Join("..", ".."))
 	if readmeWithTests != wantWithTests {
 		t.Errorf("README.md says %d packages with tests, but the tree has %d", readmeWithTests, wantWithTests)

@@ -177,6 +177,11 @@ failed release, not a warning to work around.
 
 - [ ] The maintainer (only the maintainer) pushes the tag
   `vX.Y.Z`. Pushing the tag *is* the release decision.
+- [ ] The G50 growth row is delivered through a pull request, not a
+  direct push: the release workflow commits to `ci/growth-<tag>`,
+  opens a PR against main, and merges it with a merge commit. The
+  workflow has no path that writes `refs/heads/main` directly
+  (branch -> PR -> merge-commit only).
 - [ ] The release workflow runs: build → SBOMs → cosign keyless
   signatures → the in-job `release verify` step checks the
   just-built `dist/` (all six archives incl. both Windows zips +

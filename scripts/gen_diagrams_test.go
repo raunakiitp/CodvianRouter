@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// expectedDiagrams is the fixed set of twelve diagrams the demo ships.
+// expectedDiagrams is the fixed set of fifteen diagrams the demo ships.
 var expectedDiagrams = []string{
 	"01-dashboard-home.svg",
 	"02-providers.svg",
@@ -23,6 +23,9 @@ var expectedDiagrams = []string{
 	"10-webhooks.svg",
 	"11-guardrails.svg",
 	"12-org.svg",
+	"13-routing-trace.svg",
+	"14-eval-scorecard.svg",
+	"15-strategy-weights.svg",
 }
 
 func hasAnimation(svg string) bool {
@@ -44,7 +47,7 @@ func wellFormed(t *testing.T, name, svg string) {
 	}
 }
 
-// TestGeneratedDiagramsOnDisk pins the committed artifacts: all twelve
+// TestGeneratedDiagramsOnDisk pins the committed artifacts: all fifteen
 // diagrams exist, are well-formed XML, and carry real animation. This is
 // the Go mirror of scripts/check-diagrams.sh — without the generator
 // producing real, animated SVGs, it fails.
@@ -86,18 +89,21 @@ func TestGeneratedDiagramsOnDisk(t *testing.T) {
 // one.
 func TestRenderHelpersProduceAnimatedSVG(t *testing.T) {
 	cases := map[string]string{
-		"dashboardHome":  dashboardHome(Overview{Range: "24h"}),
-		"providersView":  providersView(providersFeed{}),
-		"addKeyFlow":     addKeyFlow(addProvider{Name: "mock-a", Models: []string{"bench-model"}, Enabled: true, RoutingLive: true}),
-		"routingFlow":    routingFlow(traceFeed{}, modelsFeed{}),
-		"failoverFlow":   failoverFlow(traceFeed{}, cooldownFeed{}),
-		"strategiesView": strategiesView(strategiesFeed{}),
-		"usageView":      usageView(usageFeed{}),
-		"costView":       costView(costsFeed{}),
-		"evalsView":      evalsView(evalsFeed{}),
-		"webhooksView":   webhooksView(webhooksFeed{}),
-		"guardrailsView": guardrailsView(guardrailsFeed{}),
-		"orgView":        orgView(orgFeed{}),
+		"dashboardHome":   dashboardHome(Overview{Range: "24h"}),
+		"providersView":   providersView(providersFeed{}),
+		"addKeyFlow":      addKeyFlow(addProvider{Name: "mock-a", Models: []string{"bench-model"}, Enabled: true, RoutingLive: true}),
+		"routingFlow":     routingFlow(traceFeed{}, modelsFeed{}),
+		"failoverFlow":    failoverFlow(traceFeed{}, cooldownFeed{}),
+		"strategiesView":  strategiesView(strategiesFeed{}),
+		"usageView":       usageView(usageFeed{}),
+		"costView":        costView(costsFeed{}),
+		"evalsView":       evalsView(evalsFeed{}),
+		"webhooksView":    webhooksView(webhooksFeed{}),
+		"guardrailsView":  guardrailsView(guardrailsFeed{}),
+		"orgView":         orgView(orgFeed{}),
+		"traceTimeline":   traceTimeline(traceFeed{}),
+		"evalScorecard":   evalScorecard(evalsFeed{}),
+		"strategyWeights": strategyWeights(strategiesFeed{}),
 	}
 	for name, svg := range cases {
 		if !strings.HasPrefix(svg, "<?xml") || !strings.Contains(svg, "<svg") {

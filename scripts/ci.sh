@@ -66,6 +66,13 @@ run_step "go vet ./..." go vet ./...
 # must classify every spawn-capable route LOCAL_ONLY), so CI runs it.
 run_step "scripts/check-route-guard.sh" sh scripts/check-route-guard.sh
 
+# G47/G48/G57: the screenshot manifest audit (view/state + SHA-256),
+# the 15-diagram gate and the per-provider visual SHA gate are real CI
+# checks, not local-only helpers. Each fails the job on drift/tampering.
+run_step "scripts/check-screenshots-manifest.sh" bash scripts/check-screenshots-manifest.sh
+run_step "scripts/check-diagrams.sh" bash scripts/check-diagrams.sh
+run_step "scripts/check-provider-visuals.sh" bash scripts/check-provider-visuals.sh
+
 # A2A4-L2: the naming gate is a real gate (the repo must stay free of
 # prohibited brand references), so CI runs the whole-tree scan over every
 # tracked file. The Go mirror test (internal/catalog/repo_brand_gate_test.go)
