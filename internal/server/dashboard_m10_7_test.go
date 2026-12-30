@@ -651,23 +651,51 @@ func TestDashboardM10_7InlineScriptSyntax(t *testing.T) {
 }
 
 // TestDashboardProvidersKeyLinkServedHTML proves the served dashboard
-// renders the key-creation link (parity tracker Area 3, "Key-creation
-// links"): the provider feed's key_creation_url is mapped into the
-// card model, and the card shows a "Get API key →" link — opening
-// in a new tab — only when the catalog records a key page for that
-// provider. No link is rendered for providers without one.
+// renders the key-creation link honestly: the provider feed's
+// key_creation_url AND key_creation_fallback are mapped into the
+// card model, and the single keyLinkHTML helper labels a specific
+// recorded key page "Get API key →" while a website fallback is
+// labelled a provider-site link with the exact key page marked
+// unverified — never "Get API key". Both card render sites go
+// through the helper, links open in a new tab, and no link is
+// rendered for providers without a recorded URL.
 func TestDashboardProvidersKeyLinkServedHTML(t *testing.T) {
 	body := m10_7DashboardBody(t)
 	if !strings.Contains(body, "keyCreationUrl: p.key_creation_url") {
 		t.Error("dashboard provider feed mapping missing key_creation_url")
 	}
-	if !strings.Contains(body, "p.keyCreationUrl") {
-		t.Error("dashboard provider card never reads keyCreationUrl")
+	if !strings.Contains(body, "keyCreationFallback: !!p.key_creation_fallback") {
+		t.Error("dashboard provider feed mapping missing key_creation_fallback — fallback links would render as key pages")
+	}
+	if !strings.Contains(body, "function keyLinkHTML(p)") {
+		t.Error("dashboard missing the single keyLinkHTML helper")
+	}
+	if n := strings.Count(body, "keyLinkHTML(p)"); n < 3 {
+		t.Errorf("keyLinkHTML(p) appears %d times, want the definition plus both card render sites", n)
+	}
+	if !strings.Contains(body, "p.keyCreationFallback ?") {
+		t.Error("keyLinkHTML never branches on keyCreationFallback")
 	}
 	if !strings.Contains(body, "Get API key") {
-		t.Error("dashboard provider card missing the 'Get API key' link")
+		t.Error("dashboard provider card missing the 'Get API key' link for specific key pages")
+	}
+	if !strings.Contains(body, "Provider site") {
+		t.Error("dashboard provider card missing the provider-site label for fallback links")
+	}
+	if !strings.Contains(body, "exact key page not verified") {
+		t.Error("dashboard fallback link missing the 'exact key page not verified' note")
+	}
+	if n := strings.Count(body, "Get API key"); n != 1 {
+		t.Errorf("'Get API key' appears %d times, want exactly 1 (inside keyLinkHTML's specific-page branch)", n)
 	}
 	if !strings.Contains(body, `target="_blank" rel="noopener"`) {
 		t.Error("dashboard key-creation link must open in a new tab with rel=noopener")
+	}
+	// The free-tiers table labels its link from the same flag.
+	if !strings.Contains(body, "e.key_creation_fallback") {
+		t.Error("free-tiers table never reads key_creation_fallback")
+	}
+	if !strings.Contains(body, "provider site") {
+		t.Error("free-tiers table missing the provider-site label for fallback links")
 	}
 }

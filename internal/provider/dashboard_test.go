@@ -111,15 +111,21 @@ func TestRegistryDashboardProvidersEmpty(t *testing.T) {
 }
 
 // TestRegistryDashboardProvidersKeyCreationURL proves the dashboard
-// summary carries the catalog entry's key-creation page
-// (parity tracker Area 3, "Key-creation links"): a catalog provider whose
-// entry records one exposes it, a custom provider reports none.
-// The URL is a public key page, never a credential or base URL.
+// summary carries the catalog entry's key-creation page together
+// with its fallback status: a catalog provider with a specific
+// recorded key page exposes it with key_creation_fallback=false, a
+// provider whose recorded URL is a website fallback exposes it
+// with key_creation_fallback=true (so the dashboard labels it a
+// provider-site link, never a key page), and a custom provider
+// reports none. The URL is a public page, never a credential or
+// base URL.
 func TestRegistryDashboardProvidersKeyCreationURL(t *testing.T) {
 	srv, _ := newRecordingServer(t)
 	defer srv.Close()
 	srv2, _ := newRecordingServer(t)
 	defer srv2.Close()
+	srv3, _ := newRecordingServer(t)
+	defer srv3.Close()
 	reg, _ := newCatalogTestRegistry(t)
 	ctx := context.Background()
 
@@ -134,10 +140,18 @@ func TestRegistryDashboardProvidersKeyCreationURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Add custom: %v", err)
 	}
+	// AgentRouter's recorded URL is a manually reclassified
+	// fallback (its own notes admit the key page was not verified),
+	// so its dashboard summary must carry the fallback status.
+	agent, err := reg.AddCatalogWithOptions(ctx, "agentrouter", "sk-agentrouter-test",
+		CatalogAddOptions{BaseURL: srv3.URL})
+	if err != nil {
+		t.Fatalf("AddCatalog agentrouter: %v", err)
+	}
 
 	got := reg.DashboardProviders()
-	if len(got) != 2 {
-		t.Fatalf("DashboardProviders = %d providers, want 2", len(got))
+	if len(got) != 3 {
+		t.Fatalf("DashboardProviders = %d providers, want 3", len(got))
 	}
 	byID := map[string]DashboardProvider{}
 	for _, d := range got {
@@ -150,6 +164,17 @@ func TestRegistryDashboardProvidersKeyCreationURL(t *testing.T) {
 	}
 	if b.KeyCreationURL != "https://beatapi.io/dashboard/apikeys" {
 		t.Errorf("beatapi key_creation_url = %q, want https://beatapi.io/dashboard/apikeys", b.KeyCreationURL)
+	}
+	if b.KeyCreationFallback {
+		t.Errorf("beatapi key_creation_fallback = true, want false (specific recorded key page)")
+	}
+
+	a := byID[agent.ID]
+	if a.KeyCreationURL != "https://pro.agentrouter.org/" {
+		t.Errorf("agentrouter key_creation_url = %q, want https://pro.agentrouter.org/", a.KeyCreationURL)
+	}
+	if !a.KeyCreationFallback {
+		t.Errorf("agentrouter key_creation_fallback = false, want true (reclassified fallback must reach the dashboard)")
 	}
 
 	c := byID[custom.ID]

@@ -39,15 +39,25 @@ type DashboardProvider struct {
 	// CatalogID links the provider to its catalog entry; empty for
 	// fully-custom providers.
 	CatalogID string `json:"catalog_id,omitempty"`
-	// KeyCreationURL is where a user creates an API key for this
-	// provider (the provider's key-management / signup page, from
-	// the catalog entry's KeyCreationURL — see
-	// internal/catalog/keycreation.go). "" when the catalog entry
+	// KeyCreationURL is the catalog entry's recorded link toward
+	// creating an API key for this provider (see
+	// internal/catalog/keycreation.go): a specific key-management
+	// / signup page, or the provider's website/docs root when
+	// KeyCreationFallback is true. "" when the catalog entry
 	// records none, or for fully-custom providers. It is a public
 	// page URL, never a credential and never the provider's API
-	// base URL, so it is safe to display and to link from the
-	// dashboard ("Get API key →").
+	// base URL. The dashboard links it as "Get API key →" only
+	// for specific pages; fallbacks are labelled provider-site
+	// links with the exact key page marked unverified.
 	KeyCreationURL string `json:"key_creation_url,omitempty"`
+	// KeyCreationFallback is true when KeyCreationURL is the
+	// provider's website/docs root (or a manually reclassified
+	// non-key page) rather than a specific recorded key page. The
+	// dashboard must label such links as provider-site links,
+	// never as "Get API key". Always present in JSON so a
+	// specific page (false) is distinguishable from an older
+	// payload that carried no status at all.
+	KeyCreationFallback bool `json:"key_creation_fallback"`
 	// Models is how many models the provider currently offers.
 	Models int `json:"models"`
 	// Keys is the provider's API-key pool (CHECKLIST 175): one
@@ -81,11 +91,15 @@ func (r *Registry) DashboardProviders() []DashboardProvider {
 	out := make([]DashboardProvider, 0, len(list))
 	// Key-creation pages come from the catalog entry the provider
 	// was added from (catalog.All applies the keycreation.go seed
-	// fill). One lookup map per call, not one All() per provider.
+	// fill), together with each entry's fallback status so the
+	// dashboard labels website fallbacks honestly. One lookup map
+	// per call, not one All() per provider.
 	keyPages := map[string]string{}
+	keyFallbacks := map[string]bool{}
 	for _, e := range catalog.All() {
 		if e.KeyCreationURL != "" {
 			keyPages[e.ID] = e.KeyCreationURL
+			keyFallbacks[e.ID] = e.KeyCreationFallback
 		}
 	}
 	for _, p := range list {
@@ -100,18 +114,19 @@ func (r *Registry) DashboardProviders() []DashboardProvider {
 			verification = string(catalog.VerificationUnverified)
 		}
 		out = append(out, DashboardProvider{
-			ID:             p.ID,
-			Name:           p.Name,
-			Enabled:        p.Enabled,
-			WireFormat:     p.WireFormat,
-			Verification:   verification,
-			AuthKind:       dashboardAuthKind(p),
-			AuthEndpoint:   p.AuthEndpoint,
-			AuthVariant:    p.AuthVariant,
-			CatalogID:      p.CatalogID,
-			KeyCreationURL: keyPages[p.CatalogID],
-			Models:         len(p.Models),
-			Keys:           dashboardKeys(p),
+			ID:                  p.ID,
+			Name:                p.Name,
+			Enabled:             p.Enabled,
+			WireFormat:          p.WireFormat,
+			Verification:        verification,
+			AuthKind:            dashboardAuthKind(p),
+			AuthEndpoint:        p.AuthEndpoint,
+			AuthVariant:         p.AuthVariant,
+			CatalogID:           p.CatalogID,
+			KeyCreationURL:      keyPages[p.CatalogID],
+			KeyCreationFallback: keyFallbacks[p.CatalogID],
+			Models:              len(p.Models),
+			Keys:                dashboardKeys(p),
 		})
 	}
 	return out
