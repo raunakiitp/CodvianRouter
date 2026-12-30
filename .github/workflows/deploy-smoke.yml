@@ -1,0 +1,58 @@
+# Codvian Router — deployment-layer smoke tests (lane d13 / task g66).
+#
+# Smoke-tests the Helm chart, the Kubernetes manifests, fly.toml and the
+# Nix flake. Each stage runs the real tool when available
+# (`helm template`, `kubectl --dry-run=client`, `flyctl config validate`,
+# `nix flake check`) and falls back to a syntax-and-shape test otherwise
+# (see scripts/check-deploy-smoke.sh). Pinned helm/kubectl are installed
+# so the real checks run on GitHub's runners; flyctl and nix are not
+# installed (no FLY_API_TOKEN / no systemd), so they shape-test here.
+
+name: deploy-smoke
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  deploy-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install helm (pinned v3.15.4)
+        run: |
+          if ! command -v helm >/dev/null 2>&1; then
+            curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 \
+              | bash -s -- --version v3.15.4
+          fi
+          helm version --short
+
+      - name: Set up Go (vendorHash recompute proof)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Install kubectl (pinned v1.31.4) and kubeconform (pinned v0.6.7)
+        run: |
+          if ! command -v kubectl >/dev/null 2>&1; then
+            curl -fsSL -o /usr/local/bin/kubectl https://dl.k8s.io/release/v1.31.4/bin/linux/amd64/kubectl
+            chmod +x /usr/local/bin/kubectl
+          fi
+          if ! command -v kubeconform >/dev/null 2>&1; then
+            curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+              | tar -xz -C /usr/local/bin kubeconform
+          fi
+          kubectl version --client
+          kubeconform -v
+
+      - name: Deployment smoke tests
+        run: bash scripts/check-deploy-smoke.sh
+
+      - name: Deploy guards (bite/restore proofs)
+        run: |
+          bash scripts/deploy-guard.sh fly
+          bash scripts/deploy-guard.sh helm
+          bash scripts/deploy-guard.sh nix

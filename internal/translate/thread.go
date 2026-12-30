@@ -52,24 +52,6 @@ func ErrThreadTargetUnresolved(threadID string, from Format) error {
 	return &threadUnsupportedError{Thread: threadID, From: from, Unresolved: true}
 }
 
-// IsThreadUnsupported reports whether err is (or wraps) a gate error.
-func IsThreadUnsupported(err error) bool {
-	var t *threadUnsupportedError
-	return errors.As(err, &t)
-}
-
-// ThreadCode returns the gate error code when err is a gate error.
-func ThreadCode(err error) (string, bool) {
-	if t, ok := err.(*threadUnsupportedError); ok {
-		return t.Code(), true
-	}
-	var wrapped *threadUnsupportedError
-	if errors.As(err, &wrapped) {
-		return wrapped.Code(), true
-	}
-	return "", false
-}
-
 // ThreadGateMessage returns the client-facing refusal text for a gate
 // error: the stable code, then the reason — which names the thread and
 // the actual wire pairing that cannot carry it. ok is false when err is

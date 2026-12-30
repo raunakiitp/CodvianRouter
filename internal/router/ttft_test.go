@@ -198,3 +198,41 @@ func TestTTFTStatsRing(t *testing.T) {
 		t.Fatalf("ring avg after one more = %v / %d, want 12ms / 20", avg, n)
 	}
 }
+
+// TestRecordTTFTAndAllTTFTStatsBoundary: the exported recording
+// path and the dashboard accessor agree exactly — mean and sample
+// count per provider, providers with no recorded samples absent,
+// negative samples never recorded.
+func TestRecordTTFTAndAllTTFTStatsBoundary(t *testing.T) {
+	eng := &Engine{ttft: make(map[string]*ttftStats)}
+	if got := eng.AllTTFTStats(); len(got) != 0 {
+		t.Fatalf("AllTTFTStats on a fresh engine = %+v, want empty", got)
+	}
+	eng.RecordTTFT("prov-a", 300*time.Millisecond)
+	eng.RecordTTFT("prov-a", 100*time.Millisecond)
+	eng.RecordTTFT("prov-b", 50*time.Millisecond)
+	eng.RecordTTFT("prov-c", -time.Millisecond)
+	// A provider entry with zero samples must not appear.
+	eng.ttft["prov-empty"] = &ttftStats{}
+
+	stats := eng.AllTTFTStats()
+	if len(stats) != 2 {
+		t.Fatalf("AllTTFTStats = %+v, want exactly prov-a and prov-b", stats)
+	}
+	byID := make(map[string]TTFTStat, len(stats))
+	for _, st := range stats {
+		byID[st.ProviderID] = st
+	}
+	if a := byID["prov-a"]; a.Samples != 2 || a.AvgMs != 200 {
+		t.Fatalf("prov-a stat = %+v, want 2 samples at exactly 200ms mean", a)
+	}
+	if b := byID["prov-b"]; b.Samples != 1 || b.AvgMs != 50 {
+		t.Fatalf("prov-b stat = %+v, want 1 sample at exactly 50ms mean", b)
+	}
+	if _, ok := byID["prov-c"]; ok {
+		t.Fatalf("prov-c present in %+v; a negative sample must never record", stats)
+	}
+	if _, ok := byID["prov-empty"]; ok {
+		t.Fatalf("prov-empty present in %+v; zero-sample providers must not appear", stats)
+	}
+}
