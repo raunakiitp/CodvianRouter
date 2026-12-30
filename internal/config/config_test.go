@@ -468,11 +468,12 @@ func TestUnknownFieldsAbsentWhenNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	// RT-1: the fresh config now carries a routing block (the
-	// default 300 s deadline budget), so 10 known top-level
+	// default 300 s deadline budget) and a Bridges block carrying
+	// the G27 video-promotion allowlist, so 11 known top-level
 	// keys — the exact set is pinned so a stray/unknown field
 	// still fails this test.
 	wantKeys := map[string]bool{
-		"auto_router": true, "budget_usd": true, "data_dir": true,
+		"auto_router": true, "bridges": true, "budget_usd": true, "data_dir": true,
 		"fail_closed": true, "gateway_keys": true, "listen": true,
 		"providers": true, "routing": true, "telemetry_enabled": true,
 		"version": true,
@@ -1973,5 +1974,88 @@ func TestConfigMediaTimeoutsValidation(t *testing.T) {
 	snap.MediaTimeoutsMs["music"] = 1000
 	if cfg.Routing.MediaTimeoutsMs["music"] != 600000 {
 		t.Error("RoutingSnapshot shared MediaTimeoutsMs map with the live config")
+	}
+}
+
+// TestValidateVideoAllowlist rejects allowlist entries naming providers or
+// models nothing configured offers, and accepts entries the configured
+// providers actually serve. A config with no providers configured validates
+// on entry shape alone (a fresh default ships the evidenced entries with
+// nothing configured yet).
+func TestValidateVideoAllowlist(t *testing.T) {
+	newConfig := func(providers []provider.ProviderConfig, allowlist []string) *Config {
+		return &Config{
+			Version:   CurrentVersion,
+			Listen:    DefaultListen,
+			DataDir:   t.TempDir(),
+			Providers: providers,
+			Bridges:   &BridgesConfig{VideoAllowlist: allowlist},
+		}
+	}
+
+	// "provider/model" matches a configured provider offering that model.
+	providerWith := func(id string, models ...string) provider.ProviderConfig {
+		p := provider.ProviderConfig{ID: id, BaseURL: "http://127.0.0.1:1"}
+		for _, m := range models {
+			p.Models = append(p.Models, provider.Model{ID: m})
+		}
+		return p
+	}
+	// "provider/model" matches a configured provider offering that model.
+	good := newConfig(
+		[]provider.ProviderConfig{providerWith("gemini", "gemini-2.5-flash-lite"), providerWith("bedrock", "amazon.nova-pro-v1:0")},
+		[]string{"gemini/gemini-2.5-flash-lite", "bedrock/amazon.nova-pro-v1:0"},
+	)
+	if err := good.Validate(); err != nil {
+		t.Fatalf("valid allowlist rejected: %v", err)
+	}
+	// A bare model id offered by some configured provider is accepted.
+	goodBare := newConfig(
+		[]provider.ProviderConfig{providerWith("gemini", "gemini-2.5-flash-lite")},
+		[]string{"gemini-2.5-flash-lite"},
+	)
+	if err := goodBare.Validate(); err != nil {
+		t.Fatalf("valid bare-model entry rejected: %v", err)
+	}
+	// Empty config: shape only, no membership to check against.
+	emptyCfg := newConfig(nil, []string{"gemini/gemini-2.5-flash-lite", "bedrock/amazon.nova-pro-v1:0"})
+	if err := emptyCfg.Validate(); err != nil {
+		t.Fatalf("allowlist with no providers configured rejected: %v", err)
+	}
+	// Unconfigured provider: allowed as future-proofing (the operator may
+	// add it later). The bridge's videoAllowed will simply not match it
+	// until the provider is configured and offers the model.
+	unconfiguredProvider := newConfig(
+		[]provider.ProviderConfig{providerWith("gemini", "gemini-2.5-flash-lite")},
+		[]string{"vertex/gemini-2.5-flash-lite"},
+	)
+	if err := unconfiguredProvider.Validate(); err != nil {
+		t.Fatalf("unconfigured provider in allowlist rejected: %v", err)
+	}
+	// Known provider, unknown model.
+	badModel := newConfig(
+		[]provider.ProviderConfig{providerWith("gemini", "gemini-2.5-flash-lite")},
+		[]string{"gemini/gemini-999-flash-lite"},
+	)
+	if err := badModel.Validate(); err == nil {
+		t.Error("unknown model in allowlist accepted; want an error")
+	}
+	// Bare model id nothing offers.
+	badBare := newConfig(
+		[]provider.ProviderConfig{providerWith("gemini", "gemini-2.5-flash-lite")},
+		[]string{"step-5"},
+	)
+	if err := badBare.Validate(); err == nil {
+		t.Error("bare model id nothing offers accepted; want an error")
+	}
+	// Malformed entries.
+	for _, entry := range []string{"", " ", "gemini", "gemini/model/extra", "/gemini-2.5-flash-lite", "gemini/"} {
+		bad := newConfig(
+			[]provider.ProviderConfig{providerWith("gemini", "gemini-2.5-flash-lite")},
+			[]string{entry},
+		)
+		if err := bad.Validate(); err == nil {
+			t.Errorf("allowlist entry %q accepted; want an error", entry)
+		}
 	}
 }
