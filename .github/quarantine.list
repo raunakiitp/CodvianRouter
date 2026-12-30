@@ -1,0 +1,27 @@
+# Flaky-test quarantine list (D10 / G42 CI breadth).
+#
+# Format: <package>|<test function>|<first observed (YYYY-MM-DD)>|<reason / evidence>
+#
+# A name goes here only after an actual flaky failure has been observed
+# and investigated. Blank lines and '#' comments are ignored.
+#
+# CI enforces the list (scripts/quarantine-run.sh, job flaky-quarantine):
+#   * every entry is re-run 10x in isolation; failures are expected and
+#     tolerated — that is what quarantine means;
+#   * an entry that passes 10x in a row is STALE and fails CI until it
+#     is removed — quarantine is never a silent, permanent advisory;
+#   * an entry older than 180 days (QUARANTINE_MAX_AGE_DAYS) fails CI
+#     until it is removed or re-justified;
+#   * malformed lines or tests that do not exist fail CI — no fake data.
+#
+# Isolation: every test-executing CI path splices in
+# scripts/quarantine-skip.sh (the eight unit shards, coverage, windows,
+# the dedicated -run gates, the nightly suites, and scripts/ci.sh,
+# check-coverage.sh, check-route-guard.sh, gate.sh), so a listed test
+# is skipped everywhere else; the flaky-quarantine job is the only
+# place a listed test runs (10x in isolation). Compile-only
+# (go test -c) and -run '^$' fuzz/benchmark paths execute no tests and
+# need no exclusion. TestQuarantineIsolationCoversAllCIPaths pins this.
+#
+# No entries yet: no flaky test has been observed in this tree. Add one
+# only with a linked investigation, never preemptively.

@@ -36,7 +36,7 @@ jobs:
           cache: true
 
       - name: Run the property tests, logging the run
-        run: go test ./... -run 'TestProperty' -count=1 -v > property-run.log 2>&1
+        run: go test $(bash scripts/quarantine-skip.sh) ./... -run 'TestProperty' -count=1 -v > property-run.log 2>&1
 
       - name: Print the run log on failure
         if: failure()

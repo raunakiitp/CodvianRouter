@@ -220,3 +220,94 @@ func TestTranslateCursorStreamErrorEvent(t *testing.T) {
 		t.Fatalf("err = %v, want *CursorError stream_expired", err)
 	}
 }
+
+// TestCursorFollowupViaRegisteredPair converts a Cursor create request
+// through the registered openai -> cursor pair (the live path), then
+// converts a follow-up request through the pair's own Followup converter:
+// the create request's follow-up request is really converted, not dropped.
+func TestCursorFollowupViaRegisteredPair(t *testing.T) {
+	pair, ok := PairForOf(FormatOpenAI, FormatCursor)
+	if !ok || pair == nil {
+		t.Fatal("no registered pair openai -> cursor")
+	}
+	if pair.Followup == nil {
+		t.Fatal("pair openai -> cursor has no follow-up converter wired")
+	}
+
+	// Create through the live path: translateRequest strips the
+	// canonical request per the cursor strip config and converts it.
+	create, err := translateRequest(FormatOpenAI, FormatCursor, wire.ChatCompletionRequest{
+		Model: "composer-2",
+		Messages: []wire.ChatMessage{
+			{Role: "user", Content: mustJSON("add a readme")},
+		},
+	})
+	if err != nil {
+		t.Fatalf("translateRequest(create): %v", err)
+	}
+	if _, ok := create.(*CursorAgentCreateRequest); !ok {
+		t.Fatalf("create = %T, want *CursorAgentCreateRequest", create)
+	}
+
+	// Follow-up through the live path: the pair's registered Followup.
+	out, err := pair.Followup(wire.ChatCompletionRequest{
+		Model:    "composer-2",
+		Messages: []wire.ChatMessage{{Role: "user", Content: mustJSON("also add a license section")}},
+	})
+	if err != nil {
+		t.Fatalf("pair.Followup: %v", err)
+	}
+	fu, ok := out.(*CursorAgentFollowupRequest)
+	if !ok {
+		t.Fatalf("follow-up = %T, want *CursorAgentFollowupRequest", out)
+	}
+	if fu.Prompt.Text != "also add a license section" {
+		t.Errorf("follow-up prompt.text = %q", fu.Prompt.Text)
+	}
+	raw, err := json.Marshal(fu)
+	if err != nil {
+		t.Fatalf("marshal follow-up: %v", err)
+	}
+	var decoded CursorAgentFollowupRequest
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.Prompt.Text != "also add a license section" {
+		t.Errorf("follow-up json round trip failed: %s", raw)
+	}
+
+	// Prior messages are refused through the live path: the agent
+	// already holds the conversation server-side.
+	withHistory := wire.ChatCompletionRequest{
+		Model:    "composer-2",
+		Messages: []wire.ChatMessage{{Role: "assistant", Content: mustJSON("hi")}, {Role: "user", Content: mustJSON("go on")}},
+	}
+	if _, err := pair.Followup(withHistory); !IsUnrepresentable(err) {
+		t.Errorf("follow-up with history: err = %v, want unrepresentable", err)
+	}
+}
+
+// TestCursorFollowupPairRegistered is a call-site guard: it resolves the
+// pair through the real registration path (PairForOf) and requires the
+// follow-up converter to be wired and able to convert. Removing the
+// Followup registration (or leaving it nil) makes this test fail.
+func TestCursorFollowupPairRegistered(t *testing.T) {
+	pair, ok := PairForOf(FormatOpenAI, FormatCursor)
+	if !ok || pair == nil {
+		t.Fatalf("no registered pair openai -> cursor: the follow-up wiring was removed")
+	}
+	if pair.Followup == nil {
+		t.Fatalf("pair openai -> cursor has a nil Followup converter: the follow-up wiring was removed")
+	}
+	out, err := pair.Followup(wire.ChatCompletionRequest{
+		Model:    "composer-2",
+		Messages: []wire.ChatMessage{{Role: "user", Content: mustJSON("remember the license section")}},
+	})
+	if err != nil {
+		t.Fatalf("pair.Followup: %v", err)
+	}
+	fu, ok := out.(*CursorAgentFollowupRequest)
+	if !ok {
+		t.Fatalf("follow-up = %T, want *CursorAgentFollowupRequest", out)
+	}
+	if fu.Prompt.Text != "remember the license section" {
+		t.Errorf("follow-up prompt.text = %q, want %q", fu.Prompt.Text, "remember the license section")
+	}
+}

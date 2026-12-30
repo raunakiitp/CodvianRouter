@@ -1133,12 +1133,11 @@ type Config struct {
 	// chain (already-tried targets, targets with no live
 	// client, zero-quota targets), so the hook never has to.
 	RefusalChainFor func(model string) []Attempt
-	// ServeCache turns IN-ENGINE cache consultation on (A13 Stream A):
-	// for a cacheable request the Engine consults the exact layer and then
-	// the semantic layer and serves a hit WITHOUT dialling a provider. It
-	// is OFF by default, so an engine built without wiring behaves exactly
-	// as before. ExposedCache/ExposedSemanticCache are the layers; the
-	// gates are the degrade wrapper's (see internal/router/cache.go).
+	// ServeCache is kept on Config for source compatibility, but the Engine
+	// no longer consults any cache: the degrade wrapper (main.go wires
+	// degrade.WrapWithSemantic with the exact and semantic stores) is the
+	// single cache owner, and the Engine holds no cache layers at all.
+	// OFF by default; setting ServeCache has no effect on routing.
 	ServeCache bool
 	// AllowNonZeroCacheTemp is the explicit permission to cache
 	// temperature>0 requests. Off by default: a temperature>0 answer is
@@ -1298,6 +1297,20 @@ type breakerState struct {
 	consecutiveFailures int
 	openedAt            time.Time
 	probeInFlight       bool
+	// probeClaimedAt is when breakerAllow claimed the half-open
+	// probe slot (probeInFlight). It is stamped together with the
+	// claim and cleared together with it, so it is non-zero exactly
+	// while a probe is in flight. The background prober measures a
+	// held slot's age from THIS time — never from openedAt, which
+	// predates the claim by the whole open window — and clears the
+	// slot only once the claim is older than every bound a live
+	// probe attempt can run under (see probeStaleAfter in
+	// breaker_prober.go). A zero value with probeInFlight set means
+	// the claim carries no stamp (no production path produces one:
+	// breakerAllow is the only claim site and it always stamps);
+	// the prober treats it as stale so an unstamped slot can never
+	// wedge the breaker.
+	probeClaimedAt time.Time
 	// lastReason is the taxonomy reason slug of the failure that
 	// most recently counted toward this breaker ("" when no
 	// breaker-counted failure has happened yet). When the breaker
@@ -1420,7 +1433,11 @@ type ProviderStats struct {
 	Samples           int
 }
 
-// Engine routes chat requests across providers.
+// Cache ownership is single-owner: the degrade wrapper (main.go wires
+// degrade.WrapWithSemantic with the exact and semantic stores) owns the
+// exact and semantic cache layers; the Engine itself holds no cache
+// layers and consults none, so every cacheable request is routed to a
+// provider and never served from an in-engine layer.
 type Engine struct {
 	clients   map[string]provider.Client
 	clientsMu sync.RWMutex // guards clients: AddClient writes it while requests read it
@@ -1600,12 +1617,7 @@ type Engine struct {
 	// SetGlobalStrategy, e.g. from the dashboard); "" means "use
 	// the configured global strategy".
 	runtimeGlobal string
-	// A13 Stream A: the in-engine cache layers and the metrics sink.
-	// Guarded by mu like every other runtime field; a nil layer means
-	// that layer is off.
-	exactCache    cache.ExactStore
-	semanticCache cache.SemanticStore
-	lastCacheHit  string
+
 	// runtimeChains overrides the per-chain strategy for one model
 	// (set via SetChainStrategy); an entry's "" value is never
 	// stored — clearing deletes the entry.
@@ -2566,34 +2578,6 @@ func (e *Engine) effectiveStrategy(reqStrategy, model string) string {
 type CacheMetricsSink interface {
 	IncCacheHit(layer string)
 	IncCacheMiss(layer string)
-}
-
-// SetCaches installs the exact and semantic layers the engine consults
-// (A13 Stream A). Either may be nil, which turns that layer off. It is safe
-// to call at runtime: a request reads both layers under the engine lock
-// through exactCacheRef / semanticCacheRef.
-func (e *Engine) SetCaches(exact cache.ExactStore, semantic cache.SemanticStore) {
-	e.mu.Lock()
-	e.exactCache = exact
-	e.semanticCache = semantic
-	e.mu.Unlock()
-}
-
-// LastCacheHit reports which layer served the most recent request ("" when
-// it was served live or no cache was consulted). It is the engine-path
-// counterpart of the wrapper's LastCacheHit, so a caller can tell a cache
-// hit from a dialled request without inspecting the trace.
-func (e *Engine) LastCacheHit() string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.lastCacheHit
-}
-
-// ClearLastCacheHit resets the last-hit marker at the start of a request.
-func (e *Engine) ClearLastCacheHit() {
-	e.mu.Lock()
-	e.lastCacheHit = ""
-	e.mu.Unlock()
 }
 
 // SetGlobalStrategy overrides the global strategy at runtime (e.g.
@@ -3889,11 +3873,13 @@ func (e *Engine) breakerAllow(provider string) bool {
 	if st.openedAt.IsZero() {
 		return true
 	}
-	if e.clk().now().Sub(st.openedAt) >= e.openForOf(provider, st) {
+	now := e.clk().now()
+	if now.Sub(st.openedAt) >= e.openForOf(provider, st) {
 		if st.probeInFlight {
 			return false
 		}
 		st.probeInFlight = true
+		st.probeClaimedAt = now
 		return true
 	}
 	return false
@@ -4209,6 +4195,7 @@ func (e *Engine) breakerFailureLocked(provider, reason string) {
 		// open cycle, not the same one).
 		wasOpen, wasProbe := !st.openedAt.IsZero(), st.probeInFlight
 		st.probeInFlight = false
+		st.probeClaimedAt = time.Time{}
 		st.consecutiveFailures = threshold
 		st.trips++
 		st.openedAt = e.clk().now()
@@ -4236,6 +4223,7 @@ func (e *Engine) breakerNeutral(provider string) {
 	defer e.mu.Unlock()
 	if st := e.breakers[provider]; st != nil {
 		st.probeInFlight = false
+		st.probeClaimedAt = time.Time{}
 	}
 }
 
@@ -4823,7 +4811,7 @@ func (e *Engine) callChat(ctx context.Context, att Attempt, req provider.ChatReq
 		e.learnRateLimit(att, resp.RateLimit)
 	}
 	if err != nil {
-		e.learnRateLimitError(att, err)
+		e.learnRateLimitError(att, err, req.CallerID)
 	}
 	return attemptResult{att: att, resp: resp, err: err, latencyMs: time.Since(start).Milliseconds(), upstreamRttMs: upstreamRtt.Milliseconds(), called: true, reasoning: label}
 }
@@ -5858,6 +5846,13 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 		}
 		chain = kept
 	}
+	// A10 — banked-reset redemption. A subscription session limit that
+	// has reset leaves an old window behind: what that window had
+	// charged is given back to the account it belonged to, so the
+	// account's rolling 5-hour budget starts the new window fresh.
+	// The redemption is recorded and credited here, before the dial,
+	// so a banked reset is actually redeemed instead of dropped.
+	e.redeemBankedResets(ctx, req, chain, time.Now())
 
 	// Hedging vs explicit order (CHECKLIST 191): when the chain
 	// order is EXPLICIT — a per-request contract order, a
@@ -5913,27 +5908,6 @@ func (e *Engine) chatWithChainStrategy(ctx context.Context, chain []Attempt, req
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, trace, e.mapDeadlineErr(err, parentCtx)
-	}
-	// A13 Stream A (gap H1): IN-ENGINE cache consultation. Before this,
-	// only the degrade wrapper and the server relay consulted the caches,
-	// so a bare Engine never cached. The lookup runs here — after the
-	// group/contract resolution and the deadline budget, before any
-	// attempt — so every gate the wrapper applies holds: a routing
-	// contract, a bypass header, a non-cacheable temperature and a
-	// tool-carrying request all miss. A hit is served WITHOUT dialling a
-	// provider and is free by construction.
-	stopCache := stage.Begin("engine_cache")
-	hit, layer, ok := e.engineCacheLookup(ctx, req)
-	stopCache()
-	if ok {
-		e.mu.Lock()
-		e.lastCacheHit = layer
-		e.mu.Unlock()
-		e.noteCacheHit(layer)
-		served := CachedResponseFor(hit, req)
-		trace.Attempts = nil
-		e.setLastTrace(trace)
-		return served, trace, nil
 	}
 	// An explicit contract order is final: no scoring may re-rank
 	// it (CHECKLIST 157 — the balanced hook used to re-rank the
@@ -6740,9 +6714,7 @@ func (e *Engine) mapDeadlineErr(err error, parentCtx context.Context) error {
 // provider. A store failure is silent by design — caching must never break a
 // request that already succeeded.
 func (e *Engine) finishAndStore(ctx context.Context, res attemptResult, req provider.ChatRequest) *provider.ChatResponse {
-	resp := e.finishResponse(res)
-	e.engineCacheStore(ctx, req, resp)
-	return resp
+	return e.finishResponse(res)
 }
 
 func (e *Engine) finishResponse(res attemptResult) *provider.ChatResponse {
@@ -7033,6 +7005,13 @@ func (e *Engine) chatStreamWithChainStrategy(ctx context.Context, chain []Attemp
 	// provider goes first when it still serves this model; a
 	// failure fails over to the rest of the chain.
 	chain = pinChain(chain, req.PinProviderID)
+	// A10 — banked-reset redemption, the streaming twin of the
+	// non-streaming path: a subscription session limit that has reset
+	// leaves an old window behind, and its unused remainder is banked
+	// and credited back to the account the window belonged to. The
+	// credit lands before the dial, so the account's budget changes
+	// on the very next request.
+	e.redeemBankedResets(ctx, req, chain, time.Now())
 	strategy := e.effectiveStrategy(reqStrategy, req.Model)
 	// Nestable strategy tree (CHECKLIST 177): same rule as the
 	// non-streaming path — when a tree orders this request the
@@ -7053,24 +7032,6 @@ func (e *Engine) chatStreamWithChainStrategy(ctx context.Context, chain []Attemp
 	if projErr := checkEndpointStrategy(strategy, req.Endpoint); projErr != nil {
 		e.publishTrace(ctx, &routetrace.RouteTrace{Contract: contract, Endpoint: traceEndpointFor(req), Compression: traceCompression(req.Compressed)})
 		return nil, projErr
-	}
-	// A13 Stream A (gap H1): the streaming path consults the same cache
-	// layers with the same gates as Chat, so a bare Engine caches streams
-	// too. A hit is served as a single-delta stream ending in Done — the
-	// client sees a normal stream, no provider is dialled, and the cost is
-	// zero by construction.
-	if hit, layer, ok := e.engineCacheLookup(ctx, req); ok {
-		e.mu.Lock()
-		e.lastCacheHit = layer
-		e.mu.Unlock()
-		e.noteCacheHit(layer)
-		served := CachedResponseFor(hit, req)
-		e.publishTrace(ctx, &routetrace.RouteTrace{Contract: contract, Endpoint: traceEndpointFor(req), Compression: traceCompression(req.Compressed)})
-		out := make(chan StreamEvent, 2)
-		out <- StreamEvent{Delta: served.Content}
-		out <- StreamEvent{Done: true, FinishReason: "stop", Resp: served}
-		close(out)
-		return out, nil
 	}
 	bctx, cancel := e.withDeadline(ctx)
 	out := make(chan StreamEvent, 16)
@@ -7138,7 +7099,7 @@ func (e *Engine) bridgeStream(ctx context.Context, att Attempt, client provider.
 				})
 			})
 			if err != nil {
-				e.learnRateLimitError(att, err)
+				e.learnRateLimitError(att, err, req.CallerID)
 				_ = send(StreamEvent{Err: err})
 				return
 			}
@@ -7164,7 +7125,7 @@ func (e *Engine) bridgeStream(ctx context.Context, att Attempt, client provider.
 			return send(StreamEvent{Delta: delta})
 		})
 		if err != nil {
-			e.learnRateLimitError(att, err)
+			e.learnRateLimitError(att, err, req.CallerID)
 			_ = send(StreamEvent{Err: err})
 			return
 		}
@@ -8133,7 +8094,6 @@ attemptLoop:
 				if stored.Content == "" && partial.Len() > 0 {
 					stored.Content = partial.String()
 				}
-				e.engineCacheStore(ctx, req, &stored)
 			}
 			return
 		case streamCtxDone:
