@@ -5,8 +5,8 @@ go 1.26.0
 toolchain go1.27.5
 
 require (
-	github.com/chromedp/cdproto v0.162.2
-	github.com/chromedp/chromedp v0.24.8
+	github.com/chromedp/cdproto v0.162.7
+	github.com/chromedp/chromedp v0.25.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/pkoukk/tiktoken-go v0.1.8
 	github.com/redis/go-redis/v9 v9.24.1
