@@ -104,6 +104,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/raunakiitp/codvian-router/internal/a2a"
 	"github.com/raunakiitp/codvian-router/internal/autorouter"
 	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/compress"
@@ -1300,6 +1301,40 @@ func (x *serverMCPSource) Status() mcp.StatusInfo {
 		st.Models += len(p.Models)
 	}
 	return st
+}
+
+// FleetProfiles implements a2a.ConductorSource: the serve
+// process's REAL configured fleet profiles — the fleet block of
+// the live config, copied so callers cannot mutate it. Empty when
+// no fleet block is configured, so the conductor fails with an
+// honest "no fleet profiles configured" instead of inventing an
+// endpoint.
+
+// FleetClient implements a2a.ConductorSource: production wiring
+// injects no fleet client, so dispatches go through the real
+// HTTPFleetClient against the configured fleet endpoint
+// (conductorFleetClient falls back to HTTPFleetClient when this
+// returns nil). The fleet is reached over real HTTP — no stubbed
+// results in the production path.
+
+func (x *serverMCPSource) FleetProfiles() []a2a.FleetProfile {
+	if x.srv == nil || x.srv.cfg == nil {
+		return nil
+	}
+	out := make([]a2a.FleetProfile, 0, len(x.srv.cfg.Fleet))
+	for _, p := range x.srv.cfg.Fleet {
+		out = append(out, a2a.FleetProfile{
+			Name:      p.Name,
+			Endpoint:  p.Endpoint,
+			Token:     p.Token,
+			TimeoutMS: p.TimeoutMS,
+		})
+	}
+	return out
+}
+
+func (x *serverMCPSource) FleetClient() a2a.FleetClient {
+	return nil
 }
 
 // comboProviderByID finds a configured provider by id, for the
