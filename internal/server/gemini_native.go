@@ -1110,6 +1110,11 @@ func (s *Server) geminiGenerate(w http.ResponseWriter, r *http.Request, model st
 	if refused := s.checkQuotaPools(w, r); refused {
 		return
 	}
+	// Lane D1 key pools (fair-share + lease exclusivity): decided
+	// before the traffic check, right after the quota-pool gate.
+	if refused := s.checkKeyPools(w, r); refused {
+		return
+	}
 	if refused := s.checkQuotaSchedules(w, r); refused {
 		return
 	}

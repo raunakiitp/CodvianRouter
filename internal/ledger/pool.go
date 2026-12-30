@@ -39,7 +39,6 @@ package ledger
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -147,13 +146,27 @@ func poolWindow(window string, now time.Time) (start, end time.Time, ok bool) {
 	}
 }
 
-// poolDimensionUsed sums one dimension's consumption for the
-// given keys (nil = all keys in the pool) inside [start, end):
-// requests counts rows, tokens sums total_tokens, usd sums
-// cost_usd. Successful rows only (ok = 1), shared rows excluded.
-func (l *Ledger) poolDimensionUsed(ctx context.Context, pool QuotaPool, dim QuotaDimension, keyIDs []string, start, end time.Time) (float64, error) {
+// PoolWindowReset returns the end of the window containing now for a
+// dimension window name: an honest retry bound for a blocked caller.
+// 5h rolls (now + 5h); calendar windows end at their boundary.
+func PoolWindowReset(window string, now time.Time) (time.Time, bool) {
+	_, end, ok := poolWindow(window, now)
+	if !ok {
+		return time.Time{}, false
+	}
+	if window == "5h" {
+		return now.Add(5 * time.Hour), true
+	}
+	return end, true
+}
+
+// poolDimensionUsed sums one dimension's consumption for the given
+// keyIDs inside [start, end): requests counts rows, tokens sums
+// total_tokens, usd sums cost_usd. Successful rows only (ok = 1),
+// shared rows excluded.
+func (l *Ledger) poolDimensionUsed(ctx context.Context, unit, window string, keyIDs []string, start, end time.Time) (float64, error) {
 	var selectExpr string
-	switch dim.Unit {
+	switch unit {
 	case "requests":
 		selectExpr = "COUNT(*)"
 	case "tokens":
@@ -161,7 +174,7 @@ func (l *Ledger) poolDimensionUsed(ctx context.Context, pool QuotaPool, dim Quot
 	case "usd":
 		selectExpr = "COALESCE(SUM(cost_usd), 0)"
 	default:
-		return 0, fmt.Errorf("ledger: unknown pool dimension unit %q", dim.Unit)
+		return 0, fmt.Errorf("ledger: unknown pool dimension unit %q", unit)
 	}
 	query := fmt.Sprintf(`SELECT %s FROM usage_events
 		WHERE ok = 1 AND shared = 0 AND ts >= ? AND ts < ?`, selectExpr)
@@ -231,11 +244,11 @@ func (l *Ledger) CheckPoolFairShare(ctx context.Context, keyID string, pool Quot
 		// M5.5: the dimension limit is per-account — the pool's
 		// real ceiling is limit × backing accounts.
 		effectiveLimit := pool.EffectiveLimit(dim)
-		consumed, err := l.poolDimensionUsed(ctx, pool, dim, []string{keyID}, start, end)
+		consumed, err := l.poolDimensionUsed(ctx, dim.Unit, dim.Window, []string{keyID}, start, end)
 		if err != nil {
 			return nil, false, err
 		}
-		total, err := l.poolDimensionUsed(ctx, pool, dim, members, start, end)
+		total, err := l.poolDimensionUsed(ctx, dim.Unit, dim.Window, members, start, end)
 		if err != nil {
 			return nil, false, err
 		}
@@ -295,12 +308,12 @@ func (l *Ledger) PoolKeyDimensionUsage(ctx context.Context, pool QuotaPool, dim 
 		return 0, 0, time.Time{}, fmt.Errorf("ledger: unknown pool window %q", dim.Window)
 	}
 	if keyID != "" {
-		usedByKey, err = l.poolDimensionUsed(ctx, pool, dim, []string{keyID}, start, end)
+		usedByKey, err = l.poolDimensionUsed(ctx, dim.Unit, dim.Window, []string{keyID}, start, end)
 		if err != nil {
 			return 0, 0, time.Time{}, err
 		}
 	}
-	usedTotal, err = l.poolDimensionUsed(ctx, pool, dim, poolMemberKeys(pool), start, end)
+	usedTotal, err = l.poolDimensionUsed(ctx, dim.Unit, dim.Window, poolMemberKeys(pool), start, end)
 	if err != nil {
 		return 0, 0, time.Time{}, err
 	}
@@ -322,87 +335,19 @@ func (l *Ledger) PoolDimensionStatus(ctx context.Context, pool QuotaPool, dim Qu
 // in one transaction (dimensions/allocations are replaced wholesale
 // — the config + dashboard write the full pool, never a delta).
 func (l *Ledger) SetQuotaPool(ctx context.Context, pool QuotaPool) error {
-	tx, err := l.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("ledger: set quota pool: %w", err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO quota_pools (id, name, saturation_threshold, account_count) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET name = excluded.name, saturation_threshold = excluded.saturation_threshold, account_count = excluded.account_count`,
-		pool.ID, pool.Name, pool.SaturationThreshold, pool.EffectiveAccountCount()); err != nil {
-		return fmt.Errorf("ledger: set quota pool: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM quota_pool_dimensions WHERE pool_id = ?`, pool.ID); err != nil {
-		return fmt.Errorf("ledger: set quota pool dimensions: %w", err)
-	}
-	for _, d := range pool.Dimensions {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO quota_pool_dimensions (pool_id, unit, window, limit_value) VALUES (?, ?, ?, ?)`,
-			pool.ID, d.Unit, d.Window, d.Limit); err != nil {
-			return fmt.Errorf("ledger: set quota pool dimension: %w", err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM quota_pool_allocations WHERE pool_id = ?`, pool.ID); err != nil {
-		return fmt.Errorf("ledger: set quota pool allocations: %w", err)
-	}
-	for _, a := range pool.Allocations {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO quota_pool_allocations (pool_id, key_id, weight, cap_value, cap_unit, policy) VALUES (?, ?, ?, ?, ?, ?)`,
-			pool.ID, a.KeyID, a.Weight, a.CapValue, a.CapUnit, a.Policy); err != nil {
-			return fmt.Errorf("ledger: set quota pool allocation: %w", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("ledger: set quota pool: %w", err)
-	}
-	l.invalidatePoolsCache()
-	l.invalidateSchedulesCache()
-	return nil
+	return l.setPool(ctx, quotaPoolStore, pool)
 }
 
 // GetQuotaPool reads one pool with its dimensions and allocations.
 // sql.ErrNoRows when the pool does not exist.
 func (l *Ledger) GetQuotaPool(ctx context.Context, id string) (QuotaPool, error) {
-	var pool QuotaPool
-	err := l.rdb.QueryRowContext(ctx,
-		`SELECT id, name, saturation_threshold, account_count FROM quota_pools WHERE id = ?`, id).
-		Scan(&pool.ID, &pool.Name, &pool.SaturationThreshold, &pool.AccountCount)
-	if err != nil {
-		return QuotaPool{}, err
-	}
-	if err := l.loadPoolChildren(ctx, &pool); err != nil {
-		return QuotaPool{}, err
-	}
-	return pool, nil
+	return l.getPool(ctx, quotaPoolStore, id)
 }
 
 // ListQuotaPools reads every pool with dimensions and allocations,
 // ordered by id.
 func (l *Ledger) ListQuotaPools(ctx context.Context) ([]QuotaPool, error) {
-	rows, err := l.rdb.QueryContext(ctx,
-		`SELECT id, name, saturation_threshold, account_count FROM quota_pools ORDER BY id`)
-	if err != nil {
-		return nil, fmt.Errorf("ledger: list quota pools: %w", err)
-	}
-	defer rows.Close()
-	pools := []QuotaPool{}
-	for rows.Next() {
-		var pool QuotaPool
-		if err := rows.Scan(&pool.ID, &pool.Name, &pool.SaturationThreshold, &pool.AccountCount); err != nil {
-			return nil, fmt.Errorf("ledger: list quota pools: %w", err)
-		}
-		pools = append(pools, pool)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("ledger: list quota pools: %w", err)
-	}
-	for i := range pools {
-		if err := l.loadPoolChildren(ctx, &pools[i]); err != nil {
-			return nil, err
-		}
-	}
-	return pools, nil
+	return l.listPools(ctx, quotaPoolStore)
 }
 
 // PoolsForKey lists the pools in which keyID holds an allocation.
@@ -426,29 +371,9 @@ func (l *Ledger) PoolsForKey(ctx context.Context, keyID string) ([]QuotaPool, er
 	}
 	l.poolsCacheMu.Unlock()
 
-	rows, err := l.rdb.QueryContext(ctx,
-		`SELECT DISTINCT p.id, p.name, p.saturation_threshold, p.account_count FROM quota_pools p
-		 JOIN quota_pool_allocations a ON a.pool_id = p.id
-		 WHERE a.key_id = ? ORDER BY p.id`, keyID)
+	pools, err := l.poolsForKeyQuery(ctx, quotaPoolStore, keyID)
 	if err != nil {
-		return nil, fmt.Errorf("ledger: pools for key: %w", err)
-	}
-	defer rows.Close()
-	pools := []QuotaPool{}
-	for rows.Next() {
-		var pool QuotaPool
-		if err := rows.Scan(&pool.ID, &pool.Name, &pool.SaturationThreshold, &pool.AccountCount); err != nil {
-			return nil, fmt.Errorf("ledger: pools for key: %w", err)
-		}
-		pools = append(pools, pool)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("ledger: pools for key: %w", err)
-	}
-	for i := range pools {
-		if err := l.loadPoolChildren(ctx, &pools[i]); err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	l.poolsCacheMu.Lock()
@@ -470,73 +395,5 @@ func (l *Ledger) invalidatePoolsCache() {
 
 // DeleteQuotaPool removes a pool and its dimensions/allocations.
 func (l *Ledger) DeleteQuotaPool(ctx context.Context, id string) error {
-	tx, err := l.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("ledger: delete quota pool: %w", err)
-	}
-	defer tx.Rollback()
-	for _, table := range []string{"quota_pool_dimensions", "quota_pool_allocations", "quota_pools"} {
-		col := "pool_id"
-		if table == "quota_pools" {
-			col = "id"
-		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, table, col), id); err != nil {
-			return fmt.Errorf("ledger: delete quota pool: %w", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("ledger: delete quota pool: %w", err)
-	}
-	l.invalidatePoolsCache()
-	l.invalidateSchedulesCache()
-	return nil
-}
-
-// loadPoolChildren fills a pool's dimensions and allocations.
-func (l *Ledger) loadPoolChildren(ctx context.Context, pool *QuotaPool) error {
-	drows, err := l.rdb.QueryContext(ctx,
-		`SELECT unit, window, limit_value FROM quota_pool_dimensions WHERE pool_id = ? ORDER BY unit, window`, pool.ID)
-	if err != nil {
-		return fmt.Errorf("ledger: pool dimensions: %w", err)
-	}
-	pool.Dimensions = []QuotaDimension{}
-	for drows.Next() {
-		var d QuotaDimension
-		if err := drows.Scan(&d.Unit, &d.Window, &d.Limit); err != nil {
-			drows.Close()
-			return fmt.Errorf("ledger: pool dimensions: %w", err)
-		}
-		pool.Dimensions = append(pool.Dimensions, d)
-	}
-	drows.Close()
-	if err := drows.Err(); err != nil {
-		return fmt.Errorf("ledger: pool dimensions: %w", err)
-	}
-	arows, err := l.rdb.QueryContext(ctx,
-		`SELECT key_id, weight, cap_value, cap_unit, policy FROM quota_pool_allocations WHERE pool_id = ? ORDER BY key_id`, pool.ID)
-	if err != nil {
-		return fmt.Errorf("ledger: pool allocations: %w", err)
-	}
-	pool.Allocations = []PoolAllocation{}
-	for arows.Next() {
-		var a PoolAllocation
-		var capValue sql.NullFloat64
-		var capUnit sql.NullString
-		if err := arows.Scan(&a.KeyID, &a.Weight, &capValue, &capUnit, &a.Policy); err != nil {
-			arows.Close()
-			return fmt.Errorf("ledger: pool allocations: %w", err)
-		}
-		if capValue.Valid {
-			a.CapValue = &capValue.Float64
-		}
-		if capUnit.Valid {
-			a.CapUnit = capUnit.String
-		}
-		pool.Allocations = append(pool.Allocations, a)
-	}
-	arows.Close()
-	if err := arows.Err(); err != nil {
-		return fmt.Errorf("ledger: pool allocations: %w", err)
-	}
-	return nil
+	return l.deletePool(ctx, quotaPoolStore, id)
 }

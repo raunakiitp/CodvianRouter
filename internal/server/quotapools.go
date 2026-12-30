@@ -69,6 +69,77 @@ func (s *Server) checkQuotaPools(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// checkKeyPools enforces the caller's Lane D1 key pools: fair-share
+// consumption over the key_pools store, plus lease exclusivity (a
+// leased key's pool is exclusive to its lessee; every other member key
+// is refused while the lease is held, per config/gatewaykey.go:106).
+// It writes the refusal and returns true when the request must stop
+// here, before any provider is called.
+func (s *Server) checkKeyPools(w http.ResponseWriter, r *http.Request) bool {
+	if s.ledger == nil {
+		return false
+	}
+	keyID := s.callerKeyID(r)
+	if keyID == "" {
+		return false
+	}
+	ctx := r.Context()
+	now := time.Now()
+	pools, err := s.ledger.KeyPoolsForKey(ctx, keyID)
+	if err != nil {
+		s.logger.Printf("key-pool: check failed for caller: %v", guardrails.RedactLogLine(err.Error()))
+		writeServerError(w, http.StatusServiceUnavailable, "key pool check unavailable")
+		return true
+	}
+	for _, pool := range pools {
+		block, penalized, err := s.ledger.CheckKeyPoolFairShare(ctx, keyID, pool, now)
+		if err != nil {
+			s.logger.Printf("key-pool: check failed for caller: %v", guardrails.RedactLogLine(err.Error()))
+			writeServerError(w, http.StatusServiceUnavailable, "key pool check unavailable")
+			return true
+		}
+		if block != nil {
+			seconds := int(time.Until(block.NextReset) / time.Second)
+			if seconds < 1 {
+				seconds = 1
+			}
+			w.Header().Set("Retry-After", fmt.Sprintf("%d", seconds))
+			writeJSON(w, http.StatusTooManyRequests, errorBody{Error: errorDetail{Message: block.Error(), Type: "key_pool_limit"}})
+			return true
+		}
+		if penalized {
+			w.Header().Set("X-Codvian-FairShare-Penalized", pool.ID)
+		}
+		// Lease exclusivity: a leased key's pool is exclusive to its
+		// lessee. Every other member key is refused while the lease is
+		// held; the leased key itself is served. (cfg is nil in
+		// deployments without a config, so guard it.)
+		if s.cfg != nil {
+			for _, a := range pool.Allocations {
+				if a.KeyID == keyID {
+					continue
+				}
+				if k, ok := s.cfg.FindGatewayKey(a.KeyID); ok && k.Leased {
+					reset := now
+					if len(pool.Dimensions) > 0 {
+						if r, ok := ledger.PoolWindowReset(pool.Dimensions[0].Window, now); ok {
+							reset = r
+						}
+					}
+					seconds := int(time.Until(reset) / time.Second)
+					if seconds < 1 {
+						seconds = 1
+					}
+					w.Header().Set("Retry-After", fmt.Sprintf("%d", seconds))
+					writeJSON(w, http.StatusTooManyRequests, errorBody{Error: errorDetail{Message: fmt.Sprintf("key pool %s: leased by another key", pool.ID), Type: "key_pool_limit"}})
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // ---------------------------------------------------------------------------
 // GET/POST /dashboard/quota-pools.
 // ---------------------------------------------------------------------------

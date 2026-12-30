@@ -852,6 +852,11 @@ func (s *Server) serveMediaVerify(w http.ResponseWriter, r *http.Request, spec m
 	if refused := s.checkQuotaPools(w, r); refused {
 		return
 	}
+	// Lane D1 key pools (fair-share + lease exclusivity): decided
+	// before the traffic check, right after the quota-pool gate.
+	if refused := s.checkKeyPools(w, r); refused {
+		return
+	}
 	// Quota schedules (M5.9): the caller's pools' time windows
 	// decide before the traffic check, right after the pool gate.
 	if refused := s.checkQuotaSchedules(w, r); refused {
