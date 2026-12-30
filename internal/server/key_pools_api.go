@@ -10,12 +10,9 @@ package server
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/raunakiitp/codvian-router/internal/config"
@@ -141,271 +138,17 @@ func (s *Server) validateKeyPool(p config.KeyPoolConfig) error {
 }
 
 // handleAPIKeyPools serves GET /admin/key-pools (list, 200)
-// and POST /admin/key-pools (create, 201).
+// and POST /admin/key-pools (create, 201). The implementation is
+// shared with the quota-pools API (pool_api_shared.go).
 func (s *Server) handleAPIKeyPools(w http.ResponseWriter, r *http.Request) {
-	if s.ledger == nil {
-		writeError(w, http.StatusServiceUnavailable, "key pools unavailable: no ledger wired")
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		s.handleAPIKeyPoolsList(w, r)
-	case http.MethodPost:
-		s.handleAPIKeyPoolsCreate(w, r)
-	default:
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-	}
-}
-
-func (s *Server) handleAPIKeyPoolsList(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	now := time.Now()
-	pools, err := s.ledger.ListKeyPools(ctx)
-	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not list key pools")
-		return
-	}
-	out := keyPoolsResponse{Pools: []keyPoolView{}}
-	for _, pool := range pools {
-		view, err := s.keyPoolView(ctx, pool, now)
-		if err != nil {
-			writeServerError(w, http.StatusInternalServerError, "could not read key pool status")
-			return
-		}
-		out.Pools = append(out.Pools, view)
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) handleAPIKeyPoolsCreate(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var update keyPoolUpdate
-	if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid key pool: expected {\"id\": string, \"name\": string, \"saturation_threshold\": number, \"account_count\": number, \"dimensions\": [{\"unit\": \"requests\"|\"tokens\"|\"usd\", \"window\": \"5h\"|\"hourly\"|\"daily\"|\"weekly\"|\"monthly\", \"limit\": number}], \"allocations\": [{\"key_id\": string, \"weight\": number, \"cap_value\": number, \"cap_unit\": string, \"policy\": \"hard\"|\"soft\"|\"burst\"}]}")
-		return
-	}
-	ctx := r.Context()
-	if update.ID == "" {
-		id, err := newAPIID("pool-")
-		if err != nil {
-			writeServerError(w, http.StatusInternalServerError, "could not create key pool")
-			return
-		}
-		update.ID = id
-	}
-	if _, err := s.ledger.GetKeyPool(ctx, update.ID); err == nil {
-		writeError(w, http.StatusConflict, "key pool "+update.ID+" already exists")
-		return
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		writeServerError(w, http.StatusInternalServerError, "could not read key pool")
-		return
-	}
-	next := config.KeyPoolConfig{ID: update.ID}
-	if update.Name != nil {
-		next.Name = *update.Name
-	}
-	if update.SaturationThreshold != nil {
-		next.SaturationThreshold = *update.SaturationThreshold
-	}
-	if update.AccountCount != nil {
-		next.AccountCount = *update.AccountCount
-	}
-	if update.Dimensions != nil {
-		next.Dimensions = *update.Dimensions
-	}
-	if update.Allocations != nil {
-		next.Allocations = *update.Allocations
-	}
-	if err := s.validateKeyPool(next); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := s.ledger.SetKeyPool(ctx, keyPoolConfigToLedger(next)); err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not save key pool")
-		return
-	}
-	if !s.persistAPIKeyPoolConfig(ctx, next, nil) {
-		writeServerError(w, http.StatusInternalServerError, "could not persist key pool config")
-		return
-	}
-	stored, err := s.ledger.GetKeyPool(ctx, update.ID)
-	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not read created key pool")
-		return
-	}
-	view, err := s.keyPoolView(ctx, stored, time.Now())
-	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not read created key pool")
-		return
-	}
-	writeJSON(w, http.StatusCreated, view)
-}
-
-// persistAPIKeyPoolConfig writes one pool row into the config file
-// (when a config + persist function are wired) and rolls the ledger
-// back when the save fails. prev is the pre-change pool (nil for create).
-func (s *Server) persistAPIKeyPoolConfig(ctx context.Context, next config.KeyPoolConfig, prev *ledger.KeyPool) bool {
-	if s.cfg == nil || s.configPersist == nil {
-		return true
-	}
-	prevCfg := append([]config.KeyPoolConfig(nil), s.cfg.KeyPools...)
-	found := false
-	for i, p := range s.cfg.KeyPools {
-		if p.ID == next.ID {
-			s.cfg.KeyPools[i] = next
-			found = true
-			break
-		}
-	}
-	if !found {
-		s.cfg.KeyPools = append(s.cfg.KeyPools, next)
-	}
-	if err := s.configPersist(); err != nil {
-		s.cfg.KeyPools = prevCfg
-		if prev == nil {
-			_ = s.ledger.DeleteKeyPool(ctx, next.ID)
-		} else {
-			_ = s.ledger.SetKeyPool(ctx, *prev)
-		}
-		return false
-	}
-	return true
+	s.handlePoolFamily(w, r, s.keyPoolFamily())
 }
 
 // handleAPIKeyPool serves GET /admin/key-pools/{id} (200),
 // PATCH /admin/key-pools/{id} (200, partial update) and DELETE
 // /admin/key-pools/{id} (200).
 func (s *Server) handleAPIKeyPool(w http.ResponseWriter, r *http.Request) {
-	if s.ledger == nil {
-		writeError(w, http.StatusServiceUnavailable, "key pools unavailable: no ledger wired")
-		return
-	}
-	poolID := strings.TrimSpace(r.PathValue("id"))
-	if poolID == "" {
-		writeError(w, http.StatusBadRequest, "key pool id is required")
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		s.handleAPIKeyPoolGet(w, r, poolID)
-	case http.MethodPatch:
-		s.handleAPIKeyPoolPatch(w, r, poolID)
-	case http.MethodDelete:
-		s.handleAPIKeyPoolDelete(w, r, poolID)
-	default:
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-	}
-}
-
-func (s *Server) handleAPIKeyPoolGet(w http.ResponseWriter, r *http.Request, poolID string) {
-	pool, err := s.ledger.GetKeyPool(r.Context(), poolID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "unknown key pool "+poolID)
-			return
-		}
-		writeServerError(w, http.StatusInternalServerError, "could not read key pool")
-		return
-	}
-	view, err := s.keyPoolView(r.Context(), pool, time.Now())
-	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not read key pool status")
-		return
-	}
-	writeJSON(w, http.StatusOK, view)
-}
-
-func (s *Server) handleAPIKeyPoolPatch(w http.ResponseWriter, r *http.Request, poolID string) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var update keyPoolUpdate
-	if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid key pool patch: expected a JSON object with any of {\"name\", \"saturation_threshold\", \"account_count\", \"dimensions\", \"allocations\"}")
-		return
-	}
-	ctx := r.Context()
-	prev, err := s.ledger.GetKeyPool(ctx, poolID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "unknown key pool "+poolID)
-			return
-		}
-		writeServerError(w, http.StatusInternalServerError, "could not read key pool")
-		return
-	}
-	next := keyPoolLedgerToConfig(prev)
-	if update.Name != nil {
-		next.Name = *update.Name
-	}
-	if update.SaturationThreshold != nil {
-		next.SaturationThreshold = *update.SaturationThreshold
-	}
-	if update.AccountCount != nil {
-		next.AccountCount = *update.AccountCount
-	}
-	if update.Dimensions != nil {
-		next.Dimensions = *update.Dimensions
-	}
-	if update.Allocations != nil {
-		next.Allocations = *update.Allocations
-	}
-	if err := s.validateKeyPool(next); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := s.ledger.SetKeyPool(ctx, keyPoolConfigToLedger(next)); err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not save key pool")
-		return
-	}
-	prevCopy := prev
-	if !s.persistAPIKeyPoolConfig(ctx, next, &prevCopy) {
-		writeServerError(w, http.StatusInternalServerError, "could not persist key pool config")
-		return
-	}
-	stored, err := s.ledger.GetKeyPool(ctx, poolID)
-	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not read updated key pool")
-		return
-	}
-	view, err := s.keyPoolView(ctx, stored, time.Now())
-	if err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not read updated key pool")
-		return
-	}
-	writeJSON(w, http.StatusOK, view)
-}
-
-func (s *Server) handleAPIKeyPoolDelete(w http.ResponseWriter, r *http.Request, poolID string) {
-	ctx := r.Context()
-	prev, err := s.ledger.GetKeyPool(ctx, poolID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "unknown key pool "+poolID)
-			return
-		}
-		writeServerError(w, http.StatusInternalServerError, "could not read key pool")
-		return
-	}
-	if err := s.ledger.DeleteKeyPool(ctx, poolID); err != nil {
-		writeServerError(w, http.StatusInternalServerError, "could not delete key pool")
-		return
-	}
-	if s.cfg != nil && s.configPersist != nil {
-		prevCfg := append([]config.KeyPoolConfig(nil), s.cfg.KeyPools...)
-		kept := s.cfg.KeyPools[:0]
-		for _, p := range s.cfg.KeyPools {
-			if p.ID != poolID {
-				kept = append(kept, p)
-			}
-		}
-		s.cfg.KeyPools = kept
-		if err := s.configPersist(); err != nil {
-			s.cfg.KeyPools = prevCfg
-			_ = s.ledger.SetKeyPool(ctx, prev)
-			writeServerError(w, http.StatusInternalServerError, "could not persist key pool config")
-			return
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	s.handlePoolFamilyItem(w, r, s.keyPoolFamily())
 }
 
 // registerKeyPoolRoutes wires the Lane D1 key-pools API.
@@ -448,14 +191,8 @@ type keyPoolsResponse struct {
 	Pools []keyPoolView `json:"pools"`
 }
 
-type keyPoolUpdate struct {
-	ID                  string                            `json:"id,omitempty"`
-	Name                *string                           `json:"name,omitempty"`
-	SaturationThreshold *float64                          `json:"saturation_threshold,omitempty"`
-	AccountCount        *int                              `json:"account_count,omitempty"`
-	Dimensions          *[]config.KeyPoolDimensionConfig  `json:"dimensions,omitempty"`
-	Allocations         *[]config.KeyPoolAllocationConfig `json:"allocations,omitempty"`
-}
+// keyPoolUpdate is the create/patch body, shared with quota pools.
+type keyPoolUpdate = quotaPoolUpdate
 
 func keyPoolConfigToLedger(c config.KeyPoolConfig) ledger.KeyPool {
 	pool := ledger.KeyPool{
