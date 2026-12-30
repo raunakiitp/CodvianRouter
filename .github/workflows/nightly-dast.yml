@@ -8,6 +8,17 @@
 # review. The job only fails if the scan itself cannot run
 # (infrastructure failure), never because ZAP reported findings.
 #
+# REPORT DIRECTORY: the ZAP image runs as its own non-root `zap` user,
+# which cannot write the runner-owned workspace. Mounting "$PWD" at
+# /zap/wrk therefore produced no report on every one of the workflow's
+# first 7 nightly runs (2026-12-24 to 2026-12-30): the scan step took
+# the no-reports branch and the artifact held only zap-output.txt.
+# The scan instead mounts a dedicated zap-wrk/ directory made
+# world-writable (0777) on the ephemeral runner, so the container user
+# can write zap-report.html/zap-report.json there while the rest of
+# the workspace stays runner-owned. scripts/nightly-dast-writable.test.sh
+# guards this contract (wired into gate-scripts.yml and scripts/ci.sh).
+#
 # PINNING POLICY (mirrors ci.yml): every `uses:` entry is pinned to the
 # full 40-char commit SHA of a tagged release, with the version in a
 # comment; the runner is ubuntu-24.04; Go is pinned to 1.27.5. The ZAP
@@ -54,20 +65,26 @@ jobs:
       - name: OWASP ZAP baseline scan against the local router
         run: |
           set +e
-          docker run --rm --network host -v "$PWD:/zap/wrk:rw" \
+          # Dedicated report directory the container's non-root zap user
+          # can write (see header). Only this directory is world-writable,
+          # never the whole workspace.
+          mkdir -p zap-wrk
+          chmod 0777 zap-wrk
+          docker run --rm --network host -v "$PWD/zap-wrk:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:2.16.1@sha256:7840969c7c9fead565bf9734b12f49f6886db90b1d35b1f74d79710bbd081dab \
             zap-baseline.py -t http://127.0.0.1:21080 \
             -r zap-report.html -j zap-report.json > zap-output.txt 2>&1
           rc=$?
           echo "ZAP baseline exit code: $rc"
           cat zap-output.txt
+          ls -la zap-wrk || true
           # Advisory by design: ZAP findings never fail this job (see header).
           # If the scan could not run at all, no reports were produced and
           # this step fails. The upload step is NOT a second guard:
           # zap-output.txt is created by the redirect above even when ZAP
           # never ran, so if-no-files-found: error (which only fails when
           # NO listed file exists) can never fire here.
-          if [ ! -f zap-report.json ] && [ ! -f zap-report.html ]; then
+          if [ ! -f zap-wrk/zap-report.json ] && [ ! -f zap-wrk/zap-report.html ]; then
             echo "ERROR: ZAP produced no reports; the scan could not run" >&2
             exit 1
           fi
@@ -81,7 +98,7 @@ jobs:
         with:
           name: zap-dast-report
           path: |
-            zap-report.html
-            zap-report.json
+            zap-wrk/zap-report.html
+            zap-wrk/zap-report.json
             zap-output.txt
           if-no-files-found: error

@@ -124,6 +124,14 @@ run_step "scripts/mutation-plan.test.sh (mutation plan price test)" bash scripts
 # (and nightly) mutation run died before it measured anything.
 run_step "scripts/mutation-plan-argv.test.sh (mutation plan invocation test)" \
   bash scripts/mutation-plan-argv.test.sh
+# Nightly DAST report-directory contract: the ZAP container's non-root
+# zap user cannot write the runner workspace, so nightly-dast.yml must
+# mount a dedicated world-writable zap-wrk/ directory (mounting "$PWD"
+# produced no report on 7/7 nightly runs, 2026-12-24 to 2026-12-30),
+# keep the advisory exit semantics and no-reports failure branch, and
+# upload reports from zap-wrk/. The test carries bite fixtures.
+run_step "scripts/nightly-dast-writable.test.sh (nightly DAST writable report dir)" \
+  bash scripts/nightly-dast-writable.test.sh
 run_step "scripts/mutation-scope-census-test.sh (census tolerance test)" \
   bash scripts/mutation-scope-census-test.sh
 run_step "scripts/mutation-scope-anchor-test.sh (anchored floors test)" \
