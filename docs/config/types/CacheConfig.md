@@ -13,7 +13,7 @@ CacheConfig is the persisted shape of cache persistence (M6.2): one SQLite path 
 
 ## Defined in
 
-internal/config/config.go line 988
+internal/config/config.go line 999
 
 ## Fields
 

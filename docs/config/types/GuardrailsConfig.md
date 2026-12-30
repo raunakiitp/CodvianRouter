@@ -13,7 +13,7 @@ GuardrailsConfig is the persisted shape of the guardrail blocking policy in the 
 
 ## Defined in
 
-internal/config/config.go line 1115
+internal/config/config.go line 1126
 
 ## Fields
 

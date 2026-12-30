@@ -13,7 +13,7 @@ CompressionTierConfig is the persisted shape of the refine tier: the small-model
 
 ## Defined in
 
-internal/config/config.go line 794
+internal/config/config.go line 805
 
 ## Fields
 

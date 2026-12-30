@@ -59,7 +59,7 @@ internal/config/config.go line 68
 | `Teams` | `[]TeamConfig` | `teams` | zero value (omitted from the default JSON) | Teams is the operator-configured cost centers (M5.12, see team.go): named groupings of ... |
 | `InternalBudgets` | `[]InternalBudgetConfig` | `internal_budgets` | zero value (omitted from the default JSON) | InternalBudgets is the operator-configured caps on total spend (M5.11, see internalbudg... |
 | `Shortlist` | `[]string` | `shortlist` | zero value (omitted from the default JSON) | Shortlist is the operator's curated model shortlist (CHECKLIST 199-200): model IDs pinn... |
-| `Bridges` | [`*BridgesConfig`](BridgesConfig.md) | `bridges` | zero value (omitted from the default JSON) | Bridges tunes the modality bridges (B3-24): media-to-text describe/transcribe and the v... |
+| `Bridges` | [`*BridgesConfig`](BridgesConfig.md) | `bridges` | {"video_allowlist": ["gemini/gemini-2.5-flash-lite", "gemini/gemini-flash-latest", "nvidia/nemotron-3.5-super-vl-120b-a12b", "bedrock/amazon.nova-pro-v1:0", "stepfun/step-5"]} | Bridges tunes the modality bridges (B3-24): media-to-text describe/transcribe and the v... |
 
 ## Validation
 

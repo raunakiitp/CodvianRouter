@@ -13,7 +13,7 @@ ExternalGuardrailConfig is the persisted shape of one external guardrail: a name
 
 ## Defined in
 
-internal/config/config.go line 1213
+internal/config/config.go line 1224
 
 ## Fields
 

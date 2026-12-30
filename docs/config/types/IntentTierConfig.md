@@ -13,7 +13,7 @@ IntentTierConfig is one intent tier's operator-defined meaning in the config fil
 
 ## Defined in
 
-internal/config/config.go line 943
+internal/config/config.go line 954
 
 ## Fields
 

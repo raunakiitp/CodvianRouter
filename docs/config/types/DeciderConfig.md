@@ -13,7 +13,7 @@ DeciderConfig is the operator-facing form of the per-request model decider for t
 
 ## Defined in
 
-internal/config/config.go line 1423
+internal/config/config.go line 1434
 
 ## Fields
 

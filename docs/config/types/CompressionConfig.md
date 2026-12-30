@@ -13,7 +13,7 @@ CompressionConfig is the persisted shape of the lossless-first compression setti
 
 ## Defined in
 
-internal/config/config.go line 779
+internal/config/config.go line 790
 
 ## Fields
 

@@ -65,7 +65,7 @@ keys" below; only wholly unknown keys pass through undocumented.
 | [`Teams`](fields/Teams.md) | `teams` | `[]TeamConfig` | zero value (omitted from the default JSON) | internal/config/config.go:425 |
 | [`InternalBudgets`](fields/InternalBudgets.md) | `internal_budgets` | `[]InternalBudgetConfig` | zero value (omitted from the default JSON) | internal/config/config.go:434 |
 | [`Shortlist`](fields/Shortlist.md) | `shortlist` | `[]string` | zero value (omitted from the default JSON) | internal/config/config.go:449 |
-| [`Bridges`](fields/Bridges.md) | `bridges` | [`*BridgesConfig](types/BridgesConfig.md) | zero value (omitted from the default JSON) | internal/config/config.go:455 |
+| [`Bridges`](fields/Bridges.md) | `bridges` | [`*BridgesConfig](types/BridgesConfig.md) | {"video_allowlist": ["gemini/gemini-2.5-flash-lite", "gemini/gemini-flash-latest", "nvidia/nemotron-3.5-super-vl-120b-a12b", "bedrock/amazon.nova-pro-v1:0", "stepfun/step-5"]} | internal/config/config.go:455 |
 
 ## Extension-backed top-level keys
 
@@ -82,53 +82,53 @@ are real config-file keys and are documented here like any other.
 | Type | Fields | Kind | Declared in |
 | --- | --- | --- | --- |
 | [`Config`](types/Config.md) | 41 | config struct | internal/config/config.go:68 |
-| [`A2AConfig`](types/A2AConfig.md) | 3 | config struct | internal/config/config.go:1044 |
+| [`A2AConfig`](types/A2AConfig.md) | 3 | config struct | internal/config/config.go:1055 |
 | [`AccessScheduleConfig`](types/AccessScheduleConfig.md) | 5 | config struct | internal/config/gatewaykey.go:217 |
-| [`AgentGuardConfig`](types/AgentGuardConfig.md) | 4 | config struct | internal/config/config.go:1171 |
-| [`ArenaEloConfig`](types/ArenaEloConfig.md) | 4 | config struct | internal/config/config.go:569 |
-| [`AutoRouterConfig`](types/AutoRouterConfig.md) | 12 | config struct | internal/config/config.go:871 |
-| [`BridgeModel`](types/BridgeModel.md) | 3 | config struct | internal/config/config.go:486 |
-| [`BridgesConfig`](types/BridgesConfig.md) | 5 | config struct | internal/config/config.go:464 |
-| [`CacheConfig`](types/CacheConfig.md) | 7 | config struct | internal/config/config.go:988 |
-| [`CompressionConfig`](types/CompressionConfig.md) | 2 | config struct | internal/config/config.go:779 |
-| [`CompressionTierConfig`](types/CompressionTierConfig.md) | 5 | config struct | internal/config/config.go:794 |
-| [`CustomPatternConfig`](types/CustomPatternConfig.md) | 5 | config struct | internal/config/config.go:1199 |
-| [`DeciderConfig`](types/DeciderConfig.md) | 2 | config struct | internal/config/config.go:1423 |
+| [`AgentGuardConfig`](types/AgentGuardConfig.md) | 4 | config struct | internal/config/config.go:1182 |
+| [`ArenaEloConfig`](types/ArenaEloConfig.md) | 4 | config struct | internal/config/config.go:580 |
+| [`AutoRouterConfig`](types/AutoRouterConfig.md) | 12 | config struct | internal/config/config.go:882 |
+| [`BridgeModel`](types/BridgeModel.md) | 3 | config struct | internal/config/config.go:497 |
+| [`BridgesConfig`](types/BridgesConfig.md) | 6 | config struct | internal/config/config.go:464 |
+| [`CacheConfig`](types/CacheConfig.md) | 7 | config struct | internal/config/config.go:999 |
+| [`CompressionConfig`](types/CompressionConfig.md) | 2 | config struct | internal/config/config.go:790 |
+| [`CompressionTierConfig`](types/CompressionTierConfig.md) | 5 | config struct | internal/config/config.go:805 |
+| [`CustomPatternConfig`](types/CustomPatternConfig.md) | 5 | config struct | internal/config/config.go:1210 |
+| [`DeciderConfig`](types/DeciderConfig.md) | 2 | config struct | internal/config/config.go:1434 |
 | [`EffortBudgetTable`](types/EffortBudgetTable.md) | 3 | config struct | internal/config/effort_budgets.go:67 |
-| [`ExternalGuardrailConfig`](types/ExternalGuardrailConfig.md) | 5 | config struct | internal/config/config.go:1213 |
+| [`ExternalGuardrailConfig`](types/ExternalGuardrailConfig.md) | 5 | config struct | internal/config/config.go:1224 |
 | [`ForcedEffortPolicy`](types/ForcedEffortPolicy.md) | 3 | config struct | internal/config/forced_effort.go:49 |
 | [`GatewayKey`](types/GatewayKey.md) | 28 | config struct | internal/config/gatewaykey.go:67 |
 | [`GroupModelRule`](types/GroupModelRule.md) | 3 | config struct | internal/config/keygroups.go:67 |
-| [`GuardrailsConfig`](types/GuardrailsConfig.md) | 13 | config struct | internal/config/config.go:1115 |
-| [`IntentTierConfig`](types/IntentTierConfig.md) | 2 | config struct | internal/config/config.go:943 |
+| [`GuardrailsConfig`](types/GuardrailsConfig.md) | 13 | config struct | internal/config/config.go:1126 |
+| [`IntentTierConfig`](types/IntentTierConfig.md) | 2 | config struct | internal/config/config.go:954 |
 | [`InternalBudgetConfig`](types/InternalBudgetConfig.md) | 10 | config struct | internal/config/internalbudget.go:16 |
-| [`KeyBudgetConfig`](types/KeyBudgetConfig.md) | 8 | config struct | internal/config/config.go:506 |
+| [`KeyBudgetConfig`](types/KeyBudgetConfig.md) | 8 | config struct | internal/config/config.go:517 |
 | [`KeyGroup`](types/KeyGroup.md) | 5 | config struct | internal/config/keygroups.go:78 |
-| [`LedgerConfig`](types/LedgerConfig.md) | 1 | config struct | internal/config/config.go:595 |
-| [`LiteLLMConfig`](types/LiteLLMConfig.md) | 4 | config struct | internal/config/config.go:583 |
-| [`MCPConfig`](types/MCPConfig.md) | 5 | config struct | internal/config/config.go:650 |
-| [`MCPServerConfig`](types/MCPServerConfig.md) | 3 | config struct | internal/config/config.go:604 |
-| [`ModelLockoutConfig`](types/ModelLockoutConfig.md) | 5 | config struct | internal/config/config.go:1306 |
+| [`LedgerConfig`](types/LedgerConfig.md) | 1 | config struct | internal/config/config.go:606 |
+| [`LiteLLMConfig`](types/LiteLLMConfig.md) | 4 | config struct | internal/config/config.go:594 |
+| [`MCPConfig`](types/MCPConfig.md) | 5 | config struct | internal/config/config.go:661 |
+| [`MCPServerConfig`](types/MCPServerConfig.md) | 3 | config struct | internal/config/config.go:615 |
+| [`ModelLockoutConfig`](types/ModelLockoutConfig.md) | 5 | config struct | internal/config/config.go:1317 |
 | [`ModelPrice`](types/ModelPrice.md) | 6 | config struct | internal/config/prices.go:74 |
-| [`ModelsDevConfig`](types/ModelsDevConfig.md) | 4 | config struct | internal/config/config.go:530 |
-| [`NadirConfig`](types/NadirConfig.md) | 3 | config struct | internal/config/config.go:1391 |
-| [`PluginsConfig`](types/PluginsConfig.md) | 2 | config struct | internal/config/config.go:960 |
+| [`ModelsDevConfig`](types/ModelsDevConfig.md) | 4 | config struct | internal/config/config.go:541 |
+| [`NadirConfig`](types/NadirConfig.md) | 3 | config struct | internal/config/config.go:1402 |
+| [`PluginsConfig`](types/PluginsConfig.md) | 2 | config struct | internal/config/config.go:971 |
 | [`QuotaPoolAllocationConfig`](types/QuotaPoolAllocationConfig.md) | 5 | config struct | internal/config/quotapool.go:23 |
 | [`QuotaPoolConfig`](types/QuotaPoolConfig.md) | 6 | config struct | internal/config/quotapool.go:37 |
 | [`QuotaPoolDimensionConfig`](types/QuotaPoolDimensionConfig.md) | 3 | config struct | internal/config/quotapool.go:13 |
 | [`QuotaScheduleConfig`](types/QuotaScheduleConfig.md) | 14 | config struct | internal/config/quotaschedule.go:16 |
 | [`RateLimitRule`](types/RateLimitRule.md) | 2 | config struct | internal/config/gatewaykey.go:41 |
 | [`ReasoningConfig`](types/ReasoningConfig.md) | 2 | config struct | internal/config/effort_budgets.go:44 |
-| [`ResponseValidationFileConfig`](types/ResponseValidationFileConfig.md) | 4 | config struct | internal/config/config.go:1748 |
-| [`ResponsesConfig`](types/ResponsesConfig.md) | 1 | config struct | internal/config/config.go:976 |
-| [`RoutingConfig`](types/RoutingConfig.md) | 52 | config struct | internal/config/config.go:1438 |
-| [`RoutingWeights`](types/RoutingWeights.md) | 5 | config struct | internal/config/config.go:1767 |
-| [`SLAConfig`](types/SLAConfig.md) | 4 | config struct | internal/config/config.go:1345 |
+| [`ResponseValidationFileConfig`](types/ResponseValidationFileConfig.md) | 4 | config struct | internal/config/config.go:1759 |
+| [`ResponsesConfig`](types/ResponsesConfig.md) | 1 | config struct | internal/config/config.go:987 |
+| [`RoutingConfig`](types/RoutingConfig.md) | 52 | config struct | internal/config/config.go:1449 |
+| [`RoutingWeights`](types/RoutingWeights.md) | 5 | config struct | internal/config/config.go:1778 |
+| [`SLAConfig`](types/SLAConfig.md) | 4 | config struct | internal/config/config.go:1356 |
 | [`ScheduleReserve`](types/ScheduleReserve.md) | 2 | config struct | internal/config/quotaschedule.go:36 |
 | [`TeamConfig`](types/TeamConfig.md) | 7 | config struct | internal/config/team.go:8 |
 | [`TelegramBotConfig`](types/TelegramBotConfig.md) | 6 | config struct | internal/config/telegrambot.go:38 |
 | [`TokenLimit`](types/TokenLimit.md) | 6 | config struct | internal/config/gatewaykey.go:55 |
-| [`WaitBudgetFileConfig`](types/WaitBudgetFileConfig.md) | 4 | config struct | internal/config/config.go:1318 |
+| [`WaitBudgetFileConfig`](types/WaitBudgetFileConfig.md) | 4 | config struct | internal/config/config.go:1329 |
 | [`WebhookConfig`](types/WebhookConfig.md) | 6 | config struct | internal/config/quotaschedule.go:46 |
 | [`Controls`](types/Controls.md) | 4 | mcptools type | internal/mcptools/controls.go:83 |
 | [`Model`](types/Model.md) | 16 | provider type | internal/provider/provider.go:106 |

@@ -13,7 +13,7 @@ LedgerConfig is the persisted shape of the ledger cost options. FlatRateAsZero i
 
 ## Defined in
 
-internal/config/config.go line 595
+internal/config/config.go line 606
 
 ## Fields
 

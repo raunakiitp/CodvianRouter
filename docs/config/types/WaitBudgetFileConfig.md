@@ -13,7 +13,7 @@ WaitBudgetFileConfig is the operator-facing form of the wait budgets (M4.8, rout
 
 ## Defined in
 
-internal/config/config.go line 1318
+internal/config/config.go line 1329
 
 ## Fields
 

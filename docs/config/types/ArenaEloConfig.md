@@ -13,7 +13,7 @@ ArenaEloConfig is the persisted shape of the operator's opt-in Arena ELO sync bl
 
 ## Defined in
 
-internal/config/config.go line 569
+internal/config/config.go line 580
 
 ## Fields
 

@@ -13,7 +13,7 @@ PluginsConfig is the persisted shape of the plugin list in the config file (see 
 
 ## Defined in
 
-internal/config/config.go line 960
+internal/config/config.go line 971
 
 ## Fields
 

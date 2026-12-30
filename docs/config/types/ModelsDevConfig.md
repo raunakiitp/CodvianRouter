@@ -13,7 +13,7 @@ ModelsDevConfig is the persisted shape of the opt-in live price/context sync fro
 
 ## Defined in
 
-internal/config/config.go line 530
+internal/config/config.go line 541
 
 ## Fields
 

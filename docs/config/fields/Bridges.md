@@ -17,7 +17,7 @@ go run scripts/gen-config-docs.go
 
 ## Default
 
-zero value (omitted from the default JSON)
+{"video_allowlist": ["gemini/gemini-2.5-flash-lite", "gemini/gemini-flash-latest", "nvidia/nemotron-3.5-super-vl-120b-a12b", "bedrock/amazon.nova-pro-v1:0", "stepfun/step-5"]}
 
 ## Description
 

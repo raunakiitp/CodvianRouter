@@ -13,7 +13,7 @@ BridgeModel is one operator-pinned bridge model: the configured provider + model
 
 ## Defined in
 
-internal/config/config.go line 486
+internal/config/config.go line 497
 
 ## Fields
 

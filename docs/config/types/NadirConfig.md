@@ -13,7 +13,7 @@ NadirConfig is the operator-facing form of the Nadir decision-endpoint settings 
 
 ## Defined in
 
-internal/config/config.go line 1391
+internal/config/config.go line 1402
 
 ## Fields
 

@@ -9,7 +9,7 @@ go run scripts/gen-config-docs.go
 
 ## Defined in
 
-internal/config/config.go line 1438
+internal/config/config.go line 1449
 
 ## Fields
 

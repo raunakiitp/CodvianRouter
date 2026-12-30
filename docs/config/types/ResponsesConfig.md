@@ -13,7 +13,7 @@ ResponsesConfig tunes the Responses API (/v1/responses). SessionTokenCap is the 
 
 ## Defined in
 
-internal/config/config.go line 976
+internal/config/config.go line 987
 
 ## Fields
 

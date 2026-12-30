@@ -13,7 +13,7 @@ AgentGuardConfig is the persisted shape of the A8.4 agent guard.
 
 ## Defined in
 
-internal/config/config.go line 1171
+internal/config/config.go line 1182
 
 ## Fields
 

@@ -13,7 +13,7 @@ CustomPatternConfig is the persisted shape of one operator custom regex pattern 
 
 ## Defined in
 
-internal/config/config.go line 1199
+internal/config/config.go line 1210
 
 ## Fields
 

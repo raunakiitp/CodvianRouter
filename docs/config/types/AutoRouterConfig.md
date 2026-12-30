@@ -13,7 +13,7 @@ AutoRouterConfig is the persisted shape of the auto-router settings in the confi
 
 ## Defined in
 
-internal/config/config.go line 871
+internal/config/config.go line 882
 
 ## Fields
 

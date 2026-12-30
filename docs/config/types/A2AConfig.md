@@ -13,7 +13,7 @@ A2AConfig tunes A2A task retention (M9.8 follow-up, docs/design/a2a-retention-de
 
 ## Defined in
 
-internal/config/config.go line 1044
+internal/config/config.go line 1055
 
 ## Fields
 

@@ -13,7 +13,7 @@ RoutingConfig is the persisted shape of the routing-strategy settings in the con
 
 ## Defined in
 
-internal/config/config.go line 1306
+internal/config/config.go line 1317
 
 ## Fields
 

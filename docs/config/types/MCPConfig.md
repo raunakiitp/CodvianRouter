@@ -13,7 +13,7 @@ MCPConfig is the persisted shape of the MCP selector settings. Mode is "selector
 
 ## Defined in
 
-internal/config/config.go line 650
+internal/config/config.go line 661
 
 ## Fields
 

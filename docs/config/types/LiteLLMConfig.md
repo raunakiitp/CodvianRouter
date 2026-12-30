@@ -13,7 +13,7 @@ LiteLLMConfig is the persisted shape of the opt-in LiteLLM price/context sync bl
 
 ## Defined in
 
-internal/config/config.go line 583
+internal/config/config.go line 594
 
 ## Fields
 

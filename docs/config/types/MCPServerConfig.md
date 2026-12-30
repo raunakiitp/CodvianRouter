@@ -13,7 +13,7 @@ MCPServerConfig is one operator-configured MCP server in the config file: a loca
 
 ## Defined in
 
-internal/config/config.go line 604
+internal/config/config.go line 615
 
 ## Fields
 

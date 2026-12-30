@@ -7,7 +7,7 @@ source; regenerate after any config change, do not hand-edit:
 go run scripts/gen-config-docs.go
 ```
 
-`config.ProviderConfig` is an alias for this type (see internal/config/config.go line 1890).
+`config.ProviderConfig` is an alias for this type (see internal/config/config.go line 1901).
 
 ## Description
 

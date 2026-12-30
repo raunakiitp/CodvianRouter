@@ -13,7 +13,7 @@ ResponseValidationFileConfig is the persisted shape of the 200-OK body validatio
 
 ## Defined in
 
-internal/config/config.go line 1748
+internal/config/config.go line 1759
 
 ## Fields
 

@@ -23,6 +23,7 @@ internal/config/config.go line 464
 | `Describe` | [`*BridgeModel`](BridgeModel.md) | `describe` | zero value (omitted from the default JSON) | Describe enables picture/video -> text describe bridging. |
 | `Transcribe` | [`*BridgeModel`](BridgeModel.md) | `transcribe` | zero value (omitted from the default JSON) | Transcribe enables audio -> text transcribe bridging. |
 | `Video` | `bool` | `video` | zero value (omitted from the default JSON) | Video enables the video bridge (extraction, contact sheet, drilldown) for video input. |
+| `VideoAllowlist` | `[]string` | `video_allowlist` | ["gemini/gemini-2.5-flash-lite", "gemini/gemini-flash-latest", "nvidia/nemotron-3.5-super-vl-120b-a12b", "bedrock/amazon.nova-pro-v1:0", "stepfun/step-5"] | VideoAllowlist lists the models/endpoints promoted to receive raw video natively, as ba... |
 | `Scope` | `string` | `scope` | zero value (omitted from the default JSON) | Scope is the gateway-key scope required to use the bridge (e.g. "bridge"). Empty means ... |
 
 ## Used by

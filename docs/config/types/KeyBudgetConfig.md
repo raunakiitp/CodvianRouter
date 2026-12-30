@@ -13,7 +13,7 @@ KeyBudgetConfig is one key's rolling 5-hour USD budget in the config file: the c
 
 ## Defined in
 
-internal/config/config.go line 506
+internal/config/config.go line 517
 
 ## Fields
 

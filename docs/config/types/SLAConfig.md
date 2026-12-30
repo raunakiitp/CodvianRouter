@@ -13,7 +13,7 @@ SLAConfig is the operator-facing form of the SLA objectives for the "sla-aware" 
 
 ## Defined in
 
-internal/config/config.go line 1345
+internal/config/config.go line 1356
 
 ## Fields
 

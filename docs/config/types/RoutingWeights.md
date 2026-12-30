@@ -13,7 +13,7 @@ RoutingWeights is the persisted custom weight set for the "custom-weights" strat
 
 ## Defined in
 
-internal/config/config.go line 1767
+internal/config/config.go line 1778
 
 ## Fields
 
