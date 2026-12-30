@@ -12975,6 +12975,202 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /api/session-limits/reset-credits:
+    get:
+      summary: "One credential's subscription session-limit state and reset-credit listing (provider + key query parameters): exclusion and claim-backoff instants, the memoised profile organization UUID, and the upstream-reported reset credits with per-credit availability. Management auth (admin scope) required; 503 when the session-limit tracker is not wired."
+      tags:
+        - MANAGEMENT
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing or invalid gateway key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Gateway key authenticated but lacks a required scope (admin).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/session-limits/reset-credits/claim:
+    post:
+      summary: Run one reset-credit claim attempt and answer whether a credit is claimable for the limited credential, with the organization UUID and upstream redeem coordinates. The router never spends the credit automatically; the spend stays a first-party operator action. Management auth (admin scope) required.
+      tags:
+        - ALWAYS_PROTECTED
+      x-always-protected: true
+      requestBody:
+        required: false
+        description: JSON request body; the route summary and docs/API_REFERENCE.md carry the shape.
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing or invalid gateway key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Gateway key authenticated but lacks a required scope (admin).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/session-limits/reset-credits/refresh:
+    post:
+      summary: "Run one reset-credit claim attempt for a credential (JSON provider + key): reads the profile organization UUID and credit listing from the upstream account endpoints and answers with the fresh listing. Management auth (admin scope) required; 422 when the claim half does not apply, 429 inside the 15-minute backoff, 502 when the attempt cannot complete."
+      tags:
+        - ALWAYS_PROTECTED
+      x-always-protected: true
+      requestBody:
+        required: false
+        description: JSON request body; the route summary and docs/API_REFERENCE.md carry the shape.
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: Missing or invalid gateway key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Gateway key authenticated but lacks a required scope (admin).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "400":
+          description: Malformed request (invalid JSON, missing required fields, etc.).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unprocessable entity (validation failed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limited (upstream or per-key quota exceeded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: Bad gateway (upstream error).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable (server overloaded or starting).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/settings/account-fallback:
     get:
       summary: "Unavailable: answers 501 feature_unavailable, does nothing (account fallback strategy selection is not implemented)."

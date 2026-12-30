@@ -430,11 +430,17 @@ func (s *Server) handleOperatorDisabled(w http.ResponseWriter, r *http.Request, 
 		if dst, derr := s.dashboardAuth(); derr == nil && dst != nil {
 			if err := dst.InvalidateOperatorSessions(name); err != nil {
 				s.logger.Printf("operators: revoke sessions for disabled operator %q failed: %v", name, err)
-				// The disabled flag is already durable; record the failed
-				// revocation so the surviving sessions stay visible in the
-				// audit log instead of disappearing with the 500 response.
+				// The disabled flag is already durable and the
+				// disabled check refuses the operator's requests,
+				// but the revocation could not be persisted:
+				// record the failed revocation in the audit log
+				// (so it stays visible instead of disappearing
+				// with the 500 response) and answer 500 instead
+				// of reporting a clean disable while the
+				// unpersisted revocation may not survive a
+				// restart (mirrors the password-reset surfacing).
 				s.auditOperator(r, "operator.disable.revoke_failed", name, "session revocation could not be persisted")
-				writeServerError(w, http.StatusInternalServerError, "could not revoke sessions: operator disabled but old sessions may remain valid until expiry")
+				writeServerError(w, http.StatusInternalServerError, "could not revoke sessions: operator disabled but session revocation could not be persisted")
 				return
 			}
 		}

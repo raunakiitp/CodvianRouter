@@ -1033,6 +1033,9 @@ func (g *gate410SessionTracker) ResetTime(string, string, time.Time) (time.Time,
 func (g *gate410SessionTracker) CooldownUntil(string, string, time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
+func (g *gate410SessionTracker) BackoffUntil(string, string, time.Time) (time.Time, bool) {
+	return time.Time{}, false
+}
 
 func TestGate410BRecordSessionLimit(t *testing.T) {
 	eng := gate410Engine(t, testConfig())
