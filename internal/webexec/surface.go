@@ -142,6 +142,12 @@ var surfaces = map[string]WebSurface{
 		SessionCookieNames: []string{"sessionKey"},
 		EndpointNote:       "community-observed endpoint recorded as a fact; live wiring stays refused (org_id/conv_id provisioning flow unverified) — mock-surface contract only",
 	},
+	"codex-search": {
+		CatalogID:    "codex-search",
+		Name:         "Codex Web Search (ChatGPT)",
+		WebOrigin:    "https://chatgpt.com",
+		EndpointNote: "no provider documentation of a cookie-session chat API; executor implemented against the mock-surface contract only (TODO: verify live shape)",
+	},
 	"conol-web": {
 		CatalogID:    "conol-web",
 		Name:         "Conol (Unofficial/Experimental)",
@@ -308,6 +314,12 @@ var surfaces = map[string]WebSurface{
 		WebOrigin:    "https://uncensored.com",
 		EndpointNote: "no provider documentation of a cookie-session chat API; executor implemented against the mock-surface contract only (TODO: verify live shape)",
 	},
+	"udio": {
+		CatalogID:    "udio",
+		Name:         "Udio Web",
+		WebOrigin:    "https://udio.com",
+		EndpointNote: "no provider documentation of a cookie-session chat API; executor implemented against the mock-surface contract only (TODO: verify live shape)",
+	},
 	"v0-vercel-web": {
 		CatalogID:    "v0-vercel-web",
 		Name:         "v0 Vercel Web (Code Gen)",
@@ -350,7 +362,7 @@ func surfaceByID(catalogID string) (WebSurface, bool) {
 	return s, ok
 }
 
-// CatalogIDsWithWebExec returns all 37 supported catalog IDs, sorted.
+// CatalogIDsWithWebExec returns all 39 supported catalog IDs, sorted.
 func CatalogIDsWithWebExec() []string {
 	ids := make([]string, 0, len(surfaces))
 	for id := range surfaces {

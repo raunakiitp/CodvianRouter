@@ -11,7 +11,7 @@ import (
 
 // TestSurfaceRegistryCoversCatalogIDs pins the surface registry to the
 // catalog: every catalog WebCookie ID has a surface descriptor, no
-// extra IDs exist, and the count is exactly 37 (the spec's set — never
+// extra IDs exist, and the count is exactly 39 (the spec's set — never
 // fewer, and an added WebCookie entry must come with its executor).
 func TestSurfaceRegistryCoversCatalogIDs(t *testing.T) {
 	var webCookieIDs []string
@@ -20,8 +20,8 @@ func TestSurfaceRegistryCoversCatalogIDs(t *testing.T) {
 			webCookieIDs = append(webCookieIDs, p.ID)
 		}
 	}
-	if len(webCookieIDs) != 37 {
-		t.Fatalf("catalog has %d WebCookie entries, want 37 — the surface registry must follow the catalog", len(webCookieIDs))
+	if len(webCookieIDs) != 39 {
+		t.Fatalf("catalog has %d WebCookie entries, want 39 — the surface registry must follow the catalog", len(webCookieIDs))
 	}
 	got := map[string]bool{}
 	for _, id := range CatalogIDsWithWebExec() {
@@ -30,8 +30,8 @@ func TestSurfaceRegistryCoversCatalogIDs(t *testing.T) {
 			t.Fatalf("surface %s listed but not registered", id)
 		}
 	}
-	if len(got) != 37 {
-		t.Fatalf("registry has %d surfaces, want 37", len(got))
+	if len(got) != 39 {
+		t.Fatalf("registry has %d surfaces, want 39", len(got))
 	}
 	for _, id := range webCookieIDs {
 		if !got[id] {
@@ -74,7 +74,7 @@ func TestSurfaceRegistryWebOriginsMatchCatalog(t *testing.T) {
 // TestSurfaceRegistryNeverInventsLiveURLs is the honesty gate: an
 // executor pointed at a REAL provider origin must refuse to execute
 // unless the endpoint is officially documented — for every one of the
-// 37 surfaces. No invented URLs, ever.
+// 39 surfaces. No invented URLs, ever.
 func TestSurfaceRegistryNeverInventsLiveURLs(t *testing.T) {
 	for _, id := range CatalogIDsWithWebExec() {
 		store := NewSessionStore(nil)
@@ -152,10 +152,10 @@ func TestCaptureSeamRegistersDriver(t *testing.T) {
 }
 
 // TestWebCookieSurfacesAllLive is the lane-G2 acceptance test: every one of
-// the 37 WebCookie surfaces is exercised LIVE — a real HTTP mock web surface
+// the 39 WebCookie surfaces is exercised LIVE — a real HTTP mock web surface
 // per ID (httptest), the stored session state loaded and replayed by the real
 // executor, and the chromedp headless-browser driver (registered by non-test
-// code) live in the harness — and NOT ONE of the 37 refuses with
+// code) live in the harness — and NOT ONE of the 39 refuses with
 // ErrEndpointUndocumented. The risk-acknowledgement gate stays intact: the
 // same surfaces, pointed at their real provider origins without the mock
 // contract, still refuse with ErrEndpointUndocumented (see
@@ -165,8 +165,8 @@ func TestCaptureSeamRegistersDriver(t *testing.T) {
 // endpoint.
 func TestWebCookieSurfacesAllLive(t *testing.T) {
 	ids := CatalogIDsWithWebExec()
-	if len(ids) != 37 {
-		t.Fatalf("want 37 surfaces, got %d", len(ids))
+	if len(ids) != 39 {
+		t.Fatalf("want 39 surfaces, got %d", len(ids))
 	}
 	// The real headless-browser driver must be registered by non-test code.
 	if _, ok := BrowserFactory(chromedpDriverName); !ok {
@@ -230,7 +230,7 @@ func TestWebCookieSurfacesAllLive(t *testing.T) {
 	if refusals != 0 {
 		t.Fatalf("%d surfaces refused with ErrEndpointUndocumented, want 0", refusals)
 	}
-	if executions != 37 {
-		t.Fatalf("executed %d surfaces, want 37", executions)
+	if executions != 39 {
+		t.Fatalf("executed %d surfaces, want 39", executions)
 	}
 }
