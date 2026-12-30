@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
+	"github.com/raunakiitp/codvian-router/internal/catalog"
 	"github.com/raunakiitp/codvian-router/internal/wire"
 )
 
@@ -260,37 +262,51 @@ func clampReasoningEffort(effort, cap string) string {
 	return effort
 }
 
-// maxOutputByModel is the router-declared maximum output tokens per model.
-// MaxOutputLookup consults it, which makes the StripCanonical max_tokens
-// clamp live on the production stripping path (translateRequest -> StripCanonical);
-//
-// a model with no entry has no looked-up maximum, so limits are never
-// invented for it (limits are never invented is the clamp contract).
-var maxOutputByModel = map[string]int{
-	"claude-3-opus":     4096,
-	"claude-3-sonnet":   4096,
-	"claude-3-haiku":    4096,
-	"claude-3-5-sonnet": 8192,
-	"gemini-1.5-pro":    8192,
-	"gemini-1.5-flash":  8192,
-	"gemini-2.0-flash":  8192,
-	"gemini-2.5-pro":    65536,
-	"clova-x":           4096,
-	"hyperclova-x":      4096,
-	"clova-x-seed":      4096,
-	"clova-x-lite":      2048,
-	"antigravity-code":  4096,
-	"antigravity-chat":  4096,
-	"antigravity-pro":   8192,
-	"antigravity-lite":  2048,
-	"gpt-5":             128000,
-	"gpt-4o":            4096,
-	"gpt-4o-mini":       16384,
-	"o1":                32768,
+// modelMaxima is built once from the catalog: every models.dev
+// limit.output the catalog carries for a (provider, model) pair,
+// aggregated per model id. A model id enters the table only when some
+// catalogued provider lists the model statically and models.dev
+// reports a limit.output for it — the catalog both gates eligibility
+// and supplies the maximum. When several providers declare different
+// maxima for one model id, the smallest declared maximum wins, so a
+// clamped value stays below the ceiling of every upstream serving that
+// model id. Models unknown to the catalog are never clamped: limits
+// are never invented.
+var modelMaxima struct {
+	once sync.Once
+	m    map[string]int
 }
 
+// modelMaximaMap builds the model-keyed maximum-output table lazily:
+// for every catalogued provider, every static model the provider
+// lists and models.dev reports a limit.output for, keyed by model id.
+func modelMaximaMap() map[string]int {
+	modelMaxima.once.Do(func() {
+		m := make(map[string]int)
+		for _, p := range catalog.All() {
+			for _, model := range p.StaticModels() {
+				max, ok := catalog.MaxOutputForModel(p.ID, model)
+				if !ok || max <= 0 {
+					continue
+				}
+				if cur, have := m[model]; have && cur <= max {
+					continue
+				}
+				m[model] = max
+			}
+		}
+		modelMaxima.m = m
+	})
+	return modelMaxima.m
+}
+
+// maxOutputForModel is the catalog-driven max-output lookup. It
+// reports a looked-up maximum only for models the catalog lists as
+// served by some provider (the table above is built exclusively from
+// catalog data); everything else returns ok = false and StripCanonical
+// leaves max_tokens untouched (limits are never invented).
 func maxOutputForModel(model string) (int, bool) {
-	max, ok := maxOutputByModel[model]
+	max, ok := modelMaximaMap()[model]
 	return max, ok
 }
 

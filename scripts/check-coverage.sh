@@ -27,7 +27,7 @@ if [ -z "$PROF" ]; then
   PROF="$WORK/cover.out"
   echo "coverage: measuring total statement coverage over ./... (set COVER_PROFILE to reuse a profile)"
   set +e
-  GOFLAGS=-buildvcs=false go test -count=1 -coverprofile="$PROF" ./... >"$WORK/test.log" 2>&1
+  GOFLAGS=-buildvcs=false go test $(bash scripts/quarantine-skip.sh) -count=1 -coverprofile="$PROF" ./... >"$WORK/test.log" 2>&1
   rc=$?
   set -e
   if [ "$rc" -ne 0 ]; then

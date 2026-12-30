@@ -2,31 +2,59 @@ package translate
 
 import (
 	"encoding/base64"
+	"sort"
 	"strconv"
 	"strings"
 )
 
 // knownOpenAISizes maps a recognised OpenAI image-generation size ("WxH")
-// to its aspect ratio.
+// to its aspect ratio. The set is the full documented size set: the
+// squares 1024x1024 / 512x512 / 256x256, the landscape/portrait
+// 1792x1024 / 1024x1792, and the 2:3 / 3:2 pair. "auto" is a supported
+// literal that is forwarded unchanged; it has no aspect ratio, so its
+// value is "" and AspectRatioForOpenAISize refuses it (no ratio mapping
+// in either direction).
 var knownOpenAISizes = map[string]string{
 	"1024x1024": "1:1",
 	"1792x1024": "16:9",
 	"1024x1792": "9:16",
+	"256x256":   "1:1",
+	"512x512":   "1:1",
+	"1024x1536": "2:3",
+	"1536x1024": "3:2",
+	"auto":      "",
 }
 
 // knownOpenAIRatios is the inverse of knownOpenAISizes: aspect ratio ->
-// canonical OpenAI size.
+// canonical OpenAI size. A ratio maps to its canonical size, not to
+// every size that shares it (1:1 stays 1024x1024 even though 256x256
+// and 512x512 are also 1:1).
 var knownOpenAIRatios = map[string]string{
 	"1:1":  "1024x1024",
 	"16:9": "1792x1024",
 	"9:16": "1024x1792",
+	"2:3":  "1024x1536",
+	"3:2":  "1536x1024",
 }
 
 // AspectRatioForOpenAISize maps a known OpenAI image-generation size to its
-// aspect ratio. Unknown sizes return ("", false).
+// aspect ratio. Unknown sizes, and the ratio-less literal "auto", return
+// ("", false).
 func AspectRatioForOpenAISize(size string) (ratio string, ok bool) {
 	ratio, ok = knownOpenAISizes[size]
-	return ratio, ok
+	if !ok || ratio == "" {
+		return "", false
+	}
+	return ratio, true
+}
+
+// IsSupportedOpenAISize reports whether size is a literal the gateway
+// supports and forwards unchanged: a canonical "WxH" size or "auto".
+// It is the shared predicate for the generations and edits paths, so
+// "auto" is accepted on both and never interpreted as a ratio.
+func IsSupportedOpenAISize(size string) bool {
+	_, ok := knownOpenAISizes[size]
+	return ok
 }
 
 // OpenAISizeForAspectRatio maps a known aspect ratio back to its canonical
@@ -34,6 +62,30 @@ func AspectRatioForOpenAISize(size string) (ratio string, ok bool) {
 func OpenAISizeForAspectRatio(ratio string) (size string, ok bool) {
 	size, ok = knownOpenAIRatios[ratio]
 	return size, ok
+}
+
+// SupportedOpenAISizes returns the canonical OpenAI image sizes the
+// router recognises, sorted. It is the single source the router's
+// honest refusals name, so a refusal can never advertise a size the
+// router does not actually map.
+func SupportedOpenAISizes() []string {
+	out := make([]string, 0, len(knownOpenAISizes))
+	for size := range knownOpenAISizes {
+		out = append(out, size)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SupportedOpenAIRatios returns the aspect ratios the router
+// recognises, sorted.
+func SupportedOpenAIRatios() []string {
+	out := make([]string, 0, len(knownOpenAIRatios))
+	for ratio := range knownOpenAIRatios {
+		out = append(out, ratio)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ParseOpenAISize parses a "WxH" size into width and height.

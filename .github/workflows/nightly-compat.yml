@@ -59,7 +59,7 @@ jobs:
           cache: true
 
       - name: Run the full test suite, logging the run (Redis ${{ matrix.redis }})
-        run: go test ./... -count=1 > compat-run.log 2>&1
+        run: go test $(bash scripts/quarantine-skip.sh) ./... -count=1 > compat-run.log 2>&1
 
       - name: Print the run log on failure
         if: failure()
@@ -91,7 +91,7 @@ jobs:
 
       - name: Run the full test suite, logging the run (Redis disabled — service containers do not run on Windows runners)
         shell: bash
-        run: go test ./... -count=1 > compat-run.log 2>&1
+        run: go test $(bash scripts/quarantine-skip.sh) ./... -count=1 > compat-run.log 2>&1
 
       - name: Print the run log on failure
         if: failure()

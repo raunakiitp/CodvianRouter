@@ -25,11 +25,18 @@ set -euo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SELF/quality-common.sh"
 
-# Scope: the full measured set - the router, the strategy family and the
-# compression harness. This is the set the baseline was measured over, and
-# narrowing it would measure a different quantity than the recorded
-# baseline (the ratchet would compare two different scopes).
-PACKAGES=(./internal/router ./internal/strategy ./internal/compress/evalharness)
+# Scope: the full measured set - the router, the strategy family, the
+# compression harness and every package a widening added. This is the
+# set the baseline was measured over, and narrowing it would measure a
+# different quantity than the recorded baseline (the ratchet would
+# compare two different scopes).
+#
+# The package list comes from config/quality/mutation-scope.json - ONE
+# file, read by the plan, the combine and both ratchets, so the
+# measured scope and the recorded census can never drift apart. The
+# planner (scripts/mutation-plan.sh) owns the list; this gate measures
+# the scope the way the CI matrix measures it.
+SCOPE_FILE="${MUTATION_SCOPE_FILE:-config/quality/mutation-scope.json}"
 GREMLINS="${GREMLINS_BIN:-gremlins}"
 WORK="$(quality_tmpdir)"
 trap 'rm -rf "$WORK"' EXIT
@@ -42,25 +49,31 @@ if [ -z "$REPORT" ]; then
     echo "  go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0" >&2
     exit 1
   fi
-  REPORT="$WORK/mutation-report.json"
-  echo "mutation: running gremlins over: ${PACKAGES[*]}"
+  # The SAME bucketed definition the CI matrix and the nightly use:
+  # plan the measured scope into buckets, measure every bucket with the
+  # shared bounded runner, then combine them. A single gremlins run over
+  # the whole scope does not produce the per-package census the ratchet
+  # reads - the census is what keeps the baseline comparison on its own
+  # population, so the gate measures the same way it is measured in CI.
+  #
   # Root cause of the previous runner death ("the hosted runner lost
   # communication with the server"): gremlins compiled every mutant in
   # parallel and starved the runner's CPU/memory. The fix is bounded
   # parallelism, not a smaller measurement: two workers, one compile at a
   # time per worker, and a per-mutant test timeout that fits a loaded
-  # runner. The total budget is generous; when it IS exceeded the gate
-  # FAILS with the reason - it is never downgraded to advisory.
-  BUDGET="${MUTATION_BUDGET_SECONDS:-10800}"
-  set +e
-  timeout "${BUDGET}s" "$GREMLINS" unleash --test-selection=true --timeout-max 60s --workers 2 -o "$REPORT" "${PACKAGES[@]}"
-  GRC=$?
-  set -e
-  if [ "$GRC" = "124" ]; then
-    echo "mutation: budget of ${BUDGET}s exceeded before the report was written" >&2
-    echo "mutation: the gate FAILS - the measurement must complete, it is not advisory" >&2
-    exit 1
-  fi
+  # runner. Each bucket's budget is generous; when it IS exceeded the
+  # gate FAILS with the reason - it is never downgraded to advisory.
+  PLAN="$WORK/plan.json"
+  bash scripts/mutation-plan.sh "$PLAN" > /dev/null
+  JOBS="$(python3 -c 'import json,sys; [print(j["name"]+"\t"+j["package"]+"\t"+(j.get("exclude") or "")+"\t"+str(j.get("budget") or 5400)) for j in json.load(open(sys.argv[1]))["include"]]' "$PLAN")"
+  while IFS=$'\t' read -r jname jpkg jexclude jbudget; do
+    [ -n "$jname" ] || continue
+    echo "mutation: measuring $jname ($jpkg)"
+    MUTATION_BUDGET_SECONDS="${jbudget:-5400}" \
+      bash scripts/mutation-package.sh "$WORK/mutation-report-$jname.json" "$jpkg" "$jexclude"
+  done <<< "$JOBS"
+  REPORT="$WORK/mutation-combined.json"
+  bash scripts/mutation-combine.sh "$WORK" "$PLAN" "$REPORT"
 elif [ ! -f "$REPORT" ]; then
   echo "mutation: MUTATION_REPORT=$REPORT does not exist" >&2
   exit 1
@@ -86,10 +99,34 @@ PY
 
 # Extract killed/survived by status wherever the field appears, so a minor
 # gremlins format change cannot silently read as zeros.
-COUNTS="$(python3 - "$REPORT" <<'PY'
+#
+# When the report carries the per-package census (the combined report the
+# CI matrix produces), the counts are taken over the BASELINE POPULATION
+# - the packages the recorded baseline was measured over. A widening adds
+# packages to the measured scope; comparing the widened grand total with
+# the baseline would compare two different populations, so the baseline
+# comparison stays on its own population and every widened package is
+# ratcheted separately (scripts/mutation-scope-ratchet.sh).
+COUNTS="$(python3 - "$REPORT" "$SCOPE_FILE" <<'PY'
 import json, sys
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     doc = json.load(f)
+census = doc.get("packages") if isinstance(doc, dict) else None
+if census:
+    base = []
+    try:
+        scope = json.load(open(sys.argv[2], encoding="utf-8"))
+        base = [p.strip("./") for p in scope.get("baseline", {}).get("packages", [])]
+    except Exception:
+        base = []
+    picked = {p: census[p] for p in base if p in census}
+    if picked:
+        counts = {}
+        for row in picked.values():
+            for key in ("killed", "lived", "timed_out", "not_viable", "not_covered"):
+                counts[key] = counts.get(key, 0) + int(row.get(key) or 0)
+        print(json.dumps(counts))
+        raise SystemExit(0)
 counts = {}
 def walk(node):
     if isinstance(node, dict):
@@ -102,13 +139,13 @@ def walk(node):
         for v in node:
             walk(v)
 walk(doc)
-print(json.dumps({"killed": counts.get("KILLED", 0), "survived": counts.get("LIVED", 0)}))
+print(json.dumps({"killed": counts.get("KILLED", 0), "lived": counts.get("LIVED", 0)}))
 PY
 )"
 RATE="$(python3 -c "
 import json, sys
 c = json.loads(sys.argv[1])
-killed, survived = c['killed'], c['survived']
+killed, survived = c['killed'], c['lived']
 total = killed + survived
 if total == 0:
     sys.exit('mutation: gremlins measured 0 killed and 0 survived — refusing to compare an empty run')
@@ -116,8 +153,8 @@ print(f'{100.0 * killed / total:.2f}')
 " "$COUNTS")"
 
 KILLED="$(python3 -c "import json,sys;print(json.loads(sys.argv[1])['killed'])" "$COUNTS")"
-SURVIVED="$(python3 -c "import json,sys;print(json.loads(sys.argv[1])['survived'])" "$COUNTS")"
-echo "mutation: killed=$KILLED survived=$SURVIVED killed_rate=${RATE}%"
+SURVIVED="$(python3 -c "import json,sys;print(json.loads(sys.argv[1])['lived'])" "$COUNTS")"
+echo "mutation: killed=$KILLED lived=$SURVIVED killed_rate=${RATE}% (the BASELINE population's rate)"
 
 if [ "$BASELINE_STATE" = "unmeasured" ]; then
   python3 - "$BASELINE" "$RATE" "$KILLED" "$SURVIVED" <<'PY'
@@ -140,4 +177,8 @@ fi
 
 printf '{"metrics":{"mutation_killed_rate_percent":%s}}\n' "$RATE" > "$MEASURED"
 GOFLAGS=-buildvcs=false go run ./scripts/qualitymetrics compare "$BASELINE" "$MEASURED" mutation_killed_rate_percent
+# Every package a widening added is ratcheted against its OWN measured
+# floor: the baseline comparison above covers the baseline population
+# only, and a widened package must not pass unchecked.
+MUTATION_SCOPE_FILE="$SCOPE_FILE" bash "$SELF/mutation-scope-ratchet.sh" "$REPORT"
 echo "mutation: PASS"
