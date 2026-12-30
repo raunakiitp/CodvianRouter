@@ -855,7 +855,9 @@ with `--config`). The pieces you will actually touch:
 
 Settings that exist but are not honoured answer `501` instead of silently
 doing nothing. Route-by-route reference:
-[docs/API_REFERENCE.md](docs/API_REFERENCE.md).
+[docs/API_REFERENCE.md](docs/API_REFERENCE.md). Field-by-field
+configuration reference (generated from the config code, so it cannot
+drift): [docs/config/index.md](docs/config/index.md).
 
 ## Provider setup examples
 
@@ -994,7 +996,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **79 packages with tests** (of **79** packages), **6,818 test functions** (6818 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **79 packages with tests** (of **79** packages), **6,822 test functions** (6822 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - `cmd/codvian-router`'s `TestMain` opts its CLI tests into local loopback endpoints
   (`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`) because the SSRF guard rejects
