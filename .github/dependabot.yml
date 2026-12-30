@@ -25,6 +25,11 @@ updates:
     labels:
       - "dependencies"
       - "ci"
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
 
   # npm (dashboard frontend)
   - package-ecosystem: "npm"
