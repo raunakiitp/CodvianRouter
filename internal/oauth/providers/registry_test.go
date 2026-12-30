@@ -80,14 +80,14 @@ func TestInfoHonesty(t *testing.T) {
 			}
 		}
 	}
-	if implemented != 22 {
-		t.Errorf("implemented interactive handlers = %d, want 22 (claude, github-copilot, ghe-copilot, cline, clinepass, codex, chatgpt, kimi-coding, gitlab-duo, kiro, amazon-q, cursor, xai-oauth, grok-cli, zed, zed-hosted, trae, freebuff, openference, kilocode, megabrain, workbuddy)", implemented)
+	if implemented != 23 {
+		t.Errorf("implemented interactive handlers = %d, want 23 (claude, github-copilot, ghe-copilot, cline, clinepass, codex, chatgpt, kimi-coding, gitlab-duo, kiro, amazon-q, cursor, xai-oauth, grok-cli, zed, zed-hosted, trae, freebuff, openference, kilocode, megabrain, workbuddy, renderhour)", implemented)
 	}
 	if importOnly != 2 {
 		t.Errorf("import-only providers = %d, want 2 (antigravity, agy)", importOnly)
 	}
-	if unimpl != 7 {
-		t.Errorf("unimplemented providers = %d, want 7 (the honestly-documented gaps)", unimpl)
+	if unimpl != 6 {
+		t.Errorf("unimplemented providers = %d, want 6 (qoder, devin-desktop, devin-cli, codebuddy-cn, codebuddy-intl, muse-code)", unimpl)
 	}
 }
 
@@ -137,6 +137,7 @@ func TestImplementedFlowTypes(t *testing.T) {
 		"kilocode":       FlowDeviceCode,
 		"megabrain":      FlowDeviceCode,
 		"workbuddy":      FlowBrowserSignIn,
+		"renderhour":     FlowPKCE,
 	}
 	for _, in := range ImplementedInfos() {
 		if in.ImportOnly {

@@ -200,17 +200,21 @@ func (l *Ledger) CheckBudgetForEstimate(ctx context.Context, keyID string, estim
 		return remaining, warn, fmt.Errorf("ledger: key budget status: %w", serr)
 	}
 	if st.HasBudget {
-		rollingRemaining := st.LimitUSD - st.SpentUSD
+		// A10: the 5-hour cap is the configured limit plus the
+		// account's active banked allowance — the amount a redeemed
+		// session-limit reset gave the account back.
+		limit5h := effectiveKeyBudgetLimit(st)
+		rollingRemaining := limit5h - st.SpentUSD
 		if rollingRemaining < remaining {
 			remaining = rollingRemaining
 		}
-		if st.SpentUSD+estimatedCostUSD >= SoftWarnThreshold*st.LimitUSD {
+		if st.SpentUSD+estimatedCostUSD >= SoftWarnThreshold*limit5h {
 			warn = true
 		}
-		if l.FailClosed && st.SpentUSD+estimatedCostUSD > st.LimitUSD {
+		if l.FailClosed && st.SpentUSD+estimatedCostUSD > limit5h {
 			return remaining, warn, &BudgetExceededError{
-				KeyID:        keyID,
-				CapUSD:       st.LimitUSD,
+				KeyID:        st.KeyID,
+				CapUSD:       limit5h,
 				SpentUSD:     st.SpentUSD,
 				RemainingUSD: rollingRemaining,
 			}

@@ -2,6 +2,7 @@ package webexec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -51,9 +52,26 @@ type chromedpSession struct {
 	once sync.Once
 }
 
+// browserLaunchAttempts bounds how many times newChromedpSession starts
+// Chrome when a start times out. A start timeout means the Chrome process
+// started but never answered on the DevTools pipe within the allocator's
+// limit — on a contended machine a single wedged or starved start is a
+// transient environment failure, not proof the browser cannot run, so the
+// launch is retried with a fresh process and profile. Every other launch
+// failure (missing binary, bad flags, dead context) is returned at once.
+const browserLaunchAttempts = 3
+
+// launchChromedpAttempt performs one Chrome launch. It is a variable so
+// tests can drive the retry policy in newChromedpSession without a real
+// browser; production always runs launchChromedpOnce.
+var launchChromedpAttempt = launchChromedpOnce
+
 // newChromedpSession launches headless Chrome and returns a BrowserSession
 // bound to it. A missing Chrome binary, a launch failure, or a browser that
 // cannot be started is returned as an error — a session is never faked.
+// A start that times out (chromedp.ErrStartTimeout) is retried up to
+// browserLaunchAttempts times; each failed attempt's process and profile
+// are cleaned up before the next try.
 func newChromedpSession(parent context.Context) (BrowserSession, error) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Headless,
@@ -71,10 +89,28 @@ func newChromedpSession(parent context.Context) (BrowserSession, error) {
 	case "1", "true":
 		opts = append(opts, chromedp.Flag("no-sandbox", true))
 	}
+	var lastErr error
+	for attempt := 1; attempt <= browserLaunchAttempts; attempt++ {
+		session, err := launchChromedpAttempt(parent, opts)
+		if err == nil {
+			return session, nil
+		}
+		lastErr = err
+		if !errors.Is(err, chromedp.ErrStartTimeout) || parent.Err() != nil {
+			break
+		}
+	}
+	return nil, lastErr
+}
+
+// launchChromedpOnce starts one headless Chrome process and opens its
+// initial page, so a broken/browser-less environment fails here, at
+// launch, instead of at the first real navigation. On any failure the
+// browser context and allocator are cancelled — the process is killed and
+// its profile removed — before the error is returned.
+func launchChromedpOnce(parent context.Context, opts []chromedp.ExecAllocatorOption) (BrowserSession, error) {
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(parent, opts...)
 	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
-	// Open the initial page so a broken/browser-less environment fails
-	// here, at launch, instead of at the first real navigation.
 	if _, err := chromedp.Run(browserCtx, chromedp.Navigate("about:blank")); err != nil {
 		cancelBrowser()
 		cancelAlloc()
