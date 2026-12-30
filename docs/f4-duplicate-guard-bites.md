@@ -34,6 +34,6 @@ The bites are reproducible by re-adding the removed body: the guard fails
 with a message naming the offending function and pattern. Restoring the
 single delegation returns exit 0.
 
-The README package figure (`76` of `79` packages with tests, `6,413`
+The README package figure (`80` of `82` packages with tests, `6,809`
 standard-signature test functions + `1` `TestMain`) is re-measured by
 `TestReadmeFigurePin` in `internal/growth`; a stale number fails CI.

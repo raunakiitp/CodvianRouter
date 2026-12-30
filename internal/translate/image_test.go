@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,8 +18,11 @@ func TestAspectRatioForOpenAISize(t *testing.T) {
 		{"1024x1024", "1:1", true},
 		{"1792x1024", "16:9", true},
 		{"1024x1792", "9:16", true},
-		{"256x256", "", false},
-		{"512x512", "", false},
+		{"256x256", "1:1", true},
+		{"512x512", "1:1", true},
+		{"1024x1536", "2:3", true},
+		{"1536x1024", "3:2", true},
+		{"auto", "", false},
 		{"1024x1024 ", "", false},
 		{"", "", false},
 		{"bogus", "", false},
@@ -43,8 +47,11 @@ func TestOpenAISizeForAspectRatio(t *testing.T) {
 		{"1:1", "1024x1024", true},
 		{"16:9", "1792x1024", true},
 		{"9:16", "1024x1792", true},
+		{"2:3", "1024x1536", true},
+		{"3:2", "1536x1024", true},
 		{"21:9", "", false},
 		{"4:3", "", false},
+		{"auto", "", false},
 		{"", "", false},
 	}
 	for _, c := range cases {
@@ -60,14 +67,68 @@ func TestOpenAISizeForAspectRatio(t *testing.T) {
 
 func TestAspectRatioRoundTrip(t *testing.T) {
 	for size, ratio := range knownOpenAISizes {
+		if ratio == "" {
+			// "auto" is a literal with no aspect ratio: it must not be
+			// mappable in either direction.
+			if _, ok := OpenAISizeForAspectRatio(size); ok {
+				t.Errorf("OpenAISizeForAspectRatio(%q) = _, true, want ok=false", size)
+			}
+			continue
+		}
 		back, ok := OpenAISizeForAspectRatio(ratio)
 		if !ok {
 			t.Errorf("OpenAISizeForAspectRatio(%q) not recognised, want %q", ratio, size)
 			continue
 		}
-		if back != size {
-			t.Errorf("OpenAISizeForAspectRatio(%q) = %q, want %q", ratio, back, size)
+		if backRatio, ok := AspectRatioForOpenAISize(back); !ok || backRatio != ratio {
+			t.Errorf("size %q -> ratio %q -> size %q -> ratio %q (ok=%v), want ratio %q",
+				size, ratio, back, backRatio, ok, ratio)
 		}
+	}
+}
+
+// TestSupportedOpenAISizesFullDocumentedSet pins the exact supported
+// set: every documented size plus the "auto" literal, with 640x480 and
+// bogus sizes still refused. Removing any entry from knownOpenAISizes
+// fails this test.
+func TestSupportedOpenAISizesFullDocumentedSet(t *testing.T) {
+	want := []string{
+		"1024x1024",
+		"1024x1536",
+		"1024x1792",
+		"1536x1024",
+		"1792x1024",
+		"256x256",
+		"512x512",
+		"auto",
+	}
+	if got := SupportedOpenAISizes(); !slices.Equal(got, want) {
+		t.Errorf("SupportedOpenAISizes() = %v, want %v", got, want)
+	}
+	for _, size := range want {
+		if !IsSupportedOpenAISize(size) {
+			t.Errorf("IsSupportedOpenAISize(%q) = false, want true", size)
+		}
+	}
+	for _, size := range []string{"640x480", "200x100", "bogus", "16:9"} {
+		if IsSupportedOpenAISize(size) {
+			t.Errorf("IsSupportedOpenAISize(%q) = true, want false", size)
+		}
+	}
+}
+
+// TestAutoIsSupportedLiteralWithoutRatioMapping pins that "auto" is a
+// supported literal that passes through unchanged: it is not a size
+// with a ratio and it is not a ratio, in either direction.
+func TestAutoIsSupportedLiteralWithoutRatioMapping(t *testing.T) {
+	if !IsSupportedOpenAISize("auto") {
+		t.Error(`IsSupportedOpenAISize("auto") = false, want true (auto is a supported literal)`)
+	}
+	if ratio, ok := AspectRatioForOpenAISize("auto"); ok {
+		t.Errorf(`AspectRatioForOpenAISize("auto") = %q, true, want "", false (auto has no ratio)`, ratio)
+	}
+	if size, ok := OpenAISizeForAspectRatio("auto"); ok {
+		t.Errorf(`OpenAISizeForAspectRatio("auto") = %q, true, want "", false (auto is not a ratio)`, size)
 	}
 }
 

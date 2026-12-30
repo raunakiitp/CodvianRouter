@@ -1,4 +1,4 @@
-//go:build tray && !windows
+//go:build tray && !windows && !darwin && !linux
 
 package tray
 
