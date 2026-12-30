@@ -994,7 +994,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **79 packages with tests** (of **79** packages), **6,818 test functions** (6818 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **79 packages with tests** (of **79** packages), **6,820 test functions** (6820 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - `cmd/codvian-router`'s `TestMain` opts its CLI tests into local loopback endpoints
   (`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`) because the SSRF guard rejects

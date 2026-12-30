@@ -316,6 +316,26 @@ func TestBridgeFailsWhenDisabled(t *testing.T) {
 	}
 }
 
+// TestBridgeDisabledAnyNonEmpty — NOAUTH_DISABLED is a kill switch on any
+// non-empty value ("1", "true", "yes", " ", ...), not only "1": every such
+// value fails bridges closed before any spawn. An unset value is not the
+// kill switch.
+func TestBridgeDisabledAnyNonEmpty(t *testing.T) {
+	for _, v := range []string{"1", "true", "yes", "on", " ", "7"} {
+		t.Setenv("NOAUTH_DISABLED", v)
+		m := mustFor(t, "auggie")
+		_, err := m.RunBridge(context.Background(), "x")
+		if !errors.Is(err, ErrBridgeDisabled) {
+			t.Errorf("NOAUTH_DISABLED=%q bridge: err = %v, want ErrBridgeDisabled (fail closed, no spawn)", v, err)
+		}
+	}
+	t.Setenv("NOAUTH_DISABLED", "")
+	m := mustFor(t, "auggie")
+	if _, err := m.RunBridge(context.Background(), "x"); errors.Is(err, ErrBridgeDisabled) {
+		t.Errorf("NOAUTH_DISABLED unset bridge: err = %v, want a spawn attempt, not fail closed", err)
+	}
+}
+
 // TestDisabledMechanismIsNotKeylessForUnknownID — AllowEmptyKey fails
 // closed for unknown IDs and KindNone rows, so the router's
 // allowEmptyKey path can never grant an empty key without a
