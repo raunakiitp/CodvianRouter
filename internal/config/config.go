@@ -1957,6 +1957,24 @@ func (p FleetProfile) Validate() error {
 	return nil
 }
 
+// validateFleetProfiles validates every configured fleet profile at
+// load and rejects duplicate names: two profiles sharing a name would
+// bind two conductor-cli-<name> skills to one id and make profile
+// selection ambiguous — reject at load, never first-match silently.
+func validateFleetProfiles(fleet []FleetProfile) error {
+	seenFleet := make(map[string]int, len(fleet))
+	for i, p := range fleet {
+		if err := p.Validate(); err != nil {
+			return fmt.Errorf("config: fleet[%d]: %w", i, err)
+		}
+		if first, dup := seenFleet[p.Name]; dup {
+			return fmt.Errorf("config: fleet[%d]: duplicate fleet profile name %q (first at fleet[%d])", i, p.Name, first)
+		}
+		seenFleet[p.Name] = i
+	}
+	return nil
+}
+
 // DefaultConfigPath returns the default config file path
 // (~/.config/codvian-router/config.json).
 func DefaultConfigPath() (string, error) {
@@ -2261,18 +2279,8 @@ func (c *Config) Validate() error {
 	// Fleet profiles (G33): every configured profile validates at load
 	// — a bad endpoint or a keyless profile fails here, never at
 	// first dispatch.
-	seenFleet := make(map[string]int, len(c.Fleet))
-	for i, p := range c.Fleet {
-		if err := p.Validate(); err != nil {
-			return fmt.Errorf("config: fleet[%d]: %w", i, err)
-		}
-		// Duplicate names would bind two conductor-cli-<name>
-		// skills to one id and make profile selection ambiguous
-		// — reject at load, never first-match silently.
-		if first, dup := seenFleet[p.Name]; dup {
-			return fmt.Errorf("config: fleet[%d]: duplicate fleet profile name %q (first at fleet[%d])", i, p.Name, first)
-		}
-		seenFleet[p.Name] = i
+	if err := validateFleetProfiles(c.Fleet); err != nil {
+		return err
 	}
 	// Semantic threshold (M6.7): 0 means unset (default 0.85);
 	// a configured value must be within [0.85, 1.0]. Rejected
