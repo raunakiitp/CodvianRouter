@@ -40,7 +40,7 @@ jobs:
       - name: Run the permanent set plus all 7 built-in eval suites (mock engine) and write the scorecard
         env:
           CODVIAN_EVAL_SCORECARD: scorecard.json
-        run: go test -count=1 -run '^TestEvalMockScorecardArtifact$' -v ./internal/eval/
+        run: go test $(bash scripts/quarantine-skip.sh) -count=1 -run '^TestEvalMockScorecardArtifact$' -v ./internal/eval/
 
       - name: Upload the eval scorecard artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.8.3

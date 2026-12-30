@@ -60,6 +60,13 @@ type TelegramBotConfig struct {
 	// BotAPIBaseURL overrides the Bot API origin replies are sent
 	// to. Optional; empty means DefaultTelegramBotAPIURL.
 	BotAPIBaseURL string `json:"bot_api_base_url,omitempty"`
+
+	// SenderAllowlist is the optional list of Telegram user IDs
+	// permitted to use the bot. When empty (or absent), all senders
+	// are allowed. When non-empty, only senders whose From.ID is in
+	// this list may route messages; others are refused honestly with
+	// a 403 response before any chat path processing.
+	SenderAllowlist []int64 `json:"sender_allowlist,omitempty"`
 }
 
 // Validate rejects an enabled block that is missing a required field

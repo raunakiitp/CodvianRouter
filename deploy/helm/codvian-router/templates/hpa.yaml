@@ -1,0 +1,40 @@
+{{- $shared := and .Values.persistence.enabled (include "codvian-router.multiWriter" . | eq "true") -}}
+{{- if and .Values.autoscaling.enabled $shared -}}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "codvian-router.fullname" . }}
+  labels:
+    {{- include "codvian-router.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "codvian-router.fullname" . }}
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetMemoryUtilizationPercentage }}
+{{- else if .Values.autoscaling.enabled }}
+{{- /*
+An HPA is only safe when every replica shares one writable volume
+(ReadWriteMany) or when there is no persisted per-pod state. With the
+default ReadWriteOnce PVC, scaling past one pod makes the kubelet reject
+the extra pod with a multi-attach error, and with persistence=false
+each replica would get its own ephemeral gateway key — neither is a
+working autoscaling deployment. Fail loudly instead of rendering a
+Deployment that cannot schedule its extra pods.
+*/}}
+{{- fail "codvian-router: autoscaling.enabled=true requires a shared ReadWriteMany volume (persistence.enabled=true and persistence.accessModes=[ReadWriteMany] with a RWX StorageClass). The default ReadWriteOnce PVC cannot be mounted by multiple pods; with persistence=false each replica would get its own ephemeral gateway key." }}
+{{- end }}

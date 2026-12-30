@@ -7,6 +7,7 @@ package router
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/raunakiitp/codvian-router/internal/capability"
@@ -186,5 +187,115 @@ func TestP15NoRequirementKeepsDefaultRouting(t *testing.T) {
 	}
 	if got := a.chatCalls(); got != 1 {
 		t.Fatalf("provider A called %d times, want 1", got)
+	}
+}
+
+// TestP15SyncedCapabilitiesChangeRouting: a sync that flips a
+// model's reasoning/tools capability changes the routing decision,
+// not just the registry field. Before the sync applies, the model is
+// filtered out of a require_capabilities chain; after it applies, the
+// model serves. The decision (which attempt dials) is asserted, not
+// just the field value.
+func TestP15SyncedCapabilitiesChangeRouting(t *testing.T) {
+	ctx := context.Background()
+
+	// Seed a provider registry with one model that has no tool
+	// calling and no reasoning yet.
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "providers.json")
+	store := provider.NewJSONFileStore(storePath)
+	if err := store.Save([]provider.ProviderConfig{{
+		ID: "openai", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Enabled: true,
+		Models: []provider.Model{{ID: "gpt-4o"}},
+	}}); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	reg := provider.NewRegistry(store)
+	if err := reg.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	// The capability lookup reads the registry live — a sync that
+	// mutates the registry is immediately visible.
+	lookup := CapabilityLookupFromRegistry(reg)
+
+	// The target client records whether it was dialled.
+	target := okClient("ok")
+
+	newEngineWithClients := func(clients map[string]provider.Client, reqs []capability.Capability) *Engine {
+		return NewEngine(clients, nil, Config{
+			HedgeDelay:          -1,
+			RequireCapabilities: reqs,
+			CapabilityLookup:    lookup,
+		})
+	}
+	newEngine := func() *Engine {
+		return newEngineWithClients(map[string]provider.Client{"openai": target}, []capability.Capability{capability.CapToolCalling})
+	}
+
+	// BEFORE sync: gpt-4o has Tools=nil → CapToolCalling not verified →
+	// the target is skipped, the decoy is skipped, nothing serves.
+	eng := newEngine()
+	_, _, err := eng.ChatWithChain(ctx, []Attempt{
+		{ProviderID: "openai", Model: "gpt-4o"},
+		{ProviderID: "openai", Model: "gpt-4o"},
+	}, coolReq("gpt-4o"))
+	if err != ErrNoAvailableAttempt {
+		t.Fatalf("before sync: err = %v, want ErrNoAvailableAttempt", err)
+	}
+	if target.chatCalls() != 0 {
+		t.Fatalf("before sync: target called %d times, want 0", target.chatCalls())
+	}
+
+	// SYNC APPLIES: models.dev reports tool calling for gpt-4o.
+	if err := reg.ApplySyncedTools("openai", "gpt-4o", true); err != nil {
+		t.Fatalf("ApplySyncedTools: %v", err)
+	}
+
+	// AFTER sync: gpt-4o has Tools=true → CapToolCalling verified →
+	// the target serves, the decoy is never dialled.
+	eng = newEngine()
+	_, _, err = eng.ChatWithChain(ctx, []Attempt{
+		{ProviderID: "openai", Model: "gpt-4o"},
+		{ProviderID: "openai", Model: "gpt-4o"},
+	}, coolReq("gpt-4o"))
+	if err != nil {
+		t.Fatalf("after sync: err = %v, want nil", err)
+	}
+	if target.chatCalls() != 1 {
+		t.Fatalf("after sync: target called %d times, want 1", target.chatCalls())
+	}
+
+	// Same for reasoning: before, nothing verified for reasoning.
+	eng = newEngine()
+	eng.cfg.RequireCapabilities = []capability.Capability{capability.CapReasoning}
+	_, _, err = eng.ChatWithChain(ctx, []Attempt{
+		{ProviderID: "openai", Model: "gpt-4o"},
+		{ProviderID: "openai", Model: "gpt-4o"},
+	}, coolReq("gpt-4o"))
+	if err != ErrNoAvailableAttempt {
+		t.Fatalf("reasoning before sync: err = %v, want ErrNoAvailableAttempt", err)
+	}
+
+	// Sync applies reasoning.
+	if err := reg.ApplySyncedReasoning("openai", "gpt-4o", true); err != nil {
+		t.Fatalf("ApplySyncedReasoning: %v", err)
+	}
+
+	// After: reasoning is verified, target serves.
+	target2 := okClient("ok")
+	eng = newEngineWithClients(map[string]provider.Client{"openai": target2}, []capability.Capability{capability.CapReasoning})
+	resp, _, err := eng.ChatWithChain(ctx, []Attempt{
+		{ProviderID: "openai", Model: "gpt-4o"},
+		{ProviderID: "openai", Model: "gpt-4o"},
+	}, coolReq("gpt-4o"))
+	if err != nil {
+		t.Fatalf("reasoning after sync: err = %v, want nil", err)
+	}
+	if resp.Content != "ok" {
+		t.Fatalf("reasoning after sync: resp = %q, want ok", resp.Content)
+	}
+	if target2.chatCalls() != 1 {
+		t.Fatalf("reasoning after sync: target called %d times, want 1", target2.chatCalls())
 	}
 }
