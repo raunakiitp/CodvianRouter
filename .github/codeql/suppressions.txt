@@ -1,0 +1,1 @@
+-**/internal/server/totp.go:go/weak-cryptographic-algorithm

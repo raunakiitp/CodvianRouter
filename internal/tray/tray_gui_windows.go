@@ -22,7 +22,6 @@ import (
 	"runtime"
 	"sync/atomic"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -91,11 +90,10 @@ const (
 
 	idiApplication = 32512 // MAKEINTRESOURCE(IDI_APPLICATION)
 
-	trayTimerID      = 1
-	trayTimerMs      = 5000 // health refresh cadence
-	trayIconUID      = 1
-	trayClassWindow  = "codvianRouterTrayWindow"
-	trayWindowHealth = 2 * time.Second // per-probe HTTP timeout
+	trayTimerID     = 1
+	trayTimerMs     = 5000 // health refresh cadence
+	trayIconUID     = 1
+	trayClassWindow = "codvianRouterTrayWindow"
 )
 
 // point is the win32 POINT struct.
