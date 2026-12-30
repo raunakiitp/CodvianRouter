@@ -83,8 +83,8 @@ func TestCompressionFactors(t *testing.T) {
 	if got := baseTot["aggressive"].Factor; absDiff(got, 0.599) > 0.0005 {
 		t.Fatalf("baseline aggressive factor = %.4f, want 0.599", got)
 	}
-	if got := baseTot["ultra"].Factor; absDiff(got, 0.690) > 0.0005 {
-		t.Fatalf("tier-free ultra factor = %.4f, want 0.690 (the tier must be opt-in)", got)
+	if got := baseTot["ultra"].Factor; absDiff(got, 0.577) > 0.0005 {
+		t.Fatalf("tier-free ultra factor = %.4f, want 0.577 (the tier must be opt-in)", got)
 	}
 
 	// Tier-active measurement: SLM stub = weak 60%-rune rewrite (cannot

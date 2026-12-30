@@ -387,6 +387,19 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 	// filter at the same level.
 	rtkLevel := effectiveRTKLevel(req, opts)
 
+	// G16 context-image lane: engages the image path whenever the mode selects
+	// it, independent of the lossy opt-in — the engine's profitability gate
+	// decides per-message whether to render (never more expensive than text).
+	if mode == ModeContextImage {
+		beforeContext := out
+		out = contextImageCallSite(out, EngineContext{Model: model, RTKLevel: rtkLevel, VisionCapable: opts.VisionCapable})
+		if !reflect.DeepEqual(beforeContext, out) {
+			if !contains(res.Steps, StepContextImage) {
+				res.Steps = append(res.Steps, StepContextImage)
+			}
+		}
+	}
+
 	// Headroom (B4-27/B4-28/B4-29): tabular engines run through the
 	// existing registry with an EngineContext. The SmartCrusher
 	// columnar rewrite (lossless) runs for standard; aggressive and
@@ -430,6 +443,7 @@ func applyWithOptions(model string, msgs []provider.Message, req *provider.Compr
 			cfg := DefaultStackedConfig()
 			cfg.Model = model
 			cfg.RTKLevel = rtkLevel
+			cfg.VisionCapable = opts.VisionCapable
 			cfg.SkipLossless = true
 			cfg.Availability = &avail
 			sr := RunStacked(out, cfg)
@@ -1201,6 +1215,19 @@ var StyleEngines = []string{
 // add the session id and the stores to this struct as they land.
 // A nil store means its engine is skipped, never an error.
 type EngineContext struct {
+	// Model is the model name used for local BPE token counting when the
+	// engine needs to count (e.g. the context-image profitability gate).
+	// "" resolves to cl100k_base with Fallback=true.
+	Model string
+	// VisionCapable affirmatively reports that every target that
+	// could serve this request accepts image input. It gates the
+	// context-image engine's PNG rendering: false (the zero value —
+	// unknown or text-only targets) keeps context as text, because a
+	// text-only target would reject image parts. Supplied by the
+	// caller from real capability evidence (router
+	// CompressionVisionCapable via ApplyOptions), never guessed from
+	// the model name.
+	VisionCapable bool
 	// RTKLevel selects the RTK filter level for the registry
 	// RTK runner (B4-25). "" means RTKLevelStandard. An
 	// unparseable level also means standard — an unknown level
@@ -1433,7 +1460,7 @@ func DefaultRegistry() *EngineRegistry {
 	})
 	r.Register(EngineDescriptor{
 		ID: EngineContextImage, StackPriority: PriorityContextImage, Lossless: true,
-		Description: "context-image: repeated message blocks (same role + content) within one request replaced by a [context-image:ref sha=...] marker naming the first occurrence",
+		Description: "context-image: repeated message blocks (same role + content) within one request replaced by a [context-image:ref sha=...] marker naming the first occurrence; long assistant/tool context rendered as a PNG image in a following user-role message when the target is affirmatively vision-capable and rendering wins",
 	}, runContextImage)
 	r.Register(EngineDescriptor{
 		ID: EngineReadLifecycle, StackPriority: PriorityReadLifecycle, Lossless: true,
@@ -1526,12 +1553,15 @@ func ApplyWithEngines(model string, msgs []provider.Message, req *provider.Compr
 		}
 		pre = append(pre, id)
 	}
+	if ctx.Model == "" {
+		ctx.Model = model
+	}
 	out := msgs
 	var applied []string
 	if len(pre) > 0 {
 		out, applied = reg.Run(out, pre, ctx)
 	}
-	out, res := applyWithOptions(model, out, req, losslessModels, prior, ApplyOptions{})
+	out, res := applyWithOptions(model, out, req, losslessModels, prior, ApplyOptions{VisionCapable: ctx.VisionCapable})
 	if len(applied) > 0 {
 		res.Applied = true
 		for _, id := range applied {

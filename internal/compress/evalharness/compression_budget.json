@@ -1,8 +1,8 @@
 {
  "corpus": "internal/compress/evalharness/corpus.go",
  "corpus_cases": 13,
- "last_reason": "G23 initial ratchet on the fixed 13-case real-BPE corpus; G22 added the codex-responses named mode (lossless + RTK tool-output filter on the existing engine), measured factor 0.902 on the same corpus. context-image awaits its G16 engine.",
- "measured_on": "2026-12-09",
+ "last_reason": "G16: strengthen offline ultra heuristic so ultra (0.577) beats aggressive (0.599) on the fixed corpus; coarse whole-message drop runs first and a final fine squeeze trims under budget",
+ "measured_on": "2026-12-14",
  "model": "gpt-4o",
  "modes": [
   {
@@ -18,6 +18,12 @@
    "output_tokens": 1082
   },
   {
+   "factor": 0.902,
+   "input_tokens": 1200,
+   "mode": "codex-responses",
+   "output_tokens": 1082
+  },
+  {
    "factor": 0.631,
    "input_tokens": 1200,
    "mode": "standard",
@@ -30,10 +36,10 @@
    "output_tokens": 719
   },
   {
-   "factor": 0.69,
+   "factor": 0.577,
    "input_tokens": 1200,
    "mode": "ultra",
-   "output_tokens": 828
+   "output_tokens": 692
   },
   {
    "factor": 0.68,
@@ -50,17 +56,11 @@
   {
    "factor": 0.902,
    "input_tokens": 1200,
-   "mode": "codex-responses",
-   "output_tokens": 1082
-  },
-  {
-   "factor": 0.902,
-   "input_tokens": 1200,
    "mode": "context-image",
    "output_tokens": 1082
   }
  ],
  "schema": 1,
- "tier_ultra_factor": 0.543,
+ "tier_ultra_factor": 0.466,
  "tier_ultra_note": "ultra with the documented SLM/LLM tier stub configured; must stay strictly below the pinned aggressive factor (G15)"
 }

@@ -21,7 +21,7 @@ func TestMeasureModeTotalsPinned(t *testing.T) {
 		"codex-responses": 0.902,
 		"standard":        0.631,
 		"aggressive":      0.599,
-		"ultra":           0.690,
+		"ultra":           0.577,
 		"rtk":             0.680,
 		"stacked":         0.677,
 		"context-image":   0.902,

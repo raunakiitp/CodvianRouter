@@ -31,13 +31,21 @@ func TestCompressionRegistryEngines(t *testing.T) {
 	}
 
 	// Each engine must reduce tokens over the fixed corpus when run on its
-	// own (raw input, no lossy opt-in, no gates — a pure registry
-	// measurement of what the engine removes).
+	// own (raw input, no lossy opt-in — a pure registry measurement of
+	// what the engine removes). The context-image engine is measured
+	// with an affirmatively vision-capable target: its PNG rendering
+	// is production-gated on caller-supplied vision capability, and
+	// this measurement covers the engine's removal capability, while
+	// the gate itself is covered by the compress guard tests.
 	for _, id := range ids {
+		ctx := compress.EngineContext{}
+		if id == compress.EngineContextImage {
+			ctx = compress.EngineContext{Model: DefaultModel, VisionCapable: true}
+		}
 		var inTokens, outTokens int
 		reducedCases := 0
 		for _, c := range Corpus() {
-			out, _ := reg.Run(c.Messages, []string{id}, compress.EngineContext{})
+			out, _ := reg.Run(c.Messages, []string{id}, ctx)
 			in, err := tokencount.CountPrompt(DefaultModel, c.Messages)
 			if err != nil {
 				t.Fatalf("engine %q case %s: counting input: %v", id, c.Name, err)

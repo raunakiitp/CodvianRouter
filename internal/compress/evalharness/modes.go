@@ -53,7 +53,14 @@ var measuredModes = []string{"off", "lite", "codex-responses", "standard", "aggr
 // estimated (exact BPE counts only). It is MeasureModeWithOptions with
 // no options (the default, tier-free pipeline).
 func MeasureMode(model string, cases []Case) ([]ModeResult, error) {
-	return MeasureModeWithOptions(model, cases, MeasureModeOptions{})
+	// The harness measures the mode pipelines against a
+	// vision-capable target: context-image rendering is part of
+	// the measured context-image and stacked pipelines, and the
+	// production vision gate (caller-supplied capability) is
+	// covered by the compress guard tests, not by factor
+	// measurement. MeasureModeWithOptions callers keep full
+	// control of their own Apply options.
+	return MeasureModeWithOptions(model, cases, MeasureModeOptions{Apply: compress.ApplyOptions{VisionCapable: true}})
 }
 
 // MeasureModeOptions carries caller-supplied compression options into
