@@ -274,6 +274,39 @@ func TestAutoSmartExplorationDraw(t *testing.T) {
 	})
 }
 
+// TestSmartExplorationRetainsSeededRand: the exploration draw must
+// use the engine's existing rand source — a seeded source (the test
+// seam) is retained, never reseeded from the clock, and a nil source
+// is initialized once and then retained. This kills the
+// CONDITIONALS_NEGATION mutant on the nil check in smartExploration
+// deterministically: negated, it reseeds a seeded engine from
+// time.Now (making the draw nondeterministic — the mutant's kill
+// flaked between two CI measurements of the same tree) and leaves a
+// nil source uninitialized.
+func TestSmartExplorationRetainsSeededRand(t *testing.T) {
+	catalog := autoVariantCatalog()
+
+	seeded := rand.New(rand.NewSource(9))
+	eng := &Engine{rand: seeded}
+	if _, explored := eng.smartExploration(catalog, "coder-best"); !explored {
+		t.Error("seed 9 first draw is 0.0036 (< 0.10): want exploration to fire")
+	}
+	if eng.rand != seeded {
+		t.Error("smartExploration replaced the seeded rand source; want it retained")
+	}
+
+	fresh := &Engine{}
+	fresh.smartExploration(catalog, "coder-best")
+	if fresh.rand == nil {
+		t.Fatal("smartExploration left a nil rand source uninitialized")
+	}
+	initialized := fresh.rand
+	fresh.smartExploration(catalog, "coder-best")
+	if fresh.rand != initialized {
+		t.Error("smartExploration replaced the initialized rand source; want it retained")
+	}
+}
+
 // TestAutoChaosVariantPanelChain: auto/chaos resolves to a panel
 // chain (one model per provider, catalog order) with strategy
 // chaos-mode. The panel order is asserted at the dispatch seam
@@ -734,9 +767,11 @@ func TestAutoRulesScoreDispatch(t *testing.T) {
 	catalog := autoVariantCatalog()
 	rankedFirst := catalog[len(catalog)-1].Model // keyless-model
 
-	t.Run("rules serves the ranker's first with balanced strategy", func(t *testing.T) {
+	t.Run("rules serves the cost-saver cheapest with cost-saver strategy", func(t *testing.T) {
 		eng, fakes := newAutoVariantTestEngine(t)
 		installAutoCatalog(t, catalog)
+		// The reversing ranker is installed but auto/rules ignores it:
+		// the cost-saver rule picks the cheapest priced model, free-model ($0).
 		SetAutoRanker(reverseRanker)
 		t.Cleanup(func() { SetAutoRanker(nil) })
 
@@ -744,8 +779,8 @@ func TestAutoRulesScoreDispatch(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Chat(auto/rules) error: %v", err)
 		}
-		if got := servedModel(t, fakes); got != rankedFirst {
-			t.Errorf("served model = %q; want %q (the 16-factor ranker's first, not catalog order)", got, rankedFirst)
+		if got := servedModel(t, fakes); got != "free-model" {
+			t.Errorf("served model = %q; want free-model (cost-saver cheapest, $0, not the ranker's first %q)", got, rankedFirst)
 		}
 		if fakes["provFallback"].chats != 0 {
 			t.Errorf("fallback provider chats = %d; want 0 (dispatch must not fall through to AutoRoute)", fakes["provFallback"].chats)
@@ -754,15 +789,20 @@ func TestAutoRulesScoreDispatch(t *testing.T) {
 		if !ok {
 			t.Fatal("LastRouting: no routing recorded")
 		}
-		if routing.Strategy != "balanced" {
-			t.Errorf("routing strategy = %q; want balanced (rule-based default)", routing.Strategy)
+		if routing.Strategy != "cost-saver" {
+			t.Errorf("routing strategy = %q; want cost-saver (rule-based default)", routing.Strategy)
 		}
 		dec, ok := eng.LastAutoDecision()
 		if !ok {
 			t.Fatal("LastAutoDecision: no decision recorded")
 		}
-		if !strings.Contains(dec.Reason, "rule-based default") {
-			t.Errorf("decision reason = %q; want it to name the rule-based default", dec.Reason)
+		if !strings.Contains(dec.Reason, "rule-based default") || !strings.Contains(dec.Reason, "cost-saver rule") {
+			t.Errorf("decision reason = %q; want it to name the cost-saver rule", dec.Reason)
+		}
+		// The cost-saver pick must diverge from balanced (catalog order,
+		// auto/chat with no ranker -> coder-best) on the same catalog.
+		if got := servedModel(t, fakes); got == "coder-best" {
+			t.Errorf("auto/rules served %q, same as balanced coder-best — the rule must diverge from balanced", got)
 		}
 	})
 
@@ -803,6 +843,11 @@ func TestAutoRulesScoreDispatch(t *testing.T) {
 		if !strings.Contains(dec.Reason, "winning score 0.7345") || !strings.Contains(dec.Reason, "top factor cost-inv") {
 			t.Errorf("decision reason = %q; want the winning score and top factor from the scorer", dec.Reason)
 		}
+		// The score pick must diverge from balanced (catalog order,
+		// auto/chat with no ranker -> coder-best) on the same catalog.
+		if got := servedModel(t, fakes); got == "coder-best" {
+			t.Errorf("auto/score served %q, same as balanced coder-best — the score path must diverge from balanced", got)
+		}
 	})
 
 	t.Run("empty catalog fails closed", func(t *testing.T) {
@@ -818,6 +863,112 @@ func TestAutoRulesScoreDispatch(t *testing.T) {
 		}
 		if n := totalChats(fakes); n != 0 {
 			t.Errorf("upstream chats = %d; want 0 (fail closed, no provider called, no AutoRoute fallback)", n)
+		}
+	})
+}
+
+// TestAutoDispatchCallSiteGuard guards the variant-dispatch call site:
+// auto/rules must be served from the resolver's pick (free-model, the
+// cost-saver cheapest), never fall through to the AutoRoute stub
+// (fallback-coder). It fails if the dispatch call site is neutralised
+// (see the bite-proof demonstration below).
+func TestAutoDispatchCallSiteGuard(t *testing.T) {
+	eng, fakes := newAutoVariantTestEngine(t)
+	installAutoCatalog(t, autoVariantCatalog())
+	SetAutoRanker(reverseRanker)
+	t.Cleanup(func() { SetAutoRanker(nil) })
+
+	_, err := autoChat(t, eng, "auto/rules", "any prompt")
+	if err != nil {
+		t.Fatalf("Chat(auto/rules) error: %v", err)
+	}
+	// The guard: the resolver's cost-saver pick must be served, not the
+	// AutoRoute stub's fallback-coder.
+	if got := servedModel(t, fakes); got != "free-model" {
+		t.Fatalf("served model = %q; want free-model (call site must serve the resolver's pick)", got)
+	}
+	if fakes["provFallback"].chats != 0 {
+		t.Errorf("fallback provider chats = %d; want 0 (dispatch must not fall through to AutoRoute)", fakes["provFallback"].chats)
+	}
+	routing, ok := eng.LastRouting()
+	if !ok || routing.Strategy != "cost-saver" {
+		t.Errorf("routing = %v; want cost-saver applied at the call site", routing)
+	}
+}
+
+// TestAutoRulesScoreE2EDivergeFromBalanced drives balanced, auto/rules
+// and auto/score through Engine.Chat on the SAME catalog and proves each
+// mode reaches a different routing decision from balanced:
+//   - balanced (auto/chat, no ranker): catalog order over the full
+//     pool (chat adds no pool filter) -> coder-best (pool[0])
+//   - auto/rules: cost-saver rule, cheapest priced model in the full pool
+//     -> free-model ($0)
+//   - auto/score: explicit 16-factor scored ranking, ranker's first
+//     -> keyless-model
+func TestAutoRulesScoreE2EDivergeFromBalanced(t *testing.T) {
+	catalog := autoVariantCatalog()
+
+	t.Run("balanced", func(t *testing.T) {
+		eng, fakes := newAutoVariantTestEngine(t)
+		installAutoCatalog(t, catalog)
+		// No ranker installed: balanced resolves by catalog order over the
+		// full pool (chat adds no pool filter) -> coder-best (pool[0]).
+		_, err := autoChat(t, eng, "auto/chat", "Write a Python function to reverse a string")
+		if err != nil {
+			t.Fatalf("Chat(auto/chat) error: %v", err)
+		}
+		if got := servedModel(t, fakes); got != "coder-best" {
+			t.Errorf("balanced served model = %q; want coder-best (catalog order over full pool)", got)
+		}
+		if fakes["provFallback"].chats != 0 {
+			t.Errorf("fallback provider chats = %d; want 0", fakes["provFallback"].chats)
+		}
+	})
+
+	t.Run("rules", func(t *testing.T) {
+		eng, fakes := newAutoVariantTestEngine(t)
+		installAutoCatalog(t, catalog)
+		SetAutoRanker(reverseRanker)
+		t.Cleanup(func() { SetAutoRanker(nil) })
+		_, err := autoChat(t, eng, "auto/rules", "Write a Python function to reverse a string")
+		if err != nil {
+			t.Fatalf("Chat(auto/rules) error: %v", err)
+		}
+		if got := servedModel(t, fakes); got != "free-model" {
+			t.Errorf("auto/rules served model = %q; want free-model (cost-saver cheapest, $0)", got)
+		}
+		if fakes["provFallback"].chats != 0 {
+			t.Errorf("fallback provider chats = %d; want 0", fakes["provFallback"].chats)
+		}
+		routing, _ := eng.LastRouting()
+		if routing.Strategy != "cost-saver" {
+			t.Errorf("auto/rules strategy = %q; want cost-saver", routing.Strategy)
+		}
+	})
+
+	t.Run("score", func(t *testing.T) {
+		eng, fakes := newAutoVariantTestEngine(t)
+		installAutoCatalog(t, catalog)
+		SetAutoRanker(reverseRanker)
+		t.Cleanup(func() { SetAutoRanker(nil) })
+		SetAutoScorer(func(tier autorouter.Tier, models []string, winner string) (autorouter.ScoreDetail, bool) {
+			return autorouter.ScoreDetail{Score: 0.7345, TopFactor: "cost-inv"}, true
+		})
+		t.Cleanup(func() { SetAutoScorer(nil) })
+		_, err := autoChat(t, eng, "auto/score", "What is two plus two")
+		if err != nil {
+			t.Fatalf("Chat(auto/score) error: %v", err)
+		}
+		rankedFirst := catalog[len(catalog)-1].Model // keyless-model
+		if got := servedModel(t, fakes); got != rankedFirst {
+			t.Errorf("auto/score served model = %q; want %q (ranker's first)", got, rankedFirst)
+		}
+		if fakes["provFallback"].chats != 0 {
+			t.Errorf("fallback provider chats = %d; want 0", fakes["provFallback"].chats)
+		}
+		routing, _ := eng.LastRouting()
+		if routing.Strategy != "balanced" {
+			t.Errorf("auto/score strategy = %q; want balanced", routing.Strategy)
 		}
 	})
 }
