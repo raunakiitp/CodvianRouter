@@ -466,8 +466,9 @@ type ChatRequest struct {
 //   - Other OpenAI-compatible hosts (Fireworks, Together, Groq,
 //     xAI, ...): no Anthropic-style marker honoured — not added.
 //
-// The strategy mirror (internal/strategy/cache_affinity.go
-// promptCacheMarkerProviders) must stay in lockstep with this map.
+// The strategy package (cache_affinity.go) delegates marker lookups to
+// SupportsPromptCacheMarker; this map has a single copy here, so nothing
+// can drift out of lockstep.
 var promptCacheProviders = map[string]bool{
 	"anthropic": true,
 	"claude":    true,
@@ -478,9 +479,8 @@ var promptCacheProviders = map[string]bool{
 // set above). It is the canonical accessor for the map: callers
 // that need the bool (the router's compression call site, G22/B10)
 // use this instead of copying the table — a third copy would drift.
-// The strategy mirror (internal/strategy/cache_affinity.go
-// promptCacheMarkerProviders) must stay in lockstep with this map;
-// this accessor reads the map itself, so it cannot drift. The
+// The strategy package delegates marker lookups to this accessor; the
+// map has a single copy here, so it cannot drift. The
 // router cannot import internal/strategy (strategy imports router),
 // which is why the accessor lives here and not there.
 func SupportsPromptCacheMarker(provider string) bool {
@@ -528,11 +528,16 @@ func Prepare(req *ChatRequest, provider string) {
 }
 
 func normalizeProvider(p string) string {
-	// Lower-case and trim; provider names are matched exactly otherwise.
+	// Lower-case and trim ASCII whitespace (space, tab, newline, CR);
+	// provider names are matched exactly otherwise. Stripping '\r'
+	// matches the strategy package's historical behavior; the strategy
+	// package now delegates to this normalization, so there is no second
+	// copy to drift. A provider name containing '\r' is pathological
+	// either way.
 	out := make([]byte, 0, len(p))
 	for i := 0; i < len(p); i++ {
 		c := p[i]
-		if c == ' ' || c == '\t' || c == '\n' {
+		if c == ' ' || c == '	' || c == '\n' || c == '\r' {
 			continue
 		}
 		if c >= 'A' && c <= 'Z' {

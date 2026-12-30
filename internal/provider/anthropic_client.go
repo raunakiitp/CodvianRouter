@@ -205,11 +205,12 @@ func applyAnthropicThinkingBudget(anthReq *wire.AnthropicRequest, req ChatReques
 // ---------------------------------------------------------------------------
 
 // promptCacheMarkerProviders is the LIVE subset of
-// cache.promptCacheProviders (and its strategy mirror
-// strategy.promptCacheMarkerProviders) that this client actually
-// annotates: the native Anthropic hosts only. The two maps stay
-// unchanged and in lockstep; this set is deliberately narrower,
-// and the gap is a reported divergence, not drift:
+// cache.promptCacheProviders that this client actually
+// annotates: the native Anthropic hosts only. The strategy package
+// delegates marker lookups to cache.SupportsPromptCacheMarker, so
+// there is no strategy mirror to keep in lockstep; this set is
+// deliberately narrower, and the gap is a reported divergence, not
+// drift:
 //
 //   - "openrouter" stays OUT of THIS client. Its default surface
 //     in this router is the OpenAI-compatible wire, where the

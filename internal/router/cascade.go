@@ -84,11 +84,11 @@ package router
 
 import (
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 
 	"github.com/raunakiitp/codvian-router/internal/autorouter"
+	"github.com/raunakiitp/codvian-router/internal/drr"
 	"github.com/raunakiitp/codvian-router/internal/provider"
 )
 
@@ -125,19 +125,6 @@ func quotaShareMemberID(att Attempt) string {
 	return ClientKey(att.ProviderID, att.KeyID) + "/" + att.Model
 }
 
-// normalizeQuotaShare mirrors strategy.normalizeShare: an explicit
-// 0 DISABLES the member relative to weighted siblings; anything
-// missing, non-finite or negative defaults to 1.
-func normalizeQuotaShare(share float64) float64 {
-	if share == 0 {
-		return 0
-	}
-	if share > 0 && !math.IsNaN(share) && !math.IsInf(share, 0) {
-		return share
-	}
-	return 1
-}
-
 // quotaShareDRR reorders chain by deficit round-robin and mutates
 // deficits: every member gains a quantum equal to its normalized
 // share of the total (or 1/n when all shares are 0 — an unweighted
@@ -147,6 +134,10 @@ func normalizeQuotaShare(share float64) float64 {
 // slice with the winner first and the rest in input order — the
 // same shape as strategy.applyDRR. shareFn is
 // Config.QuotaShareFor (nil means share 1 for every member).
+//
+// The DRR algorithm itself is the single canonical implementation
+// in internal/drr (drr.Round); this package adapts its Attempt slice
+// to/from drr's id-based form. deficits is the pool's drr.State.
 // Saturation and P2C are deliberately absent: the engine has no
 // per-member saturation or in-flight signal on this path (see the
 // file header).
@@ -155,41 +146,21 @@ func quotaShareDRR(chain []Attempt, deficits map[string]float64, shareFn func(pr
 	if len(out) <= 1 {
 		return out
 	}
-	shares := make([]float64, len(out))
-	total := 0.0
+	ids := make([]string, len(out))
+	rawShares := make([]float64, len(out))
 	for i, att := range out {
+		ids[i] = quotaShareMemberID(att)
 		share := 1.0
 		if shareFn != nil {
 			share = shareFn(att.ProviderID, att.Model)
 		}
-		shares[i] = normalizeQuotaShare(share)
-		total += shares[i]
+		rawShares[i] = share // drr.Round normalizes internally
 	}
-	unweighted := total <= 0
-	denom := total
-	if unweighted {
-		denom = float64(len(out))
-	}
-	for i, att := range out {
-		quantum := 1.0 / denom
-		if !unweighted {
-			quantum = shares[i] / denom
-		}
-		deficits[quotaShareMemberID(att)] += quantum
-	}
-	winner := 0
-	for i := 1; i < len(out); i++ {
-		if deficits[quotaShareMemberID(out[i])] > deficits[quotaShareMemberID(out[winner])] {
-			winner = i
-		}
-	}
-	deficits[quotaShareMemberID(out[winner])] -= 1
+	order := drr.Round(ids, rawShares, drr.State(deficits))
 	ordered := make([]Attempt, 0, len(out))
-	ordered = append(ordered, out[winner])
-	for i, att := range out {
-		if i != winner {
-			ordered = append(ordered, att)
-		}
+	ordered = append(ordered, out[order[0]])
+	for _, i := range order[1:] {
+		ordered = append(ordered, out[i])
 	}
 	return ordered
 }

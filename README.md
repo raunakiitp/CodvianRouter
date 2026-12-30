@@ -994,7 +994,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **79 packages with tests** (of **79** packages), **6,818 test functions** (6818 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **80 packages with tests** (of **82** packages), **6,822 test functions** (6822 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
 - `cmd/codvian-router`'s `TestMain` opts its CLI tests into local loopback endpoints
   (`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`) because the SSRF guard rejects
@@ -1002,6 +1002,8 @@ an earlier row, and never back-filled with a guess.
   the opt-in is test-only. The tests therefore run under plain
   `go test ./cmd/codvian-router/` (or `go test ./...`; CI runs
   `go test ./... -race -count=1` via `scripts/ci.sh`) with no extra flags.
+- The figure is re-measured by `TestReadmeFigurePin` (`internal/growth`);
+  changing the tree without re-pinning the number (or the reverse) fails CI.
 - Real-provider tests are separated from mock upstreams: provider wires
   (Anthropic, Gemini, Vertex, Bedrock, Cohere, audio, images, video,
   music) are tested against deterministic mock upstreams, and this README

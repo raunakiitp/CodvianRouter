@@ -19,10 +19,9 @@
 package strategy
 
 import (
-	"errors"
-	"fmt"
-	"math"
 	"sync"
+
+	"github.com/raunakiitp/codvian-router/internal/chainweights"
 )
 
 // chainWeightsMu guards the process-wide chain-weights table set by
@@ -89,39 +88,12 @@ func Resolve(chainKey string, targets []OrderingTarget, cfg map[string]map[strin
 	return out
 }
 
-// ValidateWeights mirrors the config-load rules for chain per-target
-// weights (see Config.Validate, routing.chain_weights), so the rules
-// live in one place for tests and future callers. It rejects, naming
-// the chain and target:
-//
-//   - a weight that is negative, NaN, or infinite (weights must be
-//     finite and >= 0);
-//   - a chain whose weights are all zero (a draw over all-zero
-//     weights is meaningless — omit the chain, or give a target a
-//     positive weight; a single zero among positives is fine);
-//   - an empty chain key.
-//
-// Unknown chain keys are allowed (chains are operator-defined), as
-// are unknown target keys (Resolve ignores them), and a nil/empty
-// map — or a chain with an empty inner map — is valid and means
-// all weights 1.
+// ValidateWeights applies the chain_weights validation rules. The canonical
+// implementation lives in internal/chainweights (a leaf package both config
+// and strategy can import without a cycle); this package re-exports it so
+// existing callers and tests keep working unchanged. See internal/chainweights
+// for the rules: finite and >= 0 weights, no all-zero chain, non-empty chain
+// key.
 func ValidateWeights(weights map[string]map[string]float64) error {
-	for chain, targets := range weights {
-		if chain == "" {
-			return errors.New("chain_weights has an empty chain key")
-		}
-		allZero := true
-		for target, w := range targets {
-			if math.IsNaN(w) || math.IsInf(w, 0) || w < 0 {
-				return fmt.Errorf("chain_weights[%q][%q] must be finite and >= 0 (got %v)", chain, target, w)
-			}
-			if w > 0 {
-				allZero = false
-			}
-		}
-		if len(targets) > 0 && allZero {
-			return fmt.Errorf("chain_weights[%q] has all-zero weights: a draw over all-zero weights is meaningless (omit the chain or give a target a positive weight)", chain)
-		}
-	}
-	return nil
+	return chainweights.ValidateWeights(weights)
 }
