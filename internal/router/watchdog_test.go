@@ -65,7 +65,7 @@ func TestWatchdogAbortsStalledStream(t *testing.T) {
 	if streamErr == nil {
 		t.Fatalf("no stream error, want the watchdog abort (a stalled stream must not hang)")
 	}
-	if !IsThroughputStalled(streamErr) {
+	if _, ok := streamErr.(*throughputStalledError); !ok {
 		t.Fatalf("stream error = %v, want a throughput-stall abort", streamErr)
 	}
 	// Warmup 100 ms + window 200 ms (+ preread): the abort must
@@ -194,7 +194,7 @@ func TestWatchdogTrickleBelowFloor(t *testing.T) {
 	if streamErr == nil {
 		t.Fatalf("no stream error, want the watchdog abort (2 B/s trickle is below the 4 B/s floor)")
 	}
-	if !IsThroughputStalled(streamErr) {
+	if _, ok := streamErr.(*throughputStalledError); !ok {
 		t.Fatalf("stream error = %v, want a throughput-stall abort", streamErr)
 	}
 }
@@ -231,7 +231,11 @@ func TestWatchdogCheckUnit(t *testing.T) {
 	if err := w.check(now.Add(watchdogWarmup).Add(watchdogWindow)); err != nil {
 		t.Fatalf("healthy-window check = %v, want nil (exactly at the floor is alive)", err)
 	}
-	if err := w.check(now.Add(watchdogWarmup).Add(2 * watchdogWindow)); !IsThroughputStalled(err) {
-		t.Fatalf("starved-window check = %v, want throughputStalledError", err)
+	var checkErr error
+	if checkErr = w.check(now.Add(watchdogWarmup).Add(2 * watchdogWindow)); checkErr == nil {
+		t.Fatalf("starved-window check = %v, want throughputStalledError", checkErr)
+	}
+	if _, ok := checkErr.(*throughputStalledError); !ok {
+		t.Fatalf("starved-window check = %v, want throughputStalledError", checkErr)
 	}
 }

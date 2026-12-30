@@ -1,0 +1,25 @@
+Codvian Router has been installed.
+
+Get the router URL by running these commands in the same shell:
+
+  export POD_NAME=$(kubectl get pods --namespace {{ .Release.Namespace }} -l "app.kubernetes.io/name={{ include "codvian-router.name" . }},app.kubernetes.io/instance={{ .Release.Name }}" -o jsonpath="{.items[0].metadata.name}")
+  kubectl port-forward --namespace {{ .Release.Namespace }} $POD_NAME 20128:20128
+
+The router is then reachable at http://127.0.0.1:20128/healthz.
+
+Gateway key (the raw key is never stored in plaintext in the ConfigMap):
+{{- if .Values.persistence.enabled }}
+  # Persisted on the PVC by the init container (0600). Retrieve it with:
+  kubectl exec --namespace {{ .Release.Namespace }} deploy/{{ include "codvian-router.fullname" . }} -c {{ .Chart.Name }} -- cat /home/nonroot/.config/codvian-router/gateway-key
+{{- else }}
+  # Ephemeral mode: the key was created in the container's filesystem and
+  # printed ONCE to the pod log. It is lost on restart (a new key is
+  # generated), so read it while the pod is alive:
+  kubectl logs --namespace {{ .Release.Namespace }} deploy/{{ include "codvian-router.fullname" . }} --tail=200 | grep -A1 'Gateway key'
+{{- end }}
+  # Rotate/revoke keys with the CLI (`codvian-router keys ...`) or the
+  # dashboard; never paste the raw key into a ConfigMap or a values file.
+
+Uninstall with:
+
+  helm uninstall {{ .Release.Name }} -n {{ .Release.Namespace }}

@@ -611,13 +611,22 @@ func (c *vertexClient) modelsURL() (string, error) {
 	return root + "/publishers/google/models", nil
 }
 
+// Chat runs one chat attempt with the reactive strip-retry on a
+// terminal upstream 400 (see stripRetryChat).
 func (c *vertexClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+	return stripRetryChat(req, func(r ChatRequest) (*ChatResponse, error) {
+		return c.chatOnce(ctx, r)
+	})
+}
+
+func (c *vertexClient) chatOnce(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
 	if req.Model == "" {
 		return nil, errors.New("chat request model is empty")
 	}
 	if len(req.Messages) == 0 {
 		return nil, errors.New("chat request has no messages")
 	}
+	req = c.clampRequestMaxOutput(req)
 	gemReq, err := wire.ConvertGeminiRequest(toWireRequest(req))
 	if err != nil {
 		return nil, mapGeminiError(err)
@@ -695,7 +704,19 @@ func (c *vertexClient) ChatStream(ctx context.Context, req ChatRequest, onDelta 
 // (CHECKLIST 277 (a)): a consumer that stops consuming, or a
 // cancelled parent context, drops the connection so billed
 // generation stops upstream.
+// ChatStreamChunks runs one streaming attempt with the reactive
+// strip-retry on a terminal upstream 400 that arrives before any
+// chunk is emitted (see stripRetryStream).
 func (c *vertexClient) ChatStreamChunks(ctx context.Context, req ChatRequest, onChunk func(StreamChunk) error) (*ChatResponse, error) {
+	if onChunk == nil {
+		onChunk = func(StreamChunk) error { return nil }
+	}
+	return stripRetryStream(req, onChunk, func(r ChatRequest, oc func(StreamChunk) error) (*ChatResponse, error) {
+		return c.chatStreamChunksOnce(ctx, r, oc)
+	})
+}
+
+func (c *vertexClient) chatStreamChunksOnce(ctx context.Context, req ChatRequest, onChunk func(StreamChunk) error) (*ChatResponse, error) {
 	if req.Model == "" {
 		return nil, errors.New("chat request model is empty")
 	}
@@ -705,6 +726,7 @@ func (c *vertexClient) ChatStreamChunks(ctx context.Context, req ChatRequest, on
 	if onChunk == nil {
 		onChunk = func(StreamChunk) error { return nil }
 	}
+	req = c.clampRequestMaxOutput(req)
 	gemReq, err := wire.ConvertGeminiRequest(toWireRequest(req))
 	if err != nil {
 		return nil, mapGeminiError(err)

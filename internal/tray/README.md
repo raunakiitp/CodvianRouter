@@ -48,9 +48,27 @@ thing it ever displays is the gateway's state (`running`, `stopped`,
   Windows limitation below.
 - `headless.go` — `//go:build !tray`. `RunHeadless` is the blocking
   supervisor loop for builds without a GUI.
-- `tray_gui.go` — `//go:build tray`. Would hold the system-tray icon
-  (see "Tray icon status" below). It is **not present** in the tree
-  right now, so `go build ./...` never needs a GUI toolchain.
+- `tray_gui.go` — `//go:build tray`. The blocking entry point `Run` and the
+  platform-neutral contract: `trayWindowFor` builds the platform backend,
+  `loop` runs its event loop and `destroy` tears it down. When no backend
+  is available it logs that and falls back to the same blocking loop the
+  headless build uses — the supervisor keeps running either way.
+- `tray_gui_windows.go` — `//go:build tray && windows`. Pure win32
+  (user32/shell32 via `golang.org/x/sys`): a hidden top-level window hosts
+  a `Shell_NotifyIconW` icon; clicks open the menu from `BuildMenu`.
+- `tray_gui_linux.go` — `//go:build tray && linux`. Pure-Go X11 client over
+  a Unix domain socket (`golang.org/x/sys/unix`): embeds an icon into the
+  system-tray manager with the freedesktop.org `_NET_SYSTEM_TRAY`
+  protocol (`XEMBED_EMBEDDED_NOTIFY`, `_NET_WM_ICON`). Falls back to
+  headless when there is no X display or tray manager.
+- `tray_gui_darwin.go` — `//go:build tray && darwin`. A macOS menu-bar icon
+  needs AppKit/Cocoa via cgo, outside this dependency-free build, so
+  `trayWindowFor` reports that honestly and supervision stays headless.
+- `tray_gui_other.go` — `//go:build tray && !windows && !darwin && !linux`.
+  No icon backend; supervises headless.
+- `tray_linux_wire.go` — no build tag. Tag-free `_NET_SYSTEM_TRAY` X11
+  wire-format helpers (atom names, client-message serialization, XPM
+  icon encoding), unit-tested on every platform.
 - Test helpers are split the same way:
   `supervisor_platform_unix_test.go` (`sleep` / `false` / `sh` +
   `syscall.Kill(pid, 0)` liveness) and
@@ -81,34 +99,16 @@ thing it ever displays is the gateway's state (`running`, `stopped`,
 - `Restart` stops the current child, resets the one-restart budget, and
   starts a fresh child (new PID).
 
-## Tray icon status: DEFERRED (honest status, 2026-11-17)
+## Tray icon status
 
-The GUI tray icon is **deferred pending a GUI toolchain on this VM**.
-Attempted 2026-11-17:
+The GUI tray icon ships for Windows (win32 `Shell_NotifyIconW`) and
+Linux (pure-Go X11 `_NET_SYSTEM_TRAY`), each behind the `tray` build
+tag so `go build ./...` (no tag) never needs a GUI toolchain. macOS is
+documented as headless-only until a cgo + AppKit backend is added.
 
-- `go get github.com/getlantern/systray@latest` succeeded (v1.2.2).
-- `go build -tags tray ./internal/tray/` **failed**: the systray Linux
-  backend needs cgo + pkg-config packages that are not installed —
-  `ayatana-appindicator3-0.1` (and the `gtk+-3.0` dev headers;
-  `pkg-config --modversion gtk+-3.0` reports "not found", although the
-  `libgtk-3.so.0` runtime library is present).
-- Per the task rule, the GUI file was **deleted** rather than left
-  broken, and `go mod tidy` removed the systray dependency again, so
-  `go build ./...` (without the tray tag) passes cleanly and the module
-  has no GUI dependency.
-
-To enable the tray icon later, on a machine with a GUI toolchain:
-
-1. Install the dev libraries (Debian/Ubuntu:
-   `libgtk-3-dev libayatana-appindicator3-dev`).
-2. Re-add `github.com/getlantern/systray` (`go get
-   github.com/getlantern/systray`).
-3. Recreate `tray_gui.go` with `//go:build tray`, exposing
-   `RunTray(ctx, sup)`: the menu must have a disabled Status item
-   showing `running`/`stopped`/`unknown`, Start, Stop, Restart, and
-   Quit — and must never show secrets.
-4. Verify with `go build -tags tray ./...` and `go vet -tags tray
-   ./internal/tray/`.
+On any platform without a usable icon backend, `Run` logs the reason
+and supervises the gateway headless — no icon is ever pretended to be
+drawn that isn't.
 
 ## Limitations
 
