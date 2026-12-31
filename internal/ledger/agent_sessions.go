@@ -104,6 +104,26 @@ func agentSessionIDForIdle(keyID, projectID string, firstSeen time.Time) string 
 	return "as_" + hex.EncodeToString(sum[:])
 }
 
+// agentSessionWindowStartMs returns the start (in milliseconds) of a
+// NEW idle window for a key + project, given the current time and the
+// previous window's start.
+//
+// The window start is folded into the row id, so two windows for the
+// same key + project must never start in the same millisecond: the
+// second insert would collide with the first on the primary key and
+// the usage row would fail to record ("UNIQUE constraint failed:
+// agent_sessions.id"). A clock that has not moved on since the
+// previous window started — a clock that stepped backwards, or a test
+// that ages a session by rewinding last_seen_ms — is exactly that
+// case, so the new window starts one millisecond after the previous
+// one.
+func agentSessionWindowStartMs(nowMs, prevStartMs int64) int64 {
+	if nowMs <= prevStartMs {
+		return prevStartMs + 1
+	}
+	return nowMs
+}
+
 // agentSessionError reports whether one normalized usage row is
 // an error for the rollup: a failed attempt counts, a cancelled
 // one (hedge loser) does not — the same rule Summary.Errors
@@ -185,11 +205,12 @@ func upsertAgentSessionTx(ctx context.Context, tx *sql.Tx, r normalizedRow, now 
 	// request is within the window, else start a new one.
 	var id string
 	var lastSeenMs int64
+	var createdMs int64
 	err := tx.QueryRowContext(ctx, `
-		SELECT id, last_seen_ms FROM agent_sessions
+		SELECT id, last_seen_ms, created_at_ms FROM agent_sessions
 		WHERE gateway_key_id = ? AND client_session_id = '' AND project_id = ?
 		ORDER BY last_seen_ms DESC LIMIT 1`,
-		r.gatewayKeyID, r.projectID).Scan(&id, &lastSeenMs)
+		r.gatewayKeyID, r.projectID).Scan(&id, &lastSeenMs, &createdMs)
 	switch {
 	case err == sql.ErrNoRows:
 		// No session yet for this key + project: insert.
@@ -234,16 +255,21 @@ func upsertAgentSessionTx(ctx context.Context, tx *sql.Tx, r normalizedRow, now 
 		return nil
 	}
 	// Idle window expired: a new session for this key + project.
+	// The new window starts strictly after the previous window's
+	// start, so its fingerprint id cannot collide with the row that
+	// just expired (the collision failed the whole usage insert).
+	startMs := agentSessionWindowStartMs(nowMs, createdMs)
+	start := time.UnixMilli(startMs)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO agent_sessions
 		  (id, gateway_key_id, client_session_id, client_id, project_id, git_branch,
 		   model, provider, requests, errors, input_tokens, output_tokens, total_tokens,
 		   cost_usd, unpriced_count, created_at_ms, last_seen_ms)
 		VALUES (?, ?, '', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		agentSessionIDForIdle(r.gatewayKeyID, r.projectID, now),
+		agentSessionIDForIdle(r.gatewayKeyID, r.projectID, start),
 		r.gatewayKeyID, r.clientID, r.projectID, r.gitBranch,
 		r.model, r.provider, errs, r.promptTokens, r.completionTokens, r.totalTokens,
-		r.cost, unpriced, nowMs, nowMs)
+		r.cost, unpriced, startMs, startMs)
 	if err != nil {
 		return fmt.Errorf("ledger: insert agent session: %w", err)
 	}

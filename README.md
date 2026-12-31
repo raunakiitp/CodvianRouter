@@ -282,12 +282,12 @@ Routing behaviour is pinned by tests across `internal/router`,
 
 The catalog is data, and it is explicit about what each entry can do:
 
-| Metric | Count (executed on `main`, 2026-12-30) |
+| Metric | Count (re-measured from `internal/catalog.All()` at this commit; 7 retired) |
 |---|---|
 | Active catalog entries | **648** (7 retired — the retired inference service by owner decision plus the Item-6 anyscale/kluster shutdown retirements, 2026-11-27) |
-| With a base URL the router can call | **567** (553 routable + 14 template-only, per `catalog.MeasureBaseURLCoverage`) |
+| With a base URL the router can call | **567** (553 routable + 14 template-only) |
 | Metadata-only (no base URL) | **81** |
-| Docs-verified | 213 (catalog.All() entries with Verification==VerificationDocs, per internal/catalog/verified.go; standalone verifiedProviders list = 150) |
+| Docs-verified | **213** (catalog.All() entries with Verification==VerificationDocs, per internal/catalog/CountByVerification) |
 | By category | api-key 514 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
 
 The ten no-auth entries carry their connection mechanisms in
@@ -407,6 +407,11 @@ with real keys touch the network.
 
 **442 registered routes** (228 GET · 153 POST · 28 DELETE · 27 PATCH ·
 6 PUT), tiered as 12 local-only, 85 always-protected and 345 management.
+The catalog table, diagram count, testing figures, and route tally in
+this README are generated from the live tree by
+`scripts/gen-readme-figures.go` and checked by
+`scripts/check-readme-figures.sh` (CI: `docs-sync-gate`); regenerate
+with `go run scripts/gen-readme-figures.go write README.md`.
 The full list with request/response shapes is generated into
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md) (regeneration is
 reproducible and checked).
@@ -994,7 +999,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **79 packages with tests** (of **79** packages), **6,818 test functions** (6818 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **79 packages with tests** (of **79** packages), **6,829 test functions** (6829 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**. CI runs `go test ./...` on Windows and Linux for every change; the latest CI run, not this README, is the current pass/fail truth.
 - `cmd/codvian-router`'s `TestMain` opts its CLI tests into local loopback endpoints
   (`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`) because the SSRF guard rejects
