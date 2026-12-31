@@ -27,7 +27,7 @@ func equalStrings(t *testing.T, got, want []string) {
 }
 
 func TestParseMode(t *testing.T) {
-	for _, in := range []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image"} {
+	for _, in := range []string{"off", "lite", "codex-responses", "pan-content", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image"} {
 		m, err := ParseMode(in)
 		if err != nil {
 			t.Fatalf("ParseMode(%q): %v", in, err)
@@ -69,7 +69,8 @@ func TestResolveModeTable(t *testing.T) {
 		{ModeUltra, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineHeadroom, EngineHeuristicPrune, EngineSLMTier), true, true, nil},
 		{ModeRTK, []string{EngineRTK}, true, true, nil},
 		{ModeStacked, append(append(append([]string{}, lossless...), lossy...), EngineSessionDedup, EngineRTK, EngineCaveman), true, true, nil},
-		{ModeCodexResponses, append(append([]string{}, lossless...), EngineRTK), true, true, nil},
+		{ModeCodexResponses, append(append([]string{}, lossless...), EngineCodex), true, true, nil},
+		{ModePanContent, append(append([]string{}, lossless...), EngineCodex, EngineRTK, EngineCaveman), true, true, nil},
 		{ModeContextImage, append(append([]string{}, lossless...), EngineContextImage), true, false, nil},
 	}
 	for _, c := range cases {
@@ -98,6 +99,32 @@ func TestResolveModeTable(t *testing.T) {
 	}
 	if _, err := ResolveMode(ModeLite, -1, avail); err == nil {
 		t.Error("ResolveMode(lite, -1) accepted, want error")
+	}
+}
+
+// TestPanContentHeadroomEngines guards the G22 pan-content wiring:
+// pan-content is explicit-only (never in AllModes, never dial-walked)
+// and its headroom step runs the table engines — SmartCrusher lossless
+// columnar rewrite, Ionizer row sampling, Relevance sentence scoring —
+// the same table engines standard and aggressive/ultra run — so its
+// "every available content engine" claim covers tables as well as tool
+// output and prose. A test that passes with the pan-content case
+// removed from headroomEngines is not a toggle and does not count.
+func TestPanContentHeadroomEngines(t *testing.T) {
+	// Explicit-only contract: pan-content is not in the dial's mode
+	// order, so AutoTrigger and PickCheapestFitting can never select it.
+	for _, m := range AllModes {
+		if m == ModePanContent {
+			t.Fatalf("pan-content must not be in AllModes (explicit-only, never dial-walked)")
+		}
+	}
+	got := headroomEngines(ModePanContent, true)
+	want := []string{EngineSmartCrusher, EngineIonizer, EngineRelevance}
+	equalStrings(t, got, want)
+	// Without the lossy opt-in the lossy headroom engines do not run,
+	// same as aggressive/ultra.
+	if got := headroomEngines(ModePanContent, false); len(got) != 0 {
+		t.Fatalf("headroomEngines(pan-content, lossyOptIn=false) = %v, want empty", got)
 	}
 }
 
@@ -168,7 +195,7 @@ func TestResolveModeAvailabilityToggle(t *testing.T) {
 
 	// Every unavailable step carries a non-empty reason.
 	avail3 := DefaultAvailability()
-	for _, m := range []Mode{ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked} {
+	for _, m := range []Mode{ModeStandard, ModeAggressive, ModeUltra, ModeRTK, ModeStacked, ModeCodexResponses, ModePanContent} {
 		p, err := ResolveMode(m, 0, avail3)
 		if err != nil {
 			t.Fatal(err)
@@ -337,6 +364,11 @@ func TestEstimateAfterTokens(t *testing.T) {
 		if after != tc.want || src != EstimateMeasured {
 			t.Errorf("%s estimate = (%d, %q), want (%d, measured)", tc.mode, after, src, tc.want)
 		}
+	}
+	// pan-content is not measured: unknown factor (1.0), never claims a saving.
+	after, src = EstimateAfterTokens(ModePanContent, 10000)
+	if after != 10000 || src != EstimateUnknown {
+		t.Errorf("pan-content estimate = (%d, %q), want (10000, unknown-mode)", after, src)
 	}
 	after, _ = EstimateAfterTokens(ModeLite, 0)
 	if after != 0 {

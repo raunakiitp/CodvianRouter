@@ -204,3 +204,98 @@ func TestApplyModeUnknownDefensive(t *testing.T) {
 		t.Fatalf("unknown mode must degrade to no-mode, got %q", res.Mode)
 	}
 }
+
+// codexANSI returns tool output carrying an ANSI pass line, a duplicated
+// line (codex collapses duplicates) and a routine pass line (RTK would
+// strip it).
+func codexANSI() provider.Message {
+	return provider.Message{
+		Role:       "tool",
+		ToolCallID: "call_run_tests",
+		Content:    "\x1b[32m--- PASS: TestAlpha (0.01s)\n--- PASS: TestAlpha (0.01s)\n=== RUN TestBeta\n--- FAIL: TestBeta (0.02s)\n    gamma_test.go:42: expected 1, got 2\n",
+	}
+}
+
+// TestGuardCodexResponsesInvokesCodexNotRTK guards the mode-engine
+// dispatch call site: mode=codex-responses must route to the dedicated
+// codex engine (StepCodex) and must NOT route to RTK (StepRTK absent).
+// The codex engine strips ANSI and collapses duplicate lines; it does
+// not strip routine pass lines (that is RTK's job).
+func TestGuardCodexResponsesInvokesCodexNotRTK(t *testing.T) {
+	msgs := []provider.Message{
+		{Role: "system", Content: "You summarise command output."},
+		codexANSI(),
+		{Role: "user", Content: "Summarise the test run."},
+	}
+	out, res := Apply("gpt-4o", msgs, &provider.CompressionRequest{Lossless: boolPtr(true), LossyMaxPromptTokens: 10000, Mode: "codex-responses"}, nil, nil)
+	if res.Mode != "codex-responses" {
+		t.Fatalf("res.Mode = %q, want codex-responses", res.Mode)
+	}
+	if !hasStep(res, StepCodex) {
+		t.Fatalf("codex-responses must record %q, steps=%v", StepCodex, res.Steps)
+	}
+	if hasStep(res, StepRTK) {
+		t.Fatalf("codex-responses must NOT record %q (codex engine is dedicated, not RTK), steps=%v", StepRTK, res.Steps)
+	}
+	tool := findRole(out, "tool")
+	if tool == nil {
+		t.Fatalf("no tool message in output: %+v", out)
+	}
+	if strings.Contains(tool.Content, "\x1b[") {
+		t.Errorf("codex engine must strip ANSI escapes, got %q", tool.Content)
+	}
+	if strings.Contains(tool.Content, "--- PASS: TestAlpha (0.01s)\n--- PASS: TestAlpha (0.01s)") {
+		t.Errorf("codex engine must collapse duplicate lines, got %q", tool.Content)
+	}
+	// RTK is not invoked, so the routine pass line survives.
+	if !strings.Contains(tool.Content, "=== RUN TestBeta") {
+		t.Errorf("codex engine must not strip routine lines (RTK's job), got %q", tool.Content)
+	}
+}
+
+// TestGuardPanContentRunsOwnPath guards the pan-content call site:
+// mode=pan-content runs every available content engine (codex + RTK +
+// Caveman) on top of the lossless prefix — its own output path, distinct
+// from codex-responses (codex only) and rtk (RTK only).
+func TestGuardPanContentRunsOwnPath(t *testing.T) {
+	msgs := []provider.Message{
+		{Role: "system", Content: "You are a helpful assistant."},
+		{Role: "system", Content: "You are a helpful assistant."}, // duplicate -> lossless dedupe
+		codexANSI(),
+		{Role: "user", Content: "Hello, could you please explain in detail how the caching system works in this project? I really appreciate it, thank you so much for your help with this problem."},
+	}
+	out, res := Apply("gpt-4o", msgs, &provider.CompressionRequest{Lossless: boolPtr(true), LossyMaxPromptTokens: 10000, Mode: "pan-content"}, nil, nil)
+	if res.Mode != "pan-content" {
+		t.Fatalf("res.Mode = %q, want pan-content", res.Mode)
+	}
+	for _, step := range []string{StepDedupeSystem, StepCodex, StepRTK, StepCaveman} {
+		if !hasStep(res, step) {
+			t.Fatalf("pan-content must record %q (own content-engine path), steps=%v", step, res.Steps)
+		}
+	}
+	tool := findRole(out, "tool")
+	if tool == nil {
+		t.Fatalf("no tool message in output: %+v", out)
+	}
+	if strings.Contains(tool.Content, "\x1b[") {
+		t.Errorf("pan-content codex stage must strip ANSI, got %q", tool.Content)
+	}
+	// codex collapses the duplicated pass line to one.
+	nPass := strings.Count(tool.Content, "--- PASS: TestAlpha (0.01s)")
+	if nPass != 1 {
+		t.Errorf("pan-content codex stage must collapse duplicate pass lines to one, got %d: %q", nPass, tool.Content)
+	}
+	// RTK strips the === RUN line but keeps the first pass representative and the failure.
+	if strings.Contains(tool.Content, "=== RUN TestBeta") {
+		t.Errorf("pan-content RTK stage must strip the === RUN line, got %q", tool.Content)
+	}
+	if !strings.Contains(tool.Content, "--- PASS: TestAlpha (0.01s)") {
+		t.Errorf("pan-content must keep the first pass-line representative, got %q", tool.Content)
+	}
+	if !strings.Contains(tool.Content, "--- FAIL: TestBeta") || !strings.Contains(tool.Content, "gamma_test.go:42") {
+		t.Errorf("pan-content must keep the failure and its detail, got %q", tool.Content)
+	}
+	if !res.Applied {
+		t.Errorf("pan-content must apply compression, got %+v", res)
+	}
+}
