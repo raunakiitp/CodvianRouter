@@ -124,7 +124,7 @@ no telemetry: the router sends a request only to the provider you chose,
 for the request you made. State lives in a local SQLite ledger.
 
 - Repository: `raunakiitp/CodvianRouter`
-- Baseline `main`: `a45b4ff` (P1 closure); active branch `p2-implementation`
+- Development lands on `main` through reviewed pull requests; the current `main` tip is the baseline (this README does not pin a commit SHA, so it cannot go stale)
 - Toolchain: Go 1.27.5 (`go` directive `1.26.0`) — builds on Linux, macOS and Windows
 
 ## Why people use it
@@ -1000,7 +1000,7 @@ an earlier row, and never back-filled with a guess.
 ## Testing and CI
 
 - **79 packages with tests** (of **79** packages), **6,829 test functions** (6829 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
-  **2 fuzz targets**; `go test ./...` is green on Windows and Linux.
+  **2 fuzz targets**. CI runs `go test ./...` on Windows and Linux for every change; the latest CI run, not this README, is the current pass/fail truth.
 - `cmd/codvian-router`'s `TestMain` opts its CLI tests into local loopback endpoints
   (`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`) because the SSRF guard rejects
   private endpoints by default — that secure default is production behaviour and
