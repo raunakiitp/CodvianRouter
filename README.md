@@ -287,7 +287,8 @@ The catalog is data, and it is explicit about what each entry can do:
 | Active catalog entries | **648** (7 retired — the retired inference service by owner decision plus the Item-6 anyscale/kluster shutdown retirements, 2026-11-27) |
 | With a base URL the router can call | **567** (553 routable + 14 template-only) |
 | Metadata-only (no base URL) | **81** |
-| Docs-verified | **213** (catalog.All() entries with Verification==VerificationDocs, per internal/catalog/CountByVerification) || By category | api-key 514 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
+| Docs-verified | **213** (catalog.All() entries with Verification==VerificationDocs, per internal/catalog/CountByVerification) |
+| By category | api-key 514 · oauth 31 · web-cookie 37 · search 21 · local 18 · audio 12 · no-auth 10 · cloud-agent 3 · upstream-proxy 2 |
 
 The ten no-auth entries carry their connection mechanisms in
 `internal/noauth` — keyless endpoints with the provider's own
@@ -404,8 +405,8 @@ with real keys touch the network.
 
 ## API compatibility
 
-**442 registered routes** (228 GET · 153 POST · 28 DELETE · 27 PATCH ·
-6 PUT), tiered as 12 local-only, 85 always-protected and 345 management.
+**445 registered routes** (230 GET · 154 POST · 28 DELETE · 27 PATCH ·
+6 PUT), tiered as 12 local-only, 85 always-protected and 348 management.
 The catalog table, diagram count, testing figures, and route tally in
 this README are generated from the live tree by
 `scripts/gen-readme-figures.go` and checked by
