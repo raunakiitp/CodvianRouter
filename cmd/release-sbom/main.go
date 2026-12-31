@@ -8,9 +8,15 @@
 // unavailable and what the SBOM smoke test exercises. See
 // docs/RELEASE-SIGNING.md and scripts/release-sbom.sh.
 //
+// With --validate FILE it checks an existing SBOM instead of generating
+// one: the file must be a CycloneDX document (bomFormat, specVersion,
+// version, components), not merely valid JSON. The G39 release-green
+// sweep generates an SBOM and then validates it with this mode.
+//
 // Usage:
 //
 //	go run ./cmd/release-sbom [--version vX.Y.Z] [--out sbom.cyclonedx.json]
+//	go run ./cmd/release-sbom --validate sbom.cyclonedx.json
 //
 // --version defaults to 0.0.0-dev: an unreleased tree has no version and
 // this tool will not invent one.
@@ -30,15 +36,23 @@ import (
 func main() {
 	version := flag.String("version", "0.0.0-dev", "version stamped on the root component (default 0.0.0-dev: unreleased)")
 	out := flag.String("out", "", "write the SBOM to this file instead of stdout")
+	validate := flag.String("validate", "", "validate the CycloneDX SBOM at FILE and exit (generates nothing)")
 	flag.Parse()
 
-	if err := run(*version, *out); err != nil {
+	if err := run(*version, *out, *validate); err != nil {
 		fmt.Fprintf(os.Stderr, "release-sbom: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(version, out string) error {
+func run(version, out, validate string) error {
+	if validate != "" {
+		if err := release.ValidateCycloneDXSBOM(validate); err != nil {
+			return err
+		}
+		fmt.Printf("release-sbom: %s is a valid CycloneDX SBOM\n", filepath.Base(validate))
+		return nil
+	}
 	// Run from the module root so `go list` sees this module, even when
 	// invoked from elsewhere.
 	root, err := moduleRoot()
