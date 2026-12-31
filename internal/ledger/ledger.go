@@ -807,6 +807,15 @@ type Ledger struct {
 	// to apply a configured window to rows Open already pruned
 	// at the default.
 	UsageRetentionDays int
+
+	// TrafficRetentionDays is the router_traffic retention window in
+	// days. 0 means the default (DefaultTrafficRetentionDays, 7 days).
+	// The operator sets it after Open; Open prunes at startup with the
+	// configured value.
+	TrafficRetentionDays int
+	// TrafficRetentionCount is the maximum number of router_traffic
+	// rows to keep (newest by id). 0 disables the count cap.
+	TrafficRetentionCount int
 }
 
 const schema = `
@@ -1205,6 +1214,33 @@ CREATE INDEX IF NOT EXISTS idx_agent_sessions_key_lastseen
   ON agent_sessions(gateway_key_id, last_seen_ms);
 CREATE INDEX IF NOT EXISTS idx_agent_sessions_key_client
   ON agent_sessions(gateway_key_id, client_session_id);
+
+-- G41 (lane C3): recorded-traffic router-decision replay. Each served
+-- request is stored here with a REDACTED, SIZE-BOUNDED request body plus
+-- the router decision that served it, so a replay can re-route the
+-- recorded request and diff the router's decision against the recorded
+-- one. request_body is never stored verbatim: secrets are redacted and
+-- the body is truncated to MaxTrafficBodyBytes before the row is written.
+CREATE TABLE IF NOT EXISTS router_traffic (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts             TEXT NOT NULL,
+  key_id         TEXT NOT NULL DEFAULT '',
+  method         TEXT NOT NULL DEFAULT '',
+  path           TEXT NOT NULL DEFAULT '',
+  model          TEXT NOT NULL DEFAULT '',
+  provider       TEXT NOT NULL DEFAULT '',
+  decision_model TEXT NOT NULL DEFAULT '',
+  strategy       TEXT NOT NULL DEFAULT '',
+  reason         TEXT NOT NULL DEFAULT '',
+  region_step    TEXT NOT NULL DEFAULT '',
+  request_body   BLOB NOT NULL DEFAULT '',
+  body_size      INTEGER NOT NULL DEFAULT 0,
+  body_truncated INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_router_traffic_key_id
+  ON router_traffic(key_id, id);
+CREATE INDEX IF NOT EXISTS idx_router_traffic_ts
+  ON router_traffic(ts);
 `
 
 // ledgerDSN builds the SQLite DSN for path with the pragmas every
@@ -1306,6 +1342,14 @@ func Open(path string) (*Ledger, error) {
 	// window is set). A fresh database has no rows, so this is
 	// a no-op there.
 	_, _ = l.PruneExpiredUsage(context.Background(), time.Now())
+	// G41 (lane C3): prune recorded-traffic rows older than the
+	// retention window and beyond the count cap, so the replay
+	// ledger cannot grow unbounded across restarts. Best-effort:
+	// a prune failure must never fail startup.
+	_, _ = l.PruneExpiredTraffic(context.Background(), time.Now())
+	if l.TrafficRetentionCount > 0 {
+		_, _ = l.PruneTrafficToCount(context.Background(), l.TrafficRetentionCount)
+	}
 	return l, nil
 }
 

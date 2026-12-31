@@ -405,8 +405,8 @@ with real keys touch the network.
 
 ## API compatibility
 
-**442 registered routes** (228 GET · 153 POST · 28 DELETE · 27 PATCH ·
-6 PUT), tiered as 12 local-only, 85 always-protected and 345 management.
+**445 registered routes** (230 GET · 154 POST · 28 DELETE · 27 PATCH ·
+6 PUT), tiered as 12 local-only, 85 always-protected and 348 management.
 The catalog table, diagram count, testing figures, and route tally in
 this README are generated from the live tree by
 `scripts/gen-readme-figures.go` and checked by
@@ -978,7 +978,7 @@ an earlier row, and never back-filled with a guess.
 
 | Release | Providers | Models | Strategies | Routes |
 |---|---|---|---|---|
-| main (2026-12-12) | 648 | 3704 | 41 | 442 |
+| main (2026-12-12) | 648 | 3704 | 41 | 445 |
 
 - **Providers** — entries in the live catalog registry (`internal/catalog.All()`).
 - **Models** — distinct model ids in the catalog's model data (the same
@@ -999,7 +999,7 @@ an earlier row, and never back-filled with a guess.
 
 ## Testing and CI
 
-- **79 packages with tests** (of **79** packages), **6,841 test functions** (6841 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
+- **79 packages with tests** (of **79** packages), **6,867 test functions** (6867 standard-signature `func TestX(t *testing.T)` functions + 1 `TestMain` test driver; TestMain is not a standard-signature test),
   **2 fuzz targets**. CI runs `go test ./...` on Windows and Linux for every change; the latest CI run, not this README, is the current pass/fail truth.
 - `cmd/codvian-router`'s `TestMain` opts its CLI tests into local loopback endpoints
   (`CODVIAN_ROUTER_ALLOW_PRIVATE_ENDPOINTS=1`) because the SSRF guard rejects

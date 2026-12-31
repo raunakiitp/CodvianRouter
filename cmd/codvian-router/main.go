@@ -3172,6 +3172,11 @@ func openStack(opts options) (*stack, error) {
 	// it; RecordUsage reads it per call). Default false.
 	if cfg.Ledger != nil {
 		led.FlatRateAsZero = cfg.Ledger.FlatRateAsZero
+		// Traffic retention (G41 lane C3): configure router_traffic
+		// age and count caps from config. Open already pruned at
+		// defaults; this applies the operator's configured values
+		// and re-prunes if they differ.
+		led.SetTrafficRetention(cfg.Ledger.TrafficRetentionDays, cfg.Ledger.TrafficRetentionCount)
 	}
 
 	// Last-known-good provider/model pairs (M3 Phase C): restored
@@ -3478,6 +3483,16 @@ func openStack(opts options) (*stack, error) {
 	// is invalid is skipped with a warning — it must not take
 	// the whole gateway down. A single bad key in a pool skips
 	// only that key: the provider's other keys still register.
+	//
+	// Lane B5: install the WebExecClientFactory wrapper on the
+	// registry BEFORE any client is built, so WebCookie catalog
+	// origins (dispatch URLs and web origins) resolve to
+	// webexec-backed clients through the server's session store.
+	// Production wiring never sets the mock-contract flag, so a
+	// provider whose web-session endpoint is not officially
+	// documented refuses to execute live (webexec.ErrEndpointUndocumented).
+	server.InstallWebExecClientFactoryFromConfig(reg, cfg.DataDir)
+
 	clients := make(map[string]provider.Client)
 	for _, p := range reg.List() {
 		if !p.Enabled {
@@ -6573,6 +6588,13 @@ func runServe(opts options) int {
 	// client build; a missing connection surfaces as an honest error,
 	// never a fabricated header.
 	server.InstallOAuthProviderResolver(st.reg, srv)
+	// Lane B5: install the WebExecClientFactory wrapper on the registry
+	// after the Server exists (mirrors InstallOAuthProviderResolver's
+	// ordering: registry first, server second, bridge last). The factory
+	// was already installed before startup clients were built in
+	// openStack(); this re-installs it on top of whatever base is now
+	// set, keeping the two call sites consistent.
+	server.InstallWebExecClientFactory(st.reg, srv)
 	// Responses transcripts (CHECKLIST 315–316): restore the
 	// persisted store before serving — a restart resumes the
 	// pre-restart conversations instead of 404ing them.
