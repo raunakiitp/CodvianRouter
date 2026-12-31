@@ -66,6 +66,12 @@ run_step "go vet ./..." go vet ./...
 # must classify every spawn-capable route LOCAL_ONLY), so CI runs it.
 run_step "scripts/check-route-guard.sh" sh scripts/check-route-guard.sh
 
+# README figures: the catalog table, diagram count, base-URL split,
+# metadata-only prose, testing counts, and route tally are generated
+# from the live tree; fail when they drift (see
+# scripts/gen-readme-figures.go and scripts/check-readme-figures.sh).
+run_step "scripts/check-readme-figures.sh (README figures gate)" bash scripts/check-readme-figures.sh
+
 # A2A4-L2: the naming gate is a real gate (the repo must stay free of
 # prohibited brand references), so CI runs the whole-tree scan over every
 # tracked file. The Go mirror test (internal/catalog/repo_brand_gate_test.go)

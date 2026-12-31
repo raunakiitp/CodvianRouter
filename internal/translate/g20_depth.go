@@ -9,14 +9,16 @@
 //  2. Tool-schema budget                       (SchemaBudget.Enforce)
 //  3. Tool-call shim/strictness                (StrictToolCalls)
 //  4. Responses tool-history restore           (RestoreToolHistory)
-//  5. DeepSeek web-tool prompt binding         (BindDeepSeekWebTools)
-//  6. Video-part conversion to Gemini shape    (ConvertVideoPartToGemini)
 //
-// Helpers 1–3 are wired into the live OpenAI -> target translation path
-// through applyRequestDepth so a malformed request is refused with a
-// typed error before any provider is dialled. Helpers 4–6 are primitives
-// callers (Responses continuation, DeepSeek client, Gemini client) invoke
-// explicitly.
+// All four helpers have production callers. Helper 1 is invoked by the
+// server's Claude web-search bridge (internal/server/websearch_bridge.go,
+// reached from the relay path). Helpers 2 and 3 are wired by
+// applyRequestDepth into the live OpenAI -> target translation path
+// (tool-schema budget enforcement and strict tool-call normalisation, each
+// refusing malformed requests with a typed error before any provider is
+// dialled). Helper 4 is invoked by the server's Responses handler
+// (internal/server/responses.go) to restore a previous response's tool
+// history.
 package translate
 
 import (
