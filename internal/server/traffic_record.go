@@ -73,6 +73,10 @@ func (s *Server) recordTrafficForReplay(ctx context.Context, r *http.Request, ra
 // re-uses this server's engine (real router.Engine over whatever
 // clients the server was constructed with), so the replayed decision is
 // a genuine router decision, not a status check.
+//
+// Replay isolation: the replay carries its own request ID so it adds a
+// separate entry in the engine's bounded id index and never overwrites
+// the live request's paired decision (LastRoutingFor(liveID) stays intact).
 func (s *Server) ReplayTraffic(ctx context.Context, rt *ledger.RecordedTraffic) (ledger.RouterDecision, string, error) {
 	var req provider.ChatRequest
 	if err := json.Unmarshal(rt.RequestBody, &req); err != nil {
@@ -82,16 +86,23 @@ func (s *Server) ReplayTraffic(ctx context.Context, rt *ledger.RecordedTraffic) 
 	// request: it diffs the routing decision, it never re-streams
 	// upstream. The recorded body is untouched.
 	req.Stream = false
-	if _, err := s.engine.Chat(ctx, req); err != nil {
+
+	// Replay isolation: give the replay its own request ID so the
+	// engine stores its routing decision separately from the live
+	// request's paired record (LastRoutingFor(liveID) stays intact).
+	replayReqID := fmt.Sprintf("replay-%d", rt.ID)
+	replayCtx := router.WithRequestID(ctx, replayReqID)
+
+	if _, err := s.engine.Chat(replayCtx, req); err != nil {
 		return ledger.RouterDecision{}, "", fmt.Errorf("traffic: replay: engine routed request: %w", err)
 	}
 	rep, ok := s.engine.(strategyReporter)
 	if !ok {
 		return ledger.RouterDecision{}, "", fmt.Errorf("traffic: replay: engine does not report routing decisions")
 	}
-	info, ok := rep.LastRouting()
+	info, ok := rep.LastRoutingFor(replayReqID)
 	if !ok {
-		return ledger.RouterDecision{}, "", fmt.Errorf("traffic: replay: engine recorded no routing decision")
+		return ledger.RouterDecision{}, "", fmt.Errorf("traffic: replay: engine recorded no routing decision for replay %s", replayReqID)
 	}
 	replayed := ledger.RouterDecision{
 		Provider:   info.Provider,

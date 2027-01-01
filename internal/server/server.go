@@ -7963,6 +7963,7 @@ func (s *Server) handlePIISettingsPreview(w http.ResponseWriter, r *http.Request
 // degrade.StaleEngine which forwards all four).
 type strategyReporter interface {
 	LastRouting() (router.RoutingInfo, bool)
+	LastRoutingFor(requestID string) (router.RoutingInfo, bool)
 	StrategyState() (string, map[string]string)
 	SetGlobalStrategy(string)
 	SetChainStrategy(model, strategy string)
