@@ -370,7 +370,10 @@ jobs:
           go-version: "1.27.5"
           cache: true
       - name: Unit tests — shard 7 of 8
-        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./internal/routetrace ./internal/scoring ./internal/server ./internal/sla ./internal/stage ./internal/strategy ./internal/strategytree ./internal/tokencount
+        run: go test -race -count=1 $(bash scripts/quarantine-skip.sh) ./internal/routetrace ./internal/scoring ./internal/server ./internal/sla ./internal/stage ./internal/strategy ./internal/strategytree ./internal/tokencount 2>&1 | tee shard7.log
+      - name: Name shard 7 failures
+        if: failure()
+        run: grep -E '^(--- FAIL|FAIL|panic:)' shard7.log | head -n 20 | sed 's/^/::error::unit-shard-7 /' || true
 
   unit-shard-8:
     runs-on: ubuntu-24.04

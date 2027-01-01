@@ -877,6 +877,8 @@ func TranslateCohereStream(r io.Reader, emit func(ChatChunk) error) (StreamResul
 	lastOpen := -1
 	var (
 		content  strings.Builder
+		thinkBuf strings.Builder
+		state    *reasoning.State
 		sawEvent bool
 		sawEnd   bool
 		finish   string
@@ -934,7 +936,20 @@ func TranslateCohereStream(r io.Reader, emit func(ChatChunk) error) (StreamResul
 			if parsed.Delta == nil || parsed.Delta.Message == nil || parsed.Delta.Message.Content == nil {
 				return nil
 			}
-			text := parsed.Delta.Message.Content.Text
+			c := parsed.Delta.Message.Content
+			// Thinking blocks (Cohere's reasoning models) are
+			// internal reasoning, never visible content: stream
+			// them as reasoning deltas and capture them for the
+			// reassembled state, so a reasoning-only chunk is a
+			// real chunk, not an empty one.
+			if c.Type == "thinking" {
+				if c.Text == "" {
+					return nil
+				}
+				thinkBuf.WriteString(c.Text)
+				return emitChunk(ChunkDelta{Reasoning: c.Text}, nil, nil)
+			}
+			text := c.Text
 			if text == "" {
 				return nil
 			}
@@ -1008,6 +1023,14 @@ func TranslateCohereStream(r io.Reader, emit func(ChatChunk) error) (StreamResul
 					}
 				}
 			}
+			// Capture streamed thinking blocks as the reassembled
+			// reasoning state so the next turn can restore them.
+			if thinkBuf.Len() > 0 {
+				if state == nil {
+					state = &reasoning.State{SourceWire: reasoning.WireCohere}
+				}
+				state.Add(reasoning.Block{Kind: reasoning.KindThought, Text: thinkBuf.String()})
+			}
 			return nil
 		case "content-start", "content-end", "tool-plan-delta":
 			// No text to emit; tool-plan deltas are dropped.
@@ -1053,6 +1076,10 @@ func TranslateCohereStream(r io.Reader, emit func(ChatChunk) error) (StreamResul
 	}
 	res.Content = content.String()
 	res.FinishReason = MapCohereFinishReason(finish)
+	if state != nil {
+		state.SourceModel = res.Model
+		res.Reasoning = state
+	}
 	fr := res.FinishReason
 	usage := res.Usage
 	if err := emitChunk(ChunkDelta{}, &fr, &usage); err != nil {

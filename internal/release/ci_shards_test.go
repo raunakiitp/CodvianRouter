@@ -101,7 +101,11 @@ func shardRunCommands(t *testing.T, text string) map[string]string {
 			continue
 		}
 		if m := runRe.FindStringSubmatch(line); m != nil {
-			commands[current] = strings.TrimSpace(m[1])
+			// Only the shard's test command counts: a later diagnostic
+			// step (failure naming) must not replace it.
+			if cmd := strings.TrimSpace(m[1]); strings.HasPrefix(cmd, "go test") {
+				commands[current] = cmd
+			}
 		}
 	}
 	return commands
