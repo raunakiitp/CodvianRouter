@@ -2381,6 +2381,15 @@ func runMCP(opts options) int {
 // `configure` first); without a registry there is no live state to
 // serve, and a server with no state is exactly what the MCP package
 // refuses to build.
+//
+// Honest scope note (lane B5): this path builds NO provider clients.
+// openRegistry() only constructs the registry and Load()s it; nothing
+// here (or in internal/mcp) calls ClientFor, ClientForKey or
+// SetClientFactory. A web-cookie catalog origin therefore cannot be
+// reached through MCP stdio at all, so installing the
+// WebExecClientFactory here would be dead code — the install belongs
+// to the serve/eval stack (openStack, main.go), which is where the
+// startup clients are actually built.
 func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 	reg, path, err := openRegistry(opts)
 	if err != nil {
