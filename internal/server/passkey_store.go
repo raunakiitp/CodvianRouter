@@ -279,14 +279,23 @@ func (st *passkeyStore) UpdateSignCount(id string, count uint32) error {
 	return errors.New("passkey: credential not found")
 }
 
-// DeleteCredential removes one credential (future use: revocation).
+// DeleteCredential removes one credential (future use: revocation). The
+// removal is persisted atomically and the in-memory list is rolled back
+// if the write fails, so a failed revocation leaves the credential live
+// on this server and after restart rather than silently dropping it.
 func (st *passkeyStore) DeleteCredential(id string) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for i, c := range st.state.Credentials {
 		if c.ID == id {
+			// Snapshot before mutating so a failed save can be undone.
+			oldCredentials := append([]passkeyCredential(nil), st.state.Credentials...)
 			st.state.Credentials = append(st.state.Credentials[:i], st.state.Credentials[i+1:]...)
-			return st.saveLocked()
+			if err := st.saveLocked(); err != nil {
+				st.state.Credentials = oldCredentials
+				return err
+			}
+			return nil
 		}
 	}
 	return errors.New("passkey: credential not found")
