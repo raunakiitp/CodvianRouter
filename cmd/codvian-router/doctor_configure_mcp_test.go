@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // mockUpstream serves the two endpoints the registry's key test and
@@ -243,5 +247,90 @@ func TestRunMCPToolsCallLiveData(t *testing.T) {
 	}
 	if strings.Contains(got, "fw-test-key") || strings.Contains(got, "base_url") {
 		t.Errorf("mcp output leaked a secret:\n%s", got)
+	}
+}
+
+// TestRunMCPStdioConsolidatesMemoryFacts is the call-site guard for
+// the stdio transport's memory-consolidation wiring (runMCPTo ->
+// NewConsolidator + WithMemoryConsolidator + Start). It drives the
+// real stdio server over pipes: memory_add must consolidate through
+// the request path, and memory_search facts_only=true must then
+// recall the fact. Removing the stdio wiring makes facts_only
+// answer "not wired" (or the fact never appear) and this test
+// fails; the HTTP guard (TestMemConsWiring) does not cover this
+// transport.
+func TestRunMCPStdioConsolidatesMemoryFacts(t *testing.T) {
+	isolateUserDirs(t)
+	if code := run([]string{"init"}); code != 0 {
+		t.Fatalf("init exit = %d, want 0", code)
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan int, 1)
+	go func() { done <- runMCPTo(options{}, inR, outW) }()
+	lines := make(chan string, 64)
+	go func() {
+		sc := bufio.NewScanner(outR)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+		close(lines)
+	}()
+	send := func(line string) {
+		t.Helper()
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatalf("write to stdio server: %v", err)
+		}
+	}
+	recv := func() string {
+		t.Helper()
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				t.Fatal("stdio server closed its output before answering")
+			}
+			return line
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for stdio server response")
+			return ""
+		}
+	}
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	_ = recv()
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_add","arguments":{"text":"I use Rust for the CLI."}}}`)
+	if resp := recv(); !strings.Contains(resp, `"id":2`) {
+		t.Fatalf("memory_add response = %s", resp)
+	}
+	// The request path consolidates asynchronously; poll the
+	// facts_only recall until the fact appears.
+	deadline := time.Now().Add(10 * time.Second)
+	id := 3
+	for {
+		send(`{"jsonrpc":"2.0","id":` + strconv.Itoa(id) + `,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"rust","facts_only":true}}}`)
+		resp := recv()
+		if strings.Contains(resp, "not wired") {
+			t.Fatalf("stdio facts_only answered not wired — stdio consolidation wiring is missing: %s", resp)
+		}
+		if strings.Contains(resp, "I use Rust for the CLI") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stdio memory_search facts_only never recalled the consolidated fact — stdio consolidation wiring may be missing; last response: %s", resp)
+		}
+		id++
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := inW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("mcp stdio exit = %d, want 0", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("stdio server did not exit after stdin closed")
 	}
 }

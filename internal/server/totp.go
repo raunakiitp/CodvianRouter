@@ -119,11 +119,18 @@ func newTotpStore(vault *crypto.Vault, dataDir string) *totpStore {
 }
 
 // load reads the persisted TOTP state. A missing file is not an error;
-// a corrupt file is (fail closed).
+// a corrupt file is (fail closed). When sealed with the vault, the file
+// holds ciphertext: unseal it before parsing so state survives reopening
+// the store (a server restart).
 func (st *totpStore) load() {
 	raw, err := os.ReadFile(st.file)
 	if err != nil {
 		return // no state yet
+	}
+	if st.vault != nil {
+		if unsealed, err := st.vault.Unseal(string(raw)); err == nil {
+			raw = unsealed
+		}
 	}
 	var s totpState
 	if err := json.Unmarshal(raw, &s); err != nil {
@@ -131,10 +138,23 @@ func (st *totpStore) load() {
 		// The operator must re-enroll.
 		return
 	}
-	if s.Version != 1 {
-		return
+	switch s.Version {
+	case 0:
+		// Legacy state written before the version field existed: the
+		// fields are identical, so adopt it as v1 and persist the
+		// migration rather than discarding the enrolled secret.
+		s.Version = 1
+		st.state = s
+		// A failed migration write must not throw away a valid enrolled
+		// secret: keep it in memory and let the next successful save
+		// rewrite the file at v1.
+		_ = st.save()
+	case 1:
+		st.state = s
+	default:
+		// Unknown version: fail closed, leaving zero state so the
+		// operator must re-enroll rather than guess.
 	}
-	st.state = s
 }
 
 // save persists the TOTP state atomically. A nil vault means no
@@ -143,6 +163,7 @@ func (st *totpStore) save() error {
 	if st.vault == nil || st.file == "" {
 		return nil
 	}
+	st.state.Version = 1
 	raw, err := json.Marshal(st.state)
 	if err != nil {
 		return err
@@ -233,7 +254,10 @@ func (st *totpStore) StartEnrollment(accountName string) (string, string, error)
 
 // ConfirmEnrollment verifies a TOTP code against the pending secret and,
 // on success, activates TOTP and mints backup codes. The pending secret
-// is cleared whether or not confirmation succeeds.
+// is cleared whether or not confirmation succeeds. A pending enrollment
+// activates TOTP only when no secret is active: it must never overwrite
+// a secret that was rotated while the enrollment was pending (use
+// POST /dashboard/auth/totp/rotate for that).
 func (st *totpStore) ConfirmEnrollment(code string) ([]string, error) {
 	st.mu.Lock()
 	pending := st.pending
@@ -264,15 +288,20 @@ func (st *totpStore) ConfirmEnrollment(code string) ([]string, error) {
 	}
 
 	st.mu.Lock()
+	// Fail closed when a secret is already active: confirming this
+	// (possibly stale) pending enrollment must not clobber it.
+	if st.state.SecretCipher != "" {
+		st.mu.Unlock()
+		return nil, errors.New("totp: a TOTP secret is already enrolled — rotate instead of re-confirming")
+	}
+	sealed, err := st.sealSecret(pending.secret)
+	if err != nil {
+		st.mu.Unlock()
+		return nil, err
+	}
+	st.state.SecretCipher = sealed
 	st.state.BackupCodeHashes = hashes
 	st.state.Enabled = true
-	st.mu.Unlock()
-	// SetSecret acquires its own lock; call it outside the outer lock to
-	// avoid self-deadlock.
-	if err := st.SetSecret(pending.secret); err != nil {
-		return nil, fmt.Errorf("totp: store secret: %w", err)
-	}
-	st.mu.Lock()
 	if err := st.save(); err != nil {
 		st.mu.Unlock()
 		return nil, fmt.Errorf("totp: save state: %w", err)
@@ -283,11 +312,54 @@ func (st *totpStore) ConfirmEnrollment(code string) ([]string, error) {
 
 // VerifyLoginCode checks a TOTP code or backup code for login. Returns
 // true when the code is valid and (for TOTP codes) not a replay.
+//
+// Dispatch is by code shape, and the shapes cannot overlap: a TOTP code
+// is exactly 6 digits, a backup code is exactly 12 hex characters. A
+// 6-digit code can never match a backup hash and a 12-character code can
+// never be a TOTP code, so each shape is checked only against its own
+// verifier. This matters for timing, not just tidiness: checking a TOTP
+// code against every backup hash first costs one Argon2id verification
+// (64 MiB, t=3) per stored backup code before the time-based check even
+// runs, and callers that probe both fields (rotate/disable pass an empty
+// backup_code alongside the TOTP code) paid that loop twice. Under load
+// the accumulated Argon2id work exceeded the 30-second TOTP step, so a
+// code minted at request time was already stale when finally validated
+// and legitimate rotations were refused with 403. Shape dispatch keeps
+// the expensive backup verification for backup-shaped input only; empty
+// or malformed input matches neither shape and fails immediately.
 func (st *totpStore) VerifyLoginCode(code string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	// Try backup code first (single-use, no time step).
+	if isBackupCodeShape(code) {
+		return st.verifyBackupLoginCodeLocked(code)
+	}
+	if !isTOTPCodeShape(code) {
+		return false
+	}
+
+	// TOTP code (time-based, replay-protected).
+	if st.state.SecretCipher != "" {
+		secret := st.state.SecretCipher
+		if st.vault != nil {
+			plain, err := st.vault.Unseal(secret)
+			if err != nil {
+				return false
+			}
+			secret = string(plain)
+		}
+		if totpValidateCode(secret, code, time.Now(), st.usedCodes) {
+			st.pruneUsedCodes()
+			return true
+		}
+	}
+	return false
+}
+
+// verifyBackupLoginCodeLocked checks a backup-shaped code against the
+// stored Argon2id hashes, consuming it on success (single-use). The
+// caller holds st.mu.
+func (st *totpStore) verifyBackupLoginCodeLocked(code string) bool {
 	for i, hash := range st.state.BackupCodeHashes {
 		if verifyBackupCode(code, hash) {
 			// Consume the backup code: remove its hash.
@@ -299,36 +371,111 @@ func (st *totpStore) VerifyLoginCode(code string) bool {
 			return true
 		}
 	}
-
-	// Try TOTP code (time-based, replay-protected).
-	if st.state.SecretCipher != "" {
-		secret := st.state.SecretCipher
-		if st.vault != nil {
-			plain, err := st.vault.Unseal(secret)
-			if err != nil {
-				return false
-			}
-			secret = string(plain)
-		}
-		result := totpValidateCode(secret, code, time.Now(), st.usedCodes)
-		if result {
-			st.pruneUsedCodes()
-			return true
-		}
-	}
 	return false
 }
 
-// ChangeSecret replaces the TOTP secret (used when rotating after a
-// suspected compromise). Requires TOTP to be currently enabled.
-func (st *totpStore) ChangeSecret(newSecret string) error {
-	st.mu.Lock()
-	enabled := st.state.Enabled
-	st.mu.Unlock()
-	if !enabled {
-		return errors.New("totp: TOTP not enabled")
+// isTOTPCodeShape reports whether code has the shape of a TOTP code:
+// exactly totpCodeDigits decimal digits.
+func isTOTPCodeShape(code string) bool {
+	if len(code) != totpCodeDigits {
+		return false
 	}
-	return st.SetSecret(newSecret)
+	for i := 0; i < len(code); i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// isBackupCodeShape reports whether code has the shape of a backup code:
+// exactly totpBackupCodeLen hex characters (randomBackupCodes mints
+// lowercase hex; uppercase is still backup-shaped input and is checked
+// against the hashes, where it simply will not match).
+func isBackupCodeShape(code string) bool {
+	if len(code) != totpBackupCodeLen {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// sealSecret encrypts secret with the vault when one is configured; a nil
+// vault stores plaintext (in-memory only). The caller holds no lock.
+func (st *totpStore) sealSecret(secret string) (string, error) {
+	if st.vault == nil {
+		return secret, nil
+	}
+	sealed, err := st.vault.Seal([]byte(secret))
+	if err != nil {
+		return "", err
+	}
+	return string(sealed), nil
+}
+
+// Sentinel errors from Rotate so the handler can map them to status codes:
+// validation problems are 4xx, a persistence failure is 500 (never 400).
+var (
+	errTotpNotEnabled     = errors.New("totp: TOTP not enabled")
+	errTotpInvalidConfirm = errors.New("totp: invalid confirmation code for new secret")
+	errTotpSaveFailed     = errors.New("totp: failed to save rotated state")
+)
+
+// Rotate replaces the enrolled TOTP secret with newSecret, but only after
+// a valid TOTP code from the new secret (confirmCode) proves the operator
+// already possesses it: a caller-supplied secret is never activated
+// unvalidated, since a mistyped secret would lock the operator out. All
+// backup codes are invalidated and a fresh set is minted. The new secret,
+// the new backup-code hashes and the enabled flag are persisted in one
+// atomic save; a save failure rolls the in-memory state back so the OLD
+// secret keeps verifying on this server and after restart, and returns
+// errTotpSaveFailed. The plaintext backup codes are returned exactly once
+// to the caller.
+func (st *totpStore) Rotate(newSecret, confirmCode string, now time.Time) ([]string, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.state.Enabled {
+		return nil, errTotpNotEnabled
+	}
+	if !totpValidateCode(newSecret, confirmCode, now, st.usedCodes) {
+		return nil, errTotpInvalidConfirm
+	}
+	sealed, err := st.sealSecret(newSecret)
+	if err != nil {
+		return nil, fmt.Errorf("totp: seal new secret: %w", err)
+	}
+	backupCodes := randomBackupCodes(totpBackupCodeCount, totpBackupCodeLen)
+	hashes := make([]string, len(backupCodes))
+	for i, c := range backupCodes {
+		h, err := hashBackupCode(c)
+		if err != nil {
+			return nil, fmt.Errorf("totp: hash backup code: %w", err)
+		}
+		hashes[i] = h
+	}
+
+	// Snapshot the committed state before mutating it, so a failed
+	// persist can be undone without losing the old secret.
+	oldState := st.state
+	newState := oldState
+	newState.SecretCipher = sealed
+	newState.BackupCodeHashes = hashes
+
+	// Persist first (atomic tmp+rename); only a successful write makes
+	// the new secret live. If it fails, restore the snapshot: the disk
+	// still holds the old state, and without the rollback the new secret
+	// would be live in memory until restart despite the 500.
+	st.state = newState
+	if err := st.save(); err != nil {
+		st.state = oldState
+		return nil, errTotpSaveFailed
+	}
+	return backupCodes, nil
 }
 
 // pruneUsedCodes removes replay-tracking entries older than the window.
@@ -794,4 +941,100 @@ func (s *Server) dashAuthStore() *dashAuthStore {
 		return nil
 	}
 	return st
+}
+
+// handleTotpRotate serves POST /dashboard/auth/totp/rotate: replaces the
+// enrolled TOTP secret with a caller-supplied one. Rotation proves the
+// operator's identity exactly like disable: a session cookie requires the
+// current password plus a current TOTP/backup code; an admin gateway key
+// stands in for both. The new secret is not activated blindly: a valid
+// TOTP code from the NEW secret (confirm_code) must be presented, so a
+// mistyped or attacker-supplied secret cannot lock the operator out. On
+// success every backup code is invalidated and a fresh set is minted and
+// returned. A persistence failure answers 500, never 400.
+func (s *Server) handleTotpRotate(w http.ResponseWriter, r *http.Request) {
+	operator, _ := s.dashSessionOperator(r)
+	// refuse writes the response AND an audit entry, so every rejected
+	// rotation (bad credential, missing/incorrect code, save failure) is
+	// recorded instead of being silent.
+	refuse := func(status int, detail string) {
+		s.recordDashLoginAudit(r, "totp_rotate", "failure", status, operator, "", detail)
+		writeError(w, status, detail)
+	}
+	if r.Method != http.MethodPost {
+		refuse(http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	hasSession := s.dashSessionValid(r)
+	hasAdmin := s.authorized(r) && s.adminScopeOK(r)
+	if !hasSession && !hasAdmin {
+		s.recordDashLoginAudit(r, "totp_rotate", "failure", http.StatusUnauthorized, operator, "", "authentication required")
+		s.unauthorized(w, r)
+		return
+	}
+	st, err := s.totpStoreFor()
+	if err != nil {
+		refuse(http.StatusServiceUnavailable, "totp unavailable: "+err.Error())
+		return
+	}
+	if !st.Enabled() {
+		refuse(http.StatusBadRequest, "TOTP is not enabled")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		NewSecret  string `json:"new_secret"`
+		Password   string `json:"password,omitempty"`
+		TotpCode   string `json:"totp_code,omitempty"`
+		BackupCode string `json:"backup_code,omitempty"`
+		// ConfirmCode is a valid TOTP code from the new secret; it proves
+		// the operator already provisioned the new secret before it goes live.
+		ConfirmCode string `json:"confirm_code,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		refuse(http.StatusBadRequest, "invalid rotate request: expected {\"new_secret\": string, \"confirm_code\": string, ...}")
+		return
+	}
+	if strings.TrimSpace(req.NewSecret) == "" {
+		refuse(http.StatusBadRequest, "new_secret is required")
+		return
+	}
+	// Identity proof: password + current TOTP/backup code, same as disable.
+	// An admin gateway key stands in for both.
+	if !hasAdmin {
+		if req.Password == "" || !s.dashAuthStore().VerifyPassword(req.Password) {
+			refuse(http.StatusForbidden, "current password is required")
+			return
+		}
+		if req.TotpCode == "" && req.BackupCode == "" {
+			refuse(http.StatusForbidden, "TOTP code or backup code is required")
+			return
+		}
+		if !st.VerifyLoginCode(req.TotpCode) && !st.VerifyLoginCode(req.BackupCode) {
+			refuse(http.StatusForbidden, "invalid TOTP or backup code")
+			return
+		}
+	}
+	// Activation is gated on a valid code from the new secret: a
+	// caller-supplied secret never goes live unvalidated (lockout risk).
+	codes, err := st.Rotate(req.NewSecret, req.ConfirmCode, time.Now())
+	if err != nil {
+		switch {
+		case errors.Is(err, errTotpNotEnabled):
+			refuse(http.StatusBadRequest, "TOTP is not enabled")
+		case errors.Is(err, errTotpInvalidConfirm):
+			refuse(http.StatusForbidden, "invalid confirmation code for new secret")
+		default:
+			// errTotpSaveFailed and any seal/hash failure: persistence
+			// or crypto failure -> 500, never 400.
+			refuse(http.StatusInternalServerError, "could not rotate TOTP secret: "+err.Error())
+		}
+		return
+	}
+	s.recordDashLoginAudit(r, "totp_rotate", "ok", http.StatusOK, operator, "", "rotated")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"rotated":      true,
+		"backup_codes": codes,
+		"note":         "TOTP secret rotated — the previous code and all previous backup codes are dead; provision the new secret and store the new backup codes",
+	})
 }

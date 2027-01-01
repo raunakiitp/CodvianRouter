@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -430,6 +431,161 @@ func TestTotpVerifyRateLimited(t *testing.T) {
 	s.handleTotpVerify(w, req)
 	if w.Code != http.StatusTooManyRequests {
 		t.Errorf("locked out with valid code: expected 429, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestTotpStoreRotate tests rotation at the store level: activation of a
+// caller-supplied secret requires a valid code from the new secret, the
+// old secret stops verifying, backup codes are replaced, and a save
+// failure is a save error (500 class), never a validation error.
+func TestTotpStoreRotate(t *testing.T) {
+	st := newTotpStore(nil, "")
+
+	secret1, _, err := st.StartEnrollment("test@example.com")
+	if err != nil {
+		t.Fatalf("StartEnrollment: %v", err)
+	}
+	code := totpCodeForSecret(secret1, time.Now())
+	backup1, err := st.ConfirmEnrollment(code)
+	if err != nil {
+		t.Fatalf("ConfirmEnrollment: %v", err)
+	}
+	if !st.Enabled() {
+		t.Errorf("TOTP should be enabled after enrollment")
+	}
+
+	// A not-yet-enabled store refuses rotation.
+	fresh := newTotpStore(nil, "")
+	if _, err := fresh.Rotate(randomBase32Secret(), totpCodeForSecret(randomBase32Secret(), time.Now()), time.Now()); err != errTotpNotEnabled {
+		t.Errorf("rotate on disabled store = %v, want errTotpNotEnabled", err)
+	}
+
+	newSecret := randomBase32Secret()
+	now := time.Now()
+
+	// A confirmation code from the OLD secret does not activate the new
+	// one: the caller must prove possession of the new secret first.
+	if _, err := st.Rotate(newSecret, totpCodeForSecret(secret1, now), now); err != errTotpInvalidConfirm {
+		t.Errorf("rotate with old-secret confirm code = %v, want errTotpInvalidConfirm", err)
+	}
+
+	// Valid confirmation rotates for real.
+	codes, err := st.Rotate(newSecret, totpCodeForSecret(newSecret, now), now)
+	if err != nil {
+		t.Fatalf("Rotate: %v", err)
+	}
+	if len(codes) != totpBackupCodeCount {
+		t.Errorf("Rotate returned %d backup codes, want %d", len(codes), totpBackupCodeCount)
+	}
+
+	// Verify through the store, which now holds newSecret. Wait for the
+	// next time step: Rotate consumed the confirmation code of the
+	// current step, so a code for that step would be rejected as a replay.
+	var nextStep time.Time
+	deadline := time.Now().Add(35 * time.Second)
+	for time.Now().Before(deadline) {
+		if candidate := time.Unix((time.Now().Unix()/totpInterval)*totpInterval, 0); candidate.After(now) {
+			nextStep = candidate
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if nextStep.IsZero() {
+		t.Fatal("time step did not advance")
+	}
+	if !st.VerifyLoginCode(totpCodeForSecret(newSecret, nextStep)) {
+		t.Errorf("new secret does not verify after rotation")
+	}
+	if st.VerifyLoginCode(totpCodeForSecret(secret1, nextStep)) {
+		t.Errorf("old secret still verifies after rotation")
+	}
+
+	// Enrollment backup codes are dead.
+	if st.VerifyLoginCode(backup1[0]) {
+		t.Errorf("old backup code verifies after rotation")
+	}
+
+	// A save failure is reported as a save error (500 class), not 400.
+	dir := t.TempDir()
+	vault, err := crypto.New(dir)
+	if err != nil {
+		t.Fatalf("crypto.New: %v", err)
+	}
+	persist := newTotpStore(vault, dir)
+	secretA, _, err := persist.StartEnrollment("save-fail@example.com")
+	if err != nil {
+		t.Fatalf("StartEnrollment: %v", err)
+	}
+	if _, err := persist.ConfirmEnrollment(totpCodeForSecret(secretA, time.Now())); err != nil {
+		t.Fatalf("ConfirmEnrollment: %v", err)
+	}
+	// Point the persistence target at a missing directory: save() fails
+	// on both Windows and POSIX.
+	persist.file = filepath.Join(dir, "no-such-dir", totpAuthFile)
+	newB := randomBase32Secret()
+	_, err = persist.Rotate(newB, totpCodeForSecret(newB, time.Now()), time.Now())
+	if err != errTotpSaveFailed {
+		t.Errorf("rotate with broken save = %v, want errTotpSaveFailed", err)
+	}
+}
+
+// TestTotpConfirmDoesNotOverwriteRotate: a pending enrollment confirmed
+// after the secret was rotated must not clobber the rotated secret.
+func TestTotpConfirmDoesNotOverwriteRotate(t *testing.T) {
+	st := newTotpStore(nil, "")
+
+	secret1, _, err := st.StartEnrollment("test@example.com")
+	if err != nil {
+		t.Fatalf("StartEnrollment: %v", err)
+	}
+	if _, err := st.ConfirmEnrollment(totpCodeForSecret(secret1, time.Now())); err != nil {
+		t.Fatalf("ConfirmEnrollment: %v", err)
+	}
+	if !st.Enabled() || st.Secret() != secret1 {
+		t.Errorf("TOTP not active with secret1 after enrollment")
+	}
+
+	// Start a (stale) pending enrollment, then rotate away from secret1.
+	secret2, _, err := st.StartEnrollment("test@example.com")
+	if err != nil {
+		t.Fatalf("second StartEnrollment: %v", err)
+	}
+	if _, err := st.Rotate(secret2, totpCodeForSecret(secret2, time.Now()), time.Now()); err != nil {
+		t.Fatalf("Rotate: %v", err)
+	}
+
+	// Confirming the stale pending enrollment must fail and leave
+	// secret2 in place.
+	used := map[string]time.Time{}
+	nowStep := time.Unix((time.Now().Unix()/totpInterval)*totpInterval, 0)
+	staleCode := totpCodeForSecret(secret1, nowStep)
+	if !totpValidateCode(secret1, staleCode, nowStep, used) {
+		t.Fatalf("stale confirmation code is not valid for secret1")
+	}
+	if _, err := st.ConfirmEnrollment(staleCode); err == nil {
+		t.Errorf("ConfirmEnrollment of stale pending enrollment after rotate = nil, want error")
+	}
+
+	// secret2 is still the active secret: secret2 verifies, secret1 does
+	// not. Wait for the next step: the rotation consumed the confirmation
+	// code of the current step, so a code for that step would be a replay.
+	var nextStep time.Time
+	deadline := time.Now().Add(35 * time.Second)
+	for time.Now().Before(deadline) {
+		if candidate := time.Unix((time.Now().Unix()/totpInterval)*totpInterval, 0); candidate.After(nowStep) {
+			nextStep = candidate
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if nextStep.IsZero() {
+		t.Fatal("time step did not advance")
+	}
+	if !st.VerifyLoginCode(totpCodeForSecret(secret2, nextStep)) {
+		t.Errorf("rotated secret does not verify after stale confirm attempt")
+	}
+	if st.VerifyLoginCode(totpCodeForSecret(secret1, nextStep)) {
+		t.Errorf("pre-rotate secret still verifies after stale confirm attempt")
 	}
 }
 

@@ -2345,8 +2345,9 @@ func TestValidateChatRequestModes(t *testing.T) {
 	// Every named mode resolves with available engines under
 	// DefaultAvailability. aggressive gained the B4-34 extractive
 	// summariser and ultra was re-gated to heuristic-only (A7.1), so
-	// all seven run on the HTTP chat path.
-	for _, mode := range []string{"off", "lite", "standard", "aggressive", "ultra", "rtk", "stacked"} {
+	// all nine run on the HTTP chat path: codex-responses runs the
+	// dedicated codex engine and pan-content runs codex+RTK+Caveman.
+	for _, mode := range []string{"off", "lite", "codex-responses", "pan-content", "standard", "aggressive", "ultra", "rtk", "stacked"} {
 		msg := validateChatRequest(newReq(&provider.CompressionRequest{Mode: mode}))
 		if msg != "" {
 			t.Errorf("mode %q should be available, got: %s", mode, msg)
@@ -2393,6 +2394,8 @@ func TestApplyCompressionModes(t *testing.T) {
 		{"standard", "standard"},
 		{"rtk", "rtk"},
 		{"stacked", "stacked"},
+		{"codex-responses", "codex-responses"},
+		{"pan-content", "pan-content"},
 	} {
 		req := &provider.ChatRequest{
 			Model:       "m",
@@ -2444,5 +2447,75 @@ func TestApplyCompressionOutputStyle(t *testing.T) {
 	}
 	if strings.Contains(out, "Two follows now.") {
 		t.Errorf("middle sentence was not dropped: %s", out)
+	}
+}
+
+// TestApplyCompressionCodexAndPanContentEngines exercises the server call
+// site (applyCompression -> Apply) and asserts the engine each named mode
+// actually invokes: codex-responses routes to the dedicated codex engine
+// (StepCodex, not StepRTK); pan-content runs its own every-content path
+// (codex + RTK + Caveman).
+func TestApplyCompressionCodexAndPanContentEngines(t *testing.T) {
+	s := &Server{}
+	tool := provider.Message{
+		Role:       "tool",
+		ToolCallID: "call_run_tests",
+		Content:    "\x1b[32m--- PASS: TestAlpha (0.01s)\n--- PASS: TestAlpha (0.01s)\n=== RUN TestBeta\n--- FAIL: TestBeta (0.02s)\n    gamma_test.go:42: x\n",
+	}
+	userFiller := "Hello, could you please explain in detail how the caching system works in this project? I really appreciate it, thank you so much for your help with this problem."
+	newReq := func(mode string) *provider.ChatRequest {
+		return &provider.ChatRequest{
+			Model: "m",
+			Messages: []provider.Message{
+				{Role: "system", Content: "You are a helpful assistant."},
+				{Role: "system", Content: "You are a helpful assistant."}, // duplicate -> lossless dedupe
+				tool,
+				{Role: "user", Content: userFiller}, // filler -> Caveman bites
+			},
+			Compression: &provider.CompressionRequest{Mode: mode, LossyMaxPromptTokens: 10000},
+		}
+	}
+	// codex-responses -> dedicated codex engine, not RTK.
+	req := newReq("codex-responses")
+	s.applyCompression(req)
+	if req.Compressed == nil || !req.Compressed.Applied {
+		t.Fatalf("codex-responses did not apply: %+v", req.Compressed)
+	}
+	if !containsStep2(req.Compressed.Steps, compress.StepCodex) {
+		t.Errorf("codex-responses must invoke the codex engine (%q), steps=%v", compress.StepCodex, req.Compressed.Steps)
+	}
+	if containsStep2(req.Compressed.Steps, compress.StepRTK) {
+		t.Errorf("codex-responses must NOT invoke RTK, steps=%v", req.Compressed.Steps)
+	}
+	// RTK is not invoked, so the routine === RUN line survives (codex does not strip routine lines).
+	toolContent := ""
+	for _, mm := range req.Messages {
+		if mm.Role == "tool" {
+			toolContent = mm.Content
+		}
+	}
+	if !strings.Contains(toolContent, "=== RUN TestBeta") {
+		t.Errorf("codex-responses must not strip routine === RUN lines (RTK's job), got %q", toolContent)
+	}
+	// pan-content -> own every-content path (codex + RTK + Caveman).
+	req = newReq("pan-content")
+	s.applyCompression(req)
+	if req.Compressed == nil || !req.Compressed.Applied {
+		t.Fatalf("pan-content did not apply: %+v", req.Compressed)
+	}
+	for _, step := range []string{compress.StepCodex, compress.StepRTK, compress.StepCaveman} {
+		if !containsStep2(req.Compressed.Steps, step) {
+			t.Errorf("pan-content must invoke %q (own content-engine path), steps=%v", step, req.Compressed.Steps)
+		}
+	}
+	// RTK strips the === RUN line.
+	toolContent = ""
+	for _, mm := range req.Messages {
+		if mm.Role == "tool" {
+			toolContent = mm.Content
+		}
+	}
+	if strings.Contains(toolContent, "=== RUN TestBeta") {
+		t.Errorf("pan-content RTK stage must strip the === RUN line, got %q", toolContent)
 	}
 }
