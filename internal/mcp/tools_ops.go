@@ -105,6 +105,21 @@ func stringArg(args map[string]any, key string) (string, bool) {
 	return s, ok
 }
 
+// boolArg reads an optional boolean tool argument. A missing key
+// or a non-boolean value yields (false, false); callers treat a
+// missing optional flag as false and an wrongly-typed one as
+// false rather than failing the whole call (the MCP dispatcher
+// already rejects malformed argument shapes at the schema boundary
+// when it enforces them; these tools accept the flag optionally).
+func boolArg(args map[string]any, key string) (bool, bool) {
+	v, ok := args[key]
+	if !ok {
+		return false, false
+	}
+	b, ok := v.(bool)
+	return b, ok
+}
+
 // callerID is the tenant/namespace for the ops tools: the
 // identity the dispatch path authenticated. The zero value
 // cannot occur (Anonymous carries id "anonymous"), but an empty
@@ -156,9 +171,25 @@ func init() {
 
 	RegisterToolScopes("memory_search", ScopeManageMemory)
 	RegisterTool(Tool{
-		Name:        "memory_search",
-		Description: "Search the caller's own stored memories by case-insensitive substring match. Results are ranked by occurrence count, then recency — the returned matches field is the raw occurrence count, not a relevance score.",
-		InputSchema: stringArgSchema("query", "Substring to search the caller's memories for (non-empty)."),
+		Name: "memory_search",
+		// M13: facts_only=true (optional) recalls the caller's
+		// consolidated durable facts instead of raw memories; the
+		// default keeps the exact raw-memory behaviour and shape.
+		Description: "Search the caller's own stored memories by case-insensitive substring match. Results are ranked by occurrence count, then recency — the returned matches field is the raw occurrence count, not a relevance score. With facts_only=true, returns the caller's consolidated durable facts (the promoted subset from memory_add) matching the query instead of raw entries.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{
+					"type":        "string",
+					"description": "Substring to search the caller's memories for (non-empty).",
+				},
+				"facts_only": map[string]any{
+					"type":        "boolean",
+					"description": "Optional. When true, return consolidated durable facts matching query instead of raw memories (default false).",
+				},
+			},
+			"required": []string{"query"},
+		},
 	}, toolMemorySearch)
 
 	RegisterToolScopes("memory_clear", ScopeManageMemory, ScopeDestructive)
@@ -225,6 +256,16 @@ func toolMemoryAdd(s *Server, args map[string]any) (map[string]any, string) {
 	if err != nil {
 		return nil, opsStoreErr("memory_add", "unavailable: memory store unavailable", err)
 	}
+	// M13: the request path consolidates immediately. Request is
+	// non-blocking and coalesced per caller, and a consolidation
+	// failure must not fail the memory_add that already succeeded —
+	// the fact is derivable from the raw entry and the periodic pass
+	// retries. When no consolidator is wired (nil, the default in
+	// tests and in pre-M13 builds) this is a no-op and memory_add
+	// keeps its exact previous behaviour.
+	if s.consolidator != nil {
+		s.consolidator.Request(s.callerID())
+	}
 	return toolResult(map[string]any{
 		"id":         e.ID,
 		"text":       e.Text,
@@ -236,6 +277,25 @@ func toolMemorySearch(s *Server, args map[string]any) (map[string]any, string) {
 	query, ok := stringArg(args, "query")
 	if !ok || strings.TrimSpace(query) == "" {
 		return nil, `memory_search requires a non-empty string argument "query"`
+	}
+	// M13: facts_only=true recalls the caller's consolidated durable
+	// facts (the promoted subset) instead of the raw entries. The
+	// default (false) returns exactly the pre-M13 raw-memory result,
+	// so existing callers and tests see no shape change.
+	factsOnly, _ := boolArg(args, "facts_only")
+	if factsOnly {
+		if s.consolidator == nil {
+			return nil, "memory_search facts_only requires memory consolidation to be wired in this process"
+		}
+		facts, err := s.consolidator.Facts(s.callerID(), query)
+		if err != nil {
+			return nil, opsStoreErr("memory_search", "unavailable: memory facts unavailable", err)
+		}
+		return toolResult(map[string]any{
+			"facts":      facts,
+			"count":      len(facts),
+			"facts_only": true,
+		}), ""
 	}
 	entries, err := s.src.MemorySearch(s.callerID(), query)
 	if err != nil {
