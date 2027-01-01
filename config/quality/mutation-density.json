@@ -72,7 +72,7 @@
   "internal/router/requestid.go": 2,
   "internal/router/response_validation.go": 21,
   "internal/router/retryafter.go": 18,
-  "internal/router/router.go": 899,
+  "internal/router/router.go": 901,
   "internal/router/sessionlimit.go": 9,
   "internal/router/streamlifetime.go": 13,
   "internal/router/streamrecovery.go": 4,
