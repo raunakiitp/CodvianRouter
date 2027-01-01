@@ -2383,6 +2383,22 @@ func runMCPTo(opts options, in io.Reader, out io.Writer) int {
 }
 
 // runMCPToWithClient is runMCPTo with an injectable webhook HTTP client.
+//
+// runMCPTo runs the MCP stdio server. Stdout is the protocol —
+// nothing human-readable may ever go there — so the startup line
+// goes to stderr. The config must already exist (run `init` or
+// `configure` first); without a registry there is no live state to
+// serve, and a server with no state is exactly what the MCP package
+// refuses to build.
+//
+// Honest scope note (lane B5): this path builds NO provider clients.
+// openRegistry() only constructs the registry and Load()s it; nothing
+// here (or in internal/mcp) calls ClientFor, ClientForKey or
+// SetClientFactory. A web-cookie catalog origin therefore cannot be
+// reached through MCP stdio at all, so installing the
+// WebExecClientFactory here would be dead code — the install belongs
+// to the serve/eval stack (openStack, main.go), which is where the
+// startup clients are actually built.
 // Production passes nil (SSRF-safe egress); the MCP e2e passes a plain
 // client so loopback captures are reachable. The G31 wiring lives in this
 // shared path, so removing it fails the behavioural MCP e2e.
@@ -2494,6 +2510,26 @@ func runMCPToWithClient(opts options, in io.Reader, out io.Writer, client *http.
 		hbPath = filepath.Join(cfg.DataDir, "mcp", "heartbeat.json")
 	}
 	srv.WithHeartbeatPath(hbPath)
+	// M13: wire consolidation from the data dir and start it. The
+	// stdio transport is a production path; without this, memory_add
+	// would store raw memory with no consolidation and facts_only
+	// would answer "not wired". The memory_add tool path calls
+	// Request immediately; the default 5m ticker sweeps any other
+	// writer. A facts-file failure is logged and stdio still serves
+	// raw memory.
+	if cfg.DataDir != "" {
+		if c, err := mcp.NewConsolidator(
+			mcp.NewMemoryStore(filepath.Join(cfg.DataDir, "mcp", "memory.jsonl")),
+			filepath.Join(cfg.DataDir, "mcp", "memory-facts.jsonl"),
+			0, // 0 = default 5m periodic; request path fires immediately
+		); err != nil {
+			fmt.Fprintf(os.Stderr, "codvian-router mcp: consolidation disabled (%v); raw memory still works\n", err)
+		} else {
+			srv.WithMemoryConsolidator(c)
+			c.Start()
+			defer c.Close()
+		}
+	}
 	fmt.Fprintf(os.Stderr, "codvian-router mcp: stdio transport, %d tools (config %s)\n", len(mcp.Tools()), path)
 	if err := srv.Serve(in, out); err != nil {
 		fmt.Fprintf(os.Stderr, "codvian-router: mcp: %v\n", err)

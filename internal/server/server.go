@@ -571,6 +571,18 @@ type Server struct {
 	// VideoStore holds per-principal extraction caps and TTL'd
 	// drilldown handles for the video bridge.
 	VideoStore *modality.Store
+	// memcons is the M13 memory-consolidation engine wired from
+	// cfg.DataDir in New and stopped in Close. Nil when there is no
+	// data dir or the facts file cannot be opened: consolidation is
+	// off, but raw memory_add/memory_search keep working exactly as
+	// before. The HTTP MCP transport attaches the same engine to its
+	// mcp.Server (mcp_http.go) so the tool path calls Request.
+	memcons *mcp.Consolidator
+	// memconsInterval is the periodic consolidation period:
+	// 0 = defaultMemoryConsolidationInterval, >0 = that period,
+	// <0 = periodic pass disabled (the memory_add request path
+	// still fires). Set by WithMemoryConsolidationInterval.
+	memconsInterval time.Duration
 	// ocrRunner runs OCR jobs (async polling) through the engine-backed
 	// executor; nil means async OCR submission is unavailable (503 on the
 	// job routes). Wired by WithOCRRunner, or by default in New.
@@ -874,6 +886,12 @@ type Server struct {
 	// mediaTimeout. Nil (the default) means no override.
 	mediaTimeouts map[string]time.Duration
 	logger        *log.Logger
+	// trafficRecord is the G41 recorded-traffic replay call site: it
+	// records each served chat request (redacted, bounded body + router
+	// decision) in the ledger. Wired in New when a ledger is configured;
+	// nil (the default) records nothing — replay then has no rows to
+	// re-route. See recordTrafficForReplay and ReplayTraffic.
+	trafficRecord trafficRecordFunc
 	// accessLogger writes the access line: same destination as
 	// logger, without the redactWriter's second pass (the line is
 	// redacted at the source - see New). rawLogWriter is the
@@ -1131,6 +1149,51 @@ type Server struct {
 
 // Option configures a Server.
 type Option func(*Server)
+
+// WithMemoryConsolidationInterval sets the periodic memory-
+// consolidation pass period: 0 (or unset) uses the default
+// (5m), a positive value is used verbatim, and a negative value
+// disables the periodic pass. The memory_add request path still
+// consolidates immediately either way; disabling the periodic
+// pass only stops the background sweep of callers/changes that
+// did not arrive through a memory_add tool call.
+func WithMemoryConsolidationInterval(d time.Duration) Option {
+	return func(s *Server) { s.memconsInterval = d }
+}
+
+// wireMemoryConsolidation builds the M13 consolidator from the
+// server's data dir and starts it. It is called from New after the
+// options have run, so WithMemoryConsolidationInterval is already
+// applied. A nil cfg/data dir or an unusable facts file leaves
+// consolidation disabled with a log line; memory tools stay
+// functional on raw memory.
+func (s *Server) wireMemoryConsolidation() {
+	if s.cfg == nil || s.cfg.DataDir == "" {
+		return
+	}
+	interval := s.memconsInterval // 0 => NewConsolidator default; <0 => periodic off
+	c, err := mcp.NewConsolidator(
+		mcp.NewMemoryStore(filepath.Join(s.cfg.DataDir, "mcp", "memory.jsonl")),
+		filepath.Join(s.cfg.DataDir, "mcp", "memory-facts.jsonl"),
+		interval,
+	)
+	if err != nil {
+		s.logger.Printf("memcons: consolidation disabled (%v); raw memory still works", err)
+		return
+	}
+	s.memcons = c
+	c.Start()
+}
+
+// stopMemoryConsolidation stops the consolidation goroutines. Close
+// is idempotent and safe to call when consolidation was never
+// wired (nil).
+func (s *Server) stopMemoryConsolidation() {
+	if s.memcons != nil {
+		_ = s.memcons.Close()
+		s.memcons = nil
+	}
+}
 
 // WithKeyVerifier sets the gateway-key verifier.
 func WithKeyVerifier(v KeyVerifier) Option {
@@ -1959,6 +2022,14 @@ func New(engine Engine, opts ...Option) *Server {
 	for _, o := range opts {
 		o(s)
 	}
+	// M13 memory consolidation: wire the durable-facts store from the
+	// data dir and start the periodic pass before serving. No data
+	// dir, or a facts file that cannot be opened, leaves memcons nil:
+	// memory_add still stores raw memory and memory_search still
+	// returns it, just without automatic consolidation or facts_only
+	// recall. The failure is logged, never fatal — memory must not be
+	// taken down by a facts-store problem.
+	s.wireMemoryConsolidation()
 	// Default-on OCR async runner: an engine-backed executor (real
 	// provider client, real key) plus a bounded in-memory job store.
 	// WithOCRRunner can replace it; when the engine has no media
@@ -2094,6 +2165,14 @@ func New(engine Engine, opts ...Option) *Server {
 		s.learned = learned.NewRefresher(s.feedback.TrainingPairs, s.learnedEnabled)
 		s.autoRouter.SetLearnedPredictor(learnedPredictorAdapter{r: s.learned})
 	}
+	// G41 recorded-traffic router-decision replay: wire the production
+	// call site that records each served chat request (redacted,
+	// bounded body + router decision) in the ledger. No ledger =>
+	// no recording => no rows to replay; the server still serves
+	// exactly as before.
+	if s.ledger != nil {
+		s.trafficRecord = s.ledger.RecordTraffic
+	}
 	mux := http.NewServeMux()
 	s.register(mux, "GET", "/healthz", s.handleHealthz)
 	// AUD-CFG-004: readiness is a distinct endpoint from liveness —
@@ -2124,6 +2203,7 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/dashboard/auth/passkey/register/finish", s.handlePasskeyRegisterFinish)
 	s.register(mux, "POST", "/dashboard/auth/passkey/authenticate/begin", s.handlePasskeyAuthenticateBegin)
 	s.register(mux, "POST", "/dashboard/auth/passkey/authenticate/finish", s.handlePasskeyAuthenticateFinish)
+	s.register(mux, "POST", "/dashboard/auth/passkey/revoke", s.handlePasskeyRevoke)
 	// PR #51 TOTP endpoints:
 	s.register(mux, "GET", "/dashboard/auth/totp/status", s.handleTotpStatus)
 	s.register(mux, "POST", "/dashboard/auth/totp/enroll", s.handleTotpEnroll)
@@ -2131,6 +2211,7 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/dashboard/auth/totp/verify", s.handleTotpVerify)
 	s.register(mux, "POST", "/dashboard/auth/totp/disable", s.handleTotpDisable)
 	s.register(mux, "POST", "/dashboard/auth/totp/backup-codes", s.handleTotpBackupCodes)
+	s.register(mux, "POST", "/dashboard/auth/totp/rotate", s.handleTotpRotate)
 	// PR #52 OAuth provider connections:
 	s.register(mux, "GET", "/dashboard/oauth/connect/{provider}", s.handleOAuthConnect)
 	s.register(mux, "GET", "/dashboard/oauth/callback/{provider}", s.handleOAuthCallback)
@@ -2512,6 +2593,12 @@ func New(engine Engine, opts ...Option) *Server {
 	s.register(mux, "POST", "/admin/keys/{id}/rotate", s.handleKeyRotate)
 	s.register(mux, "POST", "/admin/keys", s.handleKeyCreate)
 	s.register(mux, "POST", "/admin/keys/import", s.handleKeyImport)
+	// G41 (lane C3): recorded-traffic router-decision replay operator
+	// surface. Gateway-key auth with the admin scope; 503 when no ledger
+	// is configured.
+	s.register(mux, "GET", "/admin/traffic", s.handleTrafficList)
+	s.register(mux, "GET", "/admin/traffic/{id}", s.handleTrafficGet)
+	s.register(mux, "POST", "/admin/traffic/replay", s.handleTrafficReplay)
 	// B3-07 OAuth 2.0 gateway auth (oauth_api.go).
 	s.register(mux, "POST", "/oauth/clients", s.handleOAuthCreateClient)
 	s.register(mux, "GET", "/oauth/clients", s.handleOAuthListClients)
@@ -5958,6 +6045,9 @@ func (s *Server) Close() error {
 	// P2-BG-003: stop all registered background workers first so no
 	// goroutine touches stores or other state after Close begins.
 	s.StopAllBackgroundWorkers()
+	// M13: stop the memory-consolidation worker/periodic loop before
+	// any store closes, so no pass writes facts after shutdown.
+	s.stopMemoryConsolidation()
 	s.ccrMu.Lock()
 	store := s.ccrStore
 	s.ccrStore = nil
@@ -6136,6 +6226,17 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}()
 	ctx, cancel := context.WithTimeout(r.Context(), s.timeout)
 	defer cancel()
+	// Pair this request's routing decision with its correlation id,
+	// so recording and the decision header read this request's own
+	// record, never a concurrent request's (G41-5). The id is minted
+	// once and stored on the request context so every read of it
+	// (recording, headers) sees the same value.
+	reqID := requestIDFromContext(r.Context())
+	if reqID == "" {
+		reqID = requestIDFor(r)
+		r = r.WithContext(context.WithValue(r.Context(), ctxKeyRequestID{}, reqID))
+	}
+	ctx = router.WithRequestID(ctx, reqID)
 
 	// Per-request routing contract (CHECKLIST 157): the canonical
 	// spelling is the "routing" request-body field. A client that
@@ -6578,7 +6679,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	if req.Stream {
 		engineCalled = true
-		err := s.handleChatStream(w, ctx, req, asyncRun, start)
+		err := s.handleChatStream(w, r, ctx, req, rawBody, asyncRun, start)
 		responded = true
 		// A panic the engine recovered (provider/hook) that
 		// left no attempt on record — a hook panic before the
@@ -6706,7 +6807,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	s.setCacheHeader(w)
 	s.setAutoRouteHeader(ctx, w)
 	s.setStrategyHeader(w)
-	s.setDecisionHeader(w, model, req.Model)
+	s.setDecisionHeaderFor(w, reqID, model, req.Model)
+	// G41 recorded-traffic router-decision replay call site: record this
+	// served request (redacted, bounded body) with the router decision
+	// that served it, so a replay can re-route it and diff the decision.
+	// Best-effort — never withholds the response.
+	s.recordTrafficForReplay(ctx, r, rawBody, model)
 	s.setBridgeHeader(w)
 	s.setCompressionHeader(w, &req)
 	s.setMCPHeader(w, loop)
@@ -7940,6 +8046,7 @@ func (s *Server) handlePIISettingsPreview(w http.ResponseWriter, r *http.Request
 // degrade.StaleEngine which forwards all four).
 type strategyReporter interface {
 	LastRouting() (router.RoutingInfo, bool)
+	LastRoutingFor(requestID string) (router.RoutingInfo, bool)
 	StrategyState() (string, map[string]string)
 	SetGlobalStrategy(string)
 	SetChainStrategy(model, strategy string)
@@ -8922,7 +9029,7 @@ type streamChunkRedactor interface {
 	Flush() string
 }
 
-func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, req provider.ChatRequest, asyncRun *guardrails.AsyncRun, start time.Time) (err error) {
+func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, ctx context.Context, req provider.ChatRequest, rawBody []byte, asyncRun *guardrails.AsyncRun, start time.Time) (err error) {
 	id := newChatID()
 	created := time.Now().Unix()
 
@@ -9192,7 +9299,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 		}
 		if !decisionSet {
 			decisionSet = true
-			s.setStreamDecisionHeader(w, req.Model)
+			requestID, _ := router.RequestIDFromCtx(ctx)
+			s.setStreamDecisionHeaderFor(w, req.Model, requestID)
 			s.setBridgeHeader(w)
 		}
 		d := streamDelta{Content: tail}
@@ -9218,7 +9326,8 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 		// setter suppresses it (see decision.go).
 		if !decisionSet {
 			decisionSet = true
-			s.setStreamDecisionHeader(w, req.Model)
+			requestID, _ := router.RequestIDFromCtx(ctx)
+			s.setStreamDecisionHeaderFor(w, req.Model, requestID)
 			s.setBridgeHeader(w)
 		}
 		content := vaultRestorer.WriteChunk(chunk.Content) // restore first
@@ -9481,6 +9590,14 @@ func (s *Server) handleChatStream(w http.ResponseWriter, ctx context.Context, re
 		}
 		s.logResponseMeta(meta)
 		s.recordTelemetry(ctx, meta, http.StatusOK)
+		// G41: record this served stream (redacted, bounded body +
+		// router decision) for recorded-traffic replay, paired to this
+		// request by its correlation id.
+		model := req.Model
+		if resp != nil && resp.Model != "" {
+			model = resp.Model
+		}
+		s.recordTrafficForReplay(ctx, r, rawBody, model)
 		_ = finish(reason)
 		return nil
 	}

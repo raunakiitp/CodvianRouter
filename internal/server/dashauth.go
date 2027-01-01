@@ -340,9 +340,10 @@ func (st *dashAuthStore) saveJWTStateLocked() error {
 	tmp := st.stateFile + ".tmp"
 	// Write through a handle we then Sync: on Windows, Sync on a
 	// read-only handle fails, so the sync must ride the writing
-	// handle. Callers must check the returned error: if persistence
-	// fails the revocation must not be reported as done, because the
-	// token must stay valid if its revocation could not be persisted.
+	// handle. saveJWTStateLocked returns the durability error to its
+	// caller; RevokeToken and RevokeOperatorTokens persist first and
+	// report any failure, rolling back the in-memory revocation, so a
+	// revocation is never reported as done unless it is durable.
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
@@ -491,9 +492,11 @@ func (st *dashAuthStore) NewSession() (string, time.Time, error) {
 }
 
 // InvalidateOperatorSessions ends every token bound to one operator
-// (disable or password reset via the A11 operator API): records each
-// jti as revoked, persisted, so re-enabling the account does not
-// resurrect its tokens.
+// (disable or password reset via the A11 operator API): each jti is
+// recorded as revoked and persisted before the revocations are reported
+// as done; the save error is returned, so on failure nothing is
+// reported as revoked and re-enabling finds the tokens that failed to
+// persist still live.
 func (st *dashAuthStore) InvalidateOperatorSessions(operator string) error {
 	return st.RevokeOperatorTokens(operator)
 }
@@ -502,18 +505,18 @@ func (st *dashAuthStore) InvalidateOperatorSessions(operator string) error {
 // token id (revoked record), fullTok is the full cookie value (the
 // live-token index). The token answers 401 even though its signature
 // and expiry are still valid. Revocations are bounded (pruned at one
-// token lifetime) and persisted, so a restart does not resurrect them.
-// If persistence fails, the revocation is NOT reported as done: the
-// error is returned and the token stays valid.
+// token lifetime). The revocation record is persisted before the
+// revoke is reported as done: saveJWTStateLocked's error is returned,
+// and on failure nothing changes in memory — the token stays valid.
 func (st *dashAuthStore) RevokeToken(jti, fullTok string) error {
 	if jti == "" {
 		return nil
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	// Persist first; only update in-memory state once the revocation
-	// record is durable. If the save fails, nothing changes in memory
-	// and the caller sees the error.
+	// Persist first: only update in-memory state once the revocation
+	// record is durable. If the save fails, nothing changes and the
+	// caller sees the error, so the token stays valid.
 	st.revoked[jti] = time.Now()
 	if err := st.saveJWTStateLocked(); err != nil {
 		delete(st.revoked, jti)
@@ -527,11 +530,11 @@ func (st *dashAuthStore) RevokeToken(jti, fullTok string) error {
 }
 
 // RevokeOperatorTokens ends every token bound to one operator
-// (disable or password reset via the API): records each jti as
-// revoked, persisted, so re-enabling the account does not resurrect
-// its tokens. Returns an error if the revocation record could not be
-// persisted; in that case no revocation is reported as done and
-// nothing changes in memory.
+// (disable or password reset via the API): each jti is recorded as
+// revoked and persisted before the revocations are reported as done.
+// Returns the save error; on failure nothing changes in memory, no
+// revocation is reported as done, and the operator's tokens stay live.
+// Revocations are bounded (pruned at one token lifetime).
 func (st *dashAuthStore) RevokeOperatorTokens(operator string) error {
 	if operator == "" {
 		return nil

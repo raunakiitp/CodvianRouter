@@ -769,6 +769,7 @@ func (c *vertexClient) chatStreamChunksOnce(ctx context.Context, req ChatRequest
 		if len(wc.Choices) > 0 {
 			d := wc.Choices[0].Delta
 			chunk.Content = d.Content
+			chunk.Reasoning = d.Reasoning
 			if wc.Choices[0].FinishReason != nil {
 				chunk.FinishReason = *wc.Choices[0].FinishReason
 			}
@@ -776,6 +777,7 @@ func (c *vertexClient) chatStreamChunksOnce(ctx context.Context, req ChatRequest
 				chunk.ToolCalls = append(chunk.ToolCalls, ChunkToolCall{
 					Index:     tc.Index,
 					ID:        tc.ID,
+					Type:      tc.Type,
 					Name:      tc.Function.Name,
 					Arguments: tc.Function.Arguments,
 				})

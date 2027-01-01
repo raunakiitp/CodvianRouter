@@ -39,6 +39,7 @@ run_step() {
   else
     local rc=$?
     echo "FAIL: $name (exit $rc)"
+    echo "::error::ci.sh step failed: $name (exit $rc)"
     FAILURES=$((FAILURES + 1))
   fi
   echo ""
@@ -65,6 +66,12 @@ run_step "go vet ./..." go vet ./...
 # existed as a script but no CI job ran it. It is a real gate (the table
 # must classify every spawn-capable route LOCAL_ONLY), so CI runs it.
 run_step "scripts/check-route-guard.sh" sh scripts/check-route-guard.sh
+
+# README figures: the catalog table, diagram count, base-URL split,
+# metadata-only prose, testing counts, and route tally are generated
+# from the live tree; fail when they drift (see
+# scripts/gen-readme-figures.go and scripts/check-readme-figures.sh).
+run_step "scripts/check-readme-figures.sh (README figures gate)" bash scripts/check-readme-figures.sh
 
 # A2A4-L2: the naming gate is a real gate (the repo must stay free of
 # prohibited brand references), so CI runs the whole-tree scan over every
@@ -219,7 +226,19 @@ run_step "go test -bench=. -benchtime=1x -run=^\\$ ./... (bench-smoke)" \
 
 # go test writes its own per-package output; the PASS/FAIL line
 # above is the gate verdict for the whole suite.
-full_test() { go test $(bash scripts/quarantine-skip.sh) ./... -race -count=1; }
+full_test() {
+  local log
+  log="$(mktemp)"
+  go test $(bash scripts/quarantine-skip.sh) ./... -race -count=1 2>&1 | tee "$log"
+  local rc=${PIPESTATUS[0]}
+  if [ "$rc" -ne 0 ]; then
+    grep -E '^(--- FAIL|FAIL|panic:)' "$log" | head -n 20 | while IFS= read -r line; do
+      echo "::error::full_test $line"
+    done
+  fi
+  rm -f "$log"
+  return "$rc"
+}
 run_step "go test ./... -race -count=1" full_test
 
 if [ "$FAILURES" -eq 0 ]; then

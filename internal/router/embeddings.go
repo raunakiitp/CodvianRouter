@@ -403,7 +403,7 @@ func (e *Engine) singleAttempt(
 		}
 		return attemptResult{}, trace, projErr
 	}
-	e.recordRouting(strategy, bookReq.Model, nil)
+	e.recordRouting(ctx, strategy, bookReq.Model, nil)
 	bctx, cancel := e.withDeadline(ctx)
 	defer cancel()
 	parentCtx := ctx
@@ -508,7 +508,7 @@ func (e *Engine) singleAttempt(
 			// fallback-after-N when earlier targets were
 			// skipped before dialling — the trace counts
 			// them the same way as chat).
-			e.recordDecision(trace, nil, false, strategy, bookReq.Model, res.att.Model, res.att.ProviderID)
+			e.recordDecision(trace, nil, false, strategy, bookReq.Model, res.att.Model, res.att.ProviderID, RequestIDString(ctx))
 		} else {
 			consecutive429 := 0
 			_, _, _ = e.noteFailure(trace, res, &consecutive429, mode, bookReq.CallerID, "")
