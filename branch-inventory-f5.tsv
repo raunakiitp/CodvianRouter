@@ -1,0 +1,85 @@
+branch	category	detail	unique_commit_shas
+area/a13-fix-g5-g6-r1	SUPERSEDED	(1 commit(s) equivalent to main)	
+area/a5-r4-restart	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	e7502d940146dcd1ebc47cb905f3dbe2f5780229
+area/a5-r6-state	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	a66b73c3922fc2d32b8879966e290fc973f5c0ec
+area/a6-d7-state-update	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	bf750868d414332b3bb17cff4f7414a8d526b53b
+area/a6-image-depth	SUPERSEDED	(1 commit(s) equivalent to main)	
+area/a6-param-stripping	SUPERSEDED	(1 commit(s) equivalent to main)	
+area/a8-1-enforce	SUPERSEDED	(1 commit(s) equivalent to main)	
+area/g20-translate-video	UNIQUE-WORK	(4 unique commit(s), 0 equivalent)	9e89b55930b54b1456a6e0cbd360577515984e94 82b2426ef34cfcd66ca0cdba03a09b2454219b51 7f209a72f974f0fb6b7be3ae8723d11425809353 91abb49632a884d6824e9bf59ecddbdc9f2a411d
+codvian-delivery-fixes	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	1aab5670535dbb6d14e187d0e8a442f742aa45da 157fcf0c9670f5a30b541c83dbf2bd7fd49d08f7
+dependabot/github_actions/actions/attest-build-provenance-4.2.2	SUPERSEDED	(1 commit(s) equivalent to main)	
+docs/gate-smoke	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	6b59f473eaac5f7679546892734982c8c09df02e
+docs/p3-status	SUPERSEDED	(2 commit(s) equivalent to main)	
+docs/phase3-gap-and-readiness	SUPERSEDED	(2 commit(s) equivalent to main)	
+docs/post-phase2-forensic-audit	SUPERSEDED	(1 commit(s) equivalent to main)	
+feat/hardening-g02-a11y	SUPERSEDED	(2 commit(s) equivalent to main)	
+feat/hardening-g0367-infra	UNIQUE-WORK	(4 unique commit(s), 0 equivalent)	a0d3105cf98644caf26fc72e9b0fc6d792c6b331 68780297fc44ff99d36595ae902db890535e34fd e33063316bb73aa232434ff1a218fbd21e811cc8 4e0c90d48daa0349ad36f0ac5c490e42ae94eb29
+feat/hardening-g04-playwright	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	fd2dee74e0d4716602c3af844fc32f0240729dc3 088afe54f55f1c0413db1ea48901e2acdd3d26e0
+feat/hardening-g05-docs-guard	SUPERSEDED	(1 commit(s) equivalent to main)	
+feat/p3-a-org-rbac	UNIQUE-WORK	(8 unique commit(s), 0 equivalent)	3a1d8a0546ea5f73b9ea63139443714194cf8c96 b5945068792f9d37525c9a1e2d0d297240ce320b fd9f80bd6d55c091712220a7512a241bc9edddcf 8d395a4375d8fb483f8317735ebe54ac981ca9e5 82076317404102a54dd2bc7ef9869ceaac8e73cd cca291fd52ad1564e81c748c137088ebd31988eb fb3e79b481c0aee66427fc2a6a880abdd03ac8e3 cd3f2ea5d31a2e5367af4ed53f1d92fb32e84bd5
+feat/p3-b-engine-wiring	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	55694fea36f68f10515e69eebdc4a76f9a45f41d b58c79b0f0c08ad3f8c5dad2df89496648170a72
+feat/p3-b-scheduled-eval	SUPERSEDED	(1 commit(s) equivalent to main)	
+feat/p3-b-server-wiring	UNIQUE-WORK	(4 unique commit(s), 0 equivalent)	3a1d8a0546ea5f73b9ea63139443714194cf8c96 82076317404102a54dd2bc7ef9869ceaac8e73cd cca291fd52ad1564e81c748c137088ebd31988eb 026b390bbe41f325e5bef28a956e5a6c47fbcc6b
+feat/p3b-server-wiring	UNIQUE-WORK	(4 unique commit(s), 0 equivalent)	cb1a253a2448a7977690a9cedca03e6b78abeb4a 5da506869d3f2f1f6cf8ceb862bece3de922b224 e590f873c9de89b0e8da03066515b1988f2f08b5 875a7bef6a7f76162e1dab2f1281b30a3a5ad66c
+feat/phase2-t10-verification	SUPERSEDED	(1 commit(s) equivalent to main)	
+feat/phase2-t12-eval	SUPERSEDED	(2 commit(s) equivalent to main)	
+feat/phase2-t14-hardening	SUPERSEDED	(3 commit(s) equivalent to main)	
+feat/phase2-t15-close	SUPERSEDED	(1 commit(s) equivalent to main)	
+feat/phase2-t6	SUPERSEDED	(1 commit(s) equivalent to main)	
+feat/phase2-t7	SUPERSEDED	(1 commit(s) equivalent to main)	
+fix/b16-guard-scope	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	191edf93b52e37d19e52a3d26e17a21b7e80f4f4 a4f2148139f10ee4193f76122aa88620ea71dee3
+fix/browser-smoke-ci	UNIQUE-WORK	(4 unique commit(s), 0 equivalent)	3a1d8a0546ea5f73b9ea63139443714194cf8c96 82076317404102a54dd2bc7ef9869ceaac8e73cd 4b6b1df91803310c76b644815b314eb8b24e3ded c2d7305891cdb186f91ce157502aa48f03e8dbef
+fix/g04-browser-smoke-401	SUPERSEDED	(1 commit(s) equivalent to main)	
+fix/mutation-bucket-sizing	UNIQUE-WORK	(9 unique commit(s), 0 equivalent)	4da995ea92e1a5d6803f48bc4008898eba39b2a5 5d5043bea6e991b024230389ec5520b4001c0120 6f79dbe1deac2318bfead48dd89df4db36938a68 3801bb9d650109c28260e80f93465a7f1bd82774 c1544448b53ae2dd03c552aa9ce3f04230e32765 6aefaef3e5c5e849ea100a4b6b27d66c27db8d6a 907ad5b3eea54f324d672996953d5920666d8a17 2089b4bc413c999f61c26ca16eb7916769c81429 6fc0528491b8d96af0b7e4b4a804d020cbd71a31
+fix/mutation-timeout-boundary	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	6fc0528491b8d96af0b7e4b4a804d020cbd71a31
+fix/readiness-workflows	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	ed00a93d9d0fb01916b1a69fff19fa97b210dbf3 debe463b4bf8bcffbea74caa7a77e3641bddcec3
+gap/g19-antigravity-sse-intake	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	1bda513d07d500b17a3434d1adc466c73c435e91 f0a16aa9c97cd5be1b907574cbfdc996fced2a9c
+gap/g23-compression-budget-ci-gate	SUPERSEDED	(2 commit(s) equivalent to main)	
+gap/g4-key-creation-urls	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	4e295edfbb71380d720129c4aea974515648e946
+gap/g65-agent-guard	SUPERSEDED	(1 commit(s) equivalent to main)	
+lane/b1-telegram-allowlist	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	80147ff612df2fd782ec4f2398ce00e95eadfa52 7b3e5ff19e29e42c1e5ae0c13d2f49a25f46571d
+lane/b10-proxypool-webhooks	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	703f309e2c545a96a01cc55cd476ae516ffd23a9
+lane/b11-conductor	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	dd3b3d7064b5d4be9dcae8351b51ddc477bd4859
+lane/b12-pr-evidence	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	4fec7ea0e306cb7968a56cde5058fc080872df14
+lane/b13-banked-reset	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	c5447b3491fe8e1036174b178ab68b2834e96c7a
+lane/b14-cursor-followup	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	a1d8624fae983883af3080ddeb9428bdb91f4862
+lane/b15-image-sizes	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	c67e6ae9587d7c5fbbe08a026cd84e0ad1d0b3f0
+lane/b16-compression-surfaces	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	191edf93b52e37d19e52a3d26e17a21b7e80f4f4
+lane/b17-totp-passkey	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	84dece9a0993871c6a37b87393ced150322d162e
+lane/b18-key-overrides	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	9b6dcb88d405fc8f24e26e99da5fde1f9a238ade
+lane/b2-jwt-revoke-errors	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	ac7dc2ac55000fc556417aba0791ca1ca36a12c6
+lane/b20-video-promotion	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	17c71b884e0e0da74ca87a9d363e5b5b3e797cf6
+lane/b21-observability	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	578ba50a1ed84bb727fd0d8b22d57eb5794aa67a
+lane/b3-engine-cache	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	65169c011a2fcc06be19b6f207a92a1f6679fe3f
+lane/b4-models-sync	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	4d6df5278ed03206dfdbb351e0c1be88a72f0f08
+lane/b5-webexec	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	cf3302019d10e16cf86f21c770ff175d5aa14eef
+lane/b6-sessionlimit-api	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	c6e7959c00e30431594dd8539d621be01c644959
+lane/b8-responses-stream	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	65cb7f878e86a4447df41619b642419d6fb6afcd
+lane/b9-mcp-http	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	f9cc4a28e28bb52bc32804208a3d7892b988e022 3a68616c3e13d31edfe93e0ab2353fb1cbde6e9e
+lane/c2-g17-clamp	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	ac873463bb80e053751b2e707fb3a68c1da099bd
+lane/c3-g41-replay	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	b7c17cd2d920fb8b268a9e99b5757ca92832b322
+lane/c4-lean-context-gate	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	aae11c7ba0e06f26eeaa89c91325446fc8cceaee
+lane/c5-g10-rule-based	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	6f817af72f043ebf6f59c3f309dfc0d48d08809a 266d5c27cd9a6ab404d298b9e20f501d663b893d
+lane/c6-g7-family-tables	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	4f3415a9f3df1f0e089eda0a81bc4a27051f2a0f
+lane/c7-g43-mutation-scope	UNIQUE-WORK	(10 unique commit(s), 0 equivalent)	4da995ea92e1a5d6803f48bc4008898eba39b2a5 5d5043bea6e991b024230389ec5520b4001c0120 6f79dbe1deac2318bfead48dd89df4db36938a68 3801bb9d650109c28260e80f93465a7f1bd82774 c1544448b53ae2dd03c552aa9ce3f04230e32765 6aefaef3e5c5e849ea100a4b6b27d66c27db8d6a 907ad5b3eea54f324d672996953d5920666d8a17 2089b4bc413c999f61c26ca16eb7916769c81429 6fc0528491b8d96af0b7e4b4a804d020cbd71a31 cf83c1025edf2d9873f2babad1bd7a79f8d23cdf
+lane/c8-g39-nightly-breadth	UNIQUE-WORK	(3 unique commit(s), 0 equivalent)	36ad8a3a672e47d612c8872433a502bf09082b68 da9b7186286ea5f822b3d259cc43b3a42ee6ab9d 636581b099bf16c288f0c899ab56cb7a9979741b
+lane/c9-g22-dedicated-engines	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	7d66416c139147ccfa12e8fce375b8a83bc988d8
+lane/d1-zero-501-stubs	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	df058f78fdbb2d2c10b7cc13f1b62d2a5498f77a 0a6ff5cd900d2ebb30bb6026e34bb6033a2e2530
+lane/d2-g6-quota-fetchers	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	0a3b39208fad6c29096bdf4d97d8b62d1187beae
+lane/d3-a3-oauth-handlers	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	0da9d829634d3e731e617017964a64433567e709
+lane/d4-g4-key-urls	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	443f24c10306a6fbf858db595d44a24b6457fdfb 4cec827887b1ec4c7d4414234baec065636fd3ed
+lane/d5-g1-base-urls	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	0c9c50f66a8f6fb69621823fe61382e490273d99
+lane/d6-g3-static-models	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	a9268e62aba8f02ef88da358f8f6d63fe9920ae1
+lane/d8-g34-cli-tui	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	abe25a0fe4c83cdacb1a8cf176913240842667cf
+lane/d9-g35-dashboard-views	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	4cfe75a2eef719ee739e5f9ba74d85ed2656718d
+lane/f2-false-claims	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	ffb19d6cac7da3dbed9cfed88010317227251d7a
+lane/f3-env-vars	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	b9fda367cb937d2de12bed534735e65e403b672a
+lane/f4-duplicate-logic	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	12fdc0f86bf5481a980b031054fd6ba7be8a02f4
+lane/g16-context-image-v2	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	3f056cab4f70c141c8ec310fe31dd33997bbb31d
+ledger-totals-82	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	77934a7ddd83e5f46773b109a2341c72170243d2 8a5cfcc2df278835e4469c5e620d1477ff1faa5a
+ledger-totals-fix	UNIQUE-WORK	(37 unique commit(s), 0 equivalent)	73c369d910ade4e89662aff4928783e5c31c8693 83b05557d30f8349a7cb26b07b5910e005ece8da c218f63f3360f0de356f32e8b96bf19eeaf8cb23 1996cb79327e79650894db7e0ca876c29b32b45a 14c42e6af26c3c924f7b2a6a6fa6f187904e9e0e 4fa1fc2d6d97bc8eb57f092075978313f044b8b9 05618c2b753d8b236b300db3e534f7400bf42fef 3596f392db861354add6fad867943d9bed86472b 815a716fc5b5d00ea837ca29039b9affc5fa336d 4a9f397b9f85e9390a74eda3aa4e6ed848a08b05 6f0171f922782df1cab546c472c3a9218361a8d6 3fa49c85451e19983d29dfe01807bd322b7988cf d64287f4cffb12addc8f1cc0b6cc2dd0cf4cdab3 ee84de29655b98ad47be576e02a6994adb4f75da 80902b98d0f72bced2e7ec6e7fb0a7c67b9ca68a 5e7a0c6386da0009fcbae5aa25746f1392118107 38682b137878e79ca7dc3feb3e1091106c215c68 48414626421667a2ccd0481481ed3b8aa0ac76b1 8f3102370b58947230b0206d44bd0a17f06bfb84 88ec185f6f54b1b27b2b38dd4e4b87b77539ceb4 3a27acdba9d808ff27872d5f74869ccf9d782a04 55f7be5f48b0683c3bc7ce9c9968d896ba8fe9da 1566e31b62491df74fcd99e424589e3101930e2a 3c70aa3cf79dad17136c405efc42963aa9cfe351 0b31682c724ea8cbadbba12783d636c21d433a75 7cc571146f03e18966799d3dce67bc83e4cb7948 13f222565db327b3b5a3b861dacd481b18dda5a6 13b9fe4e4da538a3e9798fceec3763f665df286c 294aa7a030e9e88e585c41983aaebb4e21c1a9eb 11d3ad081d87d6cbdefd508097c883eea4d152ff c431d29d37bd3bdb571c9a210c8700bc7d204178 30591706c743f3c3f867220ed35e6fcc23df276d 787ba454fe8e7b8152c755c0bb58bf5354e9a98f 0d944c4d387ff11613599f87e0cdf69cf194eb20 a6d0ca443aa0b345c1f7ff5c402f4665c8a7f8bc 72f0c2f94e1e32c0d7792d3b29017f66d2708953 258edbeb8e6f1f69e3c1fdd2219145ab60a88115
+master	UNIQUE-WORK	(2 unique commit(s), 0 equivalent)	d7feebdb06f7427c16995c68a0cd61469e01e4c4 9b8bd3818728954cc64a99a503e4289560f2ce50
+post-p1-forensic-audit	UNIQUE-WORK	(1 unique commit(s), 0 equivalent)	4623d4e42ab44e5f1e1a4d139459167398907641
+post-p1-remediation	UNIQUE-WORK	(36 unique commit(s), 0 equivalent)	73c369d910ade4e89662aff4928783e5c31c8693 83b05557d30f8349a7cb26b07b5910e005ece8da c218f63f3360f0de356f32e8b96bf19eeaf8cb23 1996cb79327e79650894db7e0ca876c29b32b45a 14c42e6af26c3c924f7b2a6a6fa6f187904e9e0e 4fa1fc2d6d97bc8eb57f092075978313f044b8b9 05618c2b753d8b236b300db3e534f7400bf42fef 3596f392db861354add6fad867943d9bed86472b 815a716fc5b5d00ea837ca29039b9affc5fa336d 4a9f397b9f85e9390a74eda3aa4e6ed848a08b05 6f0171f922782df1cab546c472c3a9218361a8d6 3fa49c85451e19983d29dfe01807bd322b7988cf d64287f4cffb12addc8f1cc0b6cc2dd0cf4cdab3 ee84de29655b98ad47be576e02a6994adb4f75da 80902b98d0f72bced2e7ec6e7fb0a7c67b9ca68a 5e7a0c6386da0009fcbae5aa25746f1392118107 38682b137878e79ca7dc3feb3e1091106c215c68 48414626421667a2ccd0481481ed3b8aa0ac76b1 8f3102370b58947230b0206d44bd0a17f06bfb84 88ec185f6f54b1b27b2b38dd4e4b87b77539ceb4 3a27acdba9d808ff27872d5f74869ccf9d782a04 55f7be5f48b0683c3bc7ce9c9968d896ba8fe9da 1566e31b62491df74fcd99e424589e3101930e2a 3c70aa3cf79dad17136c405efc42963aa9cfe351 0b31682c724ea8cbadbba12783d636c21d433a75 7cc571146f03e18966799d3dce67bc83e4cb7948 13f222565db327b3b5a3b861dacd481b18dda5a6 13b9fe4e4da538a3e9798fceec3763f665df286c 294aa7a030e9e88e585c41983aaebb4e21c1a9eb 11d3ad081d87d6cbdefd508097c883eea4d152ff c431d29d37bd3bdb571c9a210c8700bc7d204178 30591706c743f3c3f867220ed35e6fcc23df276d 787ba454fe8e7b8152c755c0bb58bf5354e9a98f 0d944c4d387ff11613599f87e0cdf69cf194eb20 a6d0ca443aa0b345c1f7ff5c402f4665c8a7f8bc 72f0c2f94e1e32c0d7792d3b29017f66d2708953
+temp-branch	UNIQUE-WORK	(4 unique commit(s), 0 equivalent)	d7feebdb06f7427c16995c68a0cd61469e01e4c4 9b8bd3818728954cc64a99a503e4289560f2ce50 1a44ea4fadd13210b0b9265ceea61f5505d99390 43c9ec677225b39a949979e338e9cefc4aae5abd
