@@ -131,10 +131,21 @@ run_step "scripts/mutation-plan.test.sh (mutation plan price test)" bash scripts
 # (and nightly) mutation run died before it measured anything.
 run_step "scripts/mutation-plan-argv.test.sh (mutation plan invocation test)" \
   bash scripts/mutation-plan-argv.test.sh
+# The census/anchor fixture tests deliberately drive the ratchet into
+# failure, which prints ::error:: workflow commands. Left unfiltered
+# those fixture annotations exhaust the per-step annotation budget and
+# hide the annotation naming a REAL later failure in this job (seen
+# 2027-01-02: push ci aggregator failed with only fixture annotations
+# visible, same tree green on pull_request). Demote fixture errors to
+# notices; the step exit code is preserved exactly.
+fixture_step() {
+  "$@" 2>&1 | sed 's/^\( *\)::error/\1::notice fixture-error/'
+  return "${PIPESTATUS[0]}"
+}
 run_step "scripts/mutation-scope-census-test.sh (census tolerance test)" \
-  bash scripts/mutation-scope-census-test.sh
+  fixture_step bash scripts/mutation-scope-census-test.sh
 run_step "scripts/mutation-scope-anchor-test.sh (anchored floors test)" \
-  bash scripts/mutation-scope-anchor-test.sh
+  fixture_step bash scripts/mutation-scope-anchor-test.sh
 
 # A2-fix: the mutation budget floor invariant. The budget must cover
 # ceil(mutants/workers) * COST_PER_MUTANT_SECONDS (60s) up to the 19000s
