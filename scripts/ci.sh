@@ -28,6 +28,23 @@ cd "$ROOT"
 export PATH="$HOME/go/bin:$PATH"
 
 FAILURES=0
+FAILED_STEPS=""
+
+# note_failure <name> [exit-code]: record one failed step. On GitHub
+# Actions also emit a workflow-command annotation naming the step, so
+# a failing ci job is identifiable from the annotations API alone and
+# fixture output can never be mistaken for the real failure. This is
+# the single step-failure annotation: run_step routes through here
+# instead of printing its own ::error line, so one failed step yields
+# exactly one annotation.
+note_failure() {
+  FAILURES=$((FAILURES + 1))
+  FAILED_STEPS="$FAILED_STEPS
+  - $1${2:+ (exit $2)}"
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    echo "::error title=ci step failed::$1${2:+ (exit $2)}"
+  fi
+}
 
 # run_step <name> <command...>: run one gate step, print PASS/FAIL.
 run_step() {
@@ -39,8 +56,7 @@ run_step() {
   else
     local rc=$?
     echo "FAIL: $name (exit $rc)"
-    echo "::error::ci.sh step failed: $name (exit $rc)"
-    FAILURES=$((FAILURES + 1))
+    note_failure "$name" "$rc"
   fi
   echo ""
 }
@@ -54,7 +70,7 @@ else
   echo "unformatted files:"
   echo "$UNFORMATTED"
   echo "FAIL: gofmt (run: gofmt -w <file>)"
-  FAILURES=$((FAILURES + 1))
+  note_failure "gofmt"
 fi
 echo ""
 
@@ -191,7 +207,7 @@ if [ "$DOCKER_GO_OK" -eq 1 ]; then
   echo "PASS: docker go-version match (golang:$PINNED_GO-bookworm in both Dockerfiles)"
 else
   echo "FAIL: docker go-version match"
-  FAILURES=$((FAILURES + 1))
+  note_failure "docker go-version match"
 fi
 echo ""
 
@@ -221,7 +237,7 @@ if [ "$DOCKER_FROM_OK" -eq 1 ]; then
   echo "PASS: docker FROM digest pinning (both Dockerfiles use @sha256: digests)"
 else
   echo "FAIL: docker FROM digest pinning"
-  FAILURES=$((FAILURES + 1))
+  note_failure "docker FROM digest pinning"
 fi
 echo ""
 
@@ -266,5 +282,6 @@ if [ "$FAILURES" -eq 0 ]; then
   exit 0
 else
   echo "CI: FAIL ($FAILURES step(s) failed)"
+  echo "failed step(s):$FAILED_STEPS"
   exit 1
 fi
