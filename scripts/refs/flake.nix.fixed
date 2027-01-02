@@ -25,7 +25,7 @@
         # verifies vendorHash. Recompute this value after any go.mod/go.sum
         # change with scripts/nix-vendor-hash.py (it reruns `go mod vendor`
         # and NAR-hashes the tree); scripts/deploy-guard.sh nix proves it.
-        vendorHash = "sha256-v0Owmydv0wVYdn1Qotb9v1UgpORQGQ6Mkt3hWXeUtbg=";
+        vendorHash = "sha256-3Pyfu7P6oyRmDJ58IbSWpT2OA9sLUL8RbKJDJt7uxOs=";
       };
 
       devShells.${system}.default = pkgs.mkShell {
