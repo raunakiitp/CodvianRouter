@@ -7,6 +7,14 @@ name: gate-scripts
 #     lowercase hex SHA, and (with a token available so gh is authenticated)
 #     each pin is resolved against the GitHub API. Non-zero on any bad pin.
 #
+#   scripts/nightly-dast-writable.test.sh
+#     The nightly-dast ZAP scan must mount a dedicated world-writable
+#     zap-wrk/ report directory (the container's non-root zap user
+#     cannot write the runner workspace; mounting "$PWD" produced no
+#     report on 7/7 nightly runs), keep the advisory exit semantics
+#     and the no-reports failure branch, and upload the reports from
+#     zap-wrk/. Includes bite fixtures that must fail the guard.
+#
 #   scripts/audit-fake.sh
 #     Static "UI without backend" + Phase 0 backend-fake audit over
 #     web/index.html and internal/server/*.go: it lists every UI control with
@@ -38,5 +46,7 @@ jobs:
           # (its documented full check) instead of skipping.
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/verify-action-pins.sh
+      - name: nightly-dast-writable.test.sh
+        run: bash scripts/nightly-dast-writable.test.sh
       - name: audit-fake.sh
         run: bash scripts/audit-fake.sh
