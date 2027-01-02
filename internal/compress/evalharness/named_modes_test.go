@@ -26,9 +26,11 @@ func hasStepEngine(steps []compress.ModeStep, engine string) bool {
 //   - MeasureMode can run it over the fixed 13-case real-BPE corpus
 //     (internal/compress/evalharness/corpus.go) without error.
 //
-// codex-responses lands in this PR on the existing engine (lossless +
-// RTK tool-output filter); its factor is measured on the corpus and
-// pinned in compression_budget.json.
+// codex-responses lands in this PR on its dedicated engine (the codex
+// Responses tool-output engine, B4-26: ANSI strip, duplicate-line
+// collapse, head+tail truncation), not RTK — RTK is now unwired from
+// the mode. Its factor is measured on the corpus and pinned in
+// compression_budget.json.
 // context-image resolves by name now (ParseMode accepts it) but its
 // pipeline reports the G16 context-image engine unavailable until G16
 // lands: nine named modes total once G16 is measured into the corpus.
@@ -44,9 +46,9 @@ func TestNamedCompressionModes(t *testing.T) {
 		}
 	}
 
-	// codex-responses runs on the existing engine: available and
-	// measurable over the corpus, RTK step present, factor matches the
-	// compression_budget.json pin.
+	// codex-responses runs on its dedicated codex engine: available and
+	// measurable over the corpus, codex step present, RTK step absent,
+	// factor matches the compression_budget.json pin.
 	codex, err := compress.ResolveMode(compress.ModeCodexResponses, 0, compress.DefaultAvailability())
 	if err != nil {
 		t.Fatalf("ResolveMode(codex-responses): %v", err)
@@ -54,8 +56,11 @@ func TestNamedCompressionModes(t *testing.T) {
 	if !codex.Available {
 		t.Fatalf("codex-responses pipeline unavailable: %v", codex.Unavailable)
 	}
-	if !hasStepEngine(codex.Steps, compress.EngineRTK) {
-		t.Fatalf("codex-responses pipeline must run the RTK engine, steps=%v", codex.Steps)
+	if !hasStepEngine(codex.Steps, compress.EngineCodex) {
+		t.Fatalf("codex-responses pipeline must run the codex engine, steps=%v", codex.Steps)
+	}
+	if hasStepEngine(codex.Steps, compress.EngineRTK) {
+		t.Fatalf("codex-responses pipeline must NOT run RTK (codex engine is dedicated), steps=%v", codex.Steps)
 	}
 
 	// context-image resolves by name and is available: the G16

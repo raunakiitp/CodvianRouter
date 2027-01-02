@@ -945,3 +945,62 @@ func mustPasskeyB64Decode(s string) []byte {
 	}
 	return b
 }
+
+// handlePasskeyRevoke serves POST /dashboard/auth/passkey/revoke: deletes
+// one registered passkey credential (passkeyStore.DeleteCredential), i.e.
+// revocation. Requires a valid dashboard session or an admin gateway key. A
+// session operator may revoke only their own credentials; an admin gateway
+// key may revoke any credential.
+func (s *Server) handlePasskeyRevoke(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !s.dashSessionValid(r) && !s.authorized(r) {
+		s.unauthorized(w, r)
+		return
+	}
+	st, err := s.getPasskeyStore()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "passkey store unavailable")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		CredentialID string `json:"credential_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid revoke request: expected {\"credential_id\": string}")
+		return
+	}
+	credID := strings.TrimSpace(req.CredentialID)
+	if credID == "" {
+		writeError(w, http.StatusBadRequest, "credential_id is required")
+		return
+	}
+	cred, ok := st.GetCredential(credID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "passkey credential not found")
+		return
+	}
+	hasAdmin := s.authorized(r) && s.adminScopeOK(r)
+	if !hasAdmin {
+		op, _ := s.dashSessionOperator(r)
+		if op != cred.Operator {
+			writeError(w, http.StatusForbidden, "cannot revoke another operator's credential")
+			return
+		}
+	}
+	revokeErr := st.DeleteCredential(credID)
+	operator, _ := s.dashSessionOperator(r)
+	if revokeErr != nil {
+		s.recordDashLoginAudit(r, "passkey_revoke", "failure", http.StatusInternalServerError, operator, credID, revokeErr.Error())
+		writeError(w, http.StatusInternalServerError, "could not revoke passkey credential: "+revokeErr.Error())
+		return
+	}
+	s.recordDashLoginAudit(r, "passkey_revoke", "ok", http.StatusOK, operator, credID, "revoked")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"revoked":       true,
+		"credential_id": credID,
+	})
+}

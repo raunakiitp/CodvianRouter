@@ -44,6 +44,12 @@ func (e *headerTestEngine) LastRouting() (router.RoutingInfo, bool) {
 	return e.routing, e.hasRouting
 }
 
+func (e *headerTestEngine) LastRoutingFor(id string) (router.RoutingInfo, bool) {
+	// Tests don't exercise request-ID pairing, so the double reports its
+	// canned routing for any id (the real engine pairs by id).
+	return e.routing, e.hasRouting
+}
+
 // The remaining strategyReporter methods: the decision header only
 // reads LastRouting, but the interface requires all four, so the
 // double must satisfy it (the real engine does).

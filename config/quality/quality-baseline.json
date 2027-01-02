@@ -26,7 +26,7 @@
       "direction": "lower_is_better",
       "unit": "findings",
       "measured": true,
-      "method": "staticcheck -checks=U1000 ./... (staticcheck v0.6.1 built with go1.27.4); count of lines carrying the U1000 check code."
+      "method": "staticcheck -checks=U1000 ./... (staticcheck v0.8.2 as installed by ci.yml; count of lines carrying the U1000 check code). CORRECTED 2026-12-18 on lane/b10-proxypool-webhooks: the 55th finding was this branch's own unused webhookDispatcher helper in cmd/codvian-router/main.go (the G31 rewire removed its only call), not tool-version drift — v0.8.2 reports 54 on main. The helper is deleted and the baseline restored to 54. Gate still fails on any increase above 54."
     },
     "max_function_complexity": {
       "value": 425,

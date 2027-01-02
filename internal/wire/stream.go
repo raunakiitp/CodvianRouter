@@ -32,11 +32,16 @@ type ChunkFunction struct {
 	Arguments string `json:"arguments,omitempty"`
 }
 
-// ChunkDelta is the delta of one streaming choice.
+// ChunkDelta is the delta of one streaming choice. Reasoning carries a
+// reasoning summary fragment (Anthropic thinking, Bedrock reasoningContent,
+// Gemini thought text, OpenAI reasoning_content): it is never folded into
+// Content, so reasoning-only chunks are real chunks and must not be skipped
+// as empty.
 type ChunkDelta struct {
 	Role      string          `json:"role,omitempty"`
 	Content   string          `json:"content,omitempty"`
 	ToolCalls []ChunkToolCall `json:"tool_calls,omitempty"`
+	Reasoning string          `json:"reasoning,omitempty"`
 }
 
 // ChunkChoice is one choice of a streaming chunk.
@@ -353,13 +358,20 @@ func TranslateStream(r io.Reader, emit func(ChatChunk) error) (StreamResult, err
 				// thinking text and its signature arrive in
 				// separate delta events; both are accumulated
 				// and assembled into one thinking block when
-				// the block closes. Nothing is emitted to the
-				// client — reasoning never becomes content.
+				// the block closes. The thinking text is also
+				// streamed to the client as a reasoning delta
+				// (never as content) so a reasoning-only chunk
+				// is a real chunk, not an empty one.
 				if blk.kind != "thinking" {
 					return fmt.Errorf("wire: %s for non-thinking block index %d", parsed.Delta.Type, parsed.Index)
 				}
 				if parsed.Delta.Type == "thinking_delta" {
 					blk.thinkBuf.WriteString(parsed.Delta.Thinking)
+					if parsed.Delta.Thinking != "" {
+						if err := emitChunk(ChunkDelta{Reasoning: parsed.Delta.Thinking}, nil, nil); err != nil {
+							return err
+						}
+					}
 				} else {
 					blk.sigBuf.WriteString(parsed.Delta.Signature)
 				}

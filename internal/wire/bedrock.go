@@ -1194,9 +1194,17 @@ func TranslateBedrockStream(r io.Reader, emit func(ChatChunk) error) (StreamResu
 				// arrives in fragments; the signature arrives
 				// as a complete value (repeated identically
 				// when present), so the last non-empty value
-				// wins. Nothing is emitted to the client.
+				// wins. The text fragments are also streamed
+				// to the client as reasoning deltas (never as
+				// content), so a reasoning-only chunk is a
+				// real chunk, not an empty one.
 				blk.reasoning = true
 				blk.thinkBuf.WriteString(parsed.Delta.ReasoningContent.Text)
+				if parsed.Delta.ReasoningContent.Text != "" {
+					if err := emitChunk(ChunkDelta{Reasoning: parsed.Delta.ReasoningContent.Text}, nil, nil); err != nil {
+						return err
+					}
+				}
 				if sig := parsed.Delta.ReasoningContent.Signature; sig != "" {
 					blk.sigBuf.Reset()
 					blk.sigBuf.WriteString(sig)

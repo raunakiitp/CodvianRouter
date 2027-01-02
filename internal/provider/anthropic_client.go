@@ -650,6 +650,7 @@ func (c *anthropicClient) chatStreamChunksOnce(ctx context.Context, req ChatRequ
 		if len(wc.Choices) > 0 {
 			d := wc.Choices[0].Delta
 			chunk.Content = d.Content
+			chunk.Reasoning = d.Reasoning
 			if wc.Choices[0].FinishReason != nil {
 				chunk.FinishReason = *wc.Choices[0].FinishReason
 			}
@@ -657,6 +658,7 @@ func (c *anthropicClient) chatStreamChunksOnce(ctx context.Context, req ChatRequ
 				chunk.ToolCalls = append(chunk.ToolCalls, ChunkToolCall{
 					Index:     tc.Index,
 					ID:        tc.ID,
+					Type:      tc.Type,
 					Name:      tc.Function.Name,
 					Arguments: tc.Function.Arguments,
 				})

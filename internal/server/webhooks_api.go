@@ -248,14 +248,38 @@ func (s *Server) findWebhook(id string) (config.WebhookConfig, bool) {
 	return config.WebhookConfig{}, false
 }
 
+// SetProxyPoolHealth installs the G31 pool-health tracker and binds it
+// to the server's current live dispatcher. runServe calls this once with
+// the tracker it runs the monitor on; every later rebuild rebinds it, so
+// endpoint additions/deletions take effect for pool events without a
+// restart. A nil dispatcher disables emission but keeps the state.
+func (s *Server) SetProxyPoolHealth(p *webhooks.ProxyPoolHealth) {
+	s.proxyPoolHealth = p
+	if p != nil {
+		p.Rebind(s.webhooks)
+	}
+}
+
+// WebhookDispatcher returns the live dispatcher (nil when no endpoints
+// are configured), letting the caller wire the pool tracker to the same
+// instance the server delivers with rather than a duplicate snapshot.
+func (s *Server) WebhookDispatcher() *webhooks.Dispatcher {
+	return s.webhooks
+}
+
 // rebuildWebhookDispatcher rebuilds the live outbound dispatcher
 // from the stored registrations, so a create/delete takes effect
 // without a restart. No registrations means a nil dispatcher —
 // the server treats that as "no delivery", exactly as main.go's
-// startup wiring does.
+// startup wiring does. It also rebinds the G31 pool-health tracker to
+// the new dispatcher, so a deleted endpoint stops receiving
+// proxy.set_aside / proxy.pool.exhausted and a newly added one starts.
 func (s *Server) rebuildWebhookDispatcher() {
 	if s.cfg == nil || len(s.cfg.Webhooks) == 0 {
 		s.webhooks = nil
+		if s.proxyPoolHealth != nil {
+			s.proxyPoolHealth.Rebind(nil)
+		}
 		return
 	}
 	endpoints := make([]webhooks.Endpoint, 0, len(s.cfg.Webhooks))
@@ -279,6 +303,12 @@ func (s *Server) rebuildWebhookDispatcher() {
 	// Chat-kind endpoints may hold a sealed bot token in metadata;
 	// unseal it with the per-data-dir Vault (nil = read plaintext).
 	s.webhooks.SetTokenDecrypt(s.webhookTokenDecrypt())
+	// Point the G31 pool-health tracker at this dispatcher instance so
+	// pool transitions can never deliver to a removed endpoint's stale
+	// registration (or miss a newly added one).
+	if s.proxyPoolHealth != nil {
+		s.proxyPoolHealth.Rebind(s.webhooks)
+	}
 }
 
 // webhookTokenDecrypt returns the unseal function for a chat-kind token
