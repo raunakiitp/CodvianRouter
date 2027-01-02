@@ -95,7 +95,13 @@ run_case() {
   out="$(MUTATION_SCOPE_ANCHOR_COMMIT="$ANCHOR" bash scripts/mutation-scope-ratchet.sh report.json 2>&1)"
   rc=$?
   echo "=== $name ==="
-  echo "$out" | sed 's/^/  /'
+  # Defang workflow commands in the captured fixture output: the
+  # deliberately-failing cases make the real gate print ::error /
+  # ::notice annotations, and re-echoing them verbatim turns fixture
+  # noise into check-run annotations indistinguishable from a real
+  # failure. The exit code above is the assertion; the text stays
+  # readable with a space after the colons.
+  echo "$out" | sed -e 's/^/  /' -e 's/::\(error\|warning\|notice\)/:: \1/g'
   echo "exit=$rc (expected $expected)"
   if [ "$rc" != "$expected" ]; then
     echo "  !! the case did not behave as it must"
@@ -198,7 +204,13 @@ run_push_case() {
   out="$(MUTATION_SCOPE_ANCHOR_COMMIT="$anchor_env" MUTATION_SCOPE_ANCHOR_REF="" bash scripts/mutation-scope-ratchet.sh report.json 2>&1)"
   rc=$?
   echo "=== $name ==="
-  echo "$out" | sed 's/^/  /'
+  # Defang workflow commands in the captured fixture output: the
+  # deliberately-failing cases make the real gate print ::error /
+  # ::notice annotations, and re-echoing them verbatim turns fixture
+  # noise into check-run annotations indistinguishable from a real
+  # failure. The exit code above is the assertion; the text stays
+  # readable with a space after the colons.
+  echo "$out" | sed -e 's/^/  /' -e 's/::\(error\|warning\|notice\)/:: \1/g'
   echo "exit=$rc (expected $expected)"
   if [ "$rc" != "$expected" ]; then
     echo "  !! the case did not behave as it must"
