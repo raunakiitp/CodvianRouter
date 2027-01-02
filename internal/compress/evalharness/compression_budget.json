@@ -1,8 +1,8 @@
 {
  "corpus": "internal/compress/evalharness/corpus.go",
  "corpus_cases": 13,
- "last_reason": "G23 initial ratchet on the fixed 13-case real-BPE corpus; G22 added the codex-responses named mode (lossless + the dedicated codex Responses tool-output engine B4-26, not RTK), measured factor 0.902 on the same corpus. context-image awaits its G16 engine.",
- "measured_on": "2026-12-09",
+ "last_reason": "G23 initial ratchet on the fixed 13-case real-BPE corpus; G22 added the codex-responses named mode (lossless + the dedicated codex Responses tool-output engine B4-26, not RTK), measured factor 0.902 on the same corpus. context-image awaits its G16 engine. C4: add lean-context (G64) measured factor 0.353 to the gate ratchet.",
+ "measured_on": "2026-12-14",
  "model": "gpt-4o",
  "modes": [
   {
@@ -58,6 +58,12 @@
    "input_tokens": 1200,
    "mode": "context-image",
    "output_tokens": 1082
+  },
+  {
+   "factor": 0.353,
+   "input_tokens": 1200,
+   "mode": "lean-context",
+   "output_tokens": 424
   }
  ],
  "schema": 1,

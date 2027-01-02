@@ -108,6 +108,11 @@ func TestCompressionBudgetGate(t *testing.T) {
 			problems = append(problems, fmt.Sprintf("%s: measured %.6f vs pinned %.3f, drift %.2f%% (limit %.0f%%)",
 				name, tm.Factor, float64(p.Factor), drift*100, compressionBudgetTolerance*100))
 		}
+		// G23/G64: lean-context must stay at or below the 0.48
+		// compression-budget target; the gate proves it on every run.
+		if name == "lean-context" && tm.Factor > 0.48 {
+			problems = append(problems, fmt.Sprintf("lean-context: measured factor %.4f exceeds the 0.48 budget target", tm.Factor))
+		}
 	}
 	for name := range measured {
 		if _, ok := pinned[name]; !ok {

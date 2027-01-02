@@ -42,10 +42,12 @@ type ModeTotals struct {
 	Factor float64
 }
 
-// measuredModes is the fixed order of the nine named modes
+// measuredModes is the fixed order of the ten named modes
 // measurable on the fixed corpus: the seven sector-typical modes,
-// codex-responses and context-image (G16 engine landed).
-var measuredModes = []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image"}
+// codex-responses, context-image (G16 engine landed) and
+// lean-context (G64 engine landed, measured into the G23 budget
+// ratchet in the same run).
+var measuredModes = []string{"off", "lite", "codex-responses", "standard", "aggressive", "ultra", "rtk", "stacked", "context-image", "lean-context"}
 
 // MeasureMode runs every named mode over every corpus case and returns
 // the measured rows; the harness recounts independently via
@@ -92,6 +94,7 @@ func MeasureModeWithOptions(model string, cases []Case, opts MeasureModeOptions)
 // reflects the lossless pipeline alone — never a budget-driven trim.
 var lossyBudgetModes = map[string]bool{
 	"standard": true, "aggressive": true, "ultra": true, "rtk": true, "stacked": true,
+	"lean-context": true, // G64: lossy compaction needs the per-case lossy opt-in
 }
 
 func measureOneMode(model string, c Case, mode string, opts MeasureModeOptions) (ModeResult, error) {
