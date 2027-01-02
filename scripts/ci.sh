@@ -131,21 +131,16 @@ run_step "scripts/mutation-plan.test.sh (mutation plan price test)" bash scripts
 # (and nightly) mutation run died before it measured anything.
 run_step "scripts/mutation-plan-argv.test.sh (mutation plan invocation test)" \
   bash scripts/mutation-plan-argv.test.sh
-# The census/anchor fixture tests deliberately drive the ratchet into
-# failure, which prints ::error:: workflow commands. Left unfiltered
-# those fixture annotations exhaust the per-step annotation budget and
-# hide the annotation naming a REAL later failure in this job (seen
-# 2027-01-02: push ci aggregator failed with only fixture annotations
-# visible, same tree green on pull_request). Demote fixture errors to
-# notices; the step exit code is preserved exactly.
-fixture_step() {
-  "$@" 2>&1 | sed 's/^\( *\)::error/\1::notice fixture-error/'
-  return "${PIPESTATUS[0]}"
-}
 run_step "scripts/mutation-scope-census-test.sh (census tolerance test)" \
-  fixture_step bash scripts/mutation-scope-census-test.sh
+  bash scripts/mutation-scope-census-test.sh
 run_step "scripts/mutation-scope-anchor-test.sh (anchored floors test)" \
-  fixture_step bash scripts/mutation-scope-anchor-test.sh
+  bash scripts/mutation-scope-anchor-test.sh
+# The full_test annotation parser's fixture test: a per-package
+# timeout must annotate the running test's name from Go's goroutine
+# dump, not just the package, or the next timeout is undiagnosable
+# from the annotations API when the job log is unreachable.
+run_step "scripts/full-test-annotations.test.sh (full_test annotation parser test)" \
+  bash scripts/full-test-annotations.test.sh
 
 # A2-fix: the mutation budget floor invariant. The budget must cover
 # ceil(mutants/workers) * COST_PER_MUTANT_SECONDS (60s) up to the 19000s
@@ -237,20 +232,34 @@ run_step "go test -bench=. -benchtime=1x -run=^\\$ ./... (bench-smoke)" \
 
 # go test writes its own per-package output; the PASS/FAIL line
 # above is the gate verdict for the whole suite.
+#
+# -p=2 caps how many package test binaries run at once. The suite
+# is ~79 packages; at the default parallelism (one binary per CPU)
+# the largest package (internal/server, 768 test functions) runs
+# its -race suite against that many competing race binaries and
+# its wall time straddles Go's default 10m per-package timeout —
+# it crossed 600s on both event runs of one head while passing in
+# its 8-package unit shard the same day. Halving package-level
+# concurrency gives the big suite steadier CPU; every package,
+# test, assertion, and the 10m timeout itself are unchanged, only
+# scheduling differs, and the ci job has wall-clock headroom.
+#
+# On failure, scripts/full-test-annotations.sh annotates the
+# failure lines — including, on a timeout, the running-test and
+# goroutine lines from Go's dump — so the annotations API names
+# the test even when the job log cannot be fetched.
 full_test() {
   local log
   log="$(mktemp)"
-  go test $(bash scripts/quarantine-skip.sh) ./... -race -count=1 2>&1 | tee "$log"
+  go test -p=2 $(bash scripts/quarantine-skip.sh) ./... -race -count=1 2>&1 | tee "$log"
   local rc=${PIPESTATUS[0]}
   if [ "$rc" -ne 0 ]; then
-    grep -E '^(--- FAIL|FAIL|panic:)' "$log" | head -n 20 | while IFS= read -r line; do
-      echo "::error::full_test $line"
-    done
+    bash scripts/full-test-annotations.sh "$log"
   fi
   rm -f "$log"
   return "$rc"
 }
-run_step "go test ./... -race -count=1" full_test
+run_step "go test -p=2 ./... -race -count=1" full_test
 
 if [ "$FAILURES" -eq 0 ]; then
   echo "CI: PASS"
